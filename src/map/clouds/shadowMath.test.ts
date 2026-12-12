@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { sunDirection, TUNING } from "../../sim/weather";
-import { CLOUD_BASE_M, CLOUD_TOP_M, GLOBE_EXAGGERATION } from "./constants";
 import { EARTH_RADIUS_M, lngLatToSphere, sphereToLngLat, weatherToSphere, type Vec3 } from "./sphere";
 import {
   blendDrift,
@@ -12,9 +11,7 @@ import {
   localToDirection,
   OVERCAST_MAX,
   rotatePolar,
-  SHADOW_HEIGHT_M,
   SHADOW_MAX,
-  shadowHeight,
   sunLocal,
   sunOffsetLocal,
   sunOffsetM,
@@ -70,16 +67,6 @@ describe("sun offset", () => {
     const anti = lngLatToSphere(ll.lng + 180, -ll.lat);
     expect(sunStrength(sunLocal(sun, localFrame(ll.lng + 180, -ll.lat)).sinElev)).toBe(0);
     expect(anti).toHaveLength(3);
-  });
-});
-
-describe("height", () => {
-  it("is the mid layer, stretched on the globe and real from the fade end", () => {
-    expect(SHADOW_HEIGHT_M).toBe((CLOUD_BASE_M + CLOUD_TOP_M) / 2);
-    expect(shadowHeight(2)).toBeCloseTo(SHADOW_HEIGHT_M * GLOBE_EXAGGERATION, 6);
-    expect(shadowHeight(6.5)).toBeCloseTo(SHADOW_HEIGHT_M, 6);
-    expect(shadowHeight(12)).toBeCloseTo(SHADOW_HEIGHT_M, 6);
-    expect(shadowHeight(5.7)).toBeLessThan(shadowHeight(5.2));
   });
 });
 

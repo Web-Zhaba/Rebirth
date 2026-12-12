@@ -3,6 +3,7 @@
 #include "weather"
 #include "shadow"
 #include "light"
+#include "water"
 
 // Globe terrain: one instanced draw, an instance per selected quadtree node. Node i's chunk-table entry carries its
 // origin relative to the eye (f64 subtraction on the CPU, stored f32), its vertex slot, its height page and the page
@@ -41,7 +42,7 @@ const SNOW = ${SNOW};
 const GRID_VERTS: u32 = GRID * GRID;
 const NO_PAGE: u32 = 0xffffffffu;
 const DEM: f32 = 256.0;
-const NIGHT_AMBIENT = vec3f(0.035, 0.045, 0.08);
+const NIGHT_AMBIENT = vec3f(0.07, 0.085, 0.13);
 // The atlas palette is made for a flat, unlit map: scaled so a mid-morning sun, sky light and the tone map give back
 // about the palette colour on flat ground.
 const DRAPE_GAIN = 0.6;
@@ -53,19 +54,6 @@ const GROUND_AIR = 0.12;
 const OVERLAY_NIGHT = 0.45;
 // Snow and ice are brighter than the atlas: they must read white under the same light.
 const SNOW_GAIN = 0.8;
-
-// The distant water shares the terrain grid, so its motion is shading-only. A triplanar ECEF projection keeps the
-// procedural pattern stable while the camera moves and avoids a longitude seam at the antimeridian.
-fn waterCoordinates(p: vec3f, up: vec3f) -> vec2f {
-  let w = abs(up);
-  let q = w / max(w.x + w.y + w.z, 1e-4);
-  return vec2f(p.x * (q.y + q.z) + p.y * q.x, p.y * q.z + p.z * (q.x + q.y));
-}
-
-// Wrap procedural water coordinates for a stable shoreline breakup pattern.
-fn waterMod(p: vec2f, period: f32) -> vec2f {
-  return p - floor(p / period) * period;
-}
 
 // Bilinear height from a bordered page, centre convention: line-by-line copy of bake/terrarium.ts samplePage.
 fn pageHeight(layer: u32, uv: vec2f) -> f32 {
@@ -287,26 +275,6 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   let player = nodes[v.node].info.w;
   let dlayer = bitcast<u32>(nodes[v.node].drape.w);
   let duv = pageUv(nodes[v.node].drape, v.nl);
-  var n = up;
-  var h = 0.0;
-  var slope = 0.0;
-  if (layer != NO_PAGE) {
-    let cosLat = max(length(up.xy), 0.01);
-    var s = surface(layer, pageUv(nodes[v.node].uv, v.nl), nodes[v.node].uv.w, cosLat);
-    // Morphing nodes shade towards the parent's page too, so a merge does not pop the lighting either.
-    if (v.morph > 0.0 && player != layer && player != NO_PAGE) {
-      s = mix(s, surface(player, pageUv(nodes[v.node].puv, v.nl), nodes[v.node].puv.w, cosLat), v.morph);
-    }
-    let capK = smoothstep(0.0, 0.05, v.cap);
-    s = vec3f(mix(s.x, v.capH / frame.params.x, capK), s.yz * (1.0 - capK));
-    h = s.x;
-    slope = degrees(atan(length(s.yz)));
-    let east = normalize(vec3f(-up.y, up.x, 0.0));
-    let north = cross(up, east);
-    let ex = frame.params.x;
-    n = normalize(up - east * s.y * ex - north * s.z * ex);
-  }
-
   // Lowland green until the drape page arrives; the height belts below shape both.
   var albedo = vec3f(0.16, 0.27, 0.10);
   var water = 0.0;
@@ -321,28 +289,58 @@ fn fs(v: VsOut) -> @location(0) vec4f {
       let wet = select(0.0, 1.0, id >= WET_LO && id <= WET_HI);
       lit = select(select(max(wet, water), water, mode == 2u), select(0.0, 1.0, id == WOOD), mode == 1u);
     }
-  } else if (layer != NO_PAGE && h <= 0.0) {
+  }
+
+  var n = up;
+  var h = 0.0;
+  var slope = 0.0;
+  if (layer != NO_PAGE) {
+    let uv = pageUv(nodes[v.node].uv, v.nl);
+    let puv = pageUv(nodes[v.node].puv, v.nl);
+    let morph = v.morph > 0.0 && player != layer && player != NO_PAGE;
+    let capK = smoothstep(0.0, 0.05, v.cap);
+    let ex = frame.params.x;
+    if (water == 1.0) {
+      // Fully covered water uses the globe normal. Keep the DEM height for weather and haze.
+      h = pageHeight(layer, uv);
+      if (morph) {
+        h = mix(h, pageHeight(player, puv), v.morph);
+      }
+      h = mix(h, v.capH / ex, capK);
+    } else {
+      let cosLat = max(length(up.xy), 0.01);
+      var s = surface(layer, uv, nodes[v.node].uv.w, cosLat);
+      if (morph) {
+        s = mix(s, surface(player, puv, nodes[v.node].puv.w, cosLat), v.morph);
+      }
+      h = mix(s.x, v.capH / ex, capK);
+      let gradient = s.yz * (1.0 - capK);
+      slope = degrees(atan(length(gradient)));
+      let east = normalize(vec3f(-up.y, up.x, 0.0));
+      let north = cross(up, east);
+      n = normalize(up - east * gradient.x * ex - north * gradient.y * ex);
+    }
+  }
+  if (dlayer == NO_PAGE && layer != NO_PAGE && h <= 0.0) {
     water = 1.0;
     albedo = vec3f(0.015, 0.05, 0.11);
   }
-  albedo = heightBelts(albedo, h, slope, abs(degrees(asin(clamp(up.z, -1.0, 1.0)))), 1.0 - water);
-
-  // Keep screen-space UV derivatives for a small shoreline-mask filter below; the source mask is only 256 texels wide.
-  let maskDx = dpdx(duv);
-  let maskDy = dpdy(duv);
-  let shoreCoverage = water;
-  n = normalize(mix(n, up, water)); // water lies flat whatever the DEM says under it
+  if (water < 1.0) {
+    let lat = abs(degrees(asin(clamp(up.z, -1.0, 1.0))));
+    albedo = heightBelts(albedo, h, slope, lat, 1.0 - water);
+  }
+  n = normalize(mix(n, up, water));
 
   // The weather on the ground (sky/weather.wgsl): wet earth darkens, snow lies on what is flat enough, ice
   // closes the water.
   let gw = groundWeather(v.rel, h);
+  let ice = 0.8 * smoothstep(0.15, 0.8, gw.z) * water;
   if (any(gw > vec3f(0.0))) {
     albedo *= 1.0 - 0.3 * gw.y * (1.0 - water);
-    let snow = snowShare(townXY(v.rel), smoothstep(0.5, 0.8, dot(n, up)), gw.x, foot) * (1.0 - water);
-    albedo = mix(albedo, srgbToLinear(weather.snowCol.rgb) * SNOW_GAIN, snow);
-    let ice = 0.8 * smoothstep(0.15, 0.8, gw.z) * water;
-    albedo = mix(albedo, srgbToLinear(weather.iceCol.rgb) * SNOW_GAIN, ice);
-    water *= 1.0 - ice;
+    if (gw.x > 0.0 && water < 1.0) {
+      let snow = snowShare(townXY(v.rel), smoothstep(0.5, 0.8, dot(n, up)), gw.x, foot) * (1.0 - water);
+      albedo = mix(albedo, srgbToLinear(weather.snowCol.rgb) * SNOW_GAIN, snow);
+    }
     n = normalize(mix(n, up, ice));
   }
 
@@ -361,61 +359,30 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     // Blends towards the parent level's tint as the vertex morphs: smooth colours mean no pops.
     let zoom = nodes[v.node].info.z;
     let tint = mix(lodTint(zoom), lodTint(zoom + 5u), clamp(v.morph, 0.0, 1.0));
+    albedo = mix(albedo, srgbToLinear(weather.iceCol.rgb) * SNOW_GAIN, ice);
     albedo = mix(albedo, tint * 0.5, 0.6);
   }
 
   let light = sunLightAt(up);
-  let sun = frame.sun.w * max(dot(n, frame.sun.xyz), 0.0) * sunShadow(v.rel, n);
+  let shadow = sunShadow(v.rel, n);
+  let sun = frame.sun.w * max(dot(n, frame.sun.xyz), 0.0) * shadow;
   let sky = 0.35 * (0.6 + 0.4 * dot(n, up)) * vec3f(0.55, 0.65, 0.85);
-  var c = albedo * (sunTintLinear(up) * sun + sky) * light;
-  c += albedo * NIGHT_AMBIENT * (1.0 - light); // moon and starlight: the night side stays readable, not black
-  if (water > 0.0) {
-    // Keep the original restrained sun glint and sky sheen used by the standard terrain-water renderer.
-    let view = -normalize(v.rel);
-    let hv = normalize(view + frame.sun.xyz);
-    let glint = pow(max(dot(n, hv), 0.0), 180.0) * frame.sun.w * 6.0;
-    let fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, view), 0.0), 5.0);
-    c += water * (vec3f(glint) * light + fres * vec3f(0.35, 0.45, 0.6) * light);
+  let groundLight = (sunTintLinear(up) * sun + sky) * light + NIGHT_AMBIENT * frame.night.x * (1.0 - light);
+  var c = albedo * groundLight;
+  let range = length(v.rel);
+  if (water > 0.0 && frame.params.y <= 0.5) {
+    let view = -v.rel / max(range, 0.001);
+    let liquid = shadeWater(v.rel, up, view, foot, light, shadow, duv, nodes[v.node].drape.z, dlayer, nodes[v.node].info.z);
+    c = mix(c, liquid, water);
+  }
+  if (ice > 0.0 && frame.params.y <= 0.5) {
+    c = mix(c, srgbToLinear(weather.iceCol.rgb) * SNOW_GAIN * groundLight, ice);
   }
 
   let alt = max(h, 0.0) * frame.params.x;
-  c = applyAir(c, GROUND_AIR * opticalDepth(length(v.rel), frame.eye.w, alt), light);
-  var out = toneMap(c) * cloudDim(cloudShade(v.rel, up, foot));
-
-  // Shore foam: the drape mask is a 256px raster, so filter it across one screen pixel before measuring distance.
-  // The four explicit-LOD taps smooth the polygon edge without blurring the water body or adding another texture.
-  var foamCoverage = shoreCoverage;
-  if (dlayer != NO_PAGE) {
-    let dl = i32(dlayer);
-    let ox = maskDx * 0.75;
-    let oy = maskDy * 0.75;
-    let c0 = textureSampleLevel(drapes, drapeSampler, duv - ox - oy, dl, 0.0).a;
-    let c1 = textureSampleLevel(drapes, drapeSampler, duv + ox - oy, dl, 0.0).a;
-    let c2 = textureSampleLevel(drapes, drapeSampler, duv - ox + oy, dl, 0.0).a;
-    let c3 = textureSampleLevel(drapes, drapeSampler, duv + ox + oy, dl, 0.0).a;
-    foamCoverage = (c0 + c1 + c2 + c3) * 0.25;
-  }
-  let foamGradient = vec2f(dpdx(foamCoverage), dpdy(foamCoverage));
-  let foamSlope = length(foamGradient);
-  if (foamCoverage > 0.0 && foamSlope > 0.003) {
-    // Convert the filtered mask gradient to metres. A footprint-sized feather prevents sub-pixel edges becoming steps.
-    let shoreDistance = max(foamCoverage - 0.5, 0.0) * foot / foamSlope;
-    let foamWidth = max(3.5, foot * 0.8);
-    let foamFeather = max(1.5, foot * 0.9);
-    let foamBand = 1.0 - smoothstep(max(0.0, foamWidth - foamFeather), foamWidth + foamFeather, shoreDistance);
-
-    // Keep foam breakup at roughly 2-3 screen pixels. At distant LODs the pattern grows rather than aliasing into
-    // square speckles; a restrained contrast keeps the white shore line continuous.
-    let foamWorld = waterCoordinates(frame.eye.xyz + v.rel, up);
-    let foamCell = max(28.0, foot * 2.6);
-    let foamP = waterMod(foamWorld / foamCell + vec2f(frame.params.z * 0.012, -frame.params.z * 0.008), 8192.0);
-    let foamNoise = vnoise(foamP);
-    let foamBreakup = mix(0.82, 1.0, smoothstep(0.18, 0.82, foamNoise));
-    // Foam is a close-range detail: fade it out as one screen pixel covers more than 8–20 metres.
-    let foamNear = 1.0 - smoothstep(8.0, 20.0, foot);
-    let foam = clamp(foamBand * foamBreakup * water * foamNear, 0.0, 1.0);
-    out = mix(out, vec3f(0.86, 0.92, 0.94), foam);
-  }
+  c = applyAir(c, GROUND_AIR * opticalDepth(range, frame.eye.w, alt), light);
+  let cloudLight = cloudDim(cloudShade(v.rel, up, foot));
+  var out = toneMap(c) * cloudLight;
 
   out = mix(out, frame.highlight.rgb, lit * frame.highlight.a);
   if (ov.a > 0.0) {

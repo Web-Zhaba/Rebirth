@@ -5,10 +5,12 @@ import type { WeatherState } from "../../sim/weather";
 import { buildings, buildingSet, frame, roads, state, zones } from "../../simClient";
 import { TREE_COLORS } from "../../ui/palette";
 import type { Frame } from "../../world/frame";
+import { loadBiomeMap } from "../../world/biomeMap";
 import { latToMy, lngToMx } from "../../engine/geo/mercator";
 import type { Engine } from "../../engine/engine";
 import { enuAt, type Vec3 } from "../../engine/geo/ellipsoid";
 import { Forest, type ForestKind, type ForestMask } from "../../engine/scene/forest";
+import { Meadow } from "../../engine/scene/meadow";
 import { sunStrength } from "../../map/clouds/shadowMath";
 import { oldWorld } from "../../map/excavation";
 import { forest3dOn, motionTime } from "../../map/graphicsSettings";
@@ -52,7 +54,12 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
     return { tall: info.tall, season: info.season === "leaf" ? 1 : info.season === "reed" ? 2 : 0, sway: info.sway, leaf: rgb(leafOf(k)) as [number, number, number] };
   });
   const forest = new Forest(engine.device, engine.target, engine.frameU.layout, engine.terrain, engine.hiz, models, kinds);
-  engine.drawables.push(forest);
+  const meadow = new Meadow(engine, forest);
+  void loadBiomeMap().then((map) => {
+    forest.setBiomes(map);
+    meadow.setBiomes(map);
+  }).catch((err) => console.warn("[forest] biome map unavailable", err));
+  engine.drawables.push(forest, meadow);
   if (import.meta.env.DEV) Object.assign(window, { forest });
 
   // The mask: rebuilt (on the next frame) when anything that shapes it changes.
@@ -70,16 +77,22 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
 
   const bare = rgb(TREE_COLORS.bare) as [number, number, number];
   const snowColour = rgb(TREE_COLORS.snow) as [number, number, number];
+  const summer = rgb(TREE_COLORS.summer);
+  const seasonalTint = (colour: Vec3, leaf: Vec3): Vec3 => colour.map((v, i) => Math.min(1, v * leaf[i] / summer[i])) as Vec3;
   engine.onBeforeFrame(() => {
     if (dirty) {
       dirty = false;
       const tf = frame.peek();
-      forest.setMask(tf ? buildMask(tf, ruins.peek()) : null);
+      const mask = tf ? buildMask(tf, ruins.peek()) : null;
+      meadow.setMask(engine.device, forest.setMask(mask), mask?.box ?? null);
     }
     const s = engine.state;
     const zoom = Math.log2(mppAtZoom(0, s.lat) / engine.metersPerPixel());
     const g = Math.min(1, Math.max(0, (zoom - TREES_FROM_ZOOM) / GROW_ZOOMS));
-    forest.grow = forest3dOn.peek() ? g * g * (3 - 2 * g) : 0; // off in the settings: the drape's forest colour alone
+    const w = o.weather?.peek();
+    const wind = Math.min(1, (w?.now.wind ?? 2) / WIND_FULL);
+    engine.meadowWind = wind;
+    forest.grow = forest3dOn.peek() ? g * g * (3 - 2 * g) : 0;
     if (forest.grow <= 0) return;
 
     // Light: the engine's sun in the target's frame, blended towards a fixed light as it sets (as the town's models).
@@ -92,7 +105,6 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
     const clock = o.clock?.peek() ?? 0;
     const crown = crownAt(clock);
     const reed = reedAt(clock);
-    const w = o.weather?.peek();
     const snow = o.snow ? o.snow() : Math.min(1, (w?.snowpack ?? 0) / 0.05);
     const leafA = lerp3(rgb(crown.a), rgb(crown.b), crown.t);
     const leafB = rgb(crown.b) as [number, number, number];
@@ -103,13 +115,13 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
       sunStrength: strength,
       daylight: Math.min(1, Math.max(0, (sun[2] + 0.12) / 0.32)),
       time: motionTime(),
-      wind: Math.min(1, (w?.now.wind ?? 2) / WIND_FULL),
+      wind,
       windDir: WIND_DIR,
       bare,
       snowColour,
       kinds: kinds.map((k) =>
         k.season === 1
-          ? { colA: leafA, colB: leafB, bare: crown.bare, snow: snow * crown.bare * 0.6 }
+          ? { colA: seasonalTint(leafA, k.leaf), colB: seasonalTint(leafB, k.leaf), bare: crown.bare, snow: snow * crown.bare * 0.6 }
           : k.season === 2
             ? { colA: reedA, colB: reedB, bare: 0, snow: snow * 0.4 }
             : { colA: k.leaf, colB: k.leaf, bare: 0, snow },

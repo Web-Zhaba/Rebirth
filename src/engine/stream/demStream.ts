@@ -1,5 +1,5 @@
 import type { DemResponse } from "../bake/demWorker";
-import { keyToTile } from "../geo/mercator";
+import { keyToTile, tileKey } from "../geo/mercator";
 import { RequestScheduler } from "./scheduler";
 
 // Tile streaming: the scheduler (scheduler.ts) decides what to fetch, a bake worker fetches and decodes, finished
@@ -25,6 +25,7 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
   private readonly sched: RequestScheduler;
   private ready: P[] = [];
   private readyKeys = new Set<number>();
+  private prefillBelow = 0;
   fetched = 0;
   failures = 0;
   bakeMs = 0;
@@ -57,8 +58,19 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
   }
 
   want(key: number, priority: number): void {
-    if (this.readyKeys.has(key)) return;
+    if (key < this.prefillBelow || this.readyKeys.has(key)) return;
     this.sched.want(key, priority);
+  }
+
+  // Called before the first frame. Reserve the covered zooms until the local pack arrives, while detailed requests
+  // keep streaming. Missing pages fall through to the normal scheduler on the next frame.
+  async prefill(maxZoom: number, pages: Promise<readonly P[]>): Promise<void> {
+    this.prefillBelow = tileKey(maxZoom + 1, 0, 0);
+    try {
+      this.putBack(await pages.catch(() => []));
+    } finally {
+      this.prefillBelow = 0;
+    }
   }
 
   pump(): void {
@@ -74,7 +86,7 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
 
   // Decoded pages the caller could not place (pool full): keep a few for a later frame instead of fetching them again;
   // beyond that they are dropped and fetched again if still wanted.
-  putBack(pages: P[]): void {
+  putBack(pages: readonly P[]): void {
     for (let i = pages.length - 1; i >= 0; i--) {
       const p = pages[i];
       if (this.readyKeys.has(p.key) || this.ready.length >= MAX_READY) continue;
@@ -98,7 +110,7 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
 
   // Wanted-but-not-started, running and decoded-but-not-uploaded: zero means the view has everything it asked for.
   get pending(): number {
-    return this.sched.pending + this.ready.length;
+    return this.sched.pending + this.ready.length + Number(this.prefillBelow > 0);
   }
 
   get running(): number {

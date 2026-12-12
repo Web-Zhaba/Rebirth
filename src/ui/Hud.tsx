@@ -4,12 +4,14 @@ import type { City } from "../sim/types";
 import { LeftPanel } from "./LeftPanel";
 import { Toasts } from "./Toasts";
 import { TopBar, Warnings } from "./TopBar";
+import { MapSearchDialog } from "./MapSearchDialog";
 import { BuilderTasks } from "./BuilderTasks";
 import { LANDMARK_LABELS } from "./semanticModel";
 import { flush, resetFailed, saveFailed, state } from "../simClient";
 import { Icon } from "./Icon";
 import { L } from "../i18n";
 import { hallReady, openTownhall } from "./TownhallPanel";
+import { OnboardingGuide } from "./OnboardingGuide";
 import { governmentWarning } from "./warningModel";
 
 function GovernmentWarning({ foundedAt }: { foundedAt: number }) {
@@ -60,6 +62,7 @@ export function Hud({ city, view }: { city: City; view: View }) {
   return (
     <>
       <TopBar city={city} view={view} />
+      <MapSearchDialog view={view} />
       <aside class="side-col" aria-label={LANDMARK_LABELS.status}>
         {saveFailed.value && (
           <div class="warns">
@@ -73,6 +76,7 @@ export function Hud({ city, view }: { city: City; view: View }) {
         <Warnings />
         <GovernmentWarning key={city.foundedAt} foundedAt={city.foundedAt} />
         <LeftPanel />
+        <OnboardingGuide />
         <Toasts view={view} />
       </aside>
       <BuilderTasks view={view} />

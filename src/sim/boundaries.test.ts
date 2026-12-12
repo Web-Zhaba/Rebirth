@@ -10,7 +10,7 @@ const imports = (text: string) => [...text.matchAll(/^import\s+(type\s+)?[^;]*?\
 // map/ leaves the worker reads: the trip types (sim/life.ts, sim/protocol.ts) and the polygon clip of the heraldry flags.
 const MAP_LEAVES = new Set(["../map/life", "../map/geometryClip"]);
 // world/ leaves the worker reads: the baked land cover, the DEM sampler and the local metric frame.
-const WORLD_LEAVES = new Set(["../world/landcover", "../world/terrain", "../world/frame"]);
+const WORLD_LEAVES = new Set(["../world/landcover", "../world/terrain", "../world/frame", "../world/biomeCatalog", "../world/biomeMap"]);
 
 describe("sim boundaries", () => {
   it("import no ui, view, engine, platform or pace module", () => {

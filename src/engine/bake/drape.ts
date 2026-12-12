@@ -3,6 +3,8 @@ import { biomeColor, C, isDrawnLandcover } from "../../world/biome";
 import { fillBiomes, type BiomeMap } from "../../world/biomes";
 import { COVER_TABLE, coverIdOf } from "../../world/forestMix";
 import { isNatureWater, isNatureWaterway } from "../../world/nature";
+import { WONDERS } from "../../world/wonders";
+import { latToMy, lngToMx } from "../geo/mercator";
 
 // Drape pages: the land's colour and water coverage over one quadtree tile, rasterised from the OpenMapTiles tile of
 // the same place ("Far world" and "Water") over the biome of the place (world/biomes.ts).
@@ -21,6 +23,9 @@ export const DRAPE_MAX_ZOOM = 16; // ~2.4 m per texel at 60 deg latitude; deeper
 export const SOURCE_MAX_ZOOM = 12;
 
 const EQUATOR = 2 * Math.PI * 6378137;
+const monumentClearings = Object.values(WONDERS).map(({ lat, lng, clearing }) => ({
+  x: lngToMx(lng), y: latToMy(lat), r: clearing / (EQUATOR * Math.cos(lat * Math.PI / 180)),
+}));
 const FOREST_EDGE_M = 120; // dark band just inside dense forest
 const SHORE_M = 150; // sand band where the land meets water (its outer half shows)
 const RIVER_M = 10; // width of a river or stream drawn from a line
@@ -139,7 +144,7 @@ const smoothstep = (a: number, b: number, t: number) => {
 
 // Paint page (z, x, y) from its source tile over its base colour (`biomeBase`, or the meadow fill without one).
 // `colour` gets the atlas colours, `water` the coverage mask (white = water).
-export function paintDrape(colour: Ctx, water: Ctx, src: DrapeSource, z: number, x: number, y: number, base: ImageData | null): void {
+export function paintDrape(colour: Ctx, water: Ctx, src: DrapeSource, z: number, x: number, y: number, base: ImageData | null, paddedWater: Ctx | null = null): void {
   const S = DRAPE_SIZE;
   const { ox, oy, k } = pageWindow(src, z, x, y);
   const mpp = pageMpp(z, y);
@@ -175,6 +180,15 @@ export function paintDrape(colour: Ctx, water: Ctx, src: DrapeSource, z: number,
   }
   water.fillStyle = "#000";
   water.fillRect(0, 0, S, S);
+  // Canvas antialiasing depends on its clip bounds, so keep the drape coverage on the original canvas.
+  if (paddedWater) {
+    const pad = (paddedWater.canvas.width - S) / 2;
+    paddedWater.save();
+    paddedWater.fillStyle = "#000";
+    paddedWater.fillRect(0, 0, paddedWater.canvas.width, paddedWater.canvas.height);
+    paddedWater.translate(pad, pad);
+    paddedWater.fillStyle = "#fff";
+  }
 
   const waters: Path2D[] = [];
   for (const f of src.features) {
@@ -196,12 +210,14 @@ export function paintDrape(colour: Ctx, water: Ctx, src: DrapeSource, z: number,
   for (const p of waters) {
     colour.fill(p, "evenodd");
     water.fill(p, "evenodd");
+    paddedWater?.fill(p, "evenodd");
   }
   const river = Math.max(1, px(RIVER_M));
+  const riverContexts = paddedWater ? [colour, water, paddedWater] : [colour, water];
   for (const f of src.features) {
     if (f.kind !== "river") continue;
     const p = path(f.rings, false);
-    for (const ctx of [colour, water]) {
+    for (const ctx of riverContexts) {
       ctx.save();
       ctx.strokeStyle = ctx === colour ? C.water : "#fff";
       ctx.lineWidth = river;
@@ -210,7 +226,7 @@ export function paintDrape(colour: Ctx, water: Ctx, src: DrapeSource, z: number,
       ctx.restore();
     }
   }
-
+  paddedWater?.restore();
 }
 
 // The vegetation class id of every texel of page (z, x, y), row by row: a scanline fill of each landcover polygon
@@ -219,12 +235,14 @@ export function paintDrape(colour: Ctx, water: Ctx, src: DrapeSource, z: number,
 export function rasterCover(src: DrapeSource, z: number, x: number, y: number, water: Uint8ClampedArray | null): Uint8Array<ArrayBuffer> {
   const S = DRAPE_SIZE;
   const out = new Uint8Array(S * S);
+  const open = coverIdOf("unmapped", "");
+  const farmland = coverIdOf("farmland", "");
+  out.fill(open);
   const { ox, oy, k } = pageWindow(src, z, x, y);
   const xs: number[] = [];
   for (const f of src.features) {
     if (f.kind !== "land") continue;
     const id = coverIdOf(f.cls, f.sub);
-    if (!id) continue;
     // the feature's rings in page px, and the rows they span
     const rings = f.rings.map((r) => r.map((v, i) => (i & 1 ? (v - oy) * k : (v - ox) * k)));
     let top = Infinity;
@@ -248,31 +266,45 @@ export function rasterCover(src: DrapeSource, z: number, x: number, y: number, w
       for (let s = 0; s + 1 < xs.length; s += 2) {
         const i0 = Math.max(0, Math.ceil(xs[s] - 0.5));
         const i1 = Math.min(S, Math.ceil(xs[s + 1] - 0.5));
-        for (let i = i0; i < i1; i++) if (!out[row + i]) out[row + i] = id;
+        for (let i = i0; i < i1; i++) if (out[row + i] === open || out[row + i] === farmland || f.cls === "ice") out[row + i] = id;
       }
     }
   }
   if (water) for (let i = 0; i < out.length; i++) if (water[i * 4] >= 128) out[i] = 0;
+  // Permanent monument grounds use the same cover for tree placement and the scatter budget.
+  const n = 2 ** z, worldSize = n * S;
+  for (const site of monumentClearings) {
+    const cx = (site.x * n - x) * S, cy = (site.y * n - y) * S, radius = site.r * worldSize;
+    if (cx + radius < 0 || cx - radius > S || cy + radius < 0 || cy - radius > S) continue;
+    for (let j = Math.max(0, Math.ceil(cy - radius - 0.5)); j < S && j + 0.5 <= cy + radius; j++) {
+      const halfWidth = Math.sqrt(Math.max(0, radius ** 2 - (j + 0.5 - cy) ** 2));
+      const start = Math.max(0, Math.ceil(cx - halfWidth - 0.5));
+      const end = Math.min(S, Math.floor(cx + halfWidth - 0.5) + 1);
+      if (start < end) out.fill(0, j * S + start, j * S + end);
+    }
+  }
   return out;
 }
 
 // What grows over each of COVER_BLOCKS x COVER_BLOCKS squares of a page: the mean tree, bush, reed and boulder share of
-// its texels (world/forestMix.ts COVER_TABLE), 4 floats per block, row by row. The scatter's budget reads the blocks
+// its texels (world/forestMix.ts COVER_TABLE), 5 floats per block (the fifth is open ground), row by row. The scatter's budget reads the blocks
 // under a tile, so a coarse page standing in for a finer one still gives the local mix, not the whole page's.
 export const COVER_BLOCKS = 16;
+export const COVER_CHANNELS = 5;
 export function coverBlocks(cover: Uint8Array): Float32Array<ArrayBuffer> {
   const B = COVER_BLOCKS;
   const side = DRAPE_SIZE / B;
-  const out = new Float32Array(B * B * 4);
+  const out = new Float32Array(B * B * COVER_CHANNELS);
   for (let j = 0; j < DRAPE_SIZE; j++)
     for (let i = 0; i < DRAPE_SIZE; i++) {
       const c = COVER_TABLE[cover[j * DRAPE_SIZE + i] - 1];
       if (!c) continue;
-      const o = (Math.floor(j / side) * B + Math.floor(i / side)) * 4;
+      const o = (Math.floor(j / side) * B + Math.floor(i / side)) * COVER_CHANNELS;
       out[o] += c.tree ? 1 : 0;
       out[o + 1] += c.bush;
       out[o + 2] += c.reed;
       out[o + 3] += c.boulder;
+      if (c.open) out[o + 4]++;
     }
   for (let k = 0; k < out.length; k++) out[k] /= side * side;
   return out;

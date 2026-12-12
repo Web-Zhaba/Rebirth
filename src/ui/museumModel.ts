@@ -1,8 +1,9 @@
 import { domainName, type DomainId } from "../sim/domains";
+import { archiveArticle, archivePageName } from "../sim/articles";
 import { beyondSurvey, foundIds, realName, returnBlocker, type ItemKind } from "../sim/items";
 import { exhibitionEffects, halls, hallsOf, hallStrength, isMuseum, MUSEUM, quality, themes, type Theme } from "../sim/museum";
 import { SPEED } from "../sim/research";
-import type { Building, SimState } from "../sim/types";
+import type { Building, SimState, StoredArticle } from "../sim/types";
 import { L } from "../i18n";
 
 // Pure view model of the museum window (sim/museum.ts): the halls of every museum of the town, the register of themes
@@ -40,6 +41,7 @@ export interface ShowcaseItem {
   name: string | null; // null: not found yet, shown as an empty place in the showcase
   kind: ItemKind;
   source: string;
+  article?: StoredArticle;
   state: "shown" | "returned" | "used" | "unfound";
   beyond: boolean; // beyond the survey: a place not open yet
   at: [number, number];
@@ -127,17 +129,20 @@ export function museumView(s: Input): MuseumView {
 
   const rows: ThemeRow[] = all.map((t) => {
     const hall = hallOf.get(t.key) ?? null;
-    const list = [...t.items].sort((a, b) => a.id.localeCompare(b.id)).map((i, k): ShowcaseItem => {
+    const list = [...t.items].sort((a, b) => a.id.localeCompare(b.id)).flatMap((i, k): ShowcaseItem[] => {
+      const article = i.kind === "page" ? archiveArticle(i.id, s.articles) : undefined;
+      if (i.kind === "page" && !article) return [];
       const fate = s.finds.fates[i.id];
       const state: ShowcaseItem["state"] = !found.has(i.id) ? "unfound" : fate === "returned" ? "returned" : fate === "used" ? "used" : "shown";
       const why = state === "shown" ? returnBlocker(s, i) : null;
       const hasPlace = !!i.place || !!i.street || i.kind === "bucket";
-      return {
+      return [{
         id: i.id,
         no: k + 1,
-        name: state === "unfound" ? null : i.name,
+        name: state === "unfound" ? null : article ? archivePageName(article.title) : i.name,
         kind: i.kind,
         source: i.source === "OSM" ? "OpenStreetMap" : L("Википедия", "Wikipedia"),
+        ...(state !== "unfound" && article ? { article } : {}),
         state,
         beyond: beyondSurvey(s.finds, i),
         at: [i.x, i.y],
@@ -145,7 +150,7 @@ export function museumView(s: Input): MuseumView {
         canReturn: state === "shown" && hasPlace && why === null,
         canUse: state === "shown" && i.usable,
         breaks: state === "shown" && !!hall && t.shown.length - 1 < MUSEUM.min,
-      };
+      }];
     });
     const showcase = list.sort((a, b) => order[a.state] - order[b.state] || a.no - b.no);
     return {

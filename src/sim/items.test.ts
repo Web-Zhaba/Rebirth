@@ -57,6 +57,21 @@ const put = (s: SimState, id: string, template: string): SimState => {
 };
 
 describe("the catalogue", () => {
+  it("keeps the saved archive finding when its topic gets a current-language edition", () => {
+    const fromSave = mk([fnd("p", rect(0, 46, 10, 10), { name: "Почта" })], [], [], {
+      articles: [{ id: "en:10", title: "Post Office", extract: "English text", url: "https://en.wikipedia.org/?curid=10", lang: "en", lat: 0, lng: 0, at: 0 }],
+    });
+    // An older save may already have recorded the fate of a foreign archive page.
+    fromSave.finds.fates["page:en:10"] = "returned";
+    const s: SimState = { ...fromSave, articles: [...fromSave.articles, {
+      id: "ru:20", title: "Почта", alternateTitle: "Post Office", wikidata: "Q10", extract: "Русский текст", url: "https://ru.wikipedia.org/?curid=20", lang: "ru", lat: 0, lng: 0, at: 0,
+    }] };
+    expect(catalogue(s).filter((i) => i.kind === "page").map((i) => i.id)).toEqual(["page:en:10"]);
+    expect(findsView(s).flatMap((t) => t.rows).find((i) => i.id === "page:en:10")).toMatchObject({ name: "Архивная страница «Почта»", fate: "returned" });
+    expect(museumView({ ...s, museumStaff: {} }).themes.flatMap((t) => t.items).find((i) => i.id === "page:en:10")).toMatchObject({ state: "returned", article: { id: "ru:20" } });
+    expect(findsView(fromSave).flatMap((t) => t.rows).map((i) => i.name).join(" ")).not.toContain("Post Office");
+  });
+
   it("one find per real feature: a sign or the typical object of a named place, a street sign, seeds, parts, rails, a bucket, a page", () => {
     const post = fnd("post", rect(0, 46, 10, 10), { cls: "shop", name: "Почта" });
     const s = mk(

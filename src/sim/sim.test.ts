@@ -373,7 +373,7 @@ describe("handler", () => {
     expect(Object.keys(snap.sim.roads!.edges)).toHaveLength(1);
     expect((get() as SaveV4).sim.roads).toEqual(snap.sim.roads);
   });
-  it("a finished town hall changes the name and flag together and the town reopens with both", async () => {
+  it("a finished town hall changes the name, raises the flag once a design is chosen, and the town reopens with both", async () => {
     const save = saveForLoad();
     save.sim.nextBuildingId = 2;
     save.sim.buildings[1] = {
@@ -383,9 +383,14 @@ describe("handler", () => {
     const { h, out, get, puts } = setup(save);
     await h.handle({ t: "load", legacy: null, now: NOW });
     out.length = 0;
-    const edit = (name: string, flag = DEFAULT_FLAG) => h.handle({ t: "cmd", id: 8, cmd: { type: "setCityIdentity", name, flag } });
+    const edit = (name: string, flag?: FlagDesign) => h.handle({ t: "cmd", id: 8, cmd: { type: "setCityIdentity", name, ...(flag ? { flag } : {}) } });
+    // A rename alone leaves the flag unset; a chosen design raises it, and the town reopens with both.
     await edit("  Речной  ");
-    const changed = { ...city, name: "Речной", flag: DEFAULT_FLAG };
+    expect(out).toEqual([{ t: "cityChanged", city: { ...city, name: "Речной" } }, { t: "cmdResult", id: 8, ok: true }]);
+    expect(parseSave(get(), NOW)?.city).toEqual({ ...city, name: "Речной" });
+    out.length = 0;
+    await edit("Новое", DEFAULT_FLAG);
+    const changed = { ...city, name: "Новое", flag: DEFAULT_FLAG };
     expect(out).toEqual([{ t: "cityChanged", city: changed }, { t: "cmdResult", id: 8, ok: true }]);
     expect(parseSave(get(), NOW)?.city).toEqual(changed);
     const writes = puts();

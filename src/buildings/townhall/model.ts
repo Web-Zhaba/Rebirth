@@ -1,6 +1,6 @@
 import { clamp, clipPoly, cylinder, PATTERN, prism, pyramid, revolve, rgb, shade, signedArea, square, type XY } from "../../map/modelGeometry";
 import { type Ctx, pick, mix, ccw, body, splitLot, part, frameOf, slabIn, up, type TownModel } from "../../map/townKit";
-import { DEFAULT_FLAG, flagShapes } from "../../sim/heraldry";
+import { flagShapes } from "../../sim/heraldry";
 import { TOWN_COLORS } from "../../ui/palette";
 
 // The town hall's 3D model (map/townKit.ts has the shared parts).
@@ -22,8 +22,9 @@ function uncovered(poly: XY[], patch: XY[]): XY[][] {
 }
 
 function drawFlag(c: Ctx, yard: ReturnType<typeof frameOf>): void {
+  if (!c.opts.flag) return; // the cloth rises only once the settlement has chosen its colours
   let cloth: ReturnType<typeof flagShapes> = [];
-  for (const shape of flagShapes(c.opts.flag ?? DEFAULT_FLAG)) {
+  for (const shape of flagShapes(c.opts.flag)) {
     const patch = ccw(shape.points.slice());
     cloth = cloth.flatMap(({ color, points }) => uncovered(points, patch).map((part) => ({ color, points: part })));
     cloth.push({ color: shape.color, points: patch });

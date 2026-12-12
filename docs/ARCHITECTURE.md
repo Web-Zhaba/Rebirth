@@ -60,6 +60,45 @@ boot.ts ─► platform/ (portal SDK) ─► main.ts
 - Tech upgrades are variants of existing tools, not new build-bar buttons.
 - Saves must load in any later version: each format change comes with a migration in `sim/saveMigrations.ts`.
 
+
+## Globe startup
+
+`src/engine/bake/overview.pack` is the pre-baked z0 globe: one height page and one colour, water and cover page. The usual
+tile streams still fetch detail and supply z0 if the package is unavailable. Run `node scripts/bake-overview.mjs` with
+Chrome to regenerate the package after changing the drape palette, biome raster or page format.
+
+## Biomes, forests and world wonders
+
+The geographic raster identifies an ecoregion at real coordinates. Its stable IDs belong to the biome catalog.
+The ground reads the catalog's terrain colours, the weather model reads its climate, and the forest reads a
+weighted species mix for each biome. Local landcover still decides where a forest can grow. The GPU's models,
+impostors and draw slots follow the species registry; a shader edit should not be needed to add a tree.
+World wonders are permanent geographic landmarks with their own metric meshes and coordinates, independent
+of town buildings, discoveries and simulation state.
+
+- **Add a biome** by appending a row to `src/world/biomeCatalog.ts` with its Russian/English name, colours,
+  warmth, moisture and RESOLVE biome number or ecoregion IDs. Specific ecoregions override broad biomes.
+  Existing row positions are baked into the PNG. Add its forest mix to `src/world/trees.ts`, then run
+  `node scripts/bake-biomes.mjs <path/to/Ecoregions2017>` with the unpacked shapefile basename on Node 24.
+  Add a real coordinate to `src/world/biomes.test.ts`. The bundled map is shared by drape, forest, site survey
+  and weather sampling. Regional warmth and moisture affect local temperature, rain and soil, while the global
+  atmospheric cube keeps its latitude-based model over land and sea.
+- **Add a tree** in `src/world/trees.ts` with its typical height in metres and relative weights in its habitats.
+  Density sets the occupied fraction of wooded cells; zero leaves them empty. Define its seasonal look, trunk,
+  branches and crown in `src/map/treeShapes.ts`. The same mesh supplies the near model and the distant atlas.
+  The forest samples the same warped biome map as the ground at the corners of each scatter tile.
+  At a boundary, each seeded tree cell picks a biome according to the interpolated weights, then uses
+  that biome's density and species mix. `openDensity` controls sparse woody plants on open ground
+  (dwarf birch and willow in tundra). Water, mapped ice and monument clearings block them.
+- **Add a wonder** in `src/world/wonders.ts`. Supply the model's geographic anchor and its source, a vegetation
+  clearing radius in metres, Russian and English names and region labels, and any common alternative names.
+  The entry also sets the search camera's heading and pitch in degrees and its scale in metres per CSS pixel.
+  Register a local east/north/up mesh in `src/map/wonderModels.ts`; the builders in `src/map/wonders/` are
+  examples. The renderer seats each model on streamed terrain and keeps it legible at a distance. Landmarks
+  are present before founding and in existing settlements. Both the founding screen and the town's map
+  search use this catalog directly, so a new landmark can be found without a geocoding service.
+  Run `src/map/wonderModels.test.ts` and `src/world/geocode.test.ts` after adding an entry.
+
 ## Buildings
 
 Everything about one building lives in `src/buildings/<id>/`, where `<id>` is its template id (a save key: `izba`,
@@ -70,6 +109,10 @@ Everything about one building lives in `src/buildings/<id>/`, where `<id>` is it
 | `rules.ts` | Name, class, lot, size, labor, crew, materials, and the optional parts (`BuildingRules` in `buildings/types.ts`): job title, chronicle line, store room, size class, service, tool wear, reach and the forest or water it needs, dry land, one per town, foundation only, food keeping, what it makes (`produce`: a recipe or the fields' harvest), its weather, and the roles systems look for (a work site, a monument, evening guests, school seats, trade, water, the seat of the town's head). | sim worker | `buildings/rules.ts` (`RULES`, `TemplateId`) |
 | `model.ts` | Its 3D model: `build(c)` on the shared kit (`map/townKit.ts`) and forms (`map/townForms.ts`), or `whole(...)` for a model made elsewhere (the temple), plus its smoke and how it sits on the ground. | main thread | `buildings/models.ts` (`MODELS`) |
 | `ui.ts` | Its inspector icon, its kind's label on a group tool, or its own build-bar tool: icon, map colour, purpose, site, reach, placing hint (`BuildingUi` in `buildings/uiKit.ts`). | main thread | `buildings/ui.ts` (`UI`) |
+
+An open-air workplace registers crew positions in `model.ts` with `c.workSpot(u, v, facing, height)` beside the
+props they work with. Spots are used in registration order. They follow the model's rotation and ground seating,
+including the height of a deck. The worker sends only the building ID and crew index with the visual rest data.
 
 The sim reads a building through `BUILDINGS` (`sim/buildings.ts`), built from `RULES`; the generic parts of the
 building system (floor area, levels and upgrades, storage, labor allocation, placement, the production loop) stay in
@@ -110,7 +153,9 @@ Held to short allowlists by the boundary tests (`buildings/boundaries.test.ts`, 
 - `map/` and `view/` read colours from `ui/palette.ts` (the palette is shared by UI and map rather than owned by the UI);
   `view/layers/buildings.ts` also reads the repeat-click rule of `ui/inputModel.ts`.
 - The sim worker reads pure data leaves only: `map/life` (the trip types), `map/geometryClip` (the heraldry flag clip),
-  `world/landcover`, `world/terrain` and `world/frame`. Its tests may assert through the UI's pure view models.
+  `world/landcover`, `world/terrain` and `world/frame`. Town weather also reads `world/biomeMap` to look up the
+  town on the bundled map and `world/biomeCatalog` for its climate and stable save key. Its tests may assert
+  through the UI's pure view models.
 - `ui/` talks to the view's root modules (`view/view.ts`, `scale`, `selection`...), never to `engine/` or the view's
   implementation folders (`view/engine/`, `view/layers/`): the pointer-picked ids and the field draft live in
   `view/selection.ts`.

@@ -18,7 +18,6 @@ export interface CloudPass {
   rBase: number; // shell radii, planet = 1
   rTop: number;
   fade: number; // 1 far out .. 0 close up
-  orbit: number; // 1 on the whole-globe views
   steps: number;
   lightSteps: number;
   detail: boolean;
@@ -141,7 +140,7 @@ export class Clouds implements Drawable {
     }
     this.marchNow = p.march || !this.made;
     const d = this.data;
-    d.set([p.rBase, p.rTop, p.fade, p.orbit], 0);
+    d.set([p.rBase, p.rTop, p.fade, 0], 0);
     d.set([p.steps, p.lightSteps, p.detail ? 1 : 0, p.flashCount], 4);
     d.set([1 / w, 1 / h, 0, 0], 8);
     d.set(p.flashes.subarray(0, FLASH_MAX * 4), 12);

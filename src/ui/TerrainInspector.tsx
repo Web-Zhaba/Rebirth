@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { formatCoordinates } from "./coordsModel";
 import { mppAtZoom, type View, type ViewPointer } from "../view/view";
-import { landAt, nearRiver, type Land } from "../world/landcover";
+import { landAt, riverNearby, type Land } from "../world/landcover";
 import { terrainAt } from "../world/terrain";
 import { L } from "../i18n";
 
@@ -19,7 +19,7 @@ interface Info {
   land: Land;
   elevation: number;
   slope: number;
-  river: boolean;
+  river: { name?: string } | null;
   lat: number;
   lng: number;
 }
@@ -40,7 +40,7 @@ export function TerrainInspector({ view }: { view: View }) {
       if (view.metersPerPixel() > MAX_MPP) return dismiss();
       const mine = ++seq;
       const [lng, lat] = e.lngLat;
-      Promise.all([landAt(lng, lat), terrainAt(lng, lat), nearRiver(lng, lat)])
+      Promise.all([landAt(lng, lat), terrainAt(lng, lat), riverNearby(lng, lat)])
         .then(([land, t, river]) => {
           if (mine === seq) setInfo({ land, elevation: t.elevation, slope: t.slope, river, lat, lng });
         })
@@ -80,7 +80,7 @@ export function TerrainInspector({ view }: { view: View }) {
       <div class="cell-land">{LAND_RU[info.land]}</div>
       <div>{L("Высота:", "Elevation:")} {Math.round(info.elevation)} {L("м", "m")}</div>
       <div>{L("Уклон:", "Slope:")} {Math.round(info.slope)}°</div>
-      {info.river && <div>{L("Река рядом", "River nearby")}</div>}
+      {info.river && <div>{info.river.name ? L(`Рядом ${info.river.name}`, `${info.river.name} nearby`) : L("Река рядом", "River nearby")}</div>}
       <button class="cell-coords" type="button" title={L("Скопировать координаты", "Copy coordinates")} onClick={copy}>
         {copied ? L("Скопировано", "Copied") : coords}
       </button>

@@ -26,6 +26,13 @@ export const WATERWAY_HALF_M = 6;
 
 type Props = Record<string, unknown>;
 
+export function localizedMapName(p: Props, language: string): string | undefined {
+  for (const value of [p[`name:${language}`], p[`name_${language}`], p.name]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
 export function isNatureLandcover(p: Props): boolean {
   const cls = p.class;
   if (typeof cls !== "string") return false;

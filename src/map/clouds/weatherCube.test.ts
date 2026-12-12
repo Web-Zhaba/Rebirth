@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildCubeFace, cloudType, dirToLngLat, dirToTexel, FACES, stormCells, texelDir } from "./weatherCube";
+import { REBUILD_MIN } from "./constants";
+import { buildCubeFace, cloudType, cubeBlend, dirToLngLat, dirToTexel, FACES, stormCells, texelDir } from "./weatherCube";
 
 const AX: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -95,5 +96,24 @@ describe("cube data", () => {
     const cells = stormCells([f], n, 3);
     expect(cells.length).toBeGreaterThanOrEqual(4);
     expect(cells[3]).toBeCloseTo(1, 5);
+  });
+});
+
+describe("cube blend", () => {
+  it("follows the clock with both frames ready, including after skipping an interval", () => {
+    const t = 11 * REBUILD_MIN;
+    expect(cubeBlend(t, 10, 12, 0.49, 16)).toBe(0.5);
+    expect(cubeBlend(t, 11, 12, 0, 16)).toBe(0);
+  });
+
+  it("finishes the blend before swapping even if B arrives after the boundary", () => {
+    const t = 12.5 * REBUILD_MIN;
+    let mix = cubeBlend(t, 10, 11, 0, 16);
+    expect(mix).toBeCloseTo(16 / 250);
+    for (let i = 0; i < 4; i++) {
+      mix = cubeBlend(t, 10, 11, mix, 50);
+      expect(mix).toBeLessThan(1);
+    }
+    expect(cubeBlend(t, 10, 11, mix, 50)).toBe(1);
   });
 });

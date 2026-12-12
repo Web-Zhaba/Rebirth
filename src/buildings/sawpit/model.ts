@@ -18,6 +18,10 @@ function sawFrame(c: Ctx): void {
   const plank = shade(pick(c, TOWN_COLORS.logs), 1.3);
   beam(c, [-L * 0.7, W * 0.75], [L * 0.7, W * 0.75], 0, 0.4, 0.5, plank);
   pyramid(c.mesh, square(-L * 0.1, -W * 0.7, 0.9), 0, 0.3, shade(plank, 1.1));
+  c.workSpot(-L * 0.24, 0.75, -Math.PI / 2);
+  c.workSpot(L * 0.24, -0.75, Math.PI / 2);
+  c.workSpot(L * 0.24, W * 0.75 - 0.7, Math.PI / 2);
+  c.workSpot(-L * 0.1 - 0.9, -W * 0.7, 0);
 }
 
 export const sawpitModel: TownModel = { build: sawFrame };

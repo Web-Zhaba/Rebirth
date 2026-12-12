@@ -43,6 +43,10 @@ function dig(c: Ctx): void {
   revolve(c.mesh, su + 1, sv, 0, [[0.16, 0], [0.2, 0.32], [0, 0.32]], rgb(TOWN_COLORS.iron[0]), 8);
   // a ladder standing in the trench
   for (const s of [-0.2, 0.2]) cylinder(c.mesh, [cu - tu * 0.5 + s, 0.2, 0.05], [cu - tu * 0.5 + s, -0.25, 1.3], 0.03, wood);
+  c.workSpot(su - 0.8, sv, 0, 0.03);
+  for (const u of [cu + tu * 0.6, cu - tu * 0.12])
+    for (const side of [-1, 1]) c.workSpot(u, side * tv * 0.57, -side * Math.PI / 2, 0.05);
+  c.workSpot(su + 1.75, sv, Math.PI, 0.03);
 }
 
 export const digModel: TownModel = { build: dig };

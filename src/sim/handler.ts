@@ -15,6 +15,7 @@ import { computeLife } from "./life";
 import { snapshotDelta, type Posted } from "./delta";
 import { emptyGrowth, reconcile, seedOf } from "./growth";
 import { freeHomes, peopleStats, queryBuilding, queryResident, rebalanceJobs, syncPeople } from "./people";
+import { isFlagDesign } from "./heraldry";
 import { inflowPerDay } from "./attraction";
 import type { Cmd, FromWorker, ToWorker } from "./protocol";
 import { economyStats, productionInfo } from "./production";
@@ -28,6 +29,7 @@ import type { BuildingQuery, ChronicleEntry, ClientSave, Finds, RoadHouses, Save
 import { emptyZones, pendingKeys, qpoint, regenerateCells } from "./zones";
 import { applyCmd, finite, rezone } from "./commands";
 import { makeFrame, type Frame } from "../world/frame";
+import type { BiomeKey } from "../world/biomeCatalog";
 import { L } from "../i18n";
 
 export interface Storage {
@@ -98,6 +100,21 @@ export type TerrainSampler = (frame: Frame, x: number, y: number) => Promise<Ter
 
 // Ground elevation in meters at a point. Injected so tests need no network; none means 0 m.
 export type ElevationSampler = (lng: number, lat: number) => Promise<number>;
+export type BiomeSampler = (lng: number, lat: number) => Promise<BiomeKey>;
+
+// Either world asset can be unavailable. Keep the other result and let the town open on time.
+async function sampleSiteValue<T>(sampler: ((lng: number, lat: number) => Promise<T>) | undefined, city: SaveV4["city"]): Promise<T | undefined> {
+  if (!sampler) return;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const limit = new Promise<undefined>((resolve) => { timeout = setTimeout(resolve, WEATHER_SITE_WAIT_MS); });
+    return await Promise.race([sampler(city.lng, city.lat), limit]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 export class Handler {
   private save: SaveV4 | null = null;
@@ -128,26 +145,16 @@ export class Handler {
     private post: (msg: FromWorker) => void,
     private sampler?: TerrainSampler,
     private elevation?: ElevationSampler,
+    private biome?: BiomeSampler,
   ) {}
 
   // The weather of a town: its site (elevation sampled once; 0 m when that fails) and the spin-up before `t`.
   private async weatherFor(city: SaveV4["city"], t: number, sampled?: number): Promise<WeatherState> {
-    let elev = finite(sampled) ? sampled : 0;
-    if (!finite(sampled) && this.elevation) {
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const fallback = new Promise<number>((resolve) => {
-          timeout = setTimeout(() => resolve(0), WEATHER_SITE_WAIT_MS);
-        });
-        const e = await Promise.race([this.elevation(city.lng, city.lat), fallback]);
-        if (finite(e)) elev = e;
-      } catch {
-        // Use the default elevation when the terrain cannot be read.
-      } finally {
-        clearTimeout(timeout);
-      }
-    }
-    return startWeather({ lat: city.lat, lng: city.lng, elev, seed: seedOf(city.foundedAt), phase: city.lat < 0 ? 0.5 : 0 }, t);
+    const [height, biome] = await Promise.all([
+      finite(sampled) ? sampled : sampleSiteValue(this.elevation, city),
+      sampleSiteValue(this.biome, city),
+    ]);
+    return startWeather({ lat: city.lat, lng: city.lng, elev: finite(height) ? height : 0, biome, seed: seedOf(city.foundedAt), phase: city.lat < 0 ? 0.5 : 0 }, t);
   }
 
   // Resolves when no terrain enrichment is running (for tests).
@@ -266,7 +273,15 @@ export class Handler {
       return;
     }
     const needsWeather = !save.sim.weather.site;
+    let enrichedWeather = needsWeather;
     if (needsWeather) save = { ...save, sim: { ...save.sim, weather: await this.weatherFor(save.city, save.sim.gameMinutes) } };
+    else if (save.sim.weather.site && !save.sim.weather.site.biome && this.biome) {
+      const biome = await sampleSiteValue(this.biome, save.city);
+      if (biome) {
+        save.sim.weather.site = { ...save.sim.weather.site, biome };
+        enrichedWeather = true;
+      }
+    }
     // The town waits where it was left: the time since the last save is not played back.
     save = { ...save, sim: this.settle({ ...save.sim, realTime: now }) };
     // Keep the old format until the replacement has been written successfully.
@@ -276,7 +291,7 @@ export class Handler {
     this.setSave(save);
     this.layRoadHouses();
     const ready = this.save!;
-    if (ready !== save || (needsWeather && !writesMigration)) await this.persist(ready);
+    if (ready !== save || (enrichedWeather && !writesMigration)) await this.persist(ready);
     this.postLoaded(ready, migrated);
     this.postLife();
     this.enrich();
@@ -433,9 +448,9 @@ export class Handler {
       const sim = this.save.sim;
       if (cmd.type === "setCityIdentity") {
         if (!seatActive(sim.buildings)) return reject(L("Сначала постройте ратушу", "Build a town hall first"));
-        const city = parseCity({ ...this.save.city, name: cmd.name, flag: cmd.flag });
+        if (cmd.flag !== undefined && !isFlagDesign(cmd.flag)) return reject(L("Некорректный флаг", "Invalid flag"));
+        const city = parseCity({ ...this.save.city, name: cmd.name, ...(cmd.flag !== undefined ? { flag: cmd.flag } : {}) });
         if (!city) return reject(L("Название должно содержать от 1 до 40 знаков", "Use 1 to 40 characters for the name"));
-        if (!city.flag) return reject(L("Некорректный флаг", "Invalid flag"));
         this.save = { ...this.save, city };
         this.post({ t: "cityChanged", city });
         await this.persist(this.save);

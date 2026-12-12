@@ -1,6 +1,6 @@
 import { effect, signal } from "@preact/signals";
 import { h, render } from "preact";
-import { articles } from "../../simClient";
+import { visibleArticles } from "../../simClient";
 import { Icon } from "../../ui/Icon";
 import { articleMapTarget } from "../../ui/articleMapModel";
 import { notebookArticleFocus } from "../../ui/notebookFocus";
@@ -30,7 +30,7 @@ export function attachArticleMarkers(view: View): void {
   };
 
   effect(() => {
-    const all = far.value ? [] : articles.value;
+    const all = far.value ? [] : visibleArticles.value;
     const wanted = new Set<string>();
     for (const article of all) {
       const target = articleMapTarget(article);

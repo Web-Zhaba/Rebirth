@@ -9,6 +9,8 @@ export const SEMANTIC_IDS = {
   clearingInspectorTitle: "clearing-inspector-title",
   heritageInspectorTitle: "heritage-inspector-title",
   foundCityTitle: "found-city-title",
+  onboardingTitle: "onboarding-title",
+  onboardingBody: "onboarding-body",
 } as const;
 
 export const semanticIds = Object.values(SEMANTIC_IDS);

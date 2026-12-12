@@ -311,6 +311,16 @@
   gap: var(--sp-2);
 }
 
+.map-search-dialog {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 32px));
+}
+
+.map-search-dialog .place-search {
+  position: static;
+  width: 100%;
+}
+
 .place-search-field {
   flex: 1;
   min-width: 0;
@@ -402,7 +412,8 @@
   font-size: var(--fs-sm);
 }
 
-.place-hit-credit {
+.place-hits .place-hit-credit {
+  display: block;
   cursor: default;
   font-size: var(--fs-xs);
   color: var(--pencil);

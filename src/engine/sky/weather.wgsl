@@ -12,7 +12,7 @@ struct Weather {
   off0: vec4f,    // xyz tile offset of noise layer 0, w share of cube B (the next interval)
   off1: vec4f,    // xyz tile offset of noise layer 1, w cloud shadows on (1) / off or not loaded (0)
   wind: vec4f,    // x westerlies, y trades (degrees of longitude per game day), z layer period (days), w game days
-  shadow: vec4f,   // x shadow height (m), y shadow drift (degrees per game day), z town climate mean (°C), w 1 = mean is set
+  shadow: vec4f,   // x shadow drift (degrees per game day), y town climate mean (°C), z 1 = mean is set
   ground: vec4f,  // the town's ground: x snow 0..1, y wetness 0..1, z ice on water 0..1, w 1 = the cube's climate elsewhere
   town: vec4f,    // xyz eye - town origin (m, subtracted in f64), w 1 = a town exists
   townE: vec4f,   // xyz the town origin's east axis, w the ground cover's scale fade (0 on the globe views)
@@ -29,6 +29,7 @@ struct Weather {
 
 const EARTH_R = ${EARTH_R};
 const NOISE_TILE = ${NOISE_TILE};
+const SHADOW_HEIGHT = ${SHADOW_HEIGHT};
 const SHADOW_MAX = ${SHADOW_MAX};
 const OVERCAST_MAX = ${OVERCAST_MAX};
 const SUN_OFF = ${SUN_OFF};
@@ -70,9 +71,8 @@ fn cloudShade(rel: vec3f, up: vec3f, foot: f32) -> f32 {
   if (sun <= 0.0) {
     return 0.0;
   }
-  let tanEl = sinEl * inverseSqrt(max(1.0 - sinEl * sinEl, 1e-6));
-  let tang = normalize(frame.sun.xyz - sinEl * up);
-  let q = frame.eye.xyz + rel + tang * (weather.shadow.x / tanEl);
+  let tang = frame.sun.xyz - sinEl * up;
+  let q = frame.eye.xyz + rel + tang * (SHADOW_HEIGHT / sinEl);
   let n = normalize(q);
   let c = weatherAt(n);
   let cover = c.r;
@@ -80,7 +80,7 @@ fn cloudShade(rel: vec3f, up: vec3f, foot: f32) -> f32 {
     return 0.0;
   }
   let d = n.yzx;
-  let drift = radians(weather.shadow.y);
+  let drift = radians(weather.shadow.x);
   let p0 = rotPolar(d, -drift * weather.drift.z) * (EARTH_R / NOISE_TILE) + weather.off0.xyz;
   let p1 = rotPolar(d, -drift * weather.drift.w) * (EARTH_R / NOISE_TILE) + weather.off1.xyz;
   var nv = 0.5 + weather.drift.x * (textureSampleLevel(baseNoise, weatherSampler, p0, 0.0).g - SHADOW_NOISE_MEAN)
@@ -127,8 +127,8 @@ fn groundWeather(rel: vec3f, altM: f32) -> vec3f {
   let c = weatherAt(normalize(frame.eye.xyz + rel));
   let t = c.a * 80.0 - 40.0 - 0.0065 * altM;
   var snow = 1.0 - smoothstep(-6.0, 1.0, t);
-  if (weather.shadow.w > 0.0) {
-    snow = mix(own.x, snow, smoothstep(SNOW_TEMP_NEAR, SNOW_TEMP_FAR, abs(t - weather.shadow.z)));
+  if (weather.shadow.z > 0.0) {
+    snow = mix(own.x, snow, smoothstep(SNOW_TEMP_NEAR, SNOW_TEMP_FAR, abs(t - weather.shadow.y)));
   }
   let falling = smoothstep(0.03, 0.4, c.b);
   let wetIce = vec2f(falling * smoothstep(0.0, 2.0, t), 1.0 - smoothstep(-10.0, -2.0, t));
@@ -158,7 +158,7 @@ fn snowShare(xy: vec2f, upness: f32, amount: f32, foot: f32) -> f32 {
   let far = smoothstep(0.4, 3.0, foot);
   var cover = smoothstep(lim - 0.15, lim + 0.4, 0.5);
   if (far < 1.0) {
-    let blotch = 0.55 * vnoise(xy * 0.9) + 0.3 * vnoise(xy * 2.7 + 7.0) + 0.15 * hash2(floor(xy * 5.0));
+    let blotch = 0.6 * vnoise(xy * 0.9) + 0.4 * vnoise(xy * 2.7 + 7.0);
     cover = mix(smoothstep(lim, lim + 0.25, blotch), cover, far);
   }
   return upness * cover * mix(0.35, 0.95, amount);

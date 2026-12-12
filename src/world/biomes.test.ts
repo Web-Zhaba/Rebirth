@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import png from "./biomes.png?inline";
+import { BIOMES, type Biome } from "./biomeCatalog";
 import { biomeAt, biomeId, decodeBiomeMap, fillBiomes, type BiomeMap } from "./biomes";
 
 let map: BiomeMap;
@@ -16,7 +17,16 @@ const colour = (lng: number, lat: number, near: number) => {
 describe("biome map", () => {
   it("covers the whole planet, sea included", () => {
     expect(map.width).toBe(2 * map.height);
-    expect(map.ids.every((id) => id > 0)).toBe(true);
+    expect([...new Set(map.ids)].sort((a, b) => a - b)).toEqual(BIOMES.map((_, i) => i + 1));
+  });
+
+  it("assigns each source biome and ecoregion to a single catalog entry", () => {
+    const entries: readonly Biome[] = BIOMES;
+    const classes = entries.flatMap((b) => b.resolveBiome ?? []);
+    const regions = entries.flatMap((b) => b.resolveRegions ?? []);
+    expect(classes.sort((a, b) => a - b)).toEqual(Array.from({ length: 14 }, (_, i) => i + 1));
+    expect(new Set(regions).size).toBe(regions.length);
+    expect(new Set(entries.map((b) => b.key)).size).toBe(entries.length);
   });
 
   it.each([
@@ -31,6 +41,12 @@ describe("biome map", () => {
     ["swamp", -57, -17],
     ["ice", -40, 72],
     ["ice", 0, -85],
+    ["tropicalConifer", -106.75, 27.6], // Sierra Madre Occidental
+    ["temperateRainforest", -73.2, -40.2], // Valdivia
+    ["coldDesert", 104, 43.5], // Gobi
+    ["floodedForest", 18, 0.5], // Congo Basin
+    ["miombo", 28, -13], // Zambia
+    ["fynbos", 19.3, -34], // Western Cape
   ] as const)("%s at %s, %s", (key, lng, lat) => {
     expect(biomeAt(map, lng, lat)).toBe(biomeId(key));
   });

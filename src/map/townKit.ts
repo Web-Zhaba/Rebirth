@@ -20,6 +20,7 @@ export type Pal = readonly string[];
 // Everything a builder below needs about one building.
 export interface Ctx {
   mesh: Mesh;
+  workSpot: (u: number, v: number, facing: number, height?: number) => void; // feet and facing in the lot frame
   uv: XY[];
   tris: Tri[];
   hl: number;

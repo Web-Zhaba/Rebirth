@@ -41,7 +41,9 @@ export function HeraldryEditor({ city }: { city: City }) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const layer = flag.layers[index];
-  const dirty = name.trim() !== city.name || JSON.stringify(flag) !== JSON.stringify(saved);
+  // The flag goes to the sim only when its design changed: renaming alone must not raise the starting draft as a flag.
+  const flagDirty = JSON.stringify(flag) !== JSON.stringify(saved);
+  const dirty = name.trim() !== city.name || flagDirty;
   const validName = Boolean(name.trim()) && name.trim().length <= 40;
 
   function update(change: Partial<FlagDesign>) {
@@ -70,7 +72,7 @@ export function HeraldryEditor({ city }: { city: City }) {
     setMessage("");
     const failed = L("Не удалось сохранить изменения. Попробуйте ещё раз.", "Could not save the changes. Try again.");
     try {
-      const result = await sendCmd({ type: "setCityIdentity", name: name.trim(), flag });
+      const result = await sendCmd({ type: "setCityIdentity", name: name.trim(), ...(flagDirty ? { flag } : {}) });
       if (result.ok) {
         setName(name.trim());
         setMessage(L("Изменения применены", "Changes applied"));

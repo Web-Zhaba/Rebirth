@@ -1,6 +1,7 @@
 import { L, lang } from "./i18n";
 import { batch, computed, effect, signal } from "@preact/signals";
 import type { Light, Rest, Trip } from "./map/life";
+import { articlesInLanguage, chronicleInLanguage } from "./sim/articles";
 import { BASE_TICK, clockAt, tickFraction, tickMs, type Speed } from "./sim/clock";
 import { applyDelta } from "./sim/delta";
 import type { Cmd, CmdResult, FromWorker, ToWorker } from "./sim/protocol";
@@ -29,9 +30,11 @@ export const services = computed(() => state.value?.services ?? null);
 export const events = computed(() => state.value?.events ?? []);
 // «Итоги дня» of the last 22:00 (see DaySummary.tsx).
 export const daySummary = computed(() => state.value?.summary ?? null);
-export const chronicle = computed(() => state.value?.chronicle ?? []);
+const savedChronicle = computed(() => state.value?.chronicle ?? []);
 export const finds = computed(() => state.value?.finds ?? null);
 export const articles = computed(() => state.value?.articles ?? []);
+export const visibleArticles = computed(() => articlesInLanguage(articles.value, lang));
+export const chronicle = computed(() => chronicleInLanguage(savedChronicle.value, articles.value, lang));
 // The save (or its absence) has come back from the worker: the game can be played from here on.
 export const loaded = signal(false);
 export const loadFailure = signal<Extract<FromWorker, { t: "loadFailed" }>["reason"] | null>(null);

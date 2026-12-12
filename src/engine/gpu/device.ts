@@ -50,12 +50,12 @@ export async function initGpu(canvas: HTMLCanvasElement, wantLayers = 512): Prom
   return { adapter, device, context, format, timestamps, info: [i.vendor, i.architecture, i.description].filter(Boolean).join(" ") };
 }
 
-// Keep the drawing buffer at CSS size x devicePixelRatio. Returns true when it changed. The CSS size is the caller's
-// (the engine keeps it from a ResizeObserver): reading it off the canvas here would force a layout every frame.
-export function fitCanvas(canvas: HTMLCanvasElement, cssWidth = canvas.clientWidth, cssHeight = canvas.clientHeight): boolean {
-  const dpr = window.devicePixelRatio || 1;
-  const w = Math.max(1, Math.round(cssWidth * dpr));
-  const h = Math.max(1, Math.round(cssHeight * dpr));
+// Size the drawing buffer from CSS dimensions, devicePixelRatio and render scale. Return true if it changed.
+// The engine supplies CSS dimensions from its ResizeObserver to avoid forcing layout every frame.
+export function fitCanvas(canvas: HTMLCanvasElement, cssWidth = canvas.clientWidth, cssHeight = canvas.clientHeight, scale = 1): boolean {
+  const pixelsPerCssPixel = (window.devicePixelRatio || 1) * scale;
+  const w = Math.max(1, Math.round(cssWidth * pixelsPerCssPixel));
+  const h = Math.max(1, Math.round(cssHeight * pixelsPerCssPixel));
   if (canvas.width === w && canvas.height === h) return false;
   canvas.width = w;
   canvas.height = h;

@@ -7,7 +7,7 @@ import { enuAt, geodeticToEcef } from "../../engine/geo/ellipsoid";
 import { TOWN_VERTEX_FLOATS, TownMesh, type TownMeshData } from "../../engine/scene/townMesh";
 import { EXAGGERATION } from "../../engine/terrain/terrain";
 import { lightOpacity } from "../../map/life";
-import type { Model } from "../../map/modelGeometry";
+import type { Model, WorkSpot } from "../../map/modelGeometry";
 import { coverOf, demoModelItems, isFlatRoad, keyOf, lampOf, modelEmitters, quantise, seatedModelOf, type Emitter, type ModelItem } from "../../map/modelItems";
 import { ruinWallModel } from "../../map/ruinsGeometry";
 import { buildingItems } from "../layers/buildings";
@@ -15,6 +15,7 @@ import { roadItems } from "../layers/roads";
 import { ruinWallPieces } from "../layers/ruins";
 import { ruinsAutoShown, ruinsShown } from "../ruinsShown";
 import { mppAtZoom } from "../view";
+import { seatedWorkSpots } from "../workSpots";
 import { GroundSeat } from "./groundSeat";
 import { townLight } from "./townLight";
 
@@ -33,6 +34,7 @@ interface Pack {
   v: Float32Array; // TOWN_VERTEX_FLOATS per vertex
   i: Uint32Array;
   smoke: [number, number, number][];
+  workSpots?: WorkSpot[];
 }
 
 export interface ModelOptions {
@@ -127,6 +129,7 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
     const roads: Pack[] = [];
     const buildings: Pack[] = [];
     const smoke: Emitter[] = [];
+    const workSpots = new Map<number, readonly WorkSpot[]>();
     const seatAt = (x: number, y: number) => ground(x, y) ?? 0;
     for (const it of list) {
       const p = it.style === "road" ? 1 : quantise(it.progress);
@@ -136,6 +139,7 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
       if (!pack) cache.set(k, (pack = project(seatedModelOf({ ...it, progress: p }, seatAt), p >= 1 ? lampOf(it) : 0))), built++;
       (isFlatRoad(it) ? roads : buildings).push(pack);
       for (const [x, y, z] of pack.smoke) smoke.push({ id: it.id, kind: it.kind, style: it.style, lamp: it.lamp, x, y, z });
+      if (!opts.debug && pack.workSpots && typeof it.id === "number") workSpots.set(it.id, pack.workSpots);
     }
     for (const k of [...cache.keys()]) if (!used.has(k)) cache.delete(k);
     if (!samePacks(seatedRoads, roads)) {
@@ -147,6 +151,7 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
       seatedBuildings = buildings;
     }
     modelEmitters.value = smoke;
+    seatedWorkSpots.value = { frame: tf, buildings: workSpots };
     const ms = performance.now() - t0;
     if (import.meta.env.DEV && ms > 100) console.info(`[models] rebuilt ${built} of ${list.length} in ${Math.round(ms)} ms${finer ? " (finer ground)" : ""}`);
     return true;
@@ -213,7 +218,7 @@ function projector(tf: Frame): (m: Model, lamp: number) => Pack {
       v[at + 13] = p[k * 3 + 2] - (m.lift?.[k] ?? 0);
       v[at + 14] = lamp;
     }
-    return { v, i: Uint32Array.from(m.indices), smoke: m.smoke ?? [] };
+    return { v, i: Uint32Array.from(m.indices), smoke: m.smoke ?? [], workSpots: m.workSpots };
   };
 }
 

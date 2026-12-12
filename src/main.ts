@@ -9,13 +9,14 @@ import { attachRoadTool } from "./map/roadTool";
 import { attachLandTool } from "./map/landTool";
 import { previewClock, previewNow, previewWeather } from "./map/seasonPreview";
 import * as simClient from "./simClient";
-import { city, frame, state, gameClock, gameMinPerSec, gameNow, lifeRests, lifeTrips, load, loaded, loadFailure, setSpeed, speed } from "./simClient";
+import { city, frame, state, gameClock, gameMinPerSec, gameNow, lifeTrips, load, loaded, loadFailure, setSpeed, speed } from "./simClient";
 import type { Speed } from "./sim/clock";
 import { platform } from "./platform";
 import { soundMutedByPlatform, soundPaused } from "./ui/sound";
 import { tryMountEngineView } from "./view/engine/mount";
 import type { View } from "./view/view";
 import { TOWN_START_MPP } from "./view/scale";
+import { displayedRests } from "./view/workSpots";
 import { attachArticleMarkers } from "./view/layers/articleMarkers";
 import { attachBadges } from "./view/layers/badges";
 import { attachBuildingPick } from "./view/layers/buildings";
@@ -85,7 +86,7 @@ const engineMount = await tryMountEngineView({
   weather: weatherNow,
   cloudSite,
   debug3dModels: import.meta.env.DEV && localStorage.getItem("debug3dModels") === "1",
-  life: { trips: lifeTrips, rests: lifeRests, gameMinutes: gameClock, gameMinPerSec, frame, onWalker: followResidentById },
+  life: { trips: lifeTrips, rests: displayedRests, gameMinutes: gameClock, gameMinPerSec, frame, onWalker: followResidentById },
 });
 if (engineMount) start(engineMount.view);
 // Without the engine the page explains why; the portal still has to drop its loader to show that.

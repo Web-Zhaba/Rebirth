@@ -1,6 +1,6 @@
 import "./journal.css";
 import { signal } from "@preact/signals";
-import { ANTIALIAS_MODES, antialias, fields3dOn, forest3dOn, motionOn, setAntialias, setFields3d, setForest3d, setMotion, setShadowQuality, setSmoke3d, SHADOW_QUALITIES, shadowQuality, smoke3dOn, type Antialias, type ShadowQuality } from "../map/graphicsSettings";
+import { ANTIALIAS_MODES, antialias, fields3dOn, forest3dOn, motionOn, nightLight, renderScale, setAntialias, setFields3d, setForest3d, setMotion, setNightLight, setRenderScale, setShadowQuality, setSmoke3d, SHADOW_QUALITIES, shadowQuality, smoke3dOn, type Antialias, type RenderScale, type ShadowQuality } from "../map/graphicsSettings";
 import { CLOUD_QUALITIES, cloudQuality, setCloudQuality, type CloudQuality } from "../map/clouds/settings";
 import { adminOpen } from "./AdminPanel";
 import { useState } from "preact/hooks";
@@ -8,6 +8,7 @@ import { Button, Confirm, Dialog, Segmented, type SegmentOption } from "./kit";
 import { city, reset } from "../simClient";
 import { closePanel } from "./panels";
 import { play, setSoundEnabled, setSoundVolume, soundEnabled, soundVolume } from "./sound";
+import { onboardingEnabled, setOnboardingEnabled } from "./onboardingStore";
 import { setWeatherSound, weatherSoundOn } from "./weatherSound";
 import { L, lang, setLang, type Lang } from "../i18n";
 
@@ -29,6 +30,11 @@ const ANTIALIAS_LABELS: Record<Antialias, { label: string; title: string }> = {
   1: { label: L("Нет", "Off"), title: L("Без сглаживания: легче всего для слабой видеокарты", "No antialiasing: lightest on a weak GPU") },
   4: { label: "4×", title: L("Четыре выборки: гладкие края", "Four samples: smooth edges") },
 };
+
+const RENDER_SCALE_OPTIONS: SegmentOption<RenderScale>[] = [
+  { id: 1, label: "100%", title: L("100% — полное разрешение", "100% — full resolution") },
+  { id: 0.75, label: "75%", title: L("75% — ниже нагрузка на видеокарту", "75% — lower GPU load") },
+];
 
 const LANG_OPTIONS: SegmentOption<Lang>[] = [
   { id: "ru", label: "Русский", title: "Русский" },
@@ -70,6 +76,10 @@ export function SettingsDialog() {
           <Segmented options={LANG_OPTIONS} value={lang} label={L("Язык", "Language")} onChange={setLang} />
         </div>
         <label class="settings-row">
+          <input type="checkbox" checked={onboardingEnabled.value} onChange={(e) => setOnboardingEnabled((e.target as HTMLInputElement).checked)} />
+          <span>{L("Обучение (первые шаги)", "Onboarding (first steps)")}</span>
+        </label>
+        <label class="settings-row">
           <input type="checkbox" checked={soundEnabled.value} onChange={(e) => setSoundEnabled((e.target as HTMLInputElement).checked)} />
           <span>{L("Звук", "Sound")}</span>
         </label>
@@ -92,9 +102,9 @@ export function SettingsDialog() {
           <input type="checkbox" checked={weatherSoundOn.value} onChange={(e) => setWeatherSound((e.target as HTMLInputElement).checked)} />
           <span>{L("Шум погоды", "Weather sounds")}</span>
         </label>
-        <label class="settings-row" title={L("Деревья в объёме вблизи; без них лес — плоская заливка", "3D trees up close; without them the forest is a flat fill")}>
+        <label class="settings-row" title={L("Деревья и пучки травы на карте", "Trees and grass tufts on the map")}>
           <input type="checkbox" checked={forest3dOn.value} onChange={(e) => setForest3d((e.target as HTMLInputElement).checked)} />
-          <span>{L("Объёмный лес", "3D forest")}</span>
+          <span>{L("Объёмная растительность", "3D vegetation")}</span>
         </label>
         <label class="settings-row" title={L("Борозды, всходы, жнивьё и снег на полях вблизи; без них поля — плоская заливка", "Furrows, sprouts, stubble and snow on fields up close; without them fields are a flat fill")}>
           <input type="checkbox" checked={fields3dOn.value} onChange={(e) => setFields3d((e.target as HTMLInputElement).checked)} />
@@ -104,13 +114,17 @@ export function SettingsDialog() {
           <input type="checkbox" checked={smoke3dOn.value} onChange={(e) => setSmoke3d((e.target as HTMLInputElement).checked)} />
           <span>{L("Дым из труб", "Chimney smoke")}</span>
         </label>
-        <label class="settings-row" title={L("Деревья качаются на ветру, по воде бежит рябь", "Trees sway in the wind, ripples run over water")}>
+        <label class="settings-row" title={L("Трава и деревья качаются на ветру, по воде бежит рябь", "Grass and trees sway in the wind, ripples run over water")}>
           <input type="checkbox" checked={motionOn.value} onChange={(e) => setMotion((e.target as HTMLInputElement).checked)} />
           <span>{L("Ветер и волны", "Wind and waves")}</span>
         </label>
         <div class="settings-row" title={L("Тени домов и деревьев от солнца вблизи", "Sun shadows of buildings and trees up close")}>
           <span>{L("Тени", "Shadows")}</span>
           <Segmented options={shadowOptions} value={shadowQuality.value} label={L("Тени", "Shadows")} onChange={setShadowQuality} />
+        </div>
+        <div class="settings-row">
+          <span>{L("Разрешение карты", "Map resolution")}</span>
+          <Segmented options={RENDER_SCALE_OPTIONS} value={renderScale.value} label={L("Разрешение карты", "Map resolution")} onChange={setRenderScale} />
         </div>
         <div class="settings-row" title={L("Сглаживание краёв карты; выбранное применится после перезагрузки страницы", "Edge smoothing of the map; the choice applies after the page reloads")}>
           <span>{L("Сглаживание", "Antialiasing")}</span>
@@ -121,6 +135,20 @@ export function SettingsDialog() {
           <span>{L("Качество облаков", "Cloud quality")}</span>
           <Segmented options={cloudOptions} value={cloudQuality.value} label={L("Качество облаков", "Cloud quality")} onChange={setCloudQuality} />
         </div>
+        <label class="settings-row" title={L("Насколько светло ночью: лунный свет на земле, деревья и поля", "How bright the night is: moonlight on the ground, trees and fields")}>
+          <span>{L("Яркость ночи", "Night brightness")}</span>
+          <input
+            type="range"
+            min={1}
+            max={3}
+            step={0.25}
+            value={nightLight.value}
+            aria-valuetext={`${nightLight.value}×`}
+            onInput={(e) => setNightLight(Number((e.target as HTMLInputElement).value))}
+            onChange={() => play("click")}
+          />
+          <span class="settings-val">{nightLight.value}×</span>
+        </label>
         {import.meta.env.DEV && <Button onClick={() => { adminOpen.value = true; settingsOpen.value = false; }}>{L("Админ-панель", "Admin panel")}</Button>}
         {city.value && (
           <div class="rs-danger">

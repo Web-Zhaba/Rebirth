@@ -18,10 +18,10 @@ struct Forest {
   wind: vec4f,   // xy wind direction (east/north)
   bare: vec4f,   // bare-branch colour
   snow: vec4f,   // snow colour
-  kinds: array<vec4f, 6>, // x season (0 none, 1 leaves, 2 reeds), y sway, z snow 0..1, w bare 0..1
-  colA: array<vec4f, 6>,  // rgb the season's first crown colour, w impostor half side (tree heights)
-  colB: array<vec4f, 6>,  // rgb the second (mixed per tree)
-  base: array<vec4f, 6>,  // rgb the colour the crown was built with
+  kinds: array<vec4f, ${FOREST_KINDS}>, // x season (0 none, 1 leaves, 2 reeds), y sway, z snow 0..1, w bare 0..1
+  colA: array<vec4f, ${FOREST_KINDS}>,  // rgb the season's first crown colour, w impostor half side (tree heights)
+  colB: array<vec4f, ${FOREST_KINDS}>,  // rgb the second (mixed per tree)
+  base: array<vec4f, ${FOREST_KINDS}>,  // rgb the colour the crown was built with
   shift: vec4f, // xyz the eye the instances were scattered for minus this frame's (the shadow pass draws last frame's)
 };
 
@@ -30,7 +30,6 @@ struct Forest {
 @group(1) @binding(2) var atlasData: texture_2d_array<f32>;
 @group(1) @binding(3) var atlasSampler: sampler;
 
-const NIGHT = vec3f(0.13, 0.16, 0.24); // townMesh.wgsl: the old map's dusk blue
 const VIEWS = ${IMPOSTOR_VIEWS}.0;
 const STEP = ${IMPOSTOR_STEP}.0;
 
@@ -64,7 +63,7 @@ fn shade(colIn: vec3f, n: vec3f, crown: f32, h: f32, spot: f32, kind: u32, hash:
     col = mix(col, forest.snow.rgb, kp.z * smoothstep(0.12, 0.45, n.z) * mix(0.35, 0.95, spot));
   }
   let d = max(dot(n, forest.light.xyz), 0.0);
-  return col * modelLight(n.z, d, lit, forest.light.w, forest.u.xyz) * mix(NIGHT, vec3f(1.0), forest.params.x);
+  return col * modelLight(n.z, d, lit, forest.light.w, forest.u.xyz) * nightFloor(forest.params.x);
 }
 
 struct Inst {

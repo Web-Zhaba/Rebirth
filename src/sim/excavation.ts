@@ -122,6 +122,7 @@ const isStr = (v: unknown, max: number): v is string => typeof v === "string" &&
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isPt = (p: unknown): p is Pt => Array.isArray(p) && p.length === 2 && finite(p[0]) && finite(p[1]) && Math.abs(p[0]) < 1e6 && Math.abs(p[1]) < 1e6;
 const r2 = (v: number): number => Math.round(v * 100) / 100;
+const numberAt = ({ x, y, name }: Pick<FoundFeature, "x" | "y" | "name">): string => `${r2(x)},${r2(y)}:${name ?? ""}`;
 export const MAX_HEIGHT = 300; // m
 
 // A street's line: pieces of 2+ points, at most STREET_POINTS points in all.
@@ -244,14 +245,27 @@ export function recordFinds(s: SimState, cmd: FindsCmd): RecordResult {
     const n = newF.length;
     chronicle = addChronicle(chronicle, at, "dig:found", L(`Разведка: ${n} ${plural(n, "контур", "контура", "контуров")} старых построек`, `Survey: ${n} ${plural(n, "", "", "", "outline")} of old buildings`));
   }
-  // Features that give finds (sim/items.ts): each id once.
+  // House numbers may repeat across tile buffers, and a weekly tile can reorder its legacy ids.
   const known0 = s.finds.features ?? [];
   const seenX = new Set(known0.map((f) => f.id));
+  let seenNumbers: Set<string> | undefined;
   const newX: FoundFeature[] = [];
   for (const f of features) {
-    if (seenX.has(f.id) || known0.length + newX.length >= MAX_FEATURES) continue;
-    seenX.add(f.id);
-    newX.push({ id: f.id, kind: f.kind, x: r2(f.x), y: r2(f.y), digId: cmd.digId, ...(f.name ? { name: f.name } : {}), ...(f.cls ? { cls: f.cls } : {}) });
+    if (known0.length + newX.length >= MAX_FEATURES) break;
+    let id = f.id;
+    const x = r2(f.x), y = r2(f.y);
+    if (f.kind === "number") {
+      seenNumbers ??= new Set(known0.filter((p) => p.kind === "number").map(numberAt));
+      const at = numberAt(f);
+      if (seenNumbers.has(at)) continue;
+      seenNumbers.add(at);
+      if (seenX.has(id)) {
+        let suffix = 0;
+        do id = `number@${x},${y}#${suffix++}`; while (seenX.has(id));
+      }
+    } else if (seenX.has(id)) continue;
+    seenX.add(id);
+    newX.push({ id, kind: f.kind, x, y, digId: cmd.digId, ...(f.name ? { name: f.name } : {}), ...(f.cls ? { cls: f.cls } : {}) });
   }
   if (newF.length + newPois.length + newStreets.length + newX.length + enriched === 0 && knownStreets === s.finds.streets) return { ok: true, sim: s };
   return {
@@ -314,11 +328,19 @@ export function parseFinds(v: unknown): Finds {
       out.revealed.push({ digId: r.digId as number, x: r.x, y: r.y, r: r.r });
     }
   }
-  if (Array.isArray(v.features))
+  if (Array.isArray(v.features)) {
+    const seenNumbers = new Set<string>();
     for (const f of v.features) {
       const digId = isRec(f) ? f.digId : undefined;
-      if (featureOk(f) && Number.isInteger(digId)) out.features.push({ id: f.id, kind: f.kind, x: f.x, y: f.y, digId: digId as number, ...(f.name ? { name: f.name } : {}), ...(f.cls ? { cls: f.cls } : {}) });
+      if (!featureOk(f) || !Number.isInteger(digId)) continue;
+      if (f.kind === "number") {
+        const at = numberAt(f);
+        if (seenNumbers.has(at)) continue;
+        seenNumbers.add(at);
+      }
+      out.features.push({ id: f.id, kind: f.kind, x: f.x, y: f.y, digId: digId as number, ...(f.name ? { name: f.name } : {}), ...(f.cls ? { cls: f.cls } : {}) });
     }
+  }
   if (isRec(v.fates)) for (const [k, fate] of Object.entries(v.fates)) if (k.length <= 260 && (fate === "returned" || fate === "used")) out.fates[k] = fate;
   return out;
 }

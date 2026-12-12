@@ -8,13 +8,15 @@ import { SERVICE_LIST } from "../sim/services";
 import { lockReason, techOf } from "../sim/tech";
 import { calendar, type Speed } from "../sim/clock";
 import type { City, Stock } from "../sim/types";
-import { DEFAULT_FLAG } from "../sim/heraldry";
 import { setManualOverlay, tool } from "../map/tools";
 import { buildings, economy, incomingCount, people, roads, setSpeed, speed, state, stock } from "../simClient";
 import { Icon } from "./Icon";
 import type { IconName } from "./icons";
 import { aboutOpen } from "./AboutDialog";
 import { hotkeysOpen } from "./HotkeysDialog";
+import { mapSearchOpen, mapSearchTitle } from "./MapSearchDialog";
+import { openOnboarding } from "./onboardingStore";
+import { openWelcome } from "./welcomeStore";
 import { settingsOpen } from "./SettingsDialog";
 import { openPanel, rightPanel, togglePanel } from "./panels";
 import { BADGE_TEXT } from "./techModel";
@@ -135,6 +137,10 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
   // job), and a season turns over within one tick of the clock anyway.
   const wx = weatherChip(snap?.weather, calendar(snap?.gameMinutes ?? 0).season, eco);
   const text = (id: Good) => (st ? (id === "wares" ? String(Math.floor(goodsTotal(st))) : amount(st[id])) : "");
+  // The settlement's colours once they are chosen; until then the game's mark stands in their place.
+  const mark = city.flag
+    ? <SettlementFlag flag={city.flag} class="tb-flag" />
+    : <div class="logo-mark tb-logo" role="img" aria-label="Rebirth" />;
 
   return (
     <header class="topbar" aria-label={L("Верхняя панель управления", "Top control bar")}>
@@ -142,9 +148,9 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
         <div class="tb-city">
           {hallReady() ? (
             <button type="button" class="tb-flag-btn" title={L("Символика поселения", "Settlement heraldry")} aria-label={L("Символика поселения", "Settlement heraldry")} onClick={() => openTownhall("heraldry")}>
-              <SettlementFlag flag={city.flag ?? DEFAULT_FLAG} class="tb-flag" />
+              {mark}
             </button>
-          ) : <SettlementFlag flag={city.flag ?? DEFAULT_FLAG} class="tb-flag" />}
+          ) : mark}
           {view ? (
             <Tooltip text={L("К центру поселения (H)", "To the settlement centre (H)")}>
               <button class="city-name-btn" type="button" aria-keyshortcuts="H" onClick={() => view.flyTo({ center: [city.lng, city.lat], mpp: TOWN_VIEW_MPP })}>
@@ -326,8 +332,11 @@ function ResearchButton() {
 }
 
 const MENU: { icon: IconName; label: string; key?: string; run: () => void }[] = [
+  { icon: "search", label: mapSearchTitle, run: () => (mapSearchOpen.value = true) },
   { icon: "camera", label: L("Скрыть интерфейс", "Hide interface"), key: "F10", run: () => (screenshotMode.value = true) },
   { icon: "help", label: L("Горячие клавиши", "Keyboard shortcuts"), key: "?", run: () => (hotkeysOpen.value = true) },
+  { icon: "placeNames", label: L("Первые шаги", "First steps"), run: openOnboarding },
+  { icon: "notebook", label: L("Как устроена игра", "How the game works"), run: openWelcome },
   { icon: "settings", label: L("Настройки", "Settings"), run: () => (settingsOpen.value = true) },
   { icon: "info", label: L("Об игре", "About"), run: () => (aboutOpen.value = true) },
 ];
@@ -378,6 +387,7 @@ function MainMenu() {
                 aria-keyshortcuts={m.key}
                 onClick={() => {
                   setOpen(false);
+                  button.current?.focus();
                   m.run();
                 }}
               >

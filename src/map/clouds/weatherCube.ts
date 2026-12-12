@@ -1,4 +1,5 @@
 import { climate, cloudField, TUNING, yearFrac } from "../../sim/weather";
+import { REBUILD_MIN } from "./constants";
 
 // Pure parts of the weather cube map.
 //
@@ -18,6 +19,14 @@ const STORM_SEP = Math.cos(0.1); // cells closer than ~0.1 rad (640 km) are merg
 
 const DEG = 180 / Math.PI;
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+
+// Follow the clock during normal playback, with a short crossfade if the worker delivered B late.
+export function cubeBlend(t: number, a: number, b: number, mix: number, elapsedMs: number): number {
+  const target = clamp01((t / REBUILD_MIN - a) / (b - a));
+  const step = Math.min(elapsedMs, 50) / 250;
+  return Math.max(mix - step, Math.min(mix + step, target));
+}
+
 const sstep = (a: number, b: number, x: number) => {
   const t = clamp01((x - a) / (b - a));
   return t * t * (3 - 2 * t);

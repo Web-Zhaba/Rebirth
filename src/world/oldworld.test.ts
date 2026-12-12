@@ -204,8 +204,73 @@ describe("parseOldWorldTile", () => {
     expect(out.pois).toEqual([]);
   });
 
+  it("keeps named street geometry near a survey for addresses without revealing it as a ruin", () => {
+    const line = [[{ x: px - 200, y: py + 150 }, { x: px + 200, y: py + 150 }]];
+    const tile = { layers: { transportation_name: layer([
+      feat(2, { name: "Дальняя улица", class: "minor" }, line),
+      feat(2, { name: "Северная линия", class: "rail" }, line),
+    ]) } } as unknown as VectorTile;
+    const out = parseOldWorldTile(tile, 14, tx, ty, frame, [{ x: 0, y: 0, r: 10 }]);
+    expect(out.streets).toEqual([]);
+    expect(out.addressStreets).toEqual([{ name: "Дальняя улица", pts: expect.any(Array) }]);
+  });
+
+  it("keeps all surveyed house numbers in a multipoint feature and preserves the first save id", () => {
+    const first = { x: Math.round(px), y: Math.round(py) };
+    const second = { x: first.x + 10, y: first.y + 5 };
+    const outside = { x: first.x + 400, y: first.y };
+    const numbers = (points: { x: number; y: number }[]) => {
+      const tile = { layers: { housenumber: layer([feat(1, { housenumber: "12 с2" }, points.map((p) => [p]))]) } } as unknown as VectorTile;
+      return parseOldWorldTile(tile, 14, tx, ty, frame, [{ x: 0, y: 0, r: 20 }]).features;
+    };
+
+    const saved = numbers([first]);
+    const expanded = numbers([first, outside, second]);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].id).toBe(`14/${tx}/${ty}#hn0`);
+    expect(expanded).toEqual([saved[0], expect.objectContaining({ kind: "number", name: "12 с2" })]);
+    expect(expanded[1].id).not.toBe(saved[0].id);
+    expect(numbers([first, second, outside])).toEqual(expanded);
+  });
+
+  it("reveals the real outlines of gardens and factories and the surface railway within a dig", () => {
+    const ring = sqT(px - 60, py - 15, 120);
+    const rail = [[{ x: px - 200, y: py }, { x: px + 200, y: py }]];
+    const tile = {
+      layers: {
+        landcover: layer([feat(3, { subclass: "orchard" }, [[...ring, ring[0]]])]),
+        landuse: layer([feat(3, { class: "industrial" }, [[...ring, ring[0]]])]),
+        transportation: layer([feat(2, { class: "rail" }, rail), feat(2, { class: "rail", brunnel: "tunnel" }, rail)]),
+      },
+    } as unknown as VectorTile;
+    const out = parseOldWorldTile(tile, 14, tx, ty, frame, [{ x: 0, y: 0, r: 10 }]);
+    expect(out.traces.map((t) => t.kind)).toEqual(["garden", "industry", "rail"]);
+    for (const { lines } of out.traces) {
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toHaveLength(2);
+      for (const [x, y] of lines[0]) expect(Math.hypot(x, y)).toBeCloseTo(10, 4);
+    }
+    expect(out.traces[0].lines[0].every(([, y]) => y > 0)).toBe(true);
+    expect(parseOldWorldTile(tile, 14, tx, ty, frame, []).traces).toEqual([]);
+  });
+
+  it("draws each railway tile fragment once, with its ends meeting at the seam", () => {
+    const [lng, lat] = tilePointToLngLat(14, tx, ty, 4096, 4096, py);
+    const seamFrame = makeFrame(lat, lng);
+    const traces = (x: number, from: number, to: number) => {
+      const tile = { layers: { transportation: layer([feat(2, { class: "rail" }, [[{ x: from, y: py }, { x: to, y: py }]])]) } } as unknown as VectorTile;
+      return parseOldWorldTile(tile, 14, x, ty, seamFrame, [{ x: 0, y: 0, r: 100 }]).traces[0].lines[0];
+    };
+    const left = traces(tx, 4050, 4130);
+    const right = traces(tx + 1, -46, 34);
+    expect(left[0][0]).toBeLessThan(0);
+    expect(right[1][0]).toBeGreaterThan(0);
+    expect(left[1][0]).toBeCloseTo(0, 5);
+    expect(right[0]).toEqual(left[1]);
+  });
+
   it("returns nothing for a missing tile", () => {
-    expect(parseOldWorldTile(null, 14, 0, 0, frame, [])).toEqual({ foundations: [], streets: [], pois: [], spots: [], features: [] });
+    expect(parseOldWorldTile(null, 14, 0, 0, frame, [])).toEqual({ foundations: [], streets: [], addressStreets: [], pois: [], spots: [], features: [], traces: [] });
   });
 });
 

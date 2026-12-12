@@ -15,7 +15,7 @@
 //   6. coarse steps in empty air, fine steps inside, early exit under 0.02 transmittance, IGN jitter
 
 struct Clouds {
-  shell: vec4f,   // x rBase, y rTop, z fade (1 far out .. 0 close: the deck dissolves), w orbit (whole-globe views)
+  shell: vec4f,   // x rBase, y rTop, z opacity fade (1 far out .. 0 close)
   march: vec4f,   // x steps, y light steps, z detail erosion on, w flashes
   texel: vec4f,   // xy 1 / target size (composite)
   flash: array<vec4f, ${FLASH_MAX}>, // xyz cube-frame direction of a strike, w intensity
@@ -34,7 +34,7 @@ const WGS_A = 6378137.0;
 const WGS_B = 6356752.314245;
 const SIGMA_CLOUD = 2400.0;   // extinction per unit length at density 1
 const SIGMA_SHAFT = 1500.0;
-const BASE_SCALE = 5.0;       // noise tiles per unit length: one base tile is about 1270 km, its cells about 320 km
+const BASE_SCALE = 2.75;      // the deck's base noise in world space, independent of camera zoom
 const DETAIL_SCALE = 40.0;    // detail tile about 160 km
 const SHAPE_MEAN = 0.60;      // measured mean / spread of 0.45 R + 0.3 G + 0.25 B of the base volume
 const SHAPE_SPREAD = 0.12;
@@ -112,11 +112,9 @@ fn cloudDensity(p: vec3f, h: f32, w: vec4f, fine: bool, ph0: vec2f, ph1: vec2f) 
   if (w.r < 0.08) {
     return 0.0;
   }
-  let orbit = clouds.shell.w;
   let top = 0.5 + 0.5 * typ * (0.35 + 0.65 * precip);
-  let scale = BASE_SCALE * (1.0 - 0.45 * orbit);
-  let b0 = textureSampleLevel(baseNoise, weatherSampler, noiseCoord(p, ph0.x, 0.0) * scale, 0.0).rgb;
-  let b1 = textureSampleLevel(baseNoise, weatherSampler, noiseCoord(p, ph1.x, 1.0) * scale, 0.0).rgb;
+  let b0 = textureSampleLevel(baseNoise, weatherSampler, noiseCoord(p, ph0.x, 0.0) * BASE_SCALE, 0.0).rgb;
+  let b1 = textureSampleLevel(baseNoise, weatherSampler, noiseCoord(p, ph1.x, 1.0) * BASE_SCALE, 0.0).rgb;
   let shapeN = (ph0.y * (0.45 * b0.x + 0.3 * b0.y + 0.25 * b0.z - SHAPE_MEAN) + ph1.y * (0.45 * b1.x + 0.3 * b1.y + 0.25 * b1.z - SHAPE_MEAN)) / SHAPE_SPREAD;
 
   // the noise also lifts and lowers the cloud top, so a solid overcast still has relief to shade
@@ -126,19 +124,14 @@ fn cloudDensity(p: vec3f, h: f32, w: vec4f, fine: bool, ph0: vec2f, ph1: vec2f) 
   }
   // anvil: towers with rain spread sideways under their top
   let anvil = smoothstep(0.55, 0.85, typ) * smoothstep(0.35, 0.8, precip) * smoothstep(top - 0.3, top - 0.12, h) * (1.0 - smoothstep(top - 0.05, top, h));
-  // close views: cover plus noise (cumulus puffs)
-  let close = smoothstep(0.3, 1.3, w.r - 0.05 + shapeN * 0.28 + anvil * 0.35);
-  // orbit views (Nubis remap): cover near 1 fills in to a deck, mid cover breaks into a cumulus field, low cover
+  // Nubis remap: cover near 1 fills in to a deck, mid cover breaks into a cumulus field, low cover
   // leaves a few small cells; the cube cover decides the large features.
   let s = clamp(0.5 + shapeN * 0.28 + anvil * 0.2, 0.0, 1.0);
   let cov = clamp(w.r * 1.08, 0.0, 1.0);
   var deck = clamp((s - (1.0 - cov)) / max(cov, 0.06), 0.0, 1.0);
   deck = deck * deck * (3.0 - 2.0 * deck);
   deck = max(deck, 0.62 * smoothstep(0.78, 0.97, w.r) * (0.75 + 0.25 * s)); // overcast: a continuous sheet
-  var dens = mix(close, deck, orbit) * prof;
-  // Zoom dissolve: approaching the deck, the thin parts go first and only the dense cores are left.
-  let cut = (1.0 - clouds.shell.z) * 0.7;
-  dens = (dens - cut) / max(1.0 - cut, 0.001);
+  var dens = deck * prof;
   if (dens <= 0.0) {
     return 0.0;
   }
@@ -148,7 +141,7 @@ fn cloudDensity(p: vec3f, h: f32, w: vec4f, fine: bool, ph0: vec2f, ph1: vec2f) 
     let n0 = 0.6 * a.r + 0.3 * a.g + 0.1 * a.b;
     let n1 = 0.6 * b.r + 0.3 * b.g + 0.1 * b.b;
     let detailN = (ph0.y * (n0 - DETAIL_MEAN) + ph1.y * (n1 - DETAIL_MEAN)) / DETAIL_SPREAD;
-    let erode = clamp(0.32 - detailN * 0.32, 0.0, 0.75) * (0.7 + 0.5 * h) * mix(1.0, 0.3, orbit);
+    let erode = clamp(0.32 - detailN * 0.32, 0.0, 0.75) * (0.7 + 0.5 * h) * 0.3;
     dens = clamp((dens - erode) / (1.0 - erode), 0.0, 1.0);
   }
   return dens;
@@ -340,8 +333,7 @@ fn march(v: VsOut) -> @location(0) vec4f {
   return vec4f(col, 1.0 - T);
 }
 
-// Composite: five bilinear taps of the premultiplied target (the low-resolution grain and stair steps blur out) times
-// the fade; the density dissolve does most of the work, the alpha only lets the last cores go.
+// Composite: five bilinear taps soften the low-resolution march. The opacity fades without changing its contours.
 @fragment
 fn composite(v: VsOut) -> @location(0) vec4f {
   let uv = vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5);
@@ -351,5 +343,5 @@ fn composite(v: VsOut) -> @location(0) vec4f {
   c += textureSampleLevel(marched, marchSampler, uv + vec2f(-e.x, e.y), 0.0) * 0.16;
   c += textureSampleLevel(marched, marchSampler, uv + vec2f(e.x, -e.y), 0.0) * 0.16;
   c += textureSampleLevel(marched, marchSampler, uv + vec2f(-e.x, -e.y), 0.0) * 0.16;
-  return c * smoothstep(0.02, 0.35, clouds.shell.z);
+  return c * clouds.shell.z;
 }

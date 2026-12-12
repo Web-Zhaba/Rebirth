@@ -1,5 +1,5 @@
 import { calendar } from "../sim/clock";
-import type { Finds } from "../sim/types";
+import type { Finds, StoredArticle } from "../sim/types";
 import { L, plural } from "../i18n";
 
 export interface Find {
@@ -9,16 +9,7 @@ export interface Find {
   detail?: string;
   at: number; // gameMinutes
 }
-export interface Article {
-  id: string;
-  title: string;
-  extract: string;
-  url: string;
-  lang: "ru" | "en";
-  lat: number;
-  lng: number;
-  at: number;
-}
+export type Article = StoredArticle;
 export interface ChronicleEntry {
   at: number;
   text: string;

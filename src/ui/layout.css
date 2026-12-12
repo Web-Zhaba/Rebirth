@@ -140,6 +140,7 @@ button.link {
 .bb-panel :focus-visible,
 .builder-tasks-head:focus-visible,
 .layer-head:focus-visible,
+.guide-bar :focus-visible,
 .insp-head :focus-visible {
   outline-color: var(--frame-night);
 }
@@ -443,6 +444,11 @@ button.link {
     width: 25px;
   }
 
+  .tb-logo {
+    width: 22px;
+    height: 22px;
+  }
+
   .tb-city {
     grid-area: city;
     max-width: none;
@@ -676,6 +682,11 @@ button.link {
 
   .tb-flag {
     width: 25px;
+  }
+
+  .tb-logo {
+    width: 22px;
+    height: 22px;
   }
 
   .city-date {

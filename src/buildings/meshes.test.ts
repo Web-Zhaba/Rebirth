@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BUILDINGS } from "../sim/buildings";
 import { buildTownModel, type TownOptions } from "../map/townModels";
-import type { Model, XY } from "../map/modelGeometry";
+import { framed, pointInRing, type Model, type XY } from "../map/modelGeometry";
 
 // Pins the mesh of every building model: a hash of its vertices, colours, facade codes, indices and chimney tops for a
 // spread of lots, seeds and options. A refactor of the model code must keep every hash; a change meant to alter how a
@@ -51,5 +51,35 @@ describe("building meshes", () => {
       for (const [name, ring, opts] of cases) out[`${t.id} ${name}`] = hash(buildTownModel(ring, t.height, t.id, opts));
     }
     expect(out).toMatchSnapshot();
+  });
+
+  it("gives every open-air crew enough distinct work spots on its lot", () => {
+    for (const t of Object.values(BUILDINGS).filter((b) => b.outdoors)) {
+      const a = Math.PI / 6;
+      const ring = turn(lot(t.along, t.deep), a).map(([x, y]): XY => [x + 40, y - 25]);
+      for (const seed of [1, 2, 19]) {
+        const { workSpots = [] } = buildTownModel(ring, t.height, t.id, { seed, front: [Math.sin(a), -Math.cos(a)] });
+        expect(workSpots.length, t.id).toBeGreaterThanOrEqual(t.jobs);
+        expect(new Set(workSpots.map(({ at }) => at.join(","))).size, t.id).toBe(workSpots.length);
+        for (const { at, height, facing } of workSpots) {
+          expect(pointInRing(...at, ring), t.id).toBe(true);
+          expect(Number.isFinite(height) && Number.isFinite(facing), t.id).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("places market sellers behind both rows of counters, facing the aisle on a rotated lot", () => {
+    const t = BUILDINGS.market;
+    const ring = turn(lot(t.along, t.deep), 0.8).map(([x, y]): XY => [x + 18, y + 40]);
+    const { box } = framed(ring);
+    const { workSpots = [] } = buildTownModel(ring, t.height, t.id);
+    expect(workSpots.length).toBeGreaterThanOrEqual(t.jobs);
+    expect(workSpots.filter(({ at: [x, y] }) => (y - box.cy) * box.ux - (x - box.cx) * box.uy > 0)).toHaveLength(workSpots.length / 2);
+    for (const { at: [x, y], facing } of workSpots) {
+      const across = (y - box.cy) * box.ux - (x - box.cx) * box.uy;
+      expect(Math.abs(across)).toBeGreaterThan(box.wid / 2 - 1.5); // behind the back edge of the counter
+      expect(Math.sin(facing - Math.atan2(box.uy, box.ux))).toBeCloseTo(-Math.sign(across));
+    }
   });
 });

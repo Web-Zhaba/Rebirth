@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { step } from "./clock";
 import { emptyGrowth, seedOf } from "./growth";
-import { Handler, type Storage } from "./handler";
+import { Handler, type BiomeSampler, type Storage } from "./handler";
 import type { FromWorker } from "./protocol";
 import { emptyRoads } from "./roads";
 import { parseSave } from "./save";
@@ -18,6 +18,18 @@ const SUMMER = 0.25 * YEAR_MIN - 360;
 const WINTER = 0.75 * YEAR_MIN - 360;
 
 describe("climate and weather", () => {
+  it("uses local biome conditions for rain and temperature under the same passing fronts", () => {
+    const sameSite = site(30);
+    let wetRain = 0, desertRain = 0;
+    for (let t = 0; t < YEAR_MIN; t += 180) {
+      wetRain += weatherAt({ ...sameSite, biome: "rainforest" }, t).precip;
+      desertRain += weatherAt({ ...sameSite, biome: "desert" }, t).precip;
+    }
+    expect(wetRain).toBeGreaterThan(desertRain);
+    expect(climate(30, 0, 0.25, "coldDesert").mean).toBeLessThan(climate(30, 0, 0.25, "desert").mean);
+    expect(climate(-34, 0, 0.25, "fynbos").wet).toBeGreaterThan(climate(-34, 0, 0.75, "fynbos").wet);
+  });
+
   it("is deterministic", () => {
     const a = weatherAt(site(45), 5000);
     expect(weatherAt(site(45), 5000)).toEqual(a);
@@ -199,11 +211,11 @@ describe("save and handler", () => {
     expect(parseSave(old, NOW)!.sim.weather.site).toBeNull();
   });
 
-  function setup(initial: unknown, elevation?: (lng: number, lat: number) => Promise<number>) {
+  function setup(initial: unknown, elevation?: (lng: number, lat: number) => Promise<number>, biome?: BiomeSampler) {
     let stored: unknown = initial;
     const storage: Storage = { get: async () => stored, put: async (s) => void (stored = s), clear: async () => void (stored = undefined) };
     const out: FromWorker[] = [];
-    return { h: new Handler(storage, (m) => out.push(m), undefined, elevation), out, get: () => stored as SaveV4 };
+    return { h: new Handler(storage, (m) => out.push(m), undefined, elevation, biome), out, get: () => stored as SaveV4 };
   }
 
   it("sets the site on founding with the sampled elevation", async () => {
@@ -213,6 +225,21 @@ describe("save and handler", () => {
     const south = setup(undefined);
     await south.h.handle({ t: "found", city: { ...city, lat: -40 }, now: NOW });
     expect(south.get().sim.weather.site).toMatchObject({ elev: 0, phase: 0.5 });
+  });
+
+  it("samples and saves a new town's biome, and enriches a legacy site without replaying its weather", async () => {
+    const sample: BiomeSampler = async (lng, lat) => {
+      expect([lng, lat]).toEqual([city.lng, city.lat]);
+      return "steppe";
+    };
+    const town = setup(undefined, undefined, sample);
+    await town.h.handle({ t: "found", city, now: NOW, elevation: 125 });
+    const weather = parseSave(town.get(), NOW)!.sim.weather;
+    expect(weather.site).toMatchObject({ biome: "steppe", elev: 125 });
+    const legacy = { ...weather, site: { ...weather.site!, biome: undefined }, soil: 0.37, snowpack: 0.08 };
+    const old = setup(raw(fresh(legacy)), undefined, sample);
+    await old.h.handle({ t: "load", legacy: null, now: NOW });
+    expect(old.get().sim.weather).toEqual({ ...legacy, site: weather.site });
   });
 
   it("falls back to 0 m when the elevation fails and sets the site on loading an old save", async () => {

@@ -22,7 +22,15 @@ export interface Rest {
   age: number; // years, the day it was planned
   home: [number, number] | null; // local m: a spot in the camp; null in their house
   // a spot on an open-air plot or a building site (`build`); hours in game minutes of the day
-  work?: { at: [number, number] | null; from: number; to: number; build?: boolean };
+  work?: {
+    at: [number, number] | null;
+    from: number;
+    to: number;
+    build?: boolean;
+    station?: { building: number; index: number }; // optional spot authored by the building's model
+    facing?: number; // model-facing angle once the station is resolved
+    height?: number; // feet above sea level once the station is resolved
+  };
 }
 export interface Light {
   id: number; // the building
@@ -102,11 +110,12 @@ export function whereAt(rest: Rest, walks: readonly Trip[], minuteOfDay: number)
 
 // Where a resident who is not on a walk stands at a minute of the day (see whereAt), which way they face (a unit
 // vector) and whether they are at work; null when they are indoors.
-export function standAt(rest: Rest, walks: readonly Trip[], minuteOfDay: number): { at: [number, number]; dir: [number, number]; working: boolean } | null {
+export function standAt(rest: Rest, walks: readonly Trip[], minuteOfDay: number): { at: [number, number]; dir: [number, number]; working: boolean; height?: number } | null {
   const { where, at } = whereAt(rest, walks, minuteOfDay);
   if (!at) return null;
-  const face = 2 * Math.PI * unit(rest.who, 13);
-  return { at, dir: [Math.cos(face), Math.sin(face)], working: where === "work" || where === "site" };
+  const station = where === "work" ? rest.work : undefined;
+  const face = station?.facing ?? 2 * Math.PI * unit(rest.who, 13);
+  return { at, dir: [Math.cos(face), Math.sin(face)], working: where === "work" || where === "site", height: station?.height };
 }
 
 export const positionAt = (trip: Trip, minuteOfDay: number): [number, number] | null => placeAt(trip, minuteOfDay)?.at ?? null;

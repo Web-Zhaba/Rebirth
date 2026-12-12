@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUILDINGS } from "../sim/buildings";
-import type { FlagDesign } from "../sim/heraldry";
+import { DEFAULT_FLAG, type FlagDesign } from "../sim/heraldry";
 import { DOOR, GATE, PATTERN, pointInRing, rgb, signedArea, type Model, type XY } from "./modelGeometry";
 import { buildTownModel } from "./townModels";
 
@@ -178,6 +178,12 @@ describe("smoke emitters", () => {
     }
     expect([...area.values()].every(a => a > 0)).toBe(true);
     expect([...area.values()].reduce((sum, a) => sum + a, 0)).toBeCloseTo(6, 6);
+  });
+  it("flies no cloth until the settlement has chosen its colours: the bare pole is shorter than the dressed one", () => {
+    const hall = BUILDINGS.townhall;
+    const bare = buildTownModel(lot(hall.along, hall.deep), hall.height, hall.id, { front: FRONT });
+    const dressed = buildTownModel(lot(hall.along, hall.deep), hall.height, hall.id, { flag: DEFAULT_FLAG, front: FRONT });
+    expect(dressed.positions.length).toBeGreaterThan(bare.positions.length);
   });
   it("yards and sheds have none", () => {
     for (const id of ["garden", "well", "dig", "woodcutter", "market"]) expect(buildTownModel(lot(6, 6), 3, id, { seed: 1, front: FRONT }).smoke ?? []).toHaveLength(0);

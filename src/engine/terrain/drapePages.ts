@@ -13,11 +13,13 @@ export const PINNED_ZOOM = 2; // z0-z2 never evicted: the fallback of last resor
 const PINNED_PAGES = 1 + 4 + 16;
 const SPARE = 32; // layers kept free of a frame's pages, so arrivals always find one that is not on screen
 const CPU_COPIES = 64; // water masks kept on the CPU for isWaterAt
+const DEEP_WATER = new Uint8Array(DRAPE_SIZE * DRAPE_SIZE).fill(255);
 
 export interface DrapePage {
   key: number;
   rgba: Uint8Array<ArrayBuffer>;
   cover: Uint8Array<ArrayBuffer>;
+  shore?: Uint8Array<ArrayBuffer>; // distance into the water, for visual shallows
   blocks: Float32Array; // bake/drape.ts coverBlocks
 }
 
@@ -35,11 +37,13 @@ export interface Resident {
 export class DrapePages {
   readonly texture: GPUTexture;
   readonly cover: GPUTexture;
+  readonly shore: GPUTexture;
   readonly layers: number;
   private pages = new Map<number, Resident>();
   private free: number[] = [];
   private cpu: number[] = []; // keys with a CPU water copy, oldest first
   frame = 0;
+  version = 0; // Bumped when the resident textures change.
 
   constructor(
     private readonly device: GPUDevice,
@@ -56,6 +60,12 @@ export class DrapePages {
       label: "cover pages",
       size: [DRAPE_SIZE, DRAPE_SIZE, layers],
       format: "r8uint",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    this.shore = device.createTexture({
+      label: "shore distance pages",
+      size: [DRAPE_SIZE, DRAPE_SIZE, layers],
+      format: "r8unorm",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
     for (let i = layers - 1; i >= 0; i--) this.free.push(i);
@@ -100,6 +110,7 @@ export class DrapePages {
       if (this.pages.has(d.key)) continue;
       const layer = this.allocate();
       if (layer < 0) return list.slice(n);
+      this.version++;
       const water = new Uint8Array(DRAPE_SIZE * DRAPE_SIZE);
       for (let i = 0; i < water.length; i++) water[i] = d.rgba[i * 4 + 3];
       this.pages.set(d.key, { key: d.key, ...keyToTile(d.key), layer, lastUsed: this.frame, water, blocks: d.blocks });
@@ -110,6 +121,7 @@ export class DrapePages {
       }
       this.device.queue.writeTexture({ texture: this.texture, origin: [0, 0, layer] }, d.rgba, { bytesPerRow: DRAPE_SIZE * 4 }, [DRAPE_SIZE, DRAPE_SIZE, 1]);
       this.device.queue.writeTexture({ texture: this.cover, origin: [0, 0, layer] }, d.cover, { bytesPerRow: DRAPE_SIZE }, [DRAPE_SIZE, DRAPE_SIZE, 1]);
+      this.device.queue.writeTexture({ texture: this.shore, origin: [0, 0, layer] }, d.shore ?? DEEP_WATER, { bytesPerRow: DRAPE_SIZE }, [DRAPE_SIZE, DRAPE_SIZE, 1]);
     }
     return [];
   }

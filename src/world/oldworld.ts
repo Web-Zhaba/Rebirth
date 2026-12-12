@@ -31,6 +31,10 @@ export interface Street {
   bridge?: true; // the way runs on a bridge
   pts: XY[];
 }
+export interface NamedStreet {
+  name: string;
+  pts: XY[];
+}
 export interface Poi {
   id: string;
   name: string;
@@ -58,12 +62,18 @@ export interface FindFeature {
   name?: string;
   cls?: string;
 }
+export interface OldTrace {
+  kind: "rail" | "garden" | "industry";
+  lines: XY[][];
+}
 export interface OldWorld {
   foundations: Foundation[];
   streets: Street[];
+  addressStreets: NamedStreet[];
   pois: Poi[];
   spots: Spot[];
   features: FindFeature[];
+  traces: OldTrace[];
 }
 
 // Land cover subclasses that are old gardens (seeds) and land uses that are old industry (machine parts).
@@ -218,7 +228,7 @@ export function dedupeFoundations(list: (Foundation & { osm?: string })[]): Foun
 
 // Street names: a transportation line takes the name of the nearest transportation_name
 // line (within `tol` m) measured at the midpoint of its longest segment.
-export function matchStreetName(pts: XY[], named: { name: string; pts: XY[] }[], tol = 4): string | undefined {
+export function matchStreetName(pts: XY[], named: NamedStreet[], tol = 4): string | undefined {
   let bi = 0;
   let bl = -1;
   for (let i = 0; i + 1 < pts.length; i++) {
@@ -268,6 +278,53 @@ const nameOf = (p: Record<string, unknown>): string | undefined => {
   return typeof v === "string" && v ? v : undefined;
 };
 const idOf = (f: { id?: number }): string | undefined => (f.id === undefined || f.id === null ? undefined : String(f.id));
+
+type TilePoint = { x: number; y: number };
+
+// Keep original edges inside the tile, dropping the copy in its neighbour's buffer. Unlike clipping a polygon,
+// clipping its perimeter here adds no fake garden or factory wall along the tile or dig boundary.
+function traceLines(paths: TilePoint[][], extent: number, toLocal: (p: TilePoint) => XY, discs: Disc[]): XY[][] {
+  const out: XY[][] = [];
+  for (const path of paths) {
+    let run: XY[] = [];
+    const flush = () => {
+      if (run.length >= 2) out.push(...clipPolylineToDiscs(run, discs));
+      run = [];
+    };
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1];
+      const b = path[i];
+      if (a.x === b.x && a.y === b.y) continue;
+      if ((a.x === b.x && a.x === extent) || (a.y === b.y && a.y === extent)) {
+        flush();
+        continue;
+      }
+      let first = 0;
+      let last = 1;
+      for (const axis of ["x", "y"] as const) {
+        const v = b[axis] - a[axis];
+        if (v === 0) {
+          if (a[axis] < 0 || a[axis] > extent) last = -1;
+          continue;
+        }
+        const enter = -a[axis] / v;
+        const leave = (extent - a[axis]) / v;
+        first = Math.max(first, Math.min(enter, leave));
+        last = Math.min(last, Math.max(enter, leave));
+      }
+      if (first >= last) {
+        flush();
+        continue;
+      }
+      const pointAt = (t: number) => toLocal({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      if (!run.length) run.push(pointAt(first));
+      run.push(pointAt(last));
+      if (last < 1) flush();
+    }
+    flush();
+  }
+  return out;
+}
 
 // ---------- buildings across tile borders ----------
 
@@ -547,7 +604,7 @@ function parseTileFeatures(
   discs: Disc[],
   band: number,
 ): OldWorld {
-  const out: OldWorld = { foundations: [], streets: [], pois: [], spots: [], features: [] };
+  const out: OldWorld = { foundations: [], streets: [], addressStreets: [], pois: [], spots: [], features: [], traces: [] };
   if (!vt) return out;
   const conv = (extent: number) => (p: { x: number; y: number }): XY => {
     const [lng, lat] = tilePointToLngLat(z, tx, ty, extent, p.x, p.y);
@@ -557,7 +614,7 @@ function parseTileFeatures(
   const wide = growDiscs(discs, band);
 
 
-  const named: { name: string; pts: XY[] }[] = [];
+  const named: NamedStreet[] = [];
   const tn = vt.layers.transportation_name;
   if (tn) {
     const c = conv(tn.extent);
@@ -565,12 +622,18 @@ function parseTileFeatures(
       const f = tn.feature(i);
       const name = f.type === 2 ? nameOf(f.properties) : undefined;
       if (!name) continue;
-      for (const line of f.loadGeometry()) named.push({ name, pts: line.map(c) });
+      for (const line of f.loadGeometry()) {
+        const pts = line.map(c);
+        named.push({ name, pts });
+        if (STREET_CLASSES.includes(String(f.properties.class))) {
+          // Address lookup can use the street fronting a site just beyond the survey edge.
+          for (const piece of clipPolylineToDiscs(pts, wide)) out.addressStreets.push({ name, pts: piece });
+        }
+      }
     }
   }
-  // Old gardens, industry, railways, wells and house numbers: one find each (house numbers are counted, not kept).
-  const firstPoint = (f: { loadGeometry(): { x: number; y: number }[][] }, c: (p: { x: number; y: number }) => XY, area: boolean): XY | null => {
-    const g = f.loadGeometry();
+  // Old gardens, industry, railways, wells and house numbers: one find per location.
+  const firstPoint = (g: TilePoint[][], c: (p: TilePoint) => XY, area: boolean): XY | null => {
     if (!g[0] || g[0].length === 0) return null;
     if (area) return ringCentroid(g[0].map(c));
     const line = g[0];
@@ -579,9 +642,13 @@ function parseTileFeatures(
   const feature = (kind: FeatureKind, id: string, at: XY | null, where: Disc[], extra: Partial<FindFeature> = {}) => {
     if (at && inDiscs(at[0], at[1], where)) out.features.push({ id, kind, x: at[0], y: at[1], ...extra });
   };
-  for (const [layer, kind, keep] of [
-    ["landcover", "seeds", (p: Record<string, unknown>) => GARDENS.has(String(p.subclass ?? ""))],
-    ["landuse", "parts", (p: Record<string, unknown>) => INDUSTRY.has(String(p.class ?? ""))],
+  const trace = (kind: OldTrace["kind"], geometry: TilePoint[][], extent: number, c: (p: TilePoint) => XY) => {
+    const lines = traceLines(geometry, extent, c, discs);
+    if (lines.length) out.traces.push({ kind, lines });
+  };
+  for (const [layer, kind, traceKind, keep] of [
+    ["landcover", "seeds", "garden", (p: Record<string, unknown>) => GARDENS.has(String(p.subclass ?? ""))],
+    ["landuse", "parts", "industry", (p: Record<string, unknown>) => INDUSTRY.has(String(p.class ?? ""))],
   ] as const) {
     const l = vt.layers[layer];
     if (!l) continue;
@@ -590,7 +657,9 @@ function parseTileFeatures(
       const f = l.feature(i);
       if (f.type !== 3 || !keep(f.properties)) continue;
       const id = idOf(f);
-      feature(kind, id ? `osm:${id}` : `${tag}#${layer}${i}`, firstPoint(f, c, true), discs);
+      const geometry = f.loadGeometry();
+      feature(kind, id ? `osm:${id}` : `${tag}#${layer}${i}`, firstPoint(geometry, c, true), discs);
+      trace(traceKind, geometry, l.extent, c);
     }
   }
   const hn = vt.layers.housenumber;
@@ -600,7 +669,12 @@ function parseTileFeatures(
       const f = hn.feature(i);
       const n = f.properties.housenumber;
       if (f.type !== 1 || typeof n !== "string" || n.length === 0 || n.length > 20) continue;
-      feature("number", `${tag}#hn${i}`, firstPoint(f, c, false), discs, { name: n });
+      // A tile can group distant houses sharing one number into a single multipoint feature.
+      // Keep the first point's save id and key the others by world tile coordinates.
+      for (const [j, p] of f.loadGeometry().flat().entries()) {
+        const id = j === 0 ? `${tag}#hn${i}` : `hn@${z}/${tx * hn.extent + p.x}/${ty * hn.extent + p.y}:${n}`;
+        feature("number", id, c(p), discs, { name: n });
+      }
     }
   }
   const tl = vt.layers.transportation;
@@ -611,7 +685,9 @@ function parseTileFeatures(
       const cls = f.properties.class;
       if (cls === "rail" && f.type === 2) {
         const id = idOf(f);
-        feature("rails", id ? `osm:${id}` : `${tag}#rail${i}`, firstPoint(f, c, false), discs);
+        const geometry = f.loadGeometry();
+        feature("rails", id ? `osm:${id}` : `${tag}#rail${i}`, firstPoint(geometry, c, false), discs);
+        if (f.properties.brunnel !== "tunnel") trace("rail", geometry, tl.extent, c);
         continue;
       }
       if (f.type !== 2 || typeof cls !== "string" || !STREET_CLASSES.includes(cls)) continue;
@@ -685,9 +761,11 @@ export function mergeOldWorld(parts: OldWorld[]): OldWorld {
   return {
     foundations: dedupeFoundations(parts.flatMap((o) => o.foundations)),
     streets: parts.flatMap((o) => o.streets),
+    addressStreets: parts.flatMap((o) => o.addressStreets),
     pois,
     spots,
     features,
+    traces: parts.flatMap((o) => o.traces),
   };
 }
 

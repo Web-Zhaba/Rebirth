@@ -9,7 +9,7 @@ import { mixHex, PALETTE } from "../../ui/palette";
 import { buildingShapes } from "../layers/buildings";
 import { campArea, cityPoint } from "../layers/city";
 import { serviceReach } from "../layers/reach";
-import { ruinFloors, ruinGhosts, ruinHints, ruinStreets, ruinTyped, ruinWalls } from "../layers/ruins";
+import { ruinFloors, ruinGhosts, ruinHints, ruinStreets, ruinTraces, ruinTyped, ruinWalls } from "../layers/ruins";
 import { roadTraffic } from "../layers/traffic";
 import { roadLines } from "../layers/roads";
 import { ruinsAutoShown, ruinsShown } from "../ruinsShown";
@@ -57,6 +57,10 @@ export const GAME_LAYERS: OverlayLayer[] = [
     style: { kind: "fill", color: (p) => String(p.c), opacity: (p) => ({ restored: 0.12, restoring: 0.3, lost: 0.2 })[ruinState(p)] ?? (p.dim === 1 ? 0.2 : 0.5) },
   },
   { source: "ruins-streets", maxMpp: z(12), style: { kind: "line", color: (p) => (p.bridge ? PALETTE.pencil : PALETTE.warn), widthM: (p) => Number(p.w), widthPx: 1, opacity: (p) => (p.bridge ? 0.6 : 0.3) } },
+  { source: "ruins-traces", maxMpp: z(14), style: { kind: "line", filter: (p) => p.kind === "garden", color: PALETTE.okFill, widthPx: 1.5, dash: [4, 3], opacity: 0.56 } },
+  { source: "ruins-traces", maxMpp: z(14), style: { kind: "line", filter: (p) => p.kind === "industry", color: PALETTE.warnFill, widthPx: 1.5, dash: [8, 3], opacity: 0.63 } },
+  { source: "ruins-traces", maxMpp: z(13), style: { kind: "line", filter: (p) => p.kind === "rail", color: PALETTE.ink2, widthPx: 4, opacity: 0.76 } },
+  { source: "ruins-traces", maxMpp: z(13), style: { kind: "line", filter: (p) => p.kind === "rail", color: PALETTE.pencilFaint, widthPx: 2.5, dash: [2, 2], opacity: 0.88 } },
   { source: "ruins-walls", maxMpp: z(14), style: { kind: "line", color: PALETTE.pencil, widthPx: 1.2, opacity: 0.85, filter: (p) => p.thin === 1 } },
   // surveyed outlines nobody has dug yet, dashed; a dig under way draws its outline solid as the work goes
   { source: "ruins-ghosts", maxMpp: z(14), style: { kind: "line", color: PALETTE.pencil, widthPx: 1.6, opacity: 0.9, dash: [3, 2], filter: (p) => p.dig === 0 } },
@@ -105,6 +109,7 @@ const SOURCES: [string, ReadonlySignal<FeatureCollection>][] = [
   ["ruins-floors", shownRuins(ruinFloors)],
   ["ruins-typed", shownRuins(ruinTyped)],
   ["ruins-streets", shownRuins(ruinStreets)],
+  ["ruins-traces", shownRuins(ruinTraces)],
   ["ruins-walls", shownRuins(ruinWalls)],
   ["ruins-ghosts", shownRuins(ruinGhosts)],
   ["ruins-hints", shownRuins(ruinHints)],

@@ -1,4 +1,5 @@
 import { BUILDINGS } from "./buildings";
+import { archiveArticle, archivePageName } from "./articles";
 import { addChronicle } from "./chronicle";
 import { salvagedStone } from "./excavation";
 import { foundationScale, foundationsTaken, lotRing } from "./foundationLots";
@@ -157,7 +158,12 @@ export function completeExcavations(s: SimState): SimState {
 function reportFinds(before: SimState, after: SimState, at: [number, number]): SimState {
   const had = foundIds(before);
   const now = foundIds(after);
-  const fresh = catalogue(after).filter((i) => now.has(i.id) && !had.has(i.id));
+  const fresh = catalogue(after).flatMap((i) => {
+    if (!now.has(i.id) || had.has(i.id)) return [];
+    if (i.kind !== "page") return [i];
+    const article = archiveArticle(i.id, after.articles);
+    return article ? [{ ...i, name: archivePageName(article.title) }] : [];
+  });
   if (fresh.length === 0) return after;
   const names = fresh.slice(0, 3).map((i) => i.name).join(", ") + (fresh.length > 3 ? L(` и ещё ${fresh.length - 3}`, ` and ${fresh.length - 3} more`) : "");
   let events = say(after.events, after.gameMinutes, "heritage", L(`Находки: ${names}`, `Finds: ${names}`), at);

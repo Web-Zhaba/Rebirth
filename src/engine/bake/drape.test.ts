@@ -1,9 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { biomeColor, C } from "../../world/biome";
-import { coverIdOf } from "../../world/forestMix";
-import { COVER_BLOCKS, coverBlocks, DRAPE_SIZE, packDrape, pageMpp, rasterCover, sourceOf, type DrapeSource } from "./drape";
+import { coverIdOf, coverShares } from "../../world/forestMix";
+import { WONDERS } from "../../world/wonders";
+import { lngLatToTile } from "../geo/mercator";
+import { COVER_BLOCKS, COVER_CHANNELS, coverBlocks, DRAPE_SIZE, packDrape, pageMpp, rasterCover, sourceOf, type DrapeSource } from "./drape";
 
 describe("drape", () => {
+  it("distinguishes forested wetlands from open marsh", () => {
+    for (const sub of ["mangrove", "swamp"]) expect(coverShares(coverIdOf("wetland", sub)).tree).toBe(true);
+    expect(coverShares(coverIdOf("wetland", "marsh")).tree).toBe(false);
+  });
+
+  it("keeps woods off the model at Corcovado while leaving the surrounding forest", () => {
+    const site = WONDERS.christTheRedeemer;
+    const z = 16, loc = lngLatToTile(site.lng, site.lat, z);
+    const x = Math.floor(loc.x), y = Math.floor(loc.y);
+    const src: DrapeSource = { extent: 4096, features: [{ kind: "land", color: "", cls: "wood", sub: "",
+      rings: [[0, 0, 4096, 0, 4096, 4096, 0, 4096]] }] };
+    const cover = rasterCover(src, z, x, y, null);
+    const at = Math.floor((loc.y - y) * DRAPE_SIZE) * DRAPE_SIZE + Math.floor((loc.x - x) * DRAPE_SIZE);
+    expect(cover[at]).toBe(0);
+    expect(cover).toContain(coverIdOf("wood", ""));
+  });
+
   it("pages up to z12 read their own tile, deeper ones a square of the z12 ancestor", () => {
     expect(sourceOf(9, 300, 150)).toEqual({ z: 9, x: 300, y: 150, dz: 0 });
     expect(sourceOf(15, 8 * 1000 + 3, 8 * 2000 + 7)).toEqual({ z: 12, x: 1000, y: 2000, dz: 3 });
@@ -53,8 +72,23 @@ describe("drape", () => {
     expect(new Set(c)).toEqual(new Set([0, wood, marsh]));
     const blocks = coverBlocks(c);
     expect(blocks[0]).toBe(1); // top-left block: all wood, trees
-    expect(blocks[(COVER_BLOCKS - 1) * 4 + 2]).toBeCloseTo(0.7, 5); // top-right block: marsh, its reed share
-    expect(blocks[(COVER_BLOCKS - 1) * 4]).toBe(0);
+    expect(blocks[(COVER_BLOCKS - 1) * COVER_CHANNELS + 2]).toBeCloseTo(0.7, 5); // top-right block: marsh, its reed share
+    expect(blocks[(COVER_BLOCKS - 1) * COVER_CHANNELS]).toBe(0);
+  });
+
+  it("keeps open tundra habitat distinct from ice and submerged ground", () => {
+    const src: DrapeSource = { extent: 4096, features: [
+      { kind: "land", color: "", cls: "ice", sub: "", rings: [[0, 0, 2048, 0, 2048, 4096, 0, 4096]] },
+    ] };
+    const water = new Uint8ClampedArray(DRAPE_SIZE * DRAPE_SIZE * 4);
+    water[220 * 4] = 255;
+    const cover = rasterCover(src, 12, 0, 0, water);
+    expect(cover[10]).toBe(0);
+    expect(cover[220]).toBe(0);
+    expect(cover[240]).toBe(coverIdOf("unmapped", ""));
+    const blocks = coverBlocks(cover);
+    expect(blocks[4]).toBe(0);
+    expect(blocks[(COVER_BLOCKS - 1) * COVER_CHANNELS + 4]).toBe(1);
   });
 
   it("fills a ring with a hole by even-odd", () => {
@@ -64,6 +98,6 @@ describe("drape", () => {
     };
     const c = rasterCover(src, 12, 0, 0, null);
     expect(c[10 * DRAPE_SIZE + 10]).toBe(coverIdOf("rock", ""));
-    expect(c[128 * DRAPE_SIZE + 128]).toBe(0);
+    expect(c[128 * DRAPE_SIZE + 128]).toBe(coverIdOf("unmapped", ""));
   });
 });

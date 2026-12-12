@@ -1,4 +1,5 @@
 import { landAt } from "../world/landcover";
+import { biomeAtLocation } from "../world/biomeMap";
 import { terrainAt } from "../world/terrain";
 import type { ElevationSampler, TerrainSampler } from "./handler";
 
@@ -10,3 +11,4 @@ export const worldSampler: TerrainSampler = async (frame, x, y) => {
 };
 
 export const worldElevation: ElevationSampler = async (lng, lat) => (await terrainAt(lng, lat)).elevation;
+export const worldBiome = async (lng: number, lat: number) => (await biomeAtLocation(lng, lat)).key;

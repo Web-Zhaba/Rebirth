@@ -1,7 +1,8 @@
 import { calendar, DAYS_PER_SEASON } from "../sim/clock";
 import { TREE_COLORS } from "../ui/palette";
-import { Mesh, revolve, rgb, type Model, type XY } from "./modelGeometry";
-import type { TreeKind } from "./treeScatter";
+import { Mesh, revolve, rgb, type Model, type P3, type RGB } from "./modelGeometry";
+import { TREE_HEIGHT, TREE_KINDS, type TreeKind } from "../world/trees";
+import { SHAPES, TREE_LOOK, type Branch } from "./treeShapes";
 
 // One tree of each kind, 1 m tall, on the shared mesh of modelGeometry.ts; the forest (engine/scene/treeAtlas.ts) scales, turns
 // and sways each instance. `crown` marks the vertices of the foliage (1) against the trunk (0): the layer recolours
@@ -12,60 +13,10 @@ export interface TreeModel extends Model {
   crown: number[]; // per vertex
 }
 
-// How the layer treats each kind: a typical height (m, sets how far it is drawn), what turns its crown with the year
-// (leaves, reeds, nothing) and how much it sways in the wind.
-export const KIND_INFO: Record<TreeKind, { tall: number; season: "leaf" | "reed" | null; sway: number }> = {
-  conifer: { tall: 12, season: null, sway: 1 },
-  broadleaf: { tall: 12, season: "leaf", sway: 1 },
-  birch: { tall: 12, season: "leaf", sway: 1 },
-  bush: { tall: 1.5, season: "leaf", sway: 1.5 },
-  reed: { tall: 1.8, season: "reed", sway: 5 },
-  boulder: { tall: 1.2, season: null, sway: 0 },
-};
-
-// The colour a kind's crown is built with (seasonal crowns keep its light and shade when recoloured).
-export const leafOf = (kind: TreeKind): string =>
-  kind === "conifer" ? TREE_COLORS.conifer : kind === "reed" ? TREE_COLORS.reed : kind === "boulder" ? TREE_COLORS.stone : TREE_COLORS.summer;
-
-type Shaped = "conifer" | "broadleaf" | "birch" | "bush";
-// Profiles of revolution: (radius, height) bottom to top, in tree heights.
-const SHAPES: Record<Shaped, { trunk: XY[]; bark: string; crowns: { at: XY; z: number; prof: XY[] }[] }> = {
-  // a spruce: three stacked cones
-  conifer: {
-    trunk: [[0.035, 0], [0.022, 0.3]],
-    bark: TREE_COLORS.bark,
-    crowns: [
-      { at: [0, 0], z: 0.1, prof: [[0.27, 0], [0, 0.45]] },
-      { at: [0, 0], z: 0.34, prof: [[0.21, 0], [0, 0.42]] },
-      { at: [0, 0], z: 0.58, prof: [[0.14, 0], [0, 0.42]] },
-    ],
-  },
-  // an oak or a lime: a broad round crown and a smaller lump on one side
-  broadleaf: {
-    trunk: [[0.05, 0], [0.035, 0.45]],
-    bark: TREE_COLORS.bark,
-    crowns: [
-      { at: [0, 0], z: 0.3, prof: [[0.06, 0], [0.3, 0.08], [0.38, 0.25], [0.34, 0.45], [0.2, 0.62], [0, 0.7]] },
-      { at: [0.17, 0.08], z: 0.4, prof: [[0.05, 0], [0.2, 0.08], [0.22, 0.2], [0.13, 0.33], [0, 0.38]] },
-    ],
-  },
-  // a birch: a pale slim trunk and a narrow crown
-  birch: {
-    trunk: [[0.028, 0], [0.018, 0.62]],
-    bark: TREE_COLORS.birchBark,
-    crowns: [{ at: [0, 0], z: 0.35, prof: [[0.04, 0], [0.17, 0.1], [0.2, 0.3], [0.14, 0.5], [0, 0.65]] }],
-  },
-  // a bush: three leafy lumps from the ground, no trunk to see
-  bush: {
-    trunk: [],
-    bark: TREE_COLORS.bark,
-    crowns: [
-      { at: [0, 0], z: 0, prof: [[0.12, 0], [0.4, 0.15], [0.45, 0.45], [0.32, 0.8], [0, 1]] },
-      { at: [0.32, 0.12], z: 0, prof: [[0.1, 0], [0.3, 0.12], [0.32, 0.35], [0.2, 0.6], [0, 0.7]] },
-      { at: [-0.22, -0.28], z: 0, prof: [[0.1, 0], [0.26, 0.1], [0.28, 0.3], [0.17, 0.5], [0, 0.58]] },
-    ],
-  },
-};
+export const leafOf = (kind: TreeKind): string => TREE_LOOK[kind].leaf;
+export const KIND_INFO = Object.fromEntries(TREE_KINDS.map((kind) => [
+  kind, { tall: TREE_HEIGHT[kind], season: TREE_LOOK[kind].season, sway: TREE_LOOK[kind].sway },
+])) as Record<TreeKind, { tall: number; season: "leaf" | "reed" | null; sway: number }>;
 
 const hash1 = (k: number) => {
   const x = Math.sin(k * 127.1 + 311.7) * 43758.5453;
@@ -106,35 +57,64 @@ function boulder(mesh: Mesh): void {
 // flat crown seen from straight above.
 export const TREE_LODS = 3;
 
-// The flat crown: its radius and height in tree heights.
-const FLAT: Record<TreeKind, { r: number; z: number }> = {
-  conifer: { r: 0.24, z: 0.45 },
-  broadleaf: { r: 0.37, z: 0.6 },
-  birch: { r: 0.2, z: 0.65 },
-  bush: { r: 0.45, z: 0.7 },
-  reed: { r: 0.25, z: 0.6 },
-  boulder: { r: 0.55, z: 0.8 },
-};
+// Tapered limbs also form the buttresses of the kapok and the exposed roots of the mangrove.
+function branch(mesh: Mesh, limb: Branch, color: RGB): void {
+  const { from, to, base, tip } = limb;
+  const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
+  const lower: number[] = [], upper: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    const angle = i * Math.PI * 2 / 5;
+    const x = Math.cos(angle), y = Math.sin(angle);
+    const z = (base - tip - dx * x - dy * y) / dz;
+    const len = Math.hypot(1, z);
+    const normal: P3 = [x / len, y / len, z / len];
+    lower.push(mesh.vert(from[0] + base * x, from[1] + base * y, from[2], normal, color));
+    upper.push(mesh.vert(to[0] + tip * x, to[1] + tip * y, to[2], normal, color));
+  }
+  for (let i = 0; i < 5; i++) {
+    const next = (i + 1) % 5;
+    mesh.idx(lower[i], lower[next], upper[next]);
+    mesh.idx(lower[i], upper[next], upper[i]);
+  }
+}
+
+// An arching palm frond is two folded leaflets joined along a raised midrib.
+function fronds(mesh: Mesh, color: RGB): void {
+  for (let i = 0; i < 11; i++) {
+    const a = i * 2.4, x = Math.cos(a), y = Math.sin(a);
+    const span = i % 2 ? 0.29 : 0.44;
+    const tipZ = i % 2 ? 0.87 : 0.68;
+    const root: P3 = [0, 0, 0.86], ridge: P3 = [x * 0.16, y * 0.16, 1];
+    const tip: P3 = [x * span, y * span, tipZ];
+    for (const side of [-1, 1]) {
+      const edge: P3 = [ridge[0] + side * 0.06 * y, ridge[1] - side * 0.06 * x, 0.945];
+      mesh.flat(root, ridge, edge, color);
+      mesh.flat(ridge, tip, edge, color);
+    }
+  }
+}
 
 export function buildTree(kind: TreeKind, lod: 0 | 2 = 0): TreeModel {
   const mesh = new Mesh({ cx: 0, cy: 0, ux: 1, uy: 0, len: 0, wid: 0 });
   const leaf = rgb(leafOf(kind));
   let trunkVerts = 0;
   let headsFrom = Infinity; // the reeds' heads: not crown
-  if (lod === 0 && kind === "reed") headsFrom = reeds(mesh);
-  else if (lod === 0 && kind === "boulder") boulder(mesh);
-  else if (lod === 0) {
-    const sh = SHAPES[kind as Shaped];
-    if (sh.trunk.length) revolve(mesh, 0, 0, 0, sh.trunk, rgb(sh.bark), 5);
-    trunkVerts = mesh.m.positions.length / 3;
-    for (const c of sh.crowns) revolve(mesh, c.at[0], c.at[1], c.z, c.prof, leaf, 7);
-  } else {
+  if (lod === 2) {
     // a hexagon, lighter in the middle (the top of the crown) than at the rim
-    const { r, z } = FLAT[kind];
+    const { r, z } = TREE_LOOK[kind];
     const up: [number, number, number] = [0, 0, 1];
     const mid = mesh.vert(0, 0, z, up, leaf.map((v) => Math.min(1, v * 1.25)) as typeof leaf);
     const rim = Array.from({ length: 6 }, (_, k) => mesh.vert(Math.cos((k * Math.PI) / 3) * r, Math.sin((k * Math.PI) / 3) * r, z, up, leaf.map((v) => v * 0.7) as typeof leaf));
     for (let k = 0; k < 6; k++) mesh.idx(mid, rim[k], rim[(k + 1) % 6]);
+  } else if (kind === "reed") headsFrom = reeds(mesh);
+  else if (kind === "boulder") boulder(mesh);
+  else {
+    const sh = SHAPES[kind];
+    if (sh.trunk.length) revolve(mesh, 0, 0, 0, sh.trunk, rgb(sh.bark), 5);
+    for (const limb of sh.branches ?? []) branch(mesh, limb, rgb(sh.bark));
+    trunkVerts = mesh.m.positions.length / 3;
+    if (kind === "palm") fronds(mesh, leaf);
+    for (const c of sh.crowns) revolve(mesh, c.at[0], c.at[1], c.z, c.prof, leaf, 7);
   }
   const n = mesh.m.positions.length / 3;
   return { ...mesh.m, crown: Array.from({ length: n }, (_, i) => (i < trunkVerts || i >= headsFrom ? 0 : 1)) };

@@ -73,6 +73,10 @@ function pier(c: Ctx): void {
   revolve(c.mesh, cb[0], cb[1], deck, [[0.2, 0], [0.28, 0.2], [0.3, 0.32], [0.24, 0.32], [0, 0.26]], basket, 8);
   for (const s of [-0.1, 0.1]) prism(c.mesh, rect(cb[0] + s - 0.03, cb[1] - 0.12, cb[0] + s + 0.03, cb[1] + 0.12), deck + 0.26, deck + 0.38, silver, shade(silver, 0.8));
   revolve(c.mesh, hl - 0.7, vs, deck, [[0.3, 0], [0.3, 0.12], [0.18, 0.12], [0.18, 0.02], [0, 0.02]], rgb(TOWN_COLORS.hide[0]), 10);
+  c.workSpot(ur - 0.72, hw * 0.21, 0, deck);
+  c.workSpot(ur + 0.72, -hw * 0.25, Math.PI, deck);
+  c.workSpot(hl - 0.55, hw * 0.24, 0, deck);
+  c.workSpot(cb[0] - 0.72, cb[1], 0, deck);
 }
 
 export const fisherModel: TownModel = { build: pier, seat: "piles" };

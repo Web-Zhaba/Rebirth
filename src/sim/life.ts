@@ -292,6 +292,8 @@ function restsOf(s: SimState, sch: Schedule): Rest[] {
     return sites[site].spot(who);
   };
   const idle = sites.length ? idleWorkplaces(s) : new Set<number>();
+  const staffed = new Map<number, number>();
+  const hours = { from: sch.workFrom, to: sch.workTo };
   return all.map((r) => {
     const age = ageOf(r.born, s.gameMinutes);
     const a = 2 * Math.PI * unit(r.id, 8);
@@ -300,10 +302,16 @@ function restsOf(s: SimState, sch: Schedule): Rest[] {
     const job = r.job !== null && !r.inClass ? s.buildings[r.job] : undefined;
     const artel = sites.length > 0 && isAdultAge(age) && !r.inClass && (toloka || r.job === null || idle.has(r.job));
     const spot = artel ? crewSpot(r.id) : null;
-    const builder = spot !== null;
-    const at = builder ? spot : artel ? undefined : isWorkplace(job) ? (BUILDINGS[job.template]?.outdoors ? spotOn(job.footprint, r.id, centre(job)) : null) : undefined;
-    const work = at !== undefined ? { at, from: sch.workFrom, to: sch.workTo, ...(builder && { build: true }) } : undefined;
-    return { who: r.id, sex: r.sex, age, home, ...(work && { work }) };
+    const rest: Rest = { who: r.id, sex: r.sex, age, home };
+    if (spot !== null) rest.work = { at: spot, ...hours, build: true };
+    else if (!artel && isWorkplace(job)) {
+      if (BUILDINGS[job.template]?.outdoors) {
+        const index = staffed.get(job.id) ?? 0;
+        staffed.set(job.id, index + 1);
+        rest.work = { at: spotOn(job.footprint, r.id, centre(job)), ...hours, station: { building: job.id, index } };
+      } else rest.work = { at: null, ...hours };
+    }
+    return rest;
   });
 }
 

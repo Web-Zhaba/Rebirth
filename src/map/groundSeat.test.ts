@@ -29,6 +29,8 @@ describe("groundSeat", () => {
     const ground = (x: number) => 100 + x * 0.5; // 3 m across the lot
     const s = seatPier(m, lot, ground);
     expect(s.positions.length).toBe(m.positions.length);
+    expect(m.workSpots?.[0].height).toBe(0.6);
+    expect(s.workSpots?.[0].height).toBeCloseTo(103.6);
     for (let k = 0; k < m.positions.length; k += 3) {
       const z0 = m.positions[k + 2], z1 = s.positions[k + 2];
       if (z0 > 0.01) expect(z1).toBeCloseTo(z0 + 103, 9);

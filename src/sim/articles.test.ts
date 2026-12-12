@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ARTICLE_CAP, addArticles, parseArticles } from "./articles";
+import { ARTICLE_CAP, addArticles, articlesInLanguage, chronicleInLanguage, parseArticles } from "./articles";
 import { emptyGrowth } from "./growth";
 import { Handler, type Storage } from "./handler";
 import type { ArticleInput, FromWorker } from "./protocol";
@@ -66,6 +66,34 @@ describe("addArticles", () => {
     expect(s.articles).toHaveLength(ARTICLE_CAP);
     expect(s.articles[ARTICLE_CAP - 1].id).toBe("ru:500");
     expect(ok(s, [art(9999)])).toBe(s);
+  });
+  it("adds a linked translation to an older save without a second discovery", () => {
+    const old = ok(town(), [art(1, { title: "Эйфелева башня" })]);
+    const chronicle = [{ at: 500, kind: "article", text: "В записной книжке: «Эйфелева башня»" }];
+    const en = art(2, { id: "en:2", lang: "en", title: "Eiffel Tower", url: "https://en.wikipedia.org/?curid=2", wikidata: "Q243", alternateTitle: "Эйфелева башня" });
+    const s = ok({ ...old, chronicle, gameMinutes: 600 }, [en]);
+    expect(s.chronicle).toBe(chronicle);
+    expect(s.articles[1].at).toBe(500);
+    expect(parseArticles(s.articles)).toEqual(s.articles);
+    expect(articlesInLanguage(s.articles, "ru").map((a) => a.title)).toEqual(["Эйфелева башня"]);
+    expect(articlesInLanguage(s.articles, "en").map((a) => a.title)).toEqual(["Eiffel Tower"]);
+    expect(chronicleInLanguage(s.chronicle, s.articles, "en")).toEqual([{ at: 500, kind: "article", text: "In the notebook: “Eiffel Tower”" }]);
+    expect(chronicleInLanguage(s.chronicle, old.articles, "en")).toEqual([]);
+  });
+
+  it("shows one local entry or chronicle line from a bilingual save that had already recorded both", () => {
+    const ru = art(1, { title: "Здание", wikidata: "Q10" });
+    const en = art(2, { id: "en:2", lang: "en", title: "Building", url: "https://en.wikipedia.org/?curid=2", wikidata: "Q10" });
+    const all = parseArticles([{ ...ru, at: 500 }, { ...en, at: 600 }]);
+    const chronicle = [
+      { at: 500, kind: "article", text: "В записной книжке: «Здание»" },
+      { at: 600, kind: "article", text: "В записной книжке: «Building»" },
+      { at: 600, kind: "other", text: "A town event" },
+    ];
+    expect(articlesInLanguage(all, "ru").map((a) => a.id)).toEqual(["ru:1"]);
+    expect(articlesInLanguage(all, "en").map((a) => a.id)).toEqual(["en:2"]);
+    expect(chronicleInLanguage(chronicle, all, "ru").map((e) => e.text)).toEqual([chronicle[0].text, chronicle[2].text]);
+    expect(chronicleInLanguage(chronicle, all, "en").map((e) => e.text)).toEqual(["In the notebook: “Building”", chronicle[2].text]);
   });
 });
 

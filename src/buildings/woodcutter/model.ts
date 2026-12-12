@@ -15,9 +15,14 @@ function choppingBlock(c: Ctx, p: XY): void {
 // Woodcutter's: an open log yard: two stacks of logs, a chopping block, a small lean-to for the tools.
 function logYard(c: Ctx): void {
   const L = c.hl, W = c.hw;
-  logStack(c, [-L * 0.85, -W * 0.45], [L * 0.85, -W * 0.45], 3);
-  logStack(c, [-L * 0.85, W * 0.25], [L * 0.2, W * 0.25], 2);
-  choppingBlock(c, [L * 0.55, W * 0.45]);
+  const longV = -W * 0.45, shortV = W * 0.25;
+  logStack(c, [-L * 0.85, longV], [L * 0.85, longV], 3);
+  logStack(c, [-L * 0.85, shortV], [L * 0.2, shortV], 2);
+  const block: XY = [L * 0.55, W * 0.45];
+  choppingBlock(c, block);
+  c.workSpot(block[0], block[1] - 0.75, Math.PI / 2);
+  for (const u of [-L * 0.6, L * 0.12]) c.workSpot(u, longV + 0.92, -Math.PI / 2);
+  for (const u of [-L * 0.6, -L * 0.18]) c.workSpot(u, shortV + 0.8, -Math.PI / 2);
 }
 
 export const woodcutterModel: TownModel = { build: logYard };

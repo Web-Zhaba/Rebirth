@@ -1,20 +1,19 @@
-import { effect } from "@preact/signals";
 import type { Engine } from "../../engine/engine";
 import { geodeticToEcef } from "../../engine/geo/ellipsoid";
 import { lngLatToTile } from "../../engine/geo/mercator";
 import { vectorTileUrl } from "../../world/tiles";
 import { placeLabelsOn } from "../placeNames";
-import { LABEL_PX, labelTileZoom, pickLabels, type LabelBox } from "./labelLayout";
+import { LABEL_PX, labelTileZoom, pickLabels, placeLabelVisible, type LabelBox } from "./labelLayout";
 import { labelSight } from "./labelSight";
-import type { FromPlaceWorker, Place, ToPlaceWorker } from "./placeWorker";
+import type { Place } from "./placeTile";
+import type { FromPlaceWorker, ToPlaceWorker } from "./placeWorker";
 import { lang } from "../../i18n";
 
-// Old place names on the engine: DOM text over the canvas, faint like pencil notes in an atlas (the look of the old
-// MapLibre symbol layer). Names come from the OpenMapTiles `place` layer of the tiles around the camera target at the
-// zoom a web map would show (cities from afar, hamlets close up); every frame they are projected, the important ones
-// placed first and the rest dropped where they would overlap. The tiles are read in a worker (placeWorker.ts).
+// Place and landmark names from tiles around the camera target. The worker reads the vector data; each frame
+// labels are projected and placed in priority order so settlement names stay legible among natural landmarks.
 
 const RADIUS = 2; // tiles around the target's tile: a 5 x 5 block
+const NATURE_RADIUS = 1; // when only natural landmarks are visible, keep requests near the camera
 const CACHE = 96;
 const FAR = 6; // names farther from the eye than this many camera distances are dropped (the horizon of pitched views)
 const MARGIN = 40; // px beyond the canvas edge a label may still be placed from
@@ -71,14 +70,14 @@ export function attachPlaceLabels(engine: Engine, container: HTMLElement): void 
 
   // The tiles the view wants; the ones drawn switch over only once all of them are in, so names do not blink while
   // the zoom changes.
-  const want = (): string[] => {
+  const want = (showSettlements: boolean): string[] => {
     const s = engine.state;
     const mpp = engine.metersPerPixel();
     const z = labelTileZoom(mpp, s.lat);
     const n = 2 ** z;
     const c = lngLatToTile(s.lng, s.lat, z);
     const keys: string[] = [];
-    const r = Math.min(RADIUS, Math.floor((n - 1) / 2));
+    const r = Math.min(showSettlements ? RADIUS : NATURE_RADIUS, Math.floor((n - 1) / 2));
     for (let dy = -r; dy <= r; dy++)
       for (let dx = -r; dx <= r; dx++) {
         const y = Math.floor(c.y) + dy;
@@ -111,6 +110,7 @@ export function attachPlaceLabels(engine: Engine, container: HTMLElement): void 
     if (!n) {
       const el = document.createElement("div");
       el.className = "engine-place-label";
+      if (p.cls === "river" || p.cls === "water") el.classList.add("engine-place-label--water");
       el.textContent = p.name;
       el.style.fontSize = `${LABEL_PX[p.cls]}px`;
       layer.append(el);
@@ -120,26 +120,26 @@ export function attachPlaceLabels(engine: Engine, container: HTMLElement): void 
     return n;
   };
 
-  effect(() => {
-    layer.style.display = placeLabelsOn.value ? "" : "none";
-  });
-
   const hidden = labelSight(engine);
   engine.onFrame(() => {
-    if (!placeLabelsOn.peek() || !engine.view) return;
-    const keys = want();
+    if (!engine.view) return;
+    const showSettlements = placeLabelsOn.peek();
+    const keys = want(showSettlements);
     if (keys.every((k) => Array.isArray(tiles.get(k)))) shown = keys;
     const w = engine.width;
     const h = engine.height;
     const eye = engine.view.eye;
-    const far = FAR * engine.state.distance + 2000;
+    const distance = engine.state.distance;
+    const far = FAR * distance + 2000;
     const places: Place[] = [];
     const boxes: LabelBox[] = [];
     const seen = new Set<string>();
+    const diagonal = Math.hypot(w, h) || 1;
     for (const k of shown) {
       const list = tiles.get(k);
       if (!Array.isArray(list)) continue;
       for (const p of list) {
+        if (!placeLabelVisible(p.cls, distance, showSettlements)) continue;
         if (seen.has(p.key)) continue;
         seen.add(p.key);
         const g = engine.groundAt(p.lat, p.lng) ?? 0;
@@ -149,7 +149,8 @@ export function attachPlaceLabels(engine: Engine, container: HTMLElement): void 
         if (!s || s[0] < -MARGIN || s[1] < -MARGIN || s[0] > w + MARGIN || s[1] > h + MARGIN) continue;
         if (hidden(p.key, p.lat, p.lng, g)) continue;
         places.push(p);
-        boxes.push({ x: s[0], y: s[1], w: width(p), h: LABEL_PX[p.cls] * 1.3, priority: p.priority });
+        const offset = p.group ? Math.hypot(s[0] - w / 2, s[1] - h / 2) / diagonal : 0;
+        boxes.push({ x: s[0], y: s[1], w: width(p), h: LABEL_PX[p.cls] * 1.3, priority: p.priority + offset, group: p.group });
       }
     }
     const now = performance.now();

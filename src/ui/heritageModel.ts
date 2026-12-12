@@ -1,4 +1,5 @@
 import { BUILDINGS, floorsOf, type Materials } from "../sim/buildings";
+import { articleVersion } from "../sim/articles";
 import { domainName, type DomainId } from "../sim/domains";
 import { foundationScale, sizeBlocker } from "../sim/foundationLots";
 import { canPlaceOnFoundation } from "../sim/growth";
@@ -10,7 +11,7 @@ import { TYPICAL_LOCAL } from "../sim/monuments";
 import { SERVICES, isService } from "../sim/services";
 import { lockReason } from "../sim/tech";
 import type { FoundFoundation, FoundState, SimState, StoredArticle } from "../sim/types";
-import { decimal, L, plural } from "../i18n";
+import { decimal, L, lang, plural } from "../i18n";
 
 // Pure view model of the heritage panel: what a typed old building is, and what
 // bringing it back "as it was" costs and gives. That is ordinary construction of the purpose that matches its old kind;
@@ -60,7 +61,8 @@ const norm = (s: string): string => s.trim().toLowerCase().replace(/ё/g, "е");
 export function articleFor(name: string | undefined, articles: readonly StoredArticle[]): { title: string; url: string } | null {
   if (!name) return null;
   const n = norm(name);
-  const a = articles.find((x) => norm(x.title) === n);
+  const a = articles.find((x) => x.lang === lang && (norm(x.title) === n || (x.alternateTitle && norm(x.alternateTitle) === n)))
+    ?? articles.flatMap((x) => norm(x.title) === n ? articleVersion(x, articles, lang) ?? [] : [])[0];
   return a ? { title: a.title, url: a.url } : null;
 }
 

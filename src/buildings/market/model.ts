@@ -11,9 +11,11 @@ function market(c: Ctx): void {
   prism(c.mesh, c.uv, 0, 0.03, dust, dust);
   const cols = Math.max(1, Math.floor((c.hl * 2 - 0.6) / 3));
   const sw = (c.hl * 2 - 0.6) / cols;
+  const stallU = (k: number) => -c.hl + 0.3 + sw * (k + 0.5);
+  const frontV = c.hw - 2.2;
   for (const side of [-1, 1])
     for (let k = 0; k < cols; k++) {
-      const cu = -c.hl + 0.3 + sw * (k + 0.5), back = side * (c.hw - 0.3), front = side * (c.hw - 2.2);
+      const cu = stallU(k), back = side * (c.hw - 0.3), front = side * frontV;
       const hw = sw / 2 - 0.25;
       const stripeA = pick(c, TOWN_COLORS.goods), stripeB = pick(c, TOWN_COLORS.trim);
       const n = 4;
@@ -29,6 +31,8 @@ function market(c: Ctx): void {
       for (const du of [-0.6, 0, 0.6]) if (Math.abs(du) < hw - 0.2 && c.r() < 0.8) prism(c.mesh, square(cu + du, front + side * 0.35, 0.38), 0.9, 0.9 + range(c, 0.15, 0.35), pick(c, TOWN_COLORS.goods), pick(c, TOWN_COLORS.goods));
       if (c.r() < 0.6) barrel(c, [cu + hw - 0.35, back - side * 0.5]);
     }
+  for (let k = 0; k < cols; k++)
+    for (const side of [-1, 1]) c.workSpot(stallU(k), side * (frontV + 1.15), -side * Math.PI / 2, 0.03);
 }
 
 export const marketModel: TownModel = { build: market };

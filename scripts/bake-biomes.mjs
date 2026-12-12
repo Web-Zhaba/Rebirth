@@ -8,35 +8,20 @@
 // The shapefile, dBase and PNG formats are read and written here directly: the script runs once per dataset update,
 // and the three formats need about as much code as wiring a library would.
 import { readFileSync, writeFileSync } from "node:fs";
+import { BIOMES } from "../src/world/biomeCatalog.ts";
 import { crc32, deflateSync } from "node:zlib";
 
 const W = 4096;
 const H = 2048;
 
-// RESOLVE BIOME_NUM -> game class id (src/world/biomes.ts BIOMES, same order). Unlisted numbers (lakes) stay 0.
-const CLASS_OF = {
-  1: 1, // tropical moist broadleaf -> rainforest
-  2: 2, // tropical dry broadleaf -> dry tropical forest
-  3: 2, // tropical conifer -> dry tropical forest
-  7: 3, // tropical grassland, savanna -> savanna
-  4: 4, // temperate broadleaf and mixed
-  5: 5, // temperate conifer
-  6: 6, // boreal forest -> taiga
-  8: 7, // temperate grassland -> steppe
-  9: 8, // flooded grassland -> swamp
-  10: 9, // montane grassland -> mountain meadow
-  11: 10, // tundra
-  12: 11, // mediterranean
-  13: 12, // desert and xeric shrubland
-  14: 13, // mangroves
-};
-const ICE = 14; // the "Rock and Ice" ecoregion (its BIOME_NUM is N/A)
-
-// Preview colours (the far colours of src/world/biomes.ts), for checking the bake by eye.
-const PREVIEW = [
-  "#16324c", "#1f3a1c", "#3d4a26", "#7a7140", "#33482a", "#26362a", "#263224", "#77754a",
-  "#3f5236", "#6b6a4d", "#6a6a55", "#5d6040", "#a08a5c", "#2b4028", "#dfe8e6",
-];
+// Ecoregions in a narrower game biome take precedence over their broad RESOLVE biome.
+const classOf = new Map();
+const regionOf = new Map();
+for (const [i, biome] of BIOMES.entries()) {
+  if (biome.resolveBiome !== undefined) classOf.set(biome.resolveBiome, i + 1);
+  for (const region of biome.resolveRegions ?? []) regionOf.set(region, i + 1);
+}
+const PREVIEW = ["#16324c", ...BIOMES.map((biome) => biome.far)];
 
 const [base, out = "src/world/biomes.png", preview] = process.argv.slice(2);
 if (!base) {
@@ -170,13 +155,13 @@ function png(width, height, channels, pixels) {
   ]);
 }
 
-const rows = readDbf(readFileSync(`${base}.dbf`), ["ECO_NAME", "BIOME_NUM", "BIOME_NAME"]);
+const rows = readDbf(readFileSync(`${base}.dbf`), ["ECO_ID", "BIOME_NUM", "BIOME_NAME"]);
 const grid = Buffer.alloc(W * H);
 const seen = new Map();
 let n = 0;
 for (const rings of readShp(readFileSync(`${base}.shp`))) {
   const row = rows[n++];
-  const id = row.ECO_NAME === "Rock and Ice" ? ICE : (CLASS_OF[Number(row.BIOME_NUM)] ?? 0);
+  const id = regionOf.get(Number(row.ECO_ID)) ?? classOf.get(Number(row.BIOME_NUM)) ?? 0;
   const key = `${row.BIOME_NUM} ${row.BIOME_NAME} -> ${id}`;
   seen.set(key, (seen.get(key) ?? 0) + 1);
   if (id && rings.length) fill(grid, rings, id);

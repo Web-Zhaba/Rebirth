@@ -123,17 +123,17 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
     const height = engine.height;
     const moving = o.gameMinPerSec() > 0;
     const seconds = now / 1000;
-    const tall: { d: number; who: number; sex: "m" | "f"; age: number; p: [number, number, number]; at: [number, number]; g: number; dir: [number, number]; action: Action }[] = [];
-    const person = (who: number | undefined, sex: "m" | "f" | undefined, age: number | undefined, at: [number, number], dir: [number, number], action: Action) => {
+    const tall: { d: number; who: number; sex: "m" | "f"; age: number; p: [number, number, number]; at: [number, number]; g: number; dir: [number, number]; action: Action; onModel: boolean }[] = [];
+    const person = (who: number | undefined, sex: "m" | "f" | undefined, age: number | undefined, at: [number, number], dir: [number, number], action: Action, heightAtFeet?: number) => {
       const [lng, lat] = f.toLngLat(at[0], at[1]);
-      const g = ground(lat, lng);
+      const g = heightAtFeet ?? ground(lat, lng);
       const p = dots.local(lat, lng, g + 1);
       if (who !== undefined) walkers.push({ who, lat, lng, h: g + 1 });
       if (eye && who !== undefined && sex && age !== undefined) {
         const d = Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
         const s = d < figureReach ? engine.project(lat, lng, g + 1) : null;
         if (s && s[0] > -FIGURE_MARGIN_PX && s[0] < width + FIGURE_MARGIN_PX && s[1] > -FIGURE_MARGIN_PX && s[1] < height + FIGURE_MARGIN_PX) {
-          tall.push({ d, who, sex, age, p, at, g, dir, action });
+          tall.push({ d, who, sex, age, p, at, g, dir, action, onModel: heightAtFeet !== undefined });
           return;
         }
       }
@@ -155,7 +155,7 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
     for (const r of rests) {
       if (walking.has(r.who)) continue;
       const s = standAt(r, walksOf.get(r.who) ?? none, minute);
-      if (s) person(r.who, r.sex, r.age, s.at, s.dir, s.working ? "work" : "idle");
+      if (s) person(r.who, r.sex, r.age, s.at, s.dir, s.working ? "work" : "idle", s.height);
     }
     // The nearest as figures while the vertex budget lasts, the others as dots.
     tall.sort((a, b) => a.d - b.d);
@@ -185,7 +185,7 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
       const r = FOOT_R * rig.look.scale;
       const len = Math.min(FOOT_REACH, rig.look.stature * stretch);
       const [lng, lat] = f.toLngLat(m.at[0] + away[0] * (len + r), m.at[1] + away[1] * (len + r));
-      const slope = len > 0.05 ? (ground(lat, lng) - m.g) / (len + r) : 0;
+      const slope = !m.onModel && len > 0.05 ? (ground(lat, lng) - m.g) / (len + r) : 0;
       if ((nf + 6) * FOOT_VERTEX_FLOATS > feet.length) {
         const bigger = new Float32Array(2 * feet.length);
         bigger.set(feet);

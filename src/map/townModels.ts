@@ -1,4 +1,4 @@
-import { clamp, framed, Mesh, rgb, rng, type Model, type XY } from "./modelGeometry";
+import { clamp, framed, Mesh, pointInRing, rgb, rng, type Model, type XY } from "./modelGeometry";
 import { frontEdge, type Ctx, type TownOptions } from "./townKit";
 import { cabin } from "./townForms";
 import { MODELS } from "../buildings/models";
@@ -30,8 +30,14 @@ export function buildTownModel(ringIn: readonly XY[], height: number, template: 
   const { box, uv, tris, seed } = framed(ringIn);
   const toUV = (p: XY): XY => [p[0] * box.ux + p[1] * box.uy, -p[0] * box.uy + p[1] * box.ux];
   const front = opts.front ? toUV(opts.front) : null;
+  const mesh = new Mesh(box);
+  const angle = Math.atan2(box.uy, box.ux);
   const c: Ctx = {
-    mesh: new Mesh(box),
+    mesh,
+    workSpot(u, v, facing, height = 0) {
+      if (!pointInRing(u, v, uv)) return;
+      (mesh.m.workSpots ??= []).push({ at: mesh.world(u, v), facing: facing + angle, height });
+    },
     uv,
     tris,
     hl: Math.max(box.len, 1) / 2,

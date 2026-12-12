@@ -39,7 +39,7 @@ describe("cloudOpacity", () => {
 
 describe("needsMarch", () => {
   const matrix = Float64Array.from({ length: 16 }, (_, i) => i + 0.5);
-  const key = { matrix, width: 960, height: 540, clock: 1000, fade: 1, version: 3, quality: "medium" as const, generation: 0, flash: false };
+  const key = { matrix, width: 960, height: 540, clock: 1000, mix: 0, version: 3, quality: "medium" as const, generation: 0, flash: false };
   const made: MadeMarch = { ...key, at: 1000 };
   it("marches the first time and then reuses the target", () => {
     expect(needsMarch(null, key, false, 1000)).toBe(true);
@@ -55,7 +55,6 @@ describe("needsMarch", () => {
     expect(needsMarch(long, { ...key, matrix: [...matrix, 1, 2, 3] }, false, 1100)).toBe(false);
     expect(needsMarch(long, { ...key, matrix: [...matrix, 1, 2, 3.5] }, false, 1100)).toBe(true);
     expect(needsMarch(made, { ...key, width: 961 }, false, 1100)).toBe(true);
-    expect(needsMarch(made, { ...key, fade: 0.5 }, false, 1100)).toBe(true);
     expect(needsMarch(made, { ...key, quality: "low" }, false, 1100)).toBe(true);
     expect(needsMarch(made, { ...key, version: 4 }, false, 1100)).toBe(true);
     expect(needsMarch(made, { ...key, generation: 1 }, false, 1100)).toBe(true);
@@ -64,6 +63,9 @@ describe("needsMarch", () => {
     expect(needsMarch(made, { ...key, clock: 1000 + MARCH_CLOCK_MIN }, false, 1100)).toBe(false);
     expect(needsMarch(made, { ...key, clock: 1000 + MARCH_CLOCK_MIN + 0.1 }, false, 1100)).toBe(true);
     expect(needsMarch(made, { ...key, clock: 1000 - 6 }, false, 1100)).toBe(true);
+  });
+  it("marches when the cube blend changes while the clock is paused", () => {
+    expect(needsMarch(made, { ...key, mix: 1 / 32 }, false, 1100)).toBe(true);
   });
   it("throttles flashes to 30 fps and wipes the last flash", () => {
     const flashing = { ...made, flash: true };
