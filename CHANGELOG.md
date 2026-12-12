@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/Web-Zhaba/Rebirth/compare/rebirth-v0.6.3...rebirth-v0.7.0) (2026-12-12)
+
+
+### Features
+
+* **engine,world,map,sim,ui:** biomes, wonders, water, overview globe, welcome & onboarding ([9540504](https://github.com/Web-Zhaba/Rebirth/commit/9540504d5a776d2835b3387d339d39f1da73a2ae))
+
 ## [0.6.3](https://github.com/Web-Zhaba/Rebirth/compare/rebirth-v0.6.2...rebirth-v0.6.3) (2026-11-24)
 
 
