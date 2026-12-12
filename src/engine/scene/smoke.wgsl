@@ -1,4 +1,5 @@
 #include "frame"
+#include "light"
 
 // Chimney smoke (scene/smoke.ts): a WGSL port of the old smoke layer. One instance per chimney
 // near the eye, PUFFS camera-facing puffs each, every puff's life a pure function of the time, its index and the
@@ -20,7 +21,6 @@ struct Smoke {
 const PUFFS = ${PUFFS}u;
 const LIFE = ${LIFE}.0;
 const RISE = ${RISE}.0;
-const NIGHT = vec3f(0.13, 0.16, 0.24); // townMesh.wgsl: the old map's dusk blue
 
 struct VsOut {
   @builtin(position) pos: vec4f,
@@ -97,6 +97,6 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   }
   var col = mix(vec3f(0.58, 0.59, 0.61), vec3f(0.93, 0.93, 0.92), smoothstep(0.0, 0.7, v.age));
   col *= (0.78 + 0.22 * smoke.look.x) * (0.9 + 0.1 * v.q.y) * (0.9 + 0.2 * n);
-  col *= mix(NIGHT, vec3f(1.0), smoke.look.y);
+  col *= nightFloor(smoke.look.y);
   return vec4f(col * a, a);
 }

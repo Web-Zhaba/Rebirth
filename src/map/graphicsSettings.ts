@@ -38,7 +38,7 @@ const fields = stored("rebirth.fields3d");
 const smoke = stored("rebirth.smoke3d");
 const motion = stored("rebirth.motion");
 
-// The 3D forest (view/engine/forest.ts); off, the forest is the drape's colour alone.
+// Trees and meadow tufts (view/engine/forest.ts); off, the baked ground colours carry the vegetation.
 export const forest3dOn = forest.on;
 export const setForest3d = forest.set;
 
@@ -50,7 +50,7 @@ export const setFields3d = fields.set;
 export const smoke3dOn = smoke.on;
 export const setSmoke3d = smoke.set;
 
-// Trees swaying in the wind and the water rippling; off, both stand still.
+// Wind in the vegetation and ripples on the water.
 export const motionOn = motion.on;
 export const setMotion = motion.set;
 
@@ -112,6 +112,53 @@ export function setAntialias(v: Antialias): void {
   antialias.value = v;
   try {
     localStorage.setItem(ANTIALIAS_KEY, String(v));
+  } catch {
+    /* no storage: the choice lives for the session */
+  }
+}
+
+// Scale the map's drawing buffer relative to its native device-pixel size.
+export type RenderScale = 1 | 0.75;
+const RENDER_SCALE_KEY = "rebirth.renderScale";
+
+function readRenderScale(): RenderScale {
+  try {
+    return localStorage.getItem(RENDER_SCALE_KEY) === "0.75" ? 0.75 : 1;
+  } catch {
+    return 1;
+  }
+}
+
+export const renderScale = signal<RenderScale>(readRenderScale());
+
+export function setRenderScale(v: RenderScale): void {
+  renderScale.value = v;
+  try {
+    localStorage.setItem(RENDER_SCALE_KEY, String(v));
+  } catch {
+    /* no storage: the choice lives for the session */
+  }
+}
+
+// How bright the night is drawn (the frame's night uniforms): ×1 dark, ×2 the default readable one, ×3 bright.
+// The terrain's moonlight and the dusk-blue floor of trees, fields, smoke and models follow.
+const NIGHT_LIGHT_KEY = "rebirth.nightLight";
+
+function readNightLight(): number {
+  try {
+    const v = Number(localStorage.getItem(NIGHT_LIGHT_KEY));
+    return v >= 1 && v <= 3 ? v : 2;
+  } catch {
+    return 2;
+  }
+}
+
+export const nightLight = signal(readNightLight());
+
+export function setNightLight(v: number): void {
+  nightLight.value = Math.min(3, Math.max(1, v));
+  try {
+    localStorage.setItem(NIGHT_LIGHT_KEY, String(nightLight.value));
   } catch {
     /* no storage: the choice lives for the session */
   }

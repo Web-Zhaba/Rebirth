@@ -2,7 +2,7 @@ import type { View } from "../view/view";
 import { articleMapMpp, articleMapTarget } from "./articleMapModel";
 import { computed } from "@preact/signals";
 import { useState } from "preact/hooks";
-import { articles, buildings, chronicle, digs, finds, sendCmd } from "../simClient";
+import { articles, buildings, chronicle, digs, finds, sendCmd, visibleArticles } from "../simClient";
 import { findsView } from "./findsModel";
 import { flash } from "../map/tools";
 import { L } from "../i18n";
@@ -47,5 +47,5 @@ export function NotebookHost({ view }: { view: View }) {
     if (!r.ok) flash(r.reason ?? L("Не вышло", "That didn't work"));
   };
 
-  return <Notebook finds={entries.value} items={items.value} onItem={(a, id) => void onItem(a, id)} articles={articles.value} chronicle={chronicle.value} seen={seen} onSeen={onSeen} open={open} onOpenChange={onOpenChange} onArticleMap={onArticleMap} />;
+  return <Notebook finds={entries.value} items={items.value} onItem={(a, id) => void onItem(a, id)} articles={visibleArticles.value} chronicle={chronicle.value} seen={seen} onSeen={onSeen} open={open} onOpenChange={onOpenChange} onArticleMap={onArticleMap} />;
 }

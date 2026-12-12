@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { mppAtZoom, type View } from "../view/view";
+import { mppAtZoom, type View, type ViewMarker } from "../view/view";
 import { placeLabelsOn, togglePlaceLabels } from "../view/placeNames";
-import { KIND_LABEL, MIN_QUERY, searchPlaces, type PlaceHit } from "../world/geocode";
+import { KIND_LABEL, MIN_QUERY, mergePlaceHits, searchPlaces, wonderHits, type PlaceHit } from "../world/geocode";
+import { WONDERS } from "../world/wonders";
 import { IconButton } from "./kit";
 import { Icon } from "./Icon";
 import { L } from "../i18n";
@@ -10,21 +11,39 @@ import { externalLinksAllowed } from "../platform";
 const DEBOUNCE_MS = 400; // Photon fair use: no request per keystroke
 const LOCATE_MPP = mppAtZoom(13); // old zoom 13
 const FIT_MIN_MPP = mppAtZoom(14); // a found area is never shown closer than old zoom 14
+const ADDRESS_MPP = mppAtZoom(18);
+const ADDRESS_PIN_MS = 12_000;
 
 // Scale when the hit has no extent (old zooms 11, 6 and 14).
 const pointMpp = (h: PlaceHit) => mppAtZoom(h.kind === KIND_LABEL.city ? 11 : h.kind === KIND_LABEL.country || h.kind === KIND_LABEL.region ? 6 : 14);
 
+// The destination pin outlives the search dialog, which closes on selection.
+let addressPin: { marker: ViewMarker; timer: number } | undefined;
+
 function flyTo(view: View, h: PlaceHit) {
-  if (h.bbox) {
+  if (addressPin) {
+    window.clearTimeout(addressPin.timer);
+    addressPin.marker.remove();
+    addressPin = undefined;
+  }
+  if (h.address) {
+    const center: [number, number] = [h.lng, h.lat];
+    view.flyTo({ center, mpp: ADDRESS_MPP });
+    const marker = view.addMarker({ color: "#c07a22" }, center);
+    addressPin = { marker, timer: window.setTimeout(() => { marker.remove(); addressPin = undefined; }, ADDRESS_PIN_MS) };
+  } else if (h.wonder) {
+    view.flyTo({ center: [h.lng, h.lat], ...WONDERS[h.wonder].camera });
+  } else if (h.bbox) {
     const [w, s, e, n] = h.bbox;
     view.fitBounds([w, s, e, n], { padding: 60, minMpp: FIT_MIN_MPP });
   } else view.flyTo({ center: [h.lng, h.lat], mpp: pointMpp(h) });
 }
 
-// Finding a spot before founding: search by name, the player's own location, old place names on the map.
-export function PlaceSearch({ view }: { view: View }) {
+export function PlaceSearch({ view, autoFocus, onNavigate }: { view: View; autoFocus?: boolean; onNavigate?: () => void }) {
   const [query, setQuery] = useState({ text: "", selected: false });
-  const [hits, setHits] = useState<PlaceHit[]>([]);
+  const [remoteHits, setRemoteHits] = useState<PlaceHit[]>([]);
+  const localHits = query.selected ? [] : wonderHits(query.text);
+  const hits = mergePlaceHits(localHits, remoteHits);
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
   const [msg, setMsg] = useState("");
@@ -35,7 +54,7 @@ export function PlaceSearch({ view }: { view: View }) {
   const setText = (text: string, selected = false) => {
     request.current?.abort();
     setQuery({ text, selected });
-    setHits([]);
+    setRemoteHits([]);
     setActive(0);
     setMsg("");
     setBusy(false);
@@ -53,16 +72,15 @@ export function PlaceSearch({ view }: { view: View }) {
       searchPlaces(text, { lng: clng, lat: clat }, ctl.signal).then(
         (h) => {
           if (ctl.signal.aborted) return;
-          setHits(h);
-          setActive(0);
-          setMsg(h.length ? "" : L("Ничего не нашлось", "Nothing found"));
+          setRemoteHits(h);
+          setMsg(h.length || localHits.length ? "" : L("Ничего не нашлось", "Nothing found"));
           setBusy(false);
         },
         (e) => {
           if (ctl.signal.aborted) return;
           console.warn("place search", e);
-          setHits([]);
-          setMsg(L("Поиск недоступен, попробуйте позже", "Search is unavailable, try again later"));
+          setRemoteHits([]);
+          if (!localHits.length) setMsg(L("Поиск недоступен, попробуйте позже", "Search is unavailable, try again later"));
           setBusy(false);
         },
       );
@@ -74,7 +92,7 @@ export function PlaceSearch({ view }: { view: View }) {
   }, [query, view]);
 
   const pick = (h: PlaceHit) => {
-    if (request.current?.signal.aborted) return;
+    onNavigate?.();
     flyTo(view, h);
     setText(h.name, true);
     setOpen(false);
@@ -86,6 +104,8 @@ export function PlaceSearch({ view }: { view: View }) {
     setMsg(L("Определяем, где вы…", "Finding where you are…"));
     navigator.geolocation.getCurrentPosition(
       (p) => {
+        if (!input.current) return;
+        onNavigate?.();
         setMsg("");
         view.flyTo({ center: [p.coords.longitude, p.coords.latitude], mpp: LOCATE_MPP });
       },
@@ -106,7 +126,11 @@ export function PlaceSearch({ view }: { view: View }) {
       e.preventDefault();
       if (showList && hits[active]) pick(hits[active]);
     } else if (e.key === "Escape") {
-      if (showList) setOpen(false);
+      if (showList) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
       else setText("");
     }
   };
@@ -118,15 +142,16 @@ export function PlaceSearch({ view }: { view: View }) {
           <Icon name="search" size={16} />
           <input
             ref={input}
+            autoFocus={autoFocus}
             type="search"
             role="combobox"
             list={undefined}
-            aria-label={L("Найти место по названию", "Find a place by name")}
+            aria-label={L("Найти место по названию или адресу", "Find a place by name or address")}
             aria-expanded={showList}
             aria-controls="place-hits"
             aria-activedescendant={showList ? `place-hit-${active}` : undefined}
             aria-autocomplete="list"
-            placeholder={L("Найти город или село", "Find a town or village")}
+            placeholder={L("Место или адрес", "Place or address")}
             value={query.text}
             onInput={(e) => {
               setText(e.currentTarget.value);
@@ -140,7 +165,7 @@ export function PlaceSearch({ view }: { view: View }) {
         <IconButton icon="locate" label={L("Где я", "Where am I")} onClick={locate} />
         <IconButton
           icon="placeNames"
-          label={placeLabelsOn.value ? L("Скрыть названия на карте", "Hide names on the map") : L("Показать названия на карте", "Show names on the map")}
+          label={placeLabelsOn.value ? L("Скрыть названия поселений", "Hide settlement names") : L("Показать названия поселений", "Show settlement names")}
           aria-pressed={placeLabelsOn.value}
           onClick={togglePlaceLabels}
         />
@@ -164,9 +189,9 @@ export function PlaceSearch({ view }: { view: View }) {
               {h.where && <span class="place-hit-where">{h.where}</span>}
             </li>
           ))}
-          <li class="place-hit-credit" role="presentation">
+          {hits.some((h) => !h.wonder) && <li class="place-hit-credit" role="presentation">
             {L("Поиск:", "Search:")} {externalLinksAllowed ? <a href="https://photon.komoot.io" target="_blank" rel="noopener">Photon</a> : "Photon"}, {"\u00a9"} OpenStreetMap
-          </li>
+          </li>}
         </ul>
       )}
       {(msg || busy) && (

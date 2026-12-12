@@ -200,9 +200,11 @@ describe("rests", () => {
   it("open-air workers stand on their plot, each at a spot of their own", () => {
     const bs = [building(1, "izba", 100), building(4, "garden", 1500)];
     const s = town(bs, [{ home: 1, jobs: [4, 4, 4] }], emptyRoads());
-    const spots = computeLife(s).rests.map((r) => r.work!.at!);
+    const crews = computeLife(s).rests.map((r) => r.work!);
+    const spots = crews.map((r) => r.at!);
     for (const [x, y] of spots) expect(pointInPolygon(x, y, s.buildings[4].footprint)).toBe(true);
     expect(new Set(spots.map((p) => p.join())).size).toBe(3);
+    expect(crews.map((r) => r.station)).toEqual([0, 1, 2].map((index) => ({ building: 4, index })));
   });
 });
 

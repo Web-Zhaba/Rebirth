@@ -1,4 +1,5 @@
 import { beyondSurvey, foundIds, returnBlocker } from "../sim/items";
+import { archiveArticle, archivePageName } from "../sim/articles";
 import { halls, themes } from "../sim/museum";
 import type { SimState } from "../sim/types";
 import { L } from "../i18n";
@@ -31,21 +32,24 @@ export function findsView(s: Pick<SimState, "finds" | "buildings"> & { articles?
   const shownAt = new Map<string, string>();
   for (const h of halls(s)) if (h.theme) shownAt.set(h.theme.key, L(`зал ${h.index + 1} музея`, `hall ${h.index + 1} of the museum`));
   return themes(s).map((t): FindGroup => {
-    const rows = t.items.filter((i) => found.has(i.id)).map((i): FindRow => {
+    const rows = t.items.filter((i) => found.has(i.id)).flatMap((i): FindRow[] => {
+      const article = i.kind === "page" ? archiveArticle(i.id, s.articles) : undefined;
+      if (i.kind === "page" && !article) return [];
       const fate: FindRow["fate"] = (s.finds.fates[i.id] as FindRow["fate"] | undefined) ?? "found";
-      return {
+      return [{
         id: i.id,
-        name: i.name,
+        name: article ? archivePageName(article.title) : i.name,
         source: i.source === "OSM" ? "OpenStreetMap" : L("Википедия", "Wikipedia"),
         fate,
         hasPlace: !!i.place || !!i.street || i.kind === "bucket",
         returnWhy: fate === "found" ? returnBlocker(s, i) : null,
         usable: fate === "found" && i.usable,
         beyond: beyondSurvey(s.finds, i),
-      };
+      }];
     });
-    return { theme: t.key, name: t.name, rows, unfound: t.items.length - rows.length, hall: shownAt.get(t.key) ?? null, complete: t.complete };
-  }).sort((a, b) => b.rows.length - a.rows.length || a.name.localeCompare(b.name));
+    const unfound = t.items.filter((i) => !found.has(i.id) && (i.kind !== "page" || archiveArticle(i.id, s.articles))).length;
+    return { theme: t.key, name: t.name, rows, unfound, hall: shownAt.get(t.key) ?? null, complete: t.complete };
+  }).filter((t) => t.rows.length > 0).sort((a, b) => b.rows.length - a.rows.length || a.name.localeCompare(b.name));
 }
 
 export const foundCount = (groups: readonly FindGroup[]): number => groups.reduce((n, g) => n + g.rows.length, 0);

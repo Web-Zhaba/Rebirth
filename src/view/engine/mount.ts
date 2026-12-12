@@ -1,5 +1,6 @@
 import { createCameraControl } from "../../engine/camera/controller";
 import { Engine } from "../../engine/engine";
+import { createGeoModels } from "../../engine/scene/geoModels";
 import { WebGpuUnavailable } from "../../engine/gpu/device";
 import type { CameraControl } from "../../engine/camera/cameraControl";
 import type { ReadonlySignal } from "@preact/signals";
@@ -24,6 +25,8 @@ import { createEngineView } from "./view";
 import { mppAtZoom, zoomAtMpp } from "../view";
 import { L } from "../../i18n";
 import { antialias, shadowQuality } from "../../map/graphicsSettings";
+import { wonderModel } from "../../map/wonderModels";
+import { WONDERS, type WonderId } from "../../world/wonders";
 
 export interface EngineMountOptions {
   container: string; // element id
@@ -60,37 +63,37 @@ export async function mountEngineView(o: EngineMountOptions): Promise<EngineMoun
   }
   shadowQuality.subscribe((q) => (engine.shadow.quality = q));
   const light = o.light;
-  // The sun follows the clock read at this instant, eased a little so the correction a fresh snapshot of the sim brings
-  // glides instead of jumping. Time-based, so the several calls of one frame move it once; a jump of hours (a load, a
-  // season preview) is taken at once.
-  let clock: number | null = null;
-  let clockAt = 0;
-  const smoothClock = (target: number): number => {
-    const now = performance.now();
-    if (clock === null || Math.abs(target - clock) > 120) clock = target;
-    else clock += (target - clock) * (1 - Math.exp(-(now - clockAt) / 250));
-    clockAt = now;
-    return clock;
-  };
-  if (light)
+  // The sun and weather share one eased sample per frame. Explicit jumps (loads and season previews) take effect at once.
+  let clock = 0;
+  let clockAt: number | null = null;
+  if (light) {
+    engine.onBeforeFrame((now) => {
+      const target = light.now?.() ?? light.clock.peek();
+      if (clockAt === null || Math.abs(target - clock) > 120) clock = target;
+      else clock += (target - clock) * (1 - Math.exp(-(now - clockAt) / 250));
+      clockAt = now;
+    });
     engine.light = (s) => {
       const phase = light.phase.peek();
       if (phase === null) return defaultLight(s);
       // sim/weather's sun vector is in ECEF axes (x to 0°E 0°N, y to 90°E, z north) with noon over Greenwich. The game
       // clock is the town's own time (night and day follow sim/clock.ts daylight by its hour), so the sun is turned to
       // stand over the town's meridian at the clock's noon.
-      const [x, y, z] = sunDirection(smoothClock(light.now ? light.now() : light.clock.peek()), phase);
+      const [x, y, z] = sunDirection(clock, phase);
       const a = (light.lng.peek() * Math.PI) / 180;
       return { sun: [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a), z], intensity: SUN_INTENSITY };
     };
+  }
   const camera = createCameraControl(engine);
   const view = createEngineView(engine, camera, container);
   if (import.meta.env.DEV) keepCameraInHash(engine, view, camera);
   const town = attachModels(engine, { light: o.light, debug: o.debug3dModels });
+  const wonders = (Object.keys(WONDERS) as WonderId[]).map((id) => ({ ...WONDERS[id], mesh: wonderModel(id) }));
+  engine.drawables.push(createGeoModels(engine, wonders));
   if (o.life) attachLife(engine, view, town, o.life);
   attachGameLayers(engine);
   attachToolContext(engine);
-  const weather = o.light && o.cloudSite ? attachWeather(engine, { clock: o.light.clock, site: o.cloudSite, weather: o.weather }) : null;
+  const weather = light && o.cloudSite ? attachWeather(engine, { now: () => clock, site: o.cloudSite, weather: o.weather }) : null;
   attachFields(engine, { clock: o.light?.clock });
   const forest = attachForest(engine, { clock: o.light?.clock, weather: o.weather, snow: weather?.snowOnTrees });
   attachSmoke(engine, { clock: o.light?.clock, weather: o.weather });

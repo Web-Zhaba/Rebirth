@@ -11,17 +11,7 @@ import type { TradeOrder } from "./trade";
 import type { FeatureKind } from "./types";
 import type { BuildingQuery, ChronicleEntry, City, ClientSave, Finds, ResidentQuery, RoadKind, Site, StoredArticle, ZoneState } from "./types";
 
-export interface ArticleInput {
-  id: string;
-  title: string;
-  extract: string;
-  url: string;
-  lang: "ru" | "en";
-  lat: number;
-  lng: number;
-  x?: number; // local metres of the article's point
-  y?: number;
-}
+export type ArticleInput = Omit<StoredArticle, "at">;
 
 export type Cmd =
   // pts and labor are local meters / person-hours; labor has one entry per segment.
@@ -59,7 +49,7 @@ export type Cmd =
   | { type: "callSettlers" }
   | { type: "chooseHead"; id: number } // the head of the town, among those the form allows (sim/government.ts)
   | { type: "setGovForm"; form: Form }
-  | { type: "setCityIdentity"; name: string; flag: FlagDesign }
+  | { type: "setCityIdentity"; name: string; flag?: FlagDesign } // the flag arrives only when the editor changed it: a rename alone keeps the old, or still absent, design
   | { type: "setTerm"; term: Term } // seasons of a republican term
   | { type: "grantSupplies" } // the reward for a watched ad
   | { type: "setTrade"; orders: TradeOrder[] } // what the markets swap every day, in order; empty stops the trade

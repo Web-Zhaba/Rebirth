@@ -1,13 +1,12 @@
+import type { BiomeKey } from "../world/biomeCatalog";
+import { DETAIL_SPACING } from "../world/forestMix";
+import { DETAIL_KINDS, forestProfile, SPECIES, TREE_HEIGHT, type DetailKind } from "../world/trees";
 import type { XY } from "./modelGeometry";
 
 export const CHUNK = 200;
 export const TREES_FROM_ZOOM = 13;
 export const TREE_STRIDE = 6;
-export const TREE_KINDS = ["conifer", "broadleaf", "birch", "bush", "reed", "boulder"] as const;
-export const DETAIL_KINDS = ["bush", "reed", "boulder"] as const;
-export type DetailKind = (typeof DETAIL_KINDS)[number];
-const FIRST_DETAIL = TREE_KINDS.indexOf(DETAIL_KINDS[0]);
-export type TreeKind = (typeof TREE_KINDS)[number];
+export { DETAIL_KINDS, TREE_KINDS, type TreeKind, type DetailKind } from "../world/trees";
 
 export interface ForestPoly {
   bbox: [number, number, number, number];
@@ -18,7 +17,7 @@ export interface ScatterInput {
   forests: readonly ForestPoly[];
   rect: [number, number, number, number];
   spacing: number;
-  lat: number;
+  biome: BiomeKey;
   blocked: (x: number, y: number, h: number) => boolean;
 }
 
@@ -50,7 +49,7 @@ export type DetailMix = Partial<Record<DetailKind, { share: number; size: [numbe
 export interface DetailPoly extends ForestPoly {
   mix: DetailMix;
 }
-export const DETAIL_SPACING: Record<DetailKind, number> = { bush: 5, reed: 2.5, boulder: 7 };
+export { DETAIL_SPACING };
 
 export interface DetailInput {
   polys: readonly DetailPoly[];
@@ -132,7 +131,7 @@ export function scatterDetails(inp: DetailInput): Float32Array {
         sharedBuffer[count++] = x;
         sharedBuffer[count++] = y;
         sharedBuffer[count++] = size;
-        sharedBuffer[count++] = FIRST_DETAIL + k;
+        sharedBuffer[count++] = SPECIES.length + k;
         sharedBuffer[count++] = hash(i, j, s + 4) * Math.PI * 2;
         sharedBuffer[count++] = hash(i, j, s + 5);
       }
@@ -141,8 +140,6 @@ export function scatterDetails(inp: DetailInput): Float32Array {
 
   return count > 0 ? sharedBuffer.slice(0, count) : new Float32Array(0);
 }
-
-export const coniferShare = (lat: number): number => Math.min(0.85, Math.max(0.1, (Math.abs(lat) - 42) / 20));
 
 export function scatterTrees(inp: ScatterInput): Float32Array {
   const [x0, y0, x1, y1] = inp.rect, sp = inp.spacing;
@@ -161,8 +158,8 @@ export function scatterTrees(inp: ScatterInput): Float32Array {
   const startX = Math.max(x0, minBx), endX = Math.min(x1, maxBx);
   const startY = Math.max(y0, minBy), endY = Math.min(y1, maxBy);
 
-  const conifer = coniferShare(inp.lat);
-  const birch = Math.min(0.25, Math.max(0, (Math.abs(inp.lat) - 50) / 40));
+  const profile = forestProfile(inp.biome);
+  if (profile.density === 0) return new Float32Array(0);
   let count = 0;
 
   for (let i = Math.floor(startX / sp); i * sp < endX; i++) {
@@ -184,11 +181,11 @@ export function scatterTrees(inp: ScatterInput): Float32Array {
       if (!inside) continue;
 
       const h = hash(i, j, 3);
-      if (inp.blocked(x, y, h)) continue;
+      if (hash(i, j, 8) >= profile.density || inp.blocked(x, y, h)) continue;
 
       const r = hash(i, j, 4);
-      const kind = r < conifer ? 0 : r < conifer + birch * (1 - conifer) ? 2 : 1;
-      const size = (kind === 0 ? 13 : kind === 2 ? 11 : 10) * (0.6 + 0.6 * hash(i, j, 5));
+      const kind = profile.choices.find((choice) => r < choice.upto)!.kind;
+      const size = TREE_HEIGHT[SPECIES[kind]] * (0.6 + 0.6 * hash(i, j, 5));
 
       ensureBufferCapacity(count + 6);
       sharedBuffer[count++] = x;

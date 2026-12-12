@@ -5,7 +5,7 @@ struct Frame {
   eye: vec4f,     // xyz eye ECEF in f32 (sky and haze only, never for geometry), w eye altitude (m)
   sun: vec4f,     // xyz unit sun direction (ECEF), w sun intensity
   camR: vec4f,    // camera right * tan(half fov x)
-  camU: vec4f,    // camera up * tan(half fov y)
+  camU: vec4f,    // xyz camera up * tan(half fov y), w meadow wind 0..1
   camF: vec4f,    // camera forward, w near plane (m)
   params: vec4f,  // x terrain exaggeration, y LOD tint on/off, z time (s), w what the ground highlights (HIGHLIGHT)
   highlight: vec4f, // rgb its display colour, a its opacity
@@ -13,6 +13,7 @@ struct Frame {
   shadowTexel: vec4f, // metres per texel of each cascade
   shadowData: vec4f, // x cascades in use, y shadow strength 0..1 (0 = none), z 1 / map size, w where shadows end (m from the eye)
   shadowCast: mat4x4f, // the shadow pass: the cascade being drawn, for the casters' vertex stages
+  night: vec4f,   // x night brightness; yzw eye ECEF wrapped to the water wave period
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;

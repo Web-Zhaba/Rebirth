@@ -20,6 +20,7 @@ import { TownhallPanel } from "./TownhallPanel";
 import { Hud } from "./Hud";
 import { NotebookHost } from "./NotebookHost";
 import { SettingsDialog } from "./SettingsDialog";
+import { WelcomeDialog } from "./WelcomeDialog";
 import { installClickSound } from "./sound";
 import { attachWeatherSound } from "./weatherSound";
 import { TerrainInspector } from "./TerrainInspector";
@@ -80,6 +81,7 @@ export function App({ view }: { view: View }) {
       <AboutDialog />
       <HotkeysDialog />
       <SettingsDialog />
+      <WelcomeDialog />
       <RoadDemolishConfirm />
     </>
   );

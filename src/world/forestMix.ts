@@ -1,12 +1,13 @@
+import type { DetailKind } from "./trees";
+export { DETAIL_KINDS, type DetailKind } from "./trees";
+
 // Vegetation over the land, shared by the renderers and the bake workers: which landcover
 // classes carry trees or small details (bushes, reed clumps, boulders) and how densely, what the ruins' foundations
-// add, and how the tree kinds split by latitude. The engine's cover pages store an 8-bit class id per texel and the
+// add. Tree species and biome profiles live in trees.ts. The engine's cover pages store an 8-bit class id per texel and the
 // scatter shader reads the shares from COVER_SHARES.
 
 export const TREE_SPACING = 9; // m between candidate trees (treeScatter.ts SPACING)
 
-export type DetailKind = "bush" | "reed" | "boulder";
-export const DETAIL_KINDS: readonly DetailKind[] = ["bush", "reed", "boulder"];
 export const DETAIL_SPACING: Record<DetailKind, number> = { bush: 5, reed: 2.5, boulder: 7 };
 
 // Detail sizes (m, treeScatter.ts): the old layer sized per class; one canonical range per kind (the widest), so a
@@ -15,7 +16,8 @@ export const DETAIL_SIZE: Record<DetailKind, [number, number]> = { bush: [0.3, 2
 
 export interface CoverClass {
   key: string; // "class" or "class/subclass"
-  tree: boolean; // full trees (the wood classes)
+  tree: boolean; // wooded land, including forested wetlands
+  open?: boolean; // supports the biome's open-ground shrubs
   bush: number; // share of bush cells
   reed: number;
   boulder: number;
@@ -25,20 +27,23 @@ export interface CoverClass {
 // `coverIdOf` matches "class/subclass" exactly, then the bare class (the "" fallback).
 export const COVER_TABLE: readonly CoverClass[] = [
   { key: "wood", tree: true, bush: 0.04, reed: 0, boulder: 0 },
-  { key: "grass/scrub", tree: false, bush: 0.5, reed: 0, boulder: 0.02 },
-  { key: "grass/heath", tree: false, bush: 0.3, reed: 0, boulder: 0.04 },
-  { key: "grass/fell", tree: false, bush: 0.08, reed: 0, boulder: 0.12 },
-  { key: "grass/tundra", tree: false, bush: 0.1, reed: 0, boulder: 0.06 },
-  { key: "grass/wet_meadow", tree: false, bush: 0.15, reed: 0.02, boulder: 0 },
-  { key: "grass", tree: false, bush: 0.025, reed: 0, boulder: 0 },
+  { key: "grass/scrub", tree: false, open: true, bush: 0.5, reed: 0, boulder: 0.02 },
+  { key: "grass/heath", tree: false, open: true, bush: 0.3, reed: 0, boulder: 0.04 },
+  { key: "grass/fell", tree: false, open: true, bush: 0.08, reed: 0, boulder: 0.12 },
+  { key: "grass/tundra", tree: false, open: true, bush: 0.1, reed: 0, boulder: 0.06 },
+  { key: "grass/wet_meadow", tree: false, open: true, bush: 0.15, reed: 0.02, boulder: 0 },
+  { key: "grass", tree: false, open: true, bush: 0.025, reed: 0, boulder: 0 },
   { key: "wetland/marsh", tree: false, bush: 0, reed: 0.7, boulder: 0 },
   { key: "wetland/reedbed", tree: false, bush: 0, reed: 0.85, boulder: 0 },
   { key: "wetland/saltmarsh", tree: false, bush: 0, reed: 0.4, boulder: 0 },
-  { key: "wetland/swamp", tree: false, bush: 0.15, reed: 0.3, boulder: 0 },
+  { key: "wetland/swamp", tree: true, bush: 0.15, reed: 0.3, boulder: 0 },
+  { key: "wetland/mangrove", tree: true, bush: 0.08, reed: 0.08, boulder: 0 },
   { key: "wetland/bog", tree: false, bush: 0.12, reed: 0.1, boulder: 0 },
   { key: "wetland", tree: false, bush: 0.05, reed: 0.4, boulder: 0 },
   { key: "rock/scree", tree: false, bush: 0, reed: 0, boulder: 0.5 },
   { key: "rock", tree: false, bush: 0, reed: 0, boulder: 0.35 },
+  { key: "farmland", tree: false, bush: 0, reed: 0, boulder: 0 },
+  { key: "unmapped", tree: false, open: true, bush: 0, reed: 0, boulder: 0 },
   { key: "sand", tree: false, bush: 0.02, reed: 0, boulder: 0.01 },
 ];
 
@@ -48,6 +53,10 @@ const BY_KEY = new Map(COVER_TABLE.map((c, i) => [c.key, i + 1]));
 export function coverIdOf(cls: string, sub: string): number {
   return BY_KEY.get(`${cls}/${sub}`) ?? BY_KEY.get(cls) ?? 0;
 }
+
+// Both the ground texture and the nearby grass cards use the same cover IDs.
+export const GRASS_COVER_MASK = COVER_TABLE.reduce((mask, c, i) =>
+  c.key === "grass" || c.key.startsWith("grass/") ? (mask | (1 << (i + 1))) >>> 0 : mask, 0);
 
 export interface CoverShares {
   tree: boolean;
@@ -80,14 +89,3 @@ export function mixOfDetail(cls: string, sub: string): DetailMix | null {
 // shares on top of the landcover's own.
 export const RUIN_ADD_ID = 1;
 export const RUIN_ADD: CoverShares = { tree: false, bush: 0.3, reed: 0, boulder: 0.35 };
-
-// Kind shares by latitude (treeScatter.ts): conifers dominate towards the poles, birches appear in the cold belt.
-export function coniferShare(lat: number): number {
-  return Math.min(0.85, Math.max(0.1, (Math.abs(lat) - 42) / 20));
-}
-export function birchShare(lat: number): number {
-  return Math.min(0.25, Math.max(0, (Math.abs(lat) - 50) / 40));
-}
-
-// Base tree sizes (m, treeScatter.ts scatterTrees) and how much the per-tree hash varies them.
-export const TREE_SIZE: [number, number, number] = [13, 10, 11]; // conifer, broadleaf, birch

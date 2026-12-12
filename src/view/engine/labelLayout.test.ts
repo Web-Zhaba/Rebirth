@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { labelPriority, labelTileZoom, lineLabelAnchor, pickLabels, rotatedExtent, wrapExtent, type LabelBox } from "./labelLayout";
+import { labelPriority, labelTileZoom, lineLabelAnchor, pickLabels, placeLabelVisible, rotatedExtent, wrapExtent, type LabelBox } from "./labelLayout";
 
 // The pick as it was before the grid: every candidate against every shown box. The grid must answer exactly this.
 function pickPairwise(boxes: readonly LabelBox[]): number[] {
@@ -28,6 +28,17 @@ const randomBoxes = (n: number, seed: number, spread = 1600): LabelBox[] => {
 };
 
 describe("label layout", () => {
+  it("hides water labels at globe scale while preserving the settlement toggle and summit visibility", () => {
+    for (const cls of ["river", "water"] as const) {
+      expect(placeLabelVisible(cls, 12_000_000, false)).toBe(true);
+      expect(placeLabelVisible(cls, 24_000_000, true)).toBe(false);
+      expect(placeLabelVisible(cls, 40_000_000, true)).toBe(false);
+    }
+    expect(placeLabelVisible("peak", 40_000_000, false)).toBe(true);
+    expect(placeLabelVisible("city", 40_000_000, true)).toBe(true);
+    expect(placeLabelVisible("city", 40_000_000, false)).toBe(false);
+  });
+
   it("reads names from the zoom a web map shows at that scale", () => {
     const mpp14 = (2 * Math.PI * 6378137 * Math.cos((55 * Math.PI) / 180)) / (512 * 2 ** 14);
     expect(labelTileZoom(mpp14 * 0.99, 55)).toBe(14);
@@ -43,6 +54,18 @@ describe("label layout", () => {
       { x: 300, y: 100, w: 60, h: 14, priority: labelPriority("hamlet", 12) },
     ]);
     expect(shown.sort()).toEqual([1, 2]);
+  });
+
+  it("keeps only one label of a split river and tries alternatives if the city covers its first anchor", () => {
+    const anchor = { y: 100, w: 60, h: 14 };
+    const boxes: LabelBox[] = [
+      { ...anchor, x: 100, priority: 1 },
+      { ...anchor, x: 100, priority: 2, group: "Ural" },
+      { ...anchor, x: 200, priority: 3, group: "Ural" },
+      { ...anchor, x: 300, priority: 4, group: "Ural" },
+    ];
+    expect(pickLabels(boxes)).toEqual([0, 2]);
+    expect(pickLabels([...boxes, ...Array<LabelBox>(64).fill({ ...anchor, x: 100, priority: 5 })])).toEqual([0, 2]);
   });
 });
 

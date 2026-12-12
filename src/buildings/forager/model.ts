@@ -17,10 +17,11 @@ function tent(c: Ctx): void {
   }
   // baskets full of berries
   const basket = pick(c, TOWN_COLORS.thatch);
-  for (const [fu, fv] of [[0.55, 0.55], [0.85, 0.2]]) {
+  for (const [fu, fv, du, dv] of [[0.55, 0.55, 0.75, 0.1], [0.85, 0.2, -0.78, -0.35]]) {
     const u = fu * c.hl, v = fv * c.hw;
     revolve(c.mesh, u, v, 0, [[0.22, 0], [0.3, 0.32], [0, 0.32]], basket, 8);
     revolve(c.mesh, u, v, 0.32, [[0.28, 0], [0, 0.07]], pick(c, TOWN_COLORS.berries), 8);
+    c.workSpot(u + du, v + dv, Math.atan2(-dv, -du));
   }
   // a tray of mushrooms
   const tu = c.hl * 0.6, tv = -c.hw * 0.55;
@@ -31,6 +32,10 @@ function tent(c: Ctx): void {
   const fire: XY = [c.hl * 0.2, c.hw * 0.55];
   revolve(c.mesh, fire[0], fire[1], 0, [[0.35, 0], [0.35, 0.15], [0.22, 0.15], [0.22, 0.04], [0, 0.04]], pick(c, TOWN_COLORS.stone), 9);
   revolve(c.mesh, fire[0], fire[1], 0.04, [[0.2, 0], [0, 0.03]], rgb(TOWN_COLORS.ember[0]), 8);
+  c.workSpot(tu, tv + 1.05, -Math.PI / 2);
+  c.workSpot(tu + 0.3, tv - 0.85, Math.PI * 0.6);
+  c.workSpot(fire[0] - 0.6, fire[1] + 0.7, -Math.PI / 4);
+  c.workSpot(cu, cv + r + 0.8, -Math.PI / 2);
 }
 
 export const foragerModel: TownModel = { build: tent };

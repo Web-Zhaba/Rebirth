@@ -26,7 +26,6 @@ struct Fields {
 const ROW = ${ROW}; // m between furrows
 const JITTER = ${JITTER}; // days: the span of the per-field shift of the calendar
 const SEASON = ${SEASON};
-const NIGHT = vec3f(0.13, 0.16, 0.24); // townMesh.wgsl: the old map's dusk blue
 const SOIL = vec3f(${SOIL});
 const SOIL_DRY = vec3f(${SOIL_DRY});
 const SHOOT = vec3f(${SHOOT});
@@ -170,7 +169,7 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   let cover = smoothstep(thr * 0.7 - 0.05 + (blotch - 0.5) * 0.25, thr * 0.7 + 0.2 + (blotch - 0.5) * 0.25, gw.x * 1.1);
   col = mix(col, weather.snowCol.rgb * mix(0.9, 1.0, shade * 0.5) * mix(0.86, 1.0, sunStr), cover);
   col *= 1.0 - 0.3 * gw.y * (1.0 - cover);
-  col *= mix(NIGHT, vec3f(1.0), fields.look.x) * cloudDim(cloudShade(v.rel, fields.u.xyz, foot));
+  col *= nightFloor(fields.look.x) * cloudDim(cloudShade(v.rel, fields.u.xyz, foot));
   let far = fields.look.z;
   let alpha = fields.look.y * (1.0 - smoothstep(far * 0.75, far, dist)) * smoothstep(0.0, 0.8, v.edge + (noise(v.loc * 0.7) - 0.5) * 0.5 + 0.15);
   return vec4f(col * alpha, alpha);

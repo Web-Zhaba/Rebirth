@@ -124,7 +124,7 @@ export function articleNear(f: { name?: string } & Ringed, ctx: Pick<TierContext
 export const normName = (s: string): string => s.trim().toLowerCase().replace(/ё/g, "е");
 
 const ctxCache = new WeakMap<object, WeakMap<object, TierContext>>();
-export function tierContext(finds: Pick<SimState["finds"], "pois">, articles: readonly { title: string; x?: number; y?: number }[]): TierContext {
+export function tierContext(finds: Pick<SimState["finds"], "pois">, articles: readonly { title: string; alternateTitle?: string; x?: number; y?: number }[]): TierContext {
   let inner = ctxCache.get(finds.pois);
   if (!inner) ctxCache.set(finds.pois, (inner = new WeakMap()));
   const hit = inner.get(articles);
@@ -136,10 +136,13 @@ export function tierContext(finds: Pick<SimState["finds"], "pois">, articles: re
   }
   const titles = new Map<string, ([number, number] | null)[]>();
   for (const a of articles) {
-    const k = normName(a.title);
-    const list = titles.get(k) ?? [];
-    list.push(a.x !== undefined && a.y !== undefined ? [a.x, a.y] : null);
-    titles.set(k, list);
+    for (const name of [a.title, a.alternateTitle]) {
+      if (!name) continue;
+      const k = normName(name);
+      const list = titles.get(k) ?? [];
+      list.push(a.x !== undefined && a.y !== undefined ? [a.x, a.y] : null);
+      titles.set(k, list);
+    }
   }
   const ctx: TierContext = { names, titles };
   inner.set(articles, ctx);

@@ -2,10 +2,12 @@ import type { RenderTarget } from "../gpu/device";
 import type { CameraView } from "../camera/camera";
 import { ecefToGeodetic, type Vec3 } from "../geo/ellipsoid";
 import { MAX_MERCATOR_LAT, tileKey } from "../geo/mercator";
-import { createShader } from "../gpu/wgsl";
+import { createShader, registerWgsl } from "../gpu/wgsl";
 import { SHADOW_DEPTH, type ShadowMap } from "../shadow/shadowMap";
 import { DEM_SIZE } from "../bake/terrarium";
 import { DRAPE_MAX_ZOOM, DRAPE_SIZE } from "../bake/drape";
+import { SHORE_PAD } from "../bake/shoreDistance";
+import { loadOverview, OVERVIEW_ZOOM } from "../bake/overview";
 import { C } from "../../world/biome";
 import { COVER_TABLE, coverIdOf } from "../../world/forestMix";
 import type { DrapeResponse } from "../bake/drapeWorker";
@@ -16,9 +18,13 @@ import { DEM_MAX_ZOOM, HeightPages, type Page } from "./heightPages";
 import { morphBand } from "./morph";
 import { buildIndices, buildNodeVertices, CAP_NORTH, capFlags, GRID, NODE_FLOATS, nodeOrigin, poleLocal } from "./nodeMesh";
 import { DEFAULT_TAU, MAX_ZOOM, MERGE, NodeCache, projScale, selectNodes, type HeightRanges, type NodeInfo, type SelectView } from "./quadtree";
+import { createWaterSpectrum } from "./waterSpectrum";
 import "../frame/frameUniforms";
 import "../sky/atmosphere";
 import terrainWgsl from "./terrain.wgsl?raw";
+import waterWgsl from "./water.wgsl?raw";
+
+registerWgsl("water", waterWgsl);
 
 // Globe terrain renderer: quadtree selection, vertex slots, height pages, the per-frame chunk table and one instanced
 // draw. Lives on the main thread; DEM decoding is in the bake worker. Vertex blocks are built here: with separable trig
@@ -72,7 +78,7 @@ export class Terrain {
   readonly drapeStream = new TileStream<DrapeResponse, DrapePage>(
     "drape",
     () => new Worker(new URL("../bake/drapeWorker.ts", import.meta.url), { type: "module" }),
-    (key, r) => ({ key, rgba: r.rgba, cover: r.cover, blocks: r.blocks }),
+    (key, r) => ({ key, rgba: r.rgba, cover: r.cover, blocks: r.blocks, shore: r.shore }),
     6,
   );
   private cache = new NodeCache();
@@ -119,6 +125,9 @@ export class Terrain {
     frameLayers: number,
     private readonly overlay: OverlayRaster,
   ) {
+    const overview = loadOverview();
+    void this.stream.prefill(OVERVIEW_ZOOM, overview.then((pack) => pack?.heights ?? []));
+    void this.drapeStream.prefill(OVERVIEW_ZOOM, overview.then((pack) => pack?.drapes ?? []));
     this.pages = new HeightPages(device, frameLayers);
     this.drape = new DrapePages(device, Math.min(DRAPE_LAYERS, frameLayers));
     for (let i = SLOTS - 1; i >= 0; i--) this.freeSlots.push(i);
@@ -139,6 +148,9 @@ export class Terrain {
         { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
         { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
         { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "uint", viewDimension: "2d-array" } },
+        { binding: 7, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
+        { binding: 8, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "3d" } },
+        { binding: 9, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
       ],
     });
     this.bindGroup = device.createBindGroup({
@@ -151,11 +163,17 @@ export class Terrain {
         { binding: 4, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" }) },
         { binding: 5, resource: overlay.texture.createView({ dimension: "2d-array" }) },
         { binding: 6, resource: this.drape.cover.createView({ dimension: "2d-array" }) },
+        { binding: 7, resource: this.drape.shore.createView({ dimension: "2d-array" }) },
+        { binding: 8, resource: createWaterSpectrum(device).createView() },
+        { binding: 9, resource: device.createSampler({
+          magFilter: "linear", minFilter: "linear", mipmapFilter: "linear",
+          addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat",
+        }) },
       ],
     });
     const wet = COVER_TABLE.flatMap((c, i) => (c.key.startsWith("wetland") ? [i + 1] : []));
     const module = createShader(device, "terrain", terrainWgsl, { GRID, DRAPE_SIZE, WOOD: coverIdOf("wood", ""), WET_LO: Math.min(...wet), WET_HI: Math.max(...wet),
-      ALPINE: linearVec3(C.fell), ROCK: linearVec3(C.rock), SNOW: linearVec3(C.ice) });
+      ALPINE: linearVec3(C.fell), ROCK: linearVec3(C.rock), SNOW: linearVec3(C.ice), SHORE_PAD: SHORE_PAD.toFixed(1) });
     this.pipeline = device.createRenderPipeline({
       label: "terrain",
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout] }),

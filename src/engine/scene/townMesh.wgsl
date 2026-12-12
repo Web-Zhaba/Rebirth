@@ -21,8 +21,6 @@ struct Model {
 
 @group(1) @binding(0) var<uniform> model: Model;
 
-const NIGHT = vec3f(0.13, 0.16, 0.24);
-
 struct VsIn {
   @location(0) pos: vec3f,
   @location(1) normal: vec3f,
@@ -102,7 +100,7 @@ fn figureFs(v: FigureOut) -> @location(0) vec4f {
   let d = max(dot(n, model.light.xyz), 0.0);
   let s = sunShadow(v.rel, toEcef(n));
   let k = modelLight(n.z, d, s, model.light.w, model.u.xyz);
-  return vec4f(v.c * k * mix(NIGHT, vec3f(1.0), model.params.x) * cloudDim(v.shade), 1.0);
+  return vec4f(v.c * k * nightFloor(model.params.x) * cloudDim(v.shade), 1.0);
 }
 
 // The residents' contact shadows (TownMesh.setFootShadows): a soft dark ellipse on the ground under each figure,
@@ -302,7 +300,7 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     }
   }
   // The old map's dusk-blue night tint, as a dimming by how lit the place is (the ground goes dark the same way).
-  return vec4f(col * k * mix(NIGHT, vec3f(1.0), model.params.x) * cloudDim(v.shade), 1.0);
+  return vec4f(col * k * nightFloor(model.params.x) * cloudDim(v.shade), 1.0);
 }
 
 // Window light: only the glass of lit buildings, added on top (blending one, one). Each window of a building is lit or

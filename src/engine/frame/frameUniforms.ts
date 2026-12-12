@@ -3,6 +3,7 @@ import type { Vec3 } from "../geo/ellipsoid";
 import frameWgsl from "./frame.wgsl?raw";
 import lightWgsl from "./light.wgsl?raw";
 import shadowWgsl from "../shadow/shadow.wgsl?raw";
+import meadowPatternWgsl from "../scene/meadowPattern.wgsl?raw";
 import type { ShadowMap } from "../shadow/shadowMap";
 import { MAX_CASCADES } from "../shadow/shadowMath";
 import { registerWgsl } from "../gpu/wgsl";
@@ -11,13 +12,14 @@ import { WeatherGpu } from "../sky/weather";
 registerWgsl("frame", frameWgsl);
 registerWgsl("shadow", shadowWgsl);
 registerWgsl("light", lightWgsl);
+registerWgsl("meadowPattern", meadowPatternWgsl);
 
 // Bind group 0 for every pass: the Frame uniform of frame.wgsl, the weather of sky/weather.wgsl (its textures are
 // replaced when the weather cubes change size or swap, so the group is rebuilt then) and the sun's shadow maps of
 // shadow/shadow.wgsl. A cascade's shadow pass binds `castBindGroup(i)`: its own copy of the Frame, carrying that
 // cascade's matrix and sun, with a stand-in for the maps it draws into.
 
-const FLOATS = 16 + 7 * 4 + 16 * MAX_CASCADES + 4 + 4 + 16;
+const FLOATS = 16 + 7 * 4 + 16 * MAX_CASCADES + 4 + 4 + 16 + 4;
 const SHADOW_AT = 44;
 
 export interface FrameParams {
@@ -27,6 +29,8 @@ export interface FrameParams {
   lodTint: boolean;
   time: number;
   highlight: Highlight | null;
+  nightLift: number;
+  meadowWind: number;
 }
 
 // What the ground can be tinted by, for a tool that cares about it (the old map's context fills): its class from the
@@ -116,7 +120,7 @@ export class FrameUniforms {
     d.set([p.sun[0], p.sun[1], p.sun[2], p.sunIntensity], 20);
     const tx = v.tanHalfY * v.aspect;
     d.set([v.right[0] * tx, v.right[1] * tx, v.right[2] * tx, 0], 24);
-    d.set([v.up[0] * v.tanHalfY, v.up[1] * v.tanHalfY, v.up[2] * v.tanHalfY, 0], 28);
+    d.set([v.up[0] * v.tanHalfY, v.up[1] * v.tanHalfY, v.up[2] * v.tanHalfY, p.meadowWind], 28);
     d.set([v.forward[0], v.forward[1], v.forward[2], v.near], 32);
     const h = p.highlight;
     d.set([p.exaggeration, p.lodTint ? 1 : 0, p.time, h?.mode ?? 0], 36);
@@ -127,6 +131,11 @@ export class FrameUniforms {
     for (let i = 0; i < MAX_CASCADES; i++) d[at + i] = sh.texel(i);
     d.set([sh.count, sh.fade, 1 / sh.size, sh.far], at + 4);
     d.set(sh.proj.subarray(0, 16), at + 8);
+    // Match terrain.wgsl's wave period and wrap before narrowing to f32.
+    d[at + 24] = p.nightLift;
+    d[at + 25] = v.eye[0] % 2048;
+    d[at + 26] = v.eye[1] % 2048;
+    d[at + 27] = v.eye[2] % 2048;
     this.device.queue.writeBuffer(this.buffer, 0, d);
     // A cascade's copy: its matrix for the casters, and the sun it is drawn for (the impostors turn to face it).
     for (const i of cast) {

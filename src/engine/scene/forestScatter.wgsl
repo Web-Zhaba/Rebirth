@@ -5,7 +5,7 @@
 // survivors are appended, camera-relative, to their (kind, level of detail) slot; `finalize` turns the counts into the
 // instance counts of the indirect draws. A candidate in view is also tested against the Hi-Z of this frame's occluders
 // (frame/hiz.ts: terrain and buildings, drawn before this pass): behind a ridge or a house, it is not drawn. How many
-// the frustum and the occlusion took is counted per workgroup, then once into `counts` 12 and 13, for the stats.
+// the frustum and the occlusion took is counted per workgroup, after the draw slots, for the stats.
 
 struct Job {
   corner: vec3f, // the tile's north-west corner at height 0, relative to the eye (ECEF m)
@@ -19,13 +19,15 @@ struct Job {
   seed: u32,
   hLayer: u32,   // height page layer (NO_PAGE: none)
   cLayer: u32,   // cover page layer
-  p0: u32,
+  biome: u32, // a uniform tile, or 0 to mix its corners
   p1: u32,
   p2: u32,
   hPage: vec4f,  // tile uv -> height page uv: xy offset, z scale
   cPage: vec4f,  // tile uv -> cover page uv
   mask: vec4f,   // tile uv -> game mask uv: xy offset, zw scale (0: the mask does not reach the tile)
-  misc: vec4f,   // x conifer share, y birch share, z the stride's base keep
+  misc: vec4f,   // x stride's base keep
+  biomes: vec4u, // four packed raster IDs per tile corner
+  weights: vec4u, // each corner's bilinear fractions as unorm16 pairs
 };
 
 struct Scatter {
@@ -35,10 +37,11 @@ struct Scatter {
   far: vec4f,              // reach per group (m)
   reach: vec4f,            // x full-density reach of trees, y of details, z grow 0..1, w terrain exaggeration
   near: vec4f,             // x trees drawn as models within, y details within, z sink below the ground (m)
-  slots: array<vec4u, 12>, // per (kind, lod): x first instance, y capacity
-  cover: array<vec4f, 17>, // per cover id: tree (0/1), bush, reed, boulder shares
+  slots: array<vec4u, ${SLOTS}>, // per (kind, lod): x first instance, y capacity
+  cover: array<vec4f, ${COVER_IDS}>, // per cover id: tree (0/1), bush, reed, boulder shares
+  profiles: array<vec4f, ${PROFILES}>, // choice start, count, wooded density, open density
   ruin: vec4f,             // shares the ruins add: y bush, z reed, w boulder
-  sizes: array<vec4f, 4>,  // trees: base size of conifer, broadleaf, birch; details: x lo, y hi, z max share
+  sizes: array<vec4f, 3>,  // details: x lo, y hi, z max share
   viewProj: mat4x4f,       // the frame's, eye-relative
   occl: vec4f,             // x near plane (m), y tan half fov x, z tan half fov y, w Hi-Z levels (0: no occlusion test)
   hizSize: vec4f,          // xy Hi-Z level 0 size (texels)
@@ -47,12 +50,18 @@ struct Scatter {
 @group(0) @binding(0) var<uniform> sc: Scatter;
 @group(0) @binding(1) var<storage, read> jobs: array<Job>;
 @group(0) @binding(2) var<storage, read_write> instances: array<vec4f>; // 2 per instance
-@group(0) @binding(3) var<storage, read_write> counts: array<atomic<u32>, 16>; // 12 slots, frustum, occluded
+@group(0) @binding(3) var<storage, read_write> counts: array<atomic<u32>, ${COUNTERS}>;
 @group(0) @binding(4) var<storage, read_write> args: array<u32>; // 5 per slot (drawIndexedIndirect / drawIndirect)
 @group(0) @binding(5) var heights: texture_2d_array<f32>;
 @group(0) @binding(6) var cover: texture_2d_array<u32>;
 @group(0) @binding(7) var gameMask: texture_2d<f32>;
 @group(0) @binding(8) var hiz: texture_2d<f32>;
+struct TreeChoice {
+  upto: f32,
+  kind: f32,
+  height: f32,
+};
+@group(0) @binding(9) var<storage, read> choices: array<TreeChoice>;
 
 const NO_PAGE = 0xffffffffu;
 const DEM = 256.0;
@@ -165,10 +174,10 @@ fn scatter(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_
     let f = atomicLoad(&wgFrustum);
     let o = atomicLoad(&wgOccluded);
     if (f > 0u) {
-      atomicAdd(&counts[12], f);
+      atomicAdd(&counts[${SLOTS}], f);
     }
     if (o > 0u) {
-      atomicAdd(&counts[13], o);
+      atomicAdd(&counts[${SLOTS} + 1], o);
     }
   }
 }
@@ -200,13 +209,16 @@ fn candidate(idx: u32) -> u32 {
   let seed = job.seed;
   // details: most cells hold nothing, rejected before any texture is read
   let h0 = rnd(seed, ci, cj, s + 2u);
-  if (g > 0u && h0 >= sc.sizes[g].z) {
+  if (g > 0u && h0 >= sc.sizes[g - 1u].z) {
     return REJECTED;
   }
   let uv = (vec2f(f32(ci), f32(cj)) + vec2f(rnd(seed, ci, cj, s), rnd(seed, ci, cj, s + 1u))) / f32(job.grid);
 
   let cuv = job.cPage.xy + uv * job.cPage.z;
-  let id = min(textureLoad(cover, vec2i(min(floor(cuv * 256.0), vec2f(255.0))), i32(job.cLayer), 0).r, 16u);
+  let id = min(textureLoad(cover, vec2i(min(floor(cuv * 256.0), vec2f(255.0))), i32(job.cLayer), 0).r, ${COVER_IDS}u - 1u);
+  if (id == 0u) {
+    return REJECTED;
+  }
   var block = 0.0;
   var ruin = 0.0;
   if (job.mask.z > 0.0) {
@@ -217,9 +229,22 @@ fn candidate(idx: u32) -> u32 {
       ruin = m.g;
     }
   }
+  // Draw a profile at this fixed world cell, then use that same profile for both density and species.
+  var biome = job.biome;
+  if (biome == 0u) {
+    let corner = select(0u, 1u, rnd(seed, ci, cj, 64u) < uv.x) + 2u * select(0u, 1u, rnd(seed, ci, cj, 65u) < uv.y);
+    let f = unpack2x16unorm(job.weights[corner]);
+    let pixel = select(0u, 1u, rnd(seed, ci, cj, 66u) < f.x) + 2u * select(0u, 1u, rnd(seed, ci, cj, 67u) < f.y);
+    biome = (job.biomes[corner] >> (8u * pixel)) & 255u;
+  }
+  let profile = sc.profiles[biome];
+  if (g != 3u && profile.z == 0.0) {
+    return REJECTED;
+  }
   var h = 0.0;
   if (g == 0u) {
-    if (sc.cover[id].x < 0.5) {
+    let habitat = sc.cover[id].x;
+    if (habitat == 0.0 || h0 >= select(profile.z, profile.w, habitat == 2.0)) {
       return REJECTED;
     }
     h = rnd(seed, ci, cj, 3u);
@@ -249,20 +274,25 @@ fn candidate(idx: u32) -> u32 {
   // thinning with distance beyond the full-density reach, against the share the stride already took
   let reach = select(sc.reach.y, sc.reach.x, g == 0u);
   let keep = clamp(reach / d, MIN_KEEP, 1.0);
-  if (rnd(seed, ci, cj, s + 7u) >= keep / job.misc.z) {
+  if (rnd(seed, ci, cj, s + 7u) >= keep / job.misc.x) {
     return REJECTED;
   }
   let fade = 1.0 - smoothstep(far * 0.85, far, d);
-  var kind = 3u + g - 1u;
+  var kind = ${SPECIES}u + g - 1u;
   var size = 0.0;
   if (g == 0u) {
     let r = rnd(seed, ci, cj, 4u);
-    kind = select(select(1u, 2u, r < job.misc.x + job.misc.y * (1.0 - job.misc.x)), 0u, r < job.misc.x);
+    var i = u32(profile.x);
+    let last = i + u32(profile.y) - 1u;
+    while (i < last && r >= choices[i].upto) {
+      i++;
+    }
+    kind = u32(choices[i].kind);
     // the survivors of a thinned forest grow a little, so it does not look sparse from afar
-    size = sc.sizes[0][kind] * (0.6 + 0.6 * rnd(seed, ci, cj, 5u)) * min(2.0, pow(keep, -0.3));
+    size = choices[i].height * (0.6 + 0.6 * rnd(seed, ci, cj, 5u)) * min(2.0, pow(keep, -0.3));
   } else {
     let t = rnd(seed, ci, cj, s + 3u);
-    size = mix(sc.sizes[g].x, sc.sizes[g].y, t * t);
+    size = mix(sc.sizes[g - 1u].x, sc.sizes[g - 1u].y, t * t);
   }
   size *= sc.reach.z * fade;
   if (size < 0.05) {
@@ -289,13 +319,14 @@ fn candidate(idx: u32) -> u32 {
 }
 
 // The appended counts, clamped to each slot's capacity, as the instance counts of the indirect draws.
-@compute @workgroup_size(16)
-fn finalize(@builtin(local_invocation_index) i: u32) {
-  if (i < 12u) {
+@compute @workgroup_size(64)
+fn finalize(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i < ${SLOTS}u) {
     let n = min(atomicLoad(&counts[i]), sc.slots[i].y);
     args[i * 5u + 1u] = n;
     if (i % 2u == 0u) {
-      args[60u + (i / 2u) * 4u + 1u] = n; // the models as impostor quads (scene/forest.ts QUAD_ARGS)
+      args[${SLOTS}u * 5u + (i / 2u) * 4u + 1u] = n; // the models as impostor quads (scene/forest.ts QUAD_ARGS)
     }
   }
 }

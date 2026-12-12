@@ -5,9 +5,12 @@ import { found as foundCity, foundFailed, foundPending } from "../simClient";
 import { sampleSite } from "../world/site";
 import { landAt, nearRiver, type Land } from "../world/landcover";
 import { terrainAt } from "../world/terrain";
+import { biomeAtLocation } from "../world/biomeMap";
+import type { Biome, Moisture, Warmth } from "../world/biomeCatalog";
 import type { Site } from "../sim/types";
 import { Button } from "./kit";
 import { canFoundOn, siteNotes, suggestNames } from "./foundModel";
+import { FoundingOnboarding } from "./OnboardingGuide";
 import { PlaceSearch } from "./PlaceSearch";
 import "./journal.css";
 import { SEMANTIC_IDS } from "./semanticIds";
@@ -19,6 +22,7 @@ interface Point {
 }
 
 interface Info {
+  biome: Biome | null;
   land: Land;
   site: Site;
   elevation: number | null;
@@ -37,6 +41,14 @@ const LAND_RU: Record<Land, string> = {
 };
 
 const SITE_RADIUS = 150; // m around the clicked spot
+const WARMTH: Record<Warmth, string> = {
+  polar: L("полярный", "polar"), cold: L("холодный", "cold"), cool: L("прохладный", "cool"),
+  mild: L("умеренный", "mild"), warm: L("тёплый", "warm"), hot: L("жаркий", "hot"),
+};
+const MOISTURE: Record<Moisture, string> = {
+  arid: L("засушливо", "arid"), dry: L("сухо", "dry"), seasonal: L("сезонные дожди", "seasonal rainfall"),
+  moist: L("умеренно влажно", "moderately moist"), wet: L("влажно", "wet"), flooded: L("частые затопления", "flood-prone"),
+};
 const M_PER_DEG = 111320;
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -44,13 +56,14 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 async function survey({ lat, lng }: Point): Promise<Info> {
   const kx = M_PER_DEG * Math.cos((lat * Math.PI) / 180);
   const sampler = (x: number, y: number) => landAt(lng + x / kx, lat + y / M_PER_DEG);
-  const [land, t, river, site] = await Promise.all([
+  const [land, t, river, site, biome] = await Promise.all([
     landAt(lng, lat),
     terrainAt(lng, lat).catch(() => null),
     nearRiver(lng, lat),
     sampleSite(0, 0, SITE_RADIUS, sampler),
+    biomeAtLocation(lng, lat).catch(() => null),
   ]);
-  return { land, site, elevation: t?.elevation ?? null, slope: t?.slope ?? null, river };
+  return { land, site, elevation: t?.elevation ?? null, slope: t?.slope ?? null, river, biome };
 }
 
 export function FoundCity({ view }: { view: View }) {
@@ -126,6 +139,7 @@ export function FoundCity({ view }: { view: View }) {
       <div class="found-task" role="status" aria-live="polite">
         {msg || L("Выберите место для нового поселения", "Choose a site for the new settlement")}
       </div>
+      <FoundingOnboarding hasPoint={hasPoint} />
       {point && (
         <section class="found" aria-labelledby={SEMANTIC_IDS.foundCityTitle}>
           <div class="found-sheet">
@@ -156,6 +170,12 @@ export function FoundCity({ view }: { view: View }) {
                 {info && (
                   <>
                     <dl class="found-facts">
+                      {info.biome && info.land !== "water" && <>
+                        <dt>{L("Биом", "Biome")}</dt>
+                        <dd>{L(...info.biome.name)}</dd>
+                        <dt>{L("Климат", "Climate")}</dt>
+                        <dd>{WARMTH[info.biome.warmth]} · {MOISTURE[info.biome.moisture]}</dd>
+                      </>}
                       <dt>{L("Под лагерем", "Under the camp")}</dt>
                       <dd>{LAND_RU[info.land]}</dd>
                       <dt>{L("Высота", "Elevation")}</dt>

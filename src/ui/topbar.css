@@ -66,7 +66,15 @@
   outline: 1px solid var(--frame-line);
 }
 
-.tb-city > .tb-flag, .tb-flag-btn {
+/* The game's mark before the settlement has chosen its colours (topbar.css also defines .logo-mark's mask). */
+.tb-logo {
+  width: 26px;
+  height: 26px;
+  color: var(--frame-text);
+  opacity: 0.85;
+}
+
+.tb-city > .tb-flag, .tb-city > .tb-logo, .tb-flag-btn {
   grid-row: 1 / span 2;
 }
 

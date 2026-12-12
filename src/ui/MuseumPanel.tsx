@@ -7,6 +7,7 @@ import { frame, sendCmd, state } from "../simClient";
 import { num } from "./InspectorParts";
 import { Button, Confirm, IconButton, ProgressBar, Segmented } from "./kit";
 import { KIND_NAME, museumView, pullPct, researchPct, type HallRow, type MuseumRow, type MuseumView, type ShowcaseItem, type ThemeRow } from "./museumModel";
+import { ArticleHistory } from "./ArticleHistory";
 import { inFrame, mapFrame, museumPlan, toMap } from "./museumPlan";
 import { closePanel, openPanel, rightPanel } from "./panels";
 import { centroid } from "../sim/excavation";
@@ -171,6 +172,7 @@ function Labels({ t, onFly }: { t: ThemeRow; onFly: (at: Pt) => void }) {
             <span class="mu-label-meta">{i.state === "unfound" ? (i.beyond ? L("за пределами разведки", "beyond the survey") : STATE_TEXT.unfound) : `${KIND_NAME[i.kind]} · ${i.source}`}</span>
             {i.state !== "shown" && i.state !== "unfound" && <span class="mu-label-meta">{STATE_TEXT[i.state]}</span>}
             {i.returnWhy && <span class="mu-label-why">{i.returnWhy}</span>}
+            {i.article && <ArticleHistory article={i.article} />}
             <span class="mu-label-acts">
               {i.canReturn && (
                 <button type="button" class="link" onClick={() => act(i, "return")}>

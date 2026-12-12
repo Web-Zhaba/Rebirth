@@ -17,6 +17,10 @@ export const ROAD_LIFT = 0.08; // m; ground roads ride this far above the terrai
 
 export type Ground = (x: number, y: number) => number;
 
+function raiseWorkSpots(model: Model, top: number): Model["workSpots"] {
+  return model.workSpots?.map((spot) => ({ ...spot, height: spot.height + top }));
+}
+
 function shifted(model: Model, dz: (x: number, y: number, z: number) => number): Model {
   const p = model.positions.slice();
   const lift: number[] = [];
@@ -34,6 +38,7 @@ export function seatBuilding(model: Model, ring: readonly XY[], ground: Ground, 
   const top = Math.max(...h), low = Math.min(...h);
   const out = shifted(model, (_x, _y, z) => z + top);
   if (model.smoke) out.smoke = model.smoke.map(([x, y, z]): [number, number, number] => [x, y, z + top]);
+  if (model.workSpots) out.workSpots = raiseWorkSpots(model, top);
   if (top - low < MIN_STEP) return out;
   const r = prepareRing(ring);
   const tris = triangulate(r);
@@ -49,14 +54,18 @@ export function seatBuilding(model: Model, ring: readonly XY[], ground: Ground, 
   // the top is seen in yards and gardens (houses cover it with their floor); concave lots need the real triangulation
   for (const [p, q, s] of tris) mesh.flat([p[0], p[1], top], [q[0], q[1], top], [s[0], s[1], top], col);
   const seated = merge(out, { ...mesh.m, lift: new Array<number>(mesh.m.positions.length / 3).fill(top) }); // its facade height is below 0: plain stone
-  return out.smoke ? { ...seated, smoke: out.smoke } : seated;
+  if (out.smoke) seated.smoke = out.smoke;
+  if (out.workSpots) seated.workSpots = out.workSpots;
+  return seated;
 }
 
 // A pier stands on piles, so it gets no plinth: the deck goes up to the highest ground under it and every pile reaches
 // down to the ground under itself (what stands at z = 0, like a bridge's feet), a little into it.
 export function seatPier(model: Model, ring: readonly XY[], ground: Ground): Model {
   const top = Math.max(...[...ring, centroid(ring)].map(([x, y]) => ground(x, y)));
-  return shifted(model, (x, y, z) => (z <= BASE_Z ? Math.min(top, ground(x, y)) - PILE_FOOT : z + top));
+  const out = shifted(model, (x, y, z) => (z <= BASE_Z ? Math.min(top, ground(x, y)) - PILE_FOOT : z + top));
+  if (model.workSpots) out.workSpots = raiseWorkSpots(model, top);
+  return out;
 }
 
 export function drapeRoad(model: Model, ground: Ground): Model {

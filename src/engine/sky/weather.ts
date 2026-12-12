@@ -1,6 +1,6 @@
 import type { Vec3 } from "../geo/ellipsoid";
 import { registerWgsl } from "../gpu/wgsl";
-import { NOISE_TILE_M, OVERCAST_MAX, SHADOW_MAX, SUN_FULL_DEG, SUN_OFF_DEG } from "../../map/clouds/shadowMath";
+import { NOISE_TILE_M, OVERCAST_MAX, SHADOW_HEIGHT_M, SHADOW_MAX, SUN_FULL_DEG, SUN_OFF_DEG } from "../../map/clouds/shadowMath";
 import { EARTH_RADIUS_M } from "../../map/clouds/sphere";
 import { BASE_SIZE, DETAIL_SIZE } from "../../map/clouds/noise3d";
 import { PALETTE } from "../../ui/palette";
@@ -26,6 +26,7 @@ registerWgsl(
   Object.entries({
     EARTH_R: f(EARTH_RADIUS_M),
     NOISE_TILE: f(NOISE_TILE_M),
+    SHADOW_HEIGHT: f(SHADOW_HEIGHT_M),
     SHADOW_MAX: f(SHADOW_MAX),
     OVERCAST_MAX: f(OVERCAST_MAX),
     SUN_OFF: f(sinDeg(SUN_OFF_DEG)),
@@ -48,7 +49,6 @@ export interface WeatherLook {
   shadows: boolean; // clouds on and cube A loaded
   wind: [westerlies: number, trades: number, period: number]; // degrees per game day, days
   days: number; // game days
-  castHeight: number; // m
   shadowDrift: number; // degrees per game day
   snow: number; // 0..1
   townTemp: number | null; // town's seasonal mean at its elevation (°C)
@@ -72,7 +72,6 @@ export const calmWeather = (): WeatherLook => ({
   shadows: false,
   wind: [0, 0, 1],
   days: 0,
-  castHeight: 0,
   shadowDrift: 0,
   snow: 0,
   townTemp: null,
@@ -160,7 +159,7 @@ export class WeatherGpu {
     d.set([...l.offsets[0], l.mix], 4);
     d.set([...l.offsets[1], l.shadows ? 1 : 0], 8);
     d.set([...l.wind, l.days], 12);
-    d.set([l.castHeight, l.shadowDrift, l.townTemp ?? 0, l.townTemp === null ? 0 : 1], 16);
+    d.set([l.shadowDrift, l.townTemp ?? 0, l.townTemp === null ? 0 : 1, 0], 16);
     d.set([l.snow, l.wet, l.ice, l.climate ? 1 : 0], 20);
     d.set(t ? [...t.eye, 1] : [0, 0, 0, 0], 24);
     d.set(t ? [...t.east, l.groundFade] : [1, 0, 0, 0], 28);

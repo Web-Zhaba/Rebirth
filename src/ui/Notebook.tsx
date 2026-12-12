@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import "./notebook.css";
 import { Icon } from "./Icon";
+import { ArticleHistory } from "./ArticleHistory";
 import { IconButton } from "./kit";
 import { calendar } from "../sim/clock";
 import { formatDate, newestFirst, type Article, type ChronicleEntry, type Find } from "./notebookLogic";
@@ -190,6 +191,7 @@ export function Notebook({ articles, items, onItem, chronicle, seen, onSeen, ope
                           </a>}
                         </div>
                         <div class="notebook-date">{formatDate(a.at)} · {L("Википедия", "Wikipedia")}, CC BY-SA 4.0</div>
+                        <ArticleHistory article={a} />
                       </div>
                     </div>
                   ))}

@@ -1,3 +1,4 @@
+import type { CameraView } from "../camera/camera";
 import { enuAt, geodeticToEcef, type Vec3 } from "../geo/ellipsoid";
 import { tileToLngLat } from "../geo/mercator";
 
@@ -8,6 +9,12 @@ import { tileToLngLat } from "../geo/mercator";
 // full density so the expected count stays under a cap (the old `thinReach`, fed by the cover pages' class shares).
 
 export const SCATTER_ZOOM = 15; // ~1.2 km tiles at the equator, ~770 m at 50 deg
+const MIN_VEGETATION_PX = 1.5;
+
+// The furthest a plant of this typical height still reads as a silhouette.
+export function vegetationReach(view: Pick<CameraView, "viewportH" | "tanHalfY">, height: number, cap: number): number {
+  return Math.min(cap, height * 0.5 * view.viewportH / view.tanHalfY / MIN_VEGETATION_PX);
+}
 export const MIN_KEEP = 1 / 16;
 export const MAX_STRIDE_LEVEL = 2; // stride 4: a sixteenth of the candidates, the thinnest keep
 
@@ -58,12 +65,12 @@ export interface TileFrame {
 // The tile as a flat parallelogram in ECEF through the middles of its edges: over a tile of under 1.3 km the mercator
 // square's sides stay within centimetres of straight (the earth's curvature sags its middle by about a centimetre). Its
 // sides differ by the ellipsoid's two radii (spherical mercator on WGS84), so they are measured, not assumed.
-export function tileFrame(x: number, y: number): TileFrame {
+export function tileFrame(x: number, y: number, z = SCATTER_ZOOM): TileFrame {
   const at = (u: number, v: number) => {
-    const p = tileToLngLat(SCATTER_ZOOM, x, y, u, v);
+    const p = tileToLngLat(z, x, y, u, v);
     return geodeticToEcef(p.lat, p.lng, 0);
   };
-  const c = tileToLngLat(SCATTER_ZOOM, x, y, 0.5, 0.5);
+  const c = tileToLngLat(z, x, y, 0.5, 0.5);
   const [w, e, n, s] = [at(0, 0.5), at(1, 0.5), at(0.5, 0), at(0.5, 1)];
   const east: Vec3 = [e[0] - w[0], e[1] - w[1], e[2] - w[2]];
   const south: Vec3 = [s[0] - n[0], s[1] - n[1], s[2] - n[2]];

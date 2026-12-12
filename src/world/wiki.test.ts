@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { articlesNear, extracts, extractsUrl, geoUrl, parseExtracts, parseGeo } from "./wiki";
+import { articlesNear, extracts, extractsUrl, geoUrl, parseExtracts, parseGeo, translatedExtracts, translationTitles } from "./wiki";
 
 describe("wiki urls", () => {
   it("builds geosearch URL with clamped radius", () => {
@@ -43,7 +43,7 @@ describe("wiki client", () => {
   afterEach(() => vi.unstubAllGlobals());
   const reply = (body: unknown) => ({ ok: true, json: async () => body });
 
-  it("falls back to en and sorts by distance", async () => {
+  it("queries only the selected Wikipedia and sorts its unique hits by distance", async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.includes("ru.wikipedia")) return reply({ query: { geosearch: [] } });
       return reply({
@@ -57,9 +57,30 @@ describe("wiki client", () => {
       });
     });
     vi.stubGlobal("fetch", fetchMock);
-    const out = await articlesNear(11.111, 22.222, 500);
+    await expect(articlesNear(11.111, 22.222, 500)).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const out = await articlesNear(11.111, 22.222, 500, "en");
     expect(out.map((a) => a.pageid)).toEqual([1, 2]);
     expect(out[0].lang).toBe("en");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads a saved article's linked translation by title without relying on geosearch in the target language", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = new URL(url);
+      if (u.hostname === "en.wikipedia.org") {
+        expect(u.searchParams.get("pageids")).toBe("9232");
+        expect(u.searchParams.get("lllang")).toBe("ru");
+        return reply({ query: { pages: [{ pageid: 9232, langlinks: [{ lang: "ru", title: "Эйфелева башня" }] }] } });
+      }
+      expect(u.searchParams.get("titles")).toBe("Эйфелева башня");
+      return reply({ query: { pages: [{ pageid: 123, title: "Эйфелева башня", extract: "Башня в Париже", pageprops: { wikibase_item: "Q243" }, langlinks: [{ lang: "en", title: "Eiffel Tower" }] }] } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const links = await translationTitles([9232], "en", "ru");
+    const translated = await translatedExtracts([...links.values()], "ru");
+    expect(translated.get("Эйфелева башня")).toEqual({ pageid: 123, title: "Эйфелева башня", extract: "Башня в Париже", url: "https://ru.wikipedia.org/?curid=123", wikidata: "Q243", alternateTitle: "Eiffel Tower" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("batches extracts by 20", async () => {

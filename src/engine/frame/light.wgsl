@@ -11,6 +11,7 @@ const SUN_HIGH = vec3f(1.0, 0.93, 0.80);  // with the sky's fill a sunlit roof c
 const SUN_LOW = vec3f(1.0, 0.72, 0.46);
 const SUN_GAIN = 0.55;
 const MOON = vec3f(0.92);
+const NIGHT = vec3f(0.13, 0.16, 0.24); // the old map's dusk blue
 
 // How far the sun's light has warmed over a place whose up is `up` (unit ECEF): 0 at the horizon .. 1 high.
 fn sunHeight(up: vec3f) -> f32 {
@@ -30,8 +31,14 @@ fn sunTintLinear(up: vec3f) -> vec3f {
 // The multiplier of a display colour: `nz` the normal's share of up, `d` the sun's cosine on the surface (0 when it
 // faces away), `s` how lit by the sun the point is (shadow.wgsl sunShadow), `strength` the sun's 0..1 (below the
 // horizon the direction is a fixed moonlight and so is its colour), `up` the place's up.
+// The floor a surface colour falls to at night: the dusk blue, lifted by frame.night.x (the settings' night
+// brightness) so the night stays readable, back to the untouched colour by day.
+fn nightFloor(strength: f32) -> vec3f {
+  return mix(min(NIGHT * frame.night.x, vec3f(1.0)), vec3f(1.0), strength);
+}
+
 fn modelLight(nz: f32, d: f32, s: f32, strength: f32, up: vec3f) -> vec3f {
   let fill = mix(GROUND_FILL, SKY_FILL, 0.5 + 0.5 * nz);
   let sun = mix(MOON, sunTint(up), strength);
-  return (fill + sun * (SUN_GAIN * d * s)) * mix(0.88, 1.0, strength);
+  return fill + sun * (SUN_GAIN * d * s);
 }

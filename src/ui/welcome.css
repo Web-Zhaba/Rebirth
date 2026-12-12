@@ -1,0 +1,133 @@
+.welcome-dialog {
+  width: min(740px, calc(100vw - 32px));
+  max-width: min(740px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.welcome-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.welcome-lead {
+  flex: none;
+  margin: 0 0 var(--sp-2);
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.welcome-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--sp-3) 0;
+  background-image: var(--lenticel);
+  background-repeat: repeat-x;
+  background-position: left top;
+  background-size: 100% 2px;
+}
+
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  background: var(--paper-raised);
+  border: var(--bw-hair) solid var(--rule-soft);
+}
+
+.welcome-card-media {
+  aspect-ratio: 16 / 9;
+  background: var(--moss-deep);
+  border-bottom: var(--bw-hair) solid var(--rule-soft);
+  overflow: hidden;
+}
+
+.welcome-card-media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.welcome-card-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: 10px var(--sp-3) var(--sp-3);
+}
+
+.welcome-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.welcome-card-ic {
+  flex: none;
+  color: var(--ink);
+}
+
+.welcome-card-head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  font-weight: 800;
+  line-height: var(--lh-tight);
+  color: var(--ink);
+}
+
+.welcome-card-body {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.38;
+  color: var(--ink-2);
+}
+
+.welcome-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding-top: var(--sp-3);
+  background-image: var(--lenticel);
+  background-repeat: repeat-x;
+  background-position: left top;
+  background-size: 100% 2px;
+}
+
+.welcome-note {
+  font-size: var(--fs-xs);
+  color: var(--pencil);
+}
+
+.welcome-cta {
+  flex: none;
+  min-height: 40px;
+  padding: 0 var(--sp-4);
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .welcome-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .welcome-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .welcome-cta {
+    justify-content: center;
+  }
+}

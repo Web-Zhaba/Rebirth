@@ -3,12 +3,20 @@
 
 export type PlaceClass = "city" | "town" | "village" | "hamlet";
 export const PLACE_CLASSES: readonly PlaceClass[] = ["city", "town", "village", "hamlet"];
+export type NaturalClass = "river" | "water" | "peak";
+export type LabelClass = PlaceClass | NaturalClass;
 
-// Same sizes as the old MapLibre symbol layer.
-export const LABEL_PX: Record<PlaceClass, number> = { city: 15, town: 13.5, village: 12, hamlet: 11 };
+// Natural landmarks use the quiet end of the atlas label scale.
+export const LABEL_PX: Record<LabelClass, number> = { city: 15, town: 13.5, village: 12, hamlet: 11, river: 12, water: 13, peak: 12 };
 
 const EQUATOR = 2 * Math.PI * 6378137;
 export const LABEL_MAX_TILE_ZOOM = 14; // OpenMapTiles has every place by z14
+const WATER_LABEL_MAX_DISTANCE = 24_000_000; // m: keep the view of the whole globe free of water labels
+
+export function placeLabelVisible(cls: LabelClass, distance: number, showSettlements: boolean): boolean {
+  if (cls === "river" || cls === "water") return distance < WATER_LABEL_MAX_DISTANCE;
+  return cls === "peak" || showSettlements;
+}
 
 // Tile zoom whose places suit a view of `mpp` metres per CSS pixel: the zoom a 512 px web map would show at that scale,
 // so cities appear from afar and hamlets only close up, as on the old map.
@@ -23,6 +31,7 @@ export interface LabelBox {
   w: number;
   h: number;
   priority: number; // lower first
+  group?: string; // only one visible label per long river or large water body
 }
 
 const PAD = 4; // px kept free around a label (text-padding of the old layer)
@@ -72,9 +81,11 @@ export function pickLabels(boxes: readonly LabelBox[]): number[] {
   const seen = seenBuf;
   // Per cell a list of the shown boxes filed there, as nodes of a pool: a box spanning three cells is three nodes.
   let nodes = 0;
+  const groups = new Set<string>();
 
   for (const i of order) {
     const b = boxes[i];
+    if (b.group !== undefined && groups.has(b.group)) continue;
     let free = true;
     if (shown.length < DIRECT) {
       for (const j of shown)
@@ -101,6 +112,7 @@ export function pickLabels(boxes: readonly LabelBox[]): number[] {
     }
     if (!free) continue;
     shown.push(i);
+    if (b.group !== undefined) groups.add(b.group);
     // File it under every cell it covers (the direct path above never worked them out).
     const [ic0, ic1, ir0, ir1] = cellRange(b, x0, y0);
     const span = (ic1 - ic0 + 1) * (ir1 - ir0 + 1);
@@ -144,8 +156,10 @@ function overlaps(b: LabelBox, o: LabelBox): boolean {
 // Every candidate against every shown box: what a grid too large to fill falls back to.
 function pickPairwise(boxes: readonly LabelBox[], order: readonly number[]): number[] {
   const shown: number[] = [];
+  const groups = new Set<string>();
   for (const i of order) {
     const b = boxes[i];
+    if (b.group !== undefined && groups.has(b.group)) continue;
     let free = true;
     for (const j of shown) {
       if (overlaps(b, boxes[j])) {
@@ -153,7 +167,10 @@ function pickPairwise(boxes: readonly LabelBox[], order: readonly number[]): num
         break;
       }
     }
-    if (free) shown.push(i);
+    if (free) {
+      shown.push(i);
+      if (b.group !== undefined) groups.add(b.group);
+    }
   }
   return shown;
 }

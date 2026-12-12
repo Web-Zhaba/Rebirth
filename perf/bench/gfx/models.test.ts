@@ -7,7 +7,7 @@
 import { Mesh, rgb, type XY } from "../../../src/map/modelGeometry";
 import { buildTree, crownAt, KIND_INFO } from "../../../src/map/treeModels";
 import { buildTownModel } from "../../../src/map/townModels";
-import { insideRings, scatterDetails, scatterTrees, TREE_KINDS, type ForestPoly, type TreeKind } from "../../../src/map/treeScatter";
+import { insideRings, scatterDetails, scatterTrees, TREE_KINDS, type ForestPoly } from "../../../src/map/treeScatter";
 import { buildRig, orient, poseOf, villagerLook, writeVillager } from "../../../src/map/villagerModel";
 import { describe, expect, it } from "vitest";
 import { measure, measureSlow, ring, rng, table } from "./util";
@@ -16,16 +16,16 @@ describe("tree meshes", () => {
   it("builds every kind of tree and bush", () => {
     const sizes: string[] = [];
     for (const kind of TREE_KINDS) {
-      const m = buildTree(kind as TreeKind, 0);
+      const m = buildTree(kind, 0);
       sizes.push(`${kind} ${m.positions.length / 3}v/${m.indices.length / 3}t`);
-      measure(`buildTree ${kind} (lod 0)`, () => void buildTree(kind as TreeKind, 0), { reps: 200 });
+      measure(`buildTree ${kind} (lod 0)`, () => void buildTree(kind, 0), { reps: 200 });
     }
     let verts = 0;
     measure(
-      "buildTree all 6 kinds (view/engine/forest.ts:60, once)",
+      `buildTree all ${TREE_KINDS.length} kinds (view/engine/forest.ts, once)`,
       () => {
         verts = 0;
-        for (const kind of TREE_KINDS) verts += buildTree(kind as TreeKind, 0).positions.length / 3;
+        for (const kind of TREE_KINDS) verts += buildTree(kind, 0).positions.length / 3;
       },
       { reps: 20 },
     );
@@ -91,12 +91,12 @@ describe("the legacy CPU tree scatter (map/treeScatter.ts)", () => {
     const rect: [number, number, number, number] = [-1000, -1000, 1000, 1000];
     const blocked = () => false;
     let trees = 0;
-    measure("scatterTrees over 4 km2 (10 m spacing, 3 forest polys)", () => void (trees = scatterTrees({ forests, rect, spacing: 10, lat: 47.27, blocked }).length / 6), { reps: 5 });
+    measure("scatterTrees over 4 km2 (10 m spacing, 3 forest polys)", () => void (trees = scatterTrees({ forests, rect, spacing: 10, biome: "broadleaf", blocked }).length / 6), { reps: 5 });
     measure("insideRings (one candidate point)", () => void insideRings(10.5, 20.25, forests[0].rings), { reps: 20000 });
     const details = forests.map((f) => ({ ...f, mix: { bush: { share: 0.3, size: [2, 3] as [number, number] }, reed: { share: 0.1, size: [1, 2] as [number, number] } } }));
     measure("scatterDetails over 4 km2", () => void scatterDetails({ polys: details, rect, blocked }), { reps: 5 });
     console.log(`   scatterTrees: ${trees} trees in the patch`);
-    expect(KIND_INFO.conifer.tall).toBe(12);
+    expect(KIND_INFO.conifer.tall).toBe(13);
     expect(crownAt(0).a.length).toBeGreaterThan(0);
     table("legacy CPU scatter (off the per-frame path: engine/scene/forestScatter.wgsl replaced it)");
   });

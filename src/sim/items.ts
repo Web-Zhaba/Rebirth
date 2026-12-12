@@ -1,4 +1,5 @@
 import { centroid, pointInRing } from "./excavation";
+import { archivePageName, articleVersion, sameTopic } from "./articles";
 import { BUILDINGS } from "./buildings";
 import { foundationIndex } from "./foundationLots";
 import { articleNear, normName, siteDomain, TYPICAL_SHARE } from "./heritage";
@@ -80,6 +81,7 @@ interface Entry {
   features: object;
   streets: object;
   foundations: object;
+  fates: object;
   articles: readonly StoredArticle[] | undefined;
   out: Item[];
 }
@@ -89,7 +91,7 @@ const cache = new WeakMap<object, Entry>(); // by the pois list; the other input
 export function catalogue(s: CatalogueInput): Item[] {
   const features = s.finds.features ?? NO_FEATURES;
   const hit = cache.get(s.finds.pois);
-  if (hit && hit.features === features && hit.streets === s.finds.streets && hit.foundations === s.finds.foundations && hit.articles === s.articles) return hit.out;
+  if (hit && hit.features === features && hit.streets === s.finds.streets && hit.foundations === s.finds.foundations && hit.fates === s.finds.fates && hit.articles === s.articles) return hit.out;
   const out: Item[] = [];
   const list = s.finds.foundations;
   const idx = foundationIndex(list);
@@ -144,14 +146,29 @@ export function catalogue(s: CatalogueInput): Item[] {
   // an article of the notebook titled with a building's name, next to its ring: its archive page
   const byName = new Map<string, FoundFoundation[]>();
   for (const f of list) if (f.name) byName.set(normName(f.name), [...(byName.get(normName(f.name)) ?? []), f]);
-  for (const a of s.articles ?? []) {
-    const ctx = { titles: new Map([[normName(a.title), [a.x !== undefined && a.y !== undefined ? ([a.x, a.y] as [number, number]) : null]]]) };
-    const f = (byName.get(normName(a.title)) ?? []).find((x) => articleNear(x, ctx));
+  const pages: { article: StoredArticle; index: number }[] = [];
+  const articles = s.articles ?? [];
+  for (const a of articles) {
+    const translated = a.alternateTitle ?? articleVersion(a, articles, a.lang === "ru" ? "en" : "ru")?.title;
+    const names = translated ? [normName(a.title), normName(translated)] : [normName(a.title)];
+    const loc: ([number, number] | null)[] = [a.x !== undefined && a.y !== undefined ? [a.x, a.y] : null];
+    const ctx = { titles: new Map(names.map((name) => [name, loc])) };
+    const f = names.flatMap((name) => byName.get(name) ?? []).find((x) => articleNear(x, ctx));
     if (!f) continue;
+    const id = `page:${a.id}`;
+    const duplicate = pages.find((p) => sameTopic(p.article, a));
+    if (duplicate && (!s.finds.fates[id] || s.finds.fates[out[duplicate.index].id])) continue;
     const [x, y] = centroid(f.ring);
-    out.push({ id: `page:${a.id}`, kind: "page", name: L(`Архивная страница «${a.title}»`, `Archive page “${a.title}”`), source: "Wikipedia", theme: `place:${f.id}`, themeName: f.name!, domain: siteDomain(f.cls) ?? "learn", x, y, place: f.id, usable: false });
+    const item: Item = { id, kind: "page", name: archivePageName(a.title), source: "Wikipedia", theme: `place:${f.id}`, themeName: f.name!, domain: siteDomain(f.cls) ?? "learn", x, y, place: f.id, usable: false };
+    if (duplicate) {
+      duplicate.article = a;
+      out[duplicate.index] = item;
+    } else {
+      pages.push({ article: a, index: out.length });
+      out.push(item);
+    }
   }
-  cache.set(s.finds.pois, { features, streets: s.finds.streets, foundations: list, articles: s.articles, out });
+  cache.set(s.finds.pois, { features, streets: s.finds.streets, foundations: list, fates: s.finds.fates, articles: s.articles, out });
   return out;
 }
 

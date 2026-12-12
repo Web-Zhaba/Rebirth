@@ -1,0 +1,315 @@
+/* World «Береста и грамота» — unobtrusive, skippable onboarding.
+   Pre-founding uses a torn birch-bark slip matching .found-sheet; in-town uses a compact tar header
+   and bark body sitting cleanly inside .side-col. Zero radius, no backdrop-filter, no vertical colour bars. */
+
+/* ---- Pre-founding slip (FoundCity.tsx) ---- */
+
+.onboarding-found {
+  position: absolute;
+  left: 36px;
+  bottom: 34px;
+  z-index: var(--z-panel);
+  width: min(400px, calc(100vw - 72px));
+  filter: drop-shadow(0 14px 26px rgba(10, 14, 8, 0.58));
+  pointer-events: none;
+}
+
+.onboarding-found-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-height: calc(100vh - 236px);
+  overflow-y: auto;
+  padding: 18px 20px 14px;
+  color: var(--ink);
+  background:
+    repeating-linear-gradient(0deg, rgba(31, 26, 19, 0.075) 0 1px, transparent 1px 23px),
+    repeating-linear-gradient(0deg, rgba(31, 26, 19, 0.04) 0 1px, transparent 1px 9px),
+    linear-gradient(180deg, rgba(31, 26, 19, 0.09), transparent 26px),
+    linear-gradient(0deg, rgba(31, 26, 19, 0.07), transparent 20px),
+    linear-gradient(178deg, var(--paper-raised), var(--paper-shade) 64%, var(--paper-sunk));
+  clip-path: polygon(0 2.8%, 2.8% 0, 100% 0, 100% 97%, 97.2% 100%, 0 100%);
+  pointer-events: auto;
+  animation: found-lay 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  scrollbar-color: var(--ink) var(--paper-shade);
+}
+
+.onboarding-found-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.onboarding-found-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-lg);
+  font-weight: 800;
+  line-height: var(--lh-tight);
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.onboarding-found-body {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+  color: var(--ink-2);
+}
+
+.onboarding-found-foot {
+  display: flex;
+  align-items: center;
+  padding-top: var(--sp-2);
+  background-image: var(--lenticel);
+  background-repeat: repeat-x;
+  background-position: left top;
+  background-size: 100% 2px;
+}
+
+.onboarding-found-skip {
+  min-height: 32px;
+  padding: 4px var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+@media (max-width: 760px) {
+  .onboarding-found {
+    left: 12px;
+    bottom: 12px;
+    width: calc(100vw - 24px);
+  }
+
+  .onboarding-found-sheet {
+    max-height: calc(100vh - 220px);
+    padding: 14px 16px 12px;
+  }
+
+  body:has(.onboarding-found) .engine-attrib {
+    top: calc(var(--topbar-h, 0px) + 152px);
+    right: var(--sp-2);
+    bottom: auto;
+  }
+}
+
+/* ---- In-town guide inside .side-col (OnboardingGuide.tsx) ---- */
+
+.guide {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.guide.is-collapsed {
+  width: auto;
+}
+
+.guide-bar {
+  display: inline-flex;
+  align-items: stretch;
+  border: var(--bw) solid var(--frame-edge);
+  border-radius: 0;
+  background: linear-gradient(180deg, var(--frame), var(--frame-deep) 80%);
+  box-shadow: var(--shadow-hard-sm);
+}
+
+.guide:not(.is-collapsed) .guide-bar {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.guide-head {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 34px;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--frame-text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.guide-head:hover:not(:disabled) {
+  background: var(--frame-raise);
+}
+
+.guide-bead {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--resin);
+}
+
+.guide-done-ic {
+  color: var(--frame-up);
+}
+
+.guide-count {
+  margin-left: auto;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--fs-xs);
+  color: var(--frame-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.guide-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-left: var(--bw-hair) solid var(--frame-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--frame-dim);
+  cursor: pointer;
+}
+
+.guide-close:hover:not(:disabled) {
+  background: var(--frame-raise);
+  color: var(--frame-text);
+}
+
+.guide-body {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: -1px;
+  padding: var(--sp-3);
+  border: var(--bw) solid var(--rule);
+  border-radius: 0;
+  background: linear-gradient(180deg, var(--paper-raised), var(--paper) 80%);
+  box-shadow: var(--shadow-panel);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  animation: sheet-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.guide-track {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+  height: 4px;
+}
+
+.guide-seg {
+  background: var(--paper-sunk);
+}
+
+.guide-seg.is-done {
+  background: var(--ok);
+}
+
+.guide-seg.is-current {
+  background: var(--ink);
+}
+
+.guide-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  font-weight: 800;
+  line-height: var(--lh-tight);
+  color: var(--ink);
+}
+
+.guide-text {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.guide-note {
+  margin: 0;
+  padding: 5px var(--sp-2);
+  border: var(--bw-hair) solid var(--rule-soft);
+  background: var(--paper-shade);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+
+.guide-note.is-warn {
+  border-color: var(--warn);
+  background: var(--warn-fill);
+  color: var(--warn-text);
+  font-weight: 700;
+}
+
+.guide-done-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.guide-done-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.guide-done-list .icon {
+  color: var(--ok-text);
+}
+
+.guide-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  padding-top: var(--sp-2);
+  background-image: var(--lenticel);
+  background-repeat: repeat-x;
+  background-position: left top;
+  background-size: 100% 2px;
+}
+
+.guide-cta {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: var(--fs-sm);
+}
+
+.guide-cta.is-live,
+.guide-cta.is-live:hover:not(:disabled) {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--paper-raised);
+}
+
+.guide-skip {
+  font-size: var(--fs-xs);
+  color: var(--pencil);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-found-sheet,
+  .guide-body {
+    animation: none;
+  }
+}

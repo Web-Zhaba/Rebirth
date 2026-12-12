@@ -21,7 +21,7 @@ import { NO_ATTRACTION, type Attraction } from "./attraction";
 import { cleanOrder, isTradeOrder, STALL_NAME_MAX, type TradeSwap } from "./trade";
 import { YEAR_MIN } from "./time";
 import { isNum, isPoint, isRecord, nonNegInt, parseCity } from "./saveChecks";
-import { fromV3, oldTrade } from "./saveMigrations";
+import { fromV3, oldTrade, savedBiome } from "./saveMigrations";
 import type {
   Building,
   ChronicleEntry,
@@ -550,7 +550,7 @@ function parseDay(v: unknown, d: DayStats): DayStats {
 
 function parseWeatherSite(v: unknown): WeatherSite | null {
   if (!isRecord(v) || !isNum(v.lat) || !isNum(v.lng) || !isNum(v.seed)) return null;
-  return { lat: num(v.lat, -90, 90, 0), lng: num(v.lng, -180, 180, 0), elev: num(v.elev, -500, 9000, 0), seed: v.seed >>> 0, phase: num(v.phase, 0, 1, 0) };
+  return { lat: num(v.lat, -90, 90, 0), lng: num(v.lng, -180, 180, 0), elev: num(v.elev, -500, 9000, 0), seed: v.seed >>> 0, phase: num(v.phase, 0, 1, 0), biome: savedBiome(v.biome) };
 }
 
 // Saves from before the weather have none: the calm state (the handler gives the town a site on load).

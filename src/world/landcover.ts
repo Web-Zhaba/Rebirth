@@ -1,6 +1,6 @@
 import { locate, metersPerPixel } from "./mercator";
 import { NATURE_MAXZOOM, WATERWAY_HALF_M, WATERWAY_ZOOM } from "./nature";
-import { getLandTile, getWaterwayTile } from "./tiles";
+import { getLandTile, getWaterwayTile, type Line } from "./tiles";
 
 export const LANDS = ["water", "forest", "meadow", "wetland", "sand", "rock", "ice"] as const;
 export type Land = (typeof LANDS)[number];
@@ -46,17 +46,31 @@ export async function landAt(lng: number, lat: number): Promise<Land> {
 }
 
 export async function nearRiver(lng: number, lat: number, meters = RIVER_DIST_M): Promise<boolean> {
+  return (await riverNearby(lng, lat, meters)) !== null;
+}
+
+export async function riverNearby(lng: number, lat: number, meters = RIVER_DIST_M): Promise<Line | null> {
   const t = locate(lng, lat, WATERWAY_ZOOM);
   const tile = await getWaterwayTile(t.x, t.y);
   const x = t.u * tile.extent;
   const y = t.v * tile.extent;
   const r = meters / ((metersPerPixel(lat, WATERWAY_ZOOM) * 256) / tile.extent); // in tile units
-  for (const l of tile.lines) {
+  return closestRiver(tile.lines, x, y, r);
+}
+
+export function closestRiver(lines: readonly Line[], x: number, y: number, r: number): Line | null {
+  let best: Line | null = null;
+  let distance = r;
+  for (const l of lines) {
     if (x < l.bbox[0] - r || x > l.bbox[2] + r || y < l.bbox[1] - r || y > l.bbox[3] + r) continue;
     const p = l.pts;
     for (let i = 0; i + 3 < p.length; i += 2) {
-      if (distToSegment(x, y, p[i], p[i + 1], p[i + 2], p[i + 3]) <= r) return true;
+      const d = distToSegment(x, y, p[i], p[i + 1], p[i + 2], p[i + 3]);
+      if (d < distance || (d === distance && best === null)) {
+        best = l;
+        distance = d;
+      }
     }
   }
-  return false;
+  return best;
 }

@@ -710,6 +710,15 @@ button:hover:not(:disabled) {
   will-change: transform;
 }
 
+.engine-place-label--water {
+  color: var(--info-fill);
+  opacity: 0.95;
+  text-shadow:
+    0 1px 2px var(--info),
+    0 0 2px var(--info),
+    0 0 2px var(--info);
+}
+
 .engine-game-labels {
   position: absolute;
   inset: 0;

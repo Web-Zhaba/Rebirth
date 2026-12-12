@@ -26,6 +26,9 @@ function quarry(c: Ctx): void {
   cylinder(c.mesh, [p[0], p[1], H], [p[0], p[1], 1.6], 0.02, rgb(TOWN_COLORS.iron[0]));
   const block = shade(base, 1.08);
   prism(c.mesh, square(p[0], p[1], 0.8), 0.9, 1.6, block, block);
+  for (const side of [-1, 1]) c.workSpot(p[0] + 0.8, side * 1.2, Math.PI + side * Math.PI / 3, 0.12);
+  for (const u of [-c.hl * 0.54, -c.hl * 0.17, c.hl * 0.2])
+    for (const side of [-1, 1]) c.workSpot(u, side * c.hw * 0.88, -side * Math.PI / 2, 0.12);
 }
 
 export const quarryModel: TownModel = { build: quarry };

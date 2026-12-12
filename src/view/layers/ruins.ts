@@ -146,6 +146,17 @@ export const ruinStreets: ReadonlySignal<FeatureCollection> = computed(() => {
   );
 });
 
+export const ruinTraces: ReadonlySignal<FeatureCollection> = computed(() => {
+  const world = oldWorld.value;
+  const f = frame.value;
+  if (!world || !f) return EMPTY;
+  return fc(world.traces.map(({ kind, lines }) => ({
+    type: "Feature",
+    properties: { kind },
+    geometry: { type: "MultiLineString", coordinates: lines.map((line) => line.map(([x, y]) => f.toLngLat(x, y))) },
+  })));
+});
+
 const typed = computed(() => {
   const f = frame.value;
   const open = dug.value;

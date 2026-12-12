@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { geodeticToEcef } from "../geo/ellipsoid";
 import { tileToLngLat } from "../geo/mercator";
-import { keepAt, MIN_KEEP, SCATTER_ZOOM, steadyReach, strideLevel, thinReach, tileFrame } from "./forestTiles";
+import { keepAt, MIN_KEEP, SCATTER_ZOOM, steadyReach, strideLevel, thinReach, tileFrame, vegetationReach } from "./forestTiles";
 
 describe("forest tiles", () => {
+  it("keeps the same projected silhouette cutoff for tall and short vegetation", () => {
+    const view = { viewportH: 800, tanHalfY: 1 / 3 };
+    expect(vegetationReach(view, 12, 12_000)).toBe(9600);
+    expect(vegetationReach(view, 0.5, Infinity)).toBe(400);
+    expect(vegetationReach(view, 0.5, 225)).toBe(225);
+    expect(vegetationReach({ ...view, viewportH: 400 }, 0.5, 225)).toBe(200);
+  });
+
   it("keeps everything within the reach and thins to a sixteenth", () => {
     expect(keepAt(100, 500)).toBe(1);
     expect(keepAt(1000, 500)).toBe(0.5);

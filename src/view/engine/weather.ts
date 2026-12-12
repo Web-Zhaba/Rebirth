@@ -5,12 +5,12 @@ import { enuAt, geodeticToEcef, WGS84_A, WGS84_B, type Vec3 } from "../../engine
 import { Clouds } from "../../engine/sky/clouds";
 import { Precip, PRECIP_MAX } from "../../engine/scene/precip";
 import { requestCube, requestNoise } from "../../map/clouds/cloudData";
-import { cloudOpacity, MIN_OPACITY, needsMarch, PRESETS, smoothstep, targetSize, type MadeMarch } from "../../map/clouds/cloudQuality";
+import { cloudOpacity, MIN_OPACITY, needsMarch, PRESETS, targetSize, type MadeMarch } from "../../map/clouds/cloudQuality";
 import { CLOUD_BASE_M, CLOUD_TOP_M, CUBE_SIZE, FADE_TAU_MS, GLOBE_EXAGGERATION, interval, REBUILD_MIN } from "../../map/clouds/constants";
 import { activeFlashes, FLASH_MAX } from "../../map/clouds/lightning";
 import { cloudQuality, cloudsOn, type CloudSite } from "../../map/clouds/settings";
-import { DRIFT_DEG, driftPhases, shadowHeight } from "../../map/clouds/shadowMath";
-import { dirToTexel, STORM_MAX } from "../../map/clouds/weatherCube";
+import { DRIFT_DEG, driftPhases } from "../../map/clouds/shadowMath";
+import { cubeBlend, dirToTexel, STORM_MAX } from "../../map/clouds/weatherCube";
 import { EXAGGERATION } from "../../engine/terrain/terrain";
 import { precipDensity, precipSlant, precipVisibility, snowOpacity, weatherCoverVisibility, WIND_DIR } from "../../map/weatherMath";
 import { weatherMapOn } from "../../map/weatherSettings";
@@ -32,7 +32,7 @@ import { climateGround, snowAtTemp, townShare, townWeather, wetness, type CubeWe
 const DRIFT_SCALE = 0.08;
 
 export interface WeatherOptions {
-  clock: ReadonlySignal<number>; // game minutes (the map's clock)
+  now: () => number; // interpolated game minutes shared with the sun
   site: ReadonlySignal<CloudSite | null>;
   weather?: ReadonlySignal<WeatherState | null>;
 }
@@ -41,11 +41,12 @@ interface Slot {
   k: number; // interval held, NaN when empty
   key: string; // site and size it was built for
   loaded: boolean;
+  retryAt: number;
   storms: Float32Array;
   faces: Uint8Array[]; // a CPU copy, for the weather under the camera
 }
 
-const emptySlot = (): Slot => ({ k: Number.NaN, key: "", loaded: false, storms: new Float32Array(0), faces: [] });
+const emptySlot = (): Slot => ({ k: Number.NaN, key: "", loaded: false, retryAt: Infinity, storms: new Float32Array(0), faces: [] });
 const srgb = (hex: string): Vec3 => rgb(hex) as Vec3;
 
 export interface EngineWeather {
@@ -65,6 +66,9 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
   const rainColour = srgb(PALETTE.info);
   const flakeColour = srgb(MAP_ONLY.snowSheet);
   let slots: [Slot, Slot] = [emptySlot(), emptySlot()];
+  let cubeMix = 0;
+  let cubeClock = Number.NaN;
+  let cubeAt = 0;
   let noiseAsked = false;
   let made: MadeMarch | null = null;
   let fade = 0;
@@ -75,12 +79,13 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
   const snowColour = srgb(TREE_COLORS.snow);
   const iceColour = srgb(PALETTE.mapIce);
 
-  // Cube A holds interval k, cube B k + 1; shaders mix them so fronts glide between rebuilds (map/clouds/weatherTextures.ts).
+  // The two cubes stay bound until the blend reaches B, even if the worker misses the interval boundary.
   const fill = (which: 0 | 1, k: number, key: string, site: CloudSite, size: number) => {
     const slot = slots[which];
     slot.k = k;
     slot.key = key;
     slot.loaded = false;
+    slot.retryAt = Infinity;
     requestCube(k * REBUILD_MIN, site.seed, site.phase, size).then(
       (res) => {
         // The slot may have been swapped or refilled meanwhile: find the one still waiting for this cube.
@@ -91,11 +96,14 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
         slots[i].storms = res.storms.cells.length ? Float32Array.from(res.storms.cells) : new Float32Array(0);
         slots[i].faces = res.faces.map((b) => new Uint8Array(b));
       },
-      (e: unknown) => console.warn("cloud cube failed", e),
+      (e: unknown) => {
+        if (slot.k === k && slot.key === key) slot.retryAt = performance.now() + 1000;
+        console.warn("cloud cube failed", e);
+      },
     );
   };
 
-  const cubes = (t: number, site: CloudSite, size: number): { ready: boolean; mix: number; storms: Float32Array } => {
+  const cubes = (t: number, now: number, site: CloudSite, size: number): { ready: boolean; mix: number; storms: Float32Array } => {
     if (gpu.cubeSize !== size) {
       gpu.resizeCubes(size);
       slots = [emptySlot(), emptySlot()];
@@ -110,21 +118,28 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
         },
       );
     }
-    const { k, f } = interval(t);
+    const { k } = interval(t);
     const key = `${site.seed}:${site.phase}:${size}`;
     const [a, b] = slots;
-    if (a.key === key && b.key === key && a.k === k - 1 && b.k === k) {
-      // Time moved on by one interval: B becomes A, the old A is refilled as the new B.
+    if (a.key !== key || Math.abs(t - cubeClock) > 120) {
+      fill(0, k, key, site, size);
+      fill(1, k + 1, key, site, size);
+      cubeMix = 0;
+    } else {
+      if (now >= a.retryAt) fill(0, a.k, key, site, size);
+      if (now >= b.retryAt) fill(1, b.k, key, site, size);
+      if (a.loaded && b.loaded) cubeMix = cubeBlend(t, a.k, b.k, cubeMix, now - cubeAt);
+    }
+    cubeClock = t;
+    cubeAt = now;
+    if (cubeMix === 1) {
       slots = [b, a];
       gpu.swapCubes();
       fill(1, k + 1, key, site, size);
-    } else {
-      if (a.key !== key || a.k !== k) fill(0, k, key, site, size);
-      if (slots[1].key !== key || slots[1].k !== k + 1) fill(1, k + 1, key, site, size);
+      cubeMix = 0;
     }
     const [sa, sb] = slots;
-    const mix = sb.loaded ? f : 0;
-    return { ready: sa.loaded && gpu.noiseReady, mix, storms: (mix >= 0.5 ? sb : sa).storms };
+    return { ready: sa.loaded && gpu.noiseReady, mix: cubeMix, storms: (cubeMix >= 0.5 ? sb : sa).storms };
   };
 
   // The cube pair at an ECEF direction (nearest texel, mixed like the shaders), or null before cube A is there.
@@ -176,18 +191,18 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
 
   const update = (view: CameraView) => {
     const now = performance.now();
-    const t = o.clock.peek();
+    const t = o.now();
     const site = o.site.peek();
     const zoom = zoomAtMpp(engine.metersPerPixel());
     const quality = cloudQuality.peek(); // WebGPU always renders to rgba16float: no step down
     // The cubes are kept whenever there is a site: the ground's climate needs them even with the clouds off.
-    const c = site ? cubes(t, site, CUBE_SIZE[quality]) : null;
+    const c = site ? cubes(t, now, site, CUBE_SIZE[quality]) : null;
     const clouded = cloudsOn.peek() && !!c?.ready;
     const ph = driftPhases(t / DAY_MIN);
     const weather = o.weather?.peek();
     const own = townWeather(weather, override);
     const townSite = weather?.site;
-    const townTemp = townSite ? climate(townSite.lat, townSite.elev, yearFrac(t, townSite.phase)).mean : null;
+    const townTemp = townSite ? climate(townSite.lat, townSite.elev, yearFrac(t, townSite.phase), townSite.biome).mean : null;
     const shown = weatherMapOn.peek();
     const tw = shown ? own : null;
     const tf = frame.peek();
@@ -208,7 +223,6 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
       shadows: clouded,
       wind: [TUNING.windDeg * DRIFT_SCALE, TUNING.tradeDeg * DRIFT_SCALE, TUNING.layerDays],
       days: t / DAY_MIN,
-      castHeight: shadowHeight(zoom),
       shadowDrift: DRIFT_DEG,
       snow: tw ? snowOpacity(tw.snowpack) / snowOpacity(1) : 0,
       townTemp,
@@ -262,7 +276,7 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
       width: size.width,
       height: size.height,
       clock: t,
-      fade: Math.round(f * 256) / 256, // the dissolve depends on the fade; 1/256 is invisible
+      mix: Math.round(c.mix * 32) / 32,
       version: gpu.version,
       quality,
       generation: 0,
@@ -274,7 +288,6 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
       rBase: 1 + (CLOUD_BASE_M * GLOBE_EXAGGERATION) / WGS84_A,
       rTop: 1 + (CLOUD_TOP_M * GLOBE_EXAGGERATION) / WGS84_A,
       fade: f,
-      orbit: 1 - smoothstep(2.6, 3.4, zoom),
       steps: preset.steps,
       lightSteps: preset.lightSteps,
       detail: preset.detail,

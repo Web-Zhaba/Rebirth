@@ -41,7 +41,9 @@ function orchard(c: Ctx): void {
     }
     revolve(c.mesh, tu + 1.4, tv + 0.7, 0, [[0.22, 0], [0.3, 0.32], [0, 0.32]], pick(c, TOWN_COLORS.thatch), 8);
     revolve(c.mesh, tu + 1.4, tv + 0.7, 0.32, [[0.28, 0], [0, 0.06]], fruit, 8);
+    c.workSpot(tu + 1.08, tv - 0.8, Math.PI / 2, 0.04);
   }
+  for (const [tu, tv] of trees.slice(1)) c.workSpot(tu, tv - 1.45, Math.PI / 2, 0.04);
   fence(c, [-c.hl, -c.hw, c.hl, c.hw], streetEdge(c), true);
 }
 

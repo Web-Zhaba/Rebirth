@@ -1,5 +1,6 @@
 import { DAYS_PER_SEASON, DAY_MIN, START_MINUTE_OF_DAY, YEAR_MIN, YEAR_SCALE, dayOf } from "./time";
 import type { SimState } from "./types";
+import { biomeByKey, type Biome, type BiomeKey, type Moisture, type Warmth } from "../world/biomeCatalog";
 
 // Deterministic climate model. Pure: the same inputs give the same outputs.
 
@@ -17,6 +18,7 @@ export interface WeatherSite {
   elev: number; // m
   seed: number; // uint32
   phase: number; // year epoch shift: 0 north, 0.5 south
+  biome?: BiomeKey; // resolved once at the town's coordinates
 }
 
 export interface DayStats {
@@ -181,33 +183,42 @@ export interface Climate {
   swing: number; // °C half-amplitude of the daily cycle on a dry clear day
 }
 
-export function climate(lat: number, elev: number, frac: number): Climate {
+// Game tuning relative to the latitude/elevation climate. Moisture blends with the seasonal rain belts.
+const TEMP_OFFSET: Record<Warmth, number> = { polar: -3, cold: -2, cool: -1, mild: 0, warm: 1, hot: 2 };
+const MOISTURE: Record<Moisture, number> = { arid: 0.05, dry: 0.26, seasonal: 0.46, moist: 0.62, wet: 0.88, flooded: 0.91 };
+
+export function climate(lat: number, elev: number, frac: number, biome?: BiomeKey): Climate {
   const sl = Math.sin(lat * RAD);
   const s2 = sl * sl;
   const T = TUNING;
   const t0 = T.seaTemp - T.tempSin2 * s2 - T.tempSin4 * s2 * s2;
   const amp = T.ampMax * Math.abs(sl) ** 1.2 * Math.sign(sl);
-  const wet = wetness(lat, frac);
+  const profile = biome && biomeByKey.get(biome);
+  const wet = wetness(lat, frac, profile);
   return {
-    mean: t0 + amp * Math.sin(TAU * (frac - T.seasonLag)) - (T.lapse * elev) / 1000,
+    mean: t0 + amp * Math.sin(TAU * (frac - T.seasonLag)) - (T.lapse * elev) / 1000 + (profile ? TEMP_OFFSET[profile.warmth] : 0),
     wet,
     swing: T.swingBase + T.swingDry * (1 - wet),
   };
 }
 
-function wetness(lat: number, frac: number): number {
+function wetness(lat: number, frac: number, biome?: Biome): number {
   const itcz = Math.exp(-(((lat - 8 * Math.sin(TAU * frac)) / 12) ** 2));
   const mid = Math.exp(-(((Math.abs(lat) - 50) / 16) ** 2));
-  return clamp(0.12 + 0.75 * itcz + 0.55 * mid, 0, 1);
+  const zonal = clamp(0.12 + 0.75 * itcz + 0.55 * mid, 0, 1);
+  if (!biome) return zonal;
+  const summer = Math.sin(TAU * frac) * Math.sign(lat || 1);
+  const seasonal = biome.moisture === "seasonal" ? 0.19 * summer * (biome.rainSeason === "winter" ? -1 : 1) : 0;
+  return clamp(0.4 * zonal + 0.6 * MOISTURE[biome.moisture] + seasonal, 0, 1);
 }
 
 // ---------- weather ----------
 
 const DAY_H = 24;
 
-export function cloudField(lng: number, lat: number, t: number, seed: number, phase: number): { cloud: number; precip: number } {
+export function cloudField(lng: number, lat: number, t: number, seed: number, phase: number, localWet?: number): { cloud: number; precip: number } {
   const days = t / DAY_MIN;
-  const wet = wetness(lat, yearFrac(t, phase));
+  const wet = localWet ?? wetness(lat, yearFrac(t, phase));
   // the polar caps are dry but not clear: a floor of cloud keeps them between the highs and the storm tracks
   const polar = TUNING.polarCloud * sstep(55, 80, Math.abs(lat));
   const cloud = sstep(-1.1, 1.1, field(lng, lat, days, seed, 1) + TUNING.cloudBias * (wet + polar - TUNING.cloudRef));
@@ -227,8 +238,8 @@ function dailyShape(hour: number): number {
 export function weatherAt(site: WeatherSite, t: number): Weather {
   const frac = yearFrac(t, site.phase);
   const days = t / DAY_MIN;
-  const cl = climate(site.lat, site.elev, frac);
-  const { cloud, precip } = cloudField(site.lng, site.lat, t, site.seed, site.phase);
+  const cl = climate(site.lat, site.elev, frac, site.biome);
+  const { cloud, precip } = cloudField(site.lng, site.lat, t, site.seed, site.phase, cl.wet);
   const a = Math.abs(site.lat);
   const mid = 0.25 + 0.75 * Math.exp(-(((a - 50) / 30) ** 2));
   const anomaly = TUNING.anomaly * mid * field(site.lng, site.lat, days, site.seed, 3);
@@ -259,7 +270,7 @@ const HARVEST_START_DAY = 2 * DAYS_PER_SEASON; // 0-based day of the year on whi
 function cropOf(ws: WeatherState, dayOfYear0: number): number {
   const site = ws.site!;
   let proj = ws.gdd;
-  for (let d = dayOfYear0 + 1; d < HARVEST_START_DAY; d++) proj += gddOfMean(climate(site.lat, site.elev, mod(d / (4 * DAYS_PER_SEASON) + site.phase, 1)).mean);
+  for (let d = dayOfYear0 + 1; d < HARVEST_START_DAY; d++) proj += gddOfMean(climate(site.lat, site.elev, mod(d / (4 * DAYS_PER_SEASON) + site.phase, 1), site.biome).mean);
   const water = 1 - TUNING.waterLoss * (ws.stress / Math.max(1, ws.stressDays));
   return clamp(heatOf(proj) * water * ws.frost, 0, 1.2);
 }

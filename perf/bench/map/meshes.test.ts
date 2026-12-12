@@ -55,8 +55,8 @@ it("scatterTrees / scatterDetails: a 1 km square of forest (map/treeScatter.ts:1
   ] as const) {
     const forests: ForestPoly[] = [];
     for (let k = 0; k < trees; k++) forests.push(wood(500 + Math.cos(k) * 200, 500 + Math.sin(k) * 200, 260, n));
-    const s = sample(() => scatterTrees({ forests, rect, spacing: TREE_STRIDE, lat: 59.12, blocked }), 5, 1);
-    const out = scatterTrees({ forests, rect, spacing: TREE_STRIDE, lat: 59.12, blocked });
+    const s = sample(() => scatterTrees({ forests, rect, spacing: TREE_STRIDE, biome: "taiga", blocked }), 5, 1);
+    const out = scatterTrees({ forests, rect, spacing: TREE_STRIDE, biome: "taiga", blocked });
     rows.push([`${trees} woods, ${n} verts`, CHUNK, out.length / 6, ms(s.med)]);
   }
   console.log("\n### scatterTrees — one chunk (200 m) of 1 km², spacing 6 m\n");

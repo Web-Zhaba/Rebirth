@@ -111,6 +111,24 @@ describe("recordFinds", () => {
     expect(recordFinds(s2, cmd({ foundations: [found("a")] }))).toEqual({ ok: true, sim: s2 });
     expect(s1.finds.foundations[0]).toMatchObject({ digId: 1, area: 100 });
   });
+  it("keeps a distinct number when a tile reuses its legacy id and ignores buffered copies", () => {
+    const first = { id: "14/1/2#hn0", kind: "number", name: "12 с2", x: 2, y: 3 } as const;
+    const initial = rec(town([dig()]), cmd({ features: [first] }));
+    const save = { version: 4, city, sim: initial } satisfies SaveV4;
+    const stored = parseSave(JSON.parse(JSON.stringify(save)), NOW)!.sim;
+    const changedTile = cmd({ features: [
+      { ...first, x: 7 },
+      { ...first, id: "hn@14/4100/9000:12 с2", x: 2.002 },
+      { ...first, id: "14/1/2#hn1", name: "12 с3" },
+    ] });
+    const updated = rec(stored, changedTile);
+    expect(updated.finds.features.map(({ id, x, name }) => [id, x, name])).toEqual([
+      [first.id, 2, "12 с2"],
+      [expect.not.stringContaining(first.id), 7, "12 с2"],
+      ["14/1/2#hn1", 2, "12 с3"],
+    ]);
+    expect(rec(updated, changedTile)).toBe(updated);
+  });
   it("writes one chronicle line per named place or street and one per batch of foundations", () => {
     const s = rec(
       town([dig()]),
@@ -169,6 +187,12 @@ describe("saves", () => {
     const p = parseSave(save(s), NOW)!;
     expect(p.sim.finds).toEqual(s.finds);
     expect(p.sim.buildings[1].radius).toBe(42.5);
+  });
+  it("collapses copies of the same numbered point already in a save", () => {
+    const s = town([dig()]);
+    const first = { id: "14/1/2#hn0", kind: "number", name: "12", x: 2, y: 3, digId: 1 } as const;
+    s.finds.features.push(first, { ...first, id: "14/1/3#hn4" });
+    expect(parseSave(save(s), NOW)!.sim.finds.features).toEqual([first]);
   });
   it("a malformed finds record never loses the town; broken entries are dropped", () => {
     const s = town([dig()]);

@@ -1,6 +1,8 @@
-import { C } from "./biome";
-import { TILE_TIMEOUT_MS } from "./nature";
-import { decodePng } from "./pngDecoder";
+import { BIOMES, type Biome } from "./biomeCatalog";
+import type { BiomeMap } from "./biomeMap";
+
+export { BIOMES, biomeId, type Biome, type BiomeKey } from "./biomeCatalog";
+export { biomeAt, decodeBiomeMap, loadBiomeMap, type BiomeMap } from "./biomeMap";
 
 // Biomes of the rewilded Earth: which one covers a place, and the colour the drape bake paints
 // as the land's base under the landcover polygons (engine/bake/drape.ts). The map is RESOLVE Ecoregions 2017
@@ -11,68 +13,8 @@ import { decodePng } from "./pngDecoder";
 // ragged ecotones rather than 10 km squares; low-frequency patches mix in each biome's second tone. Noise runs on the
 // unit-sphere position: no seam at the antimeridian or between pages.
 
-export interface Biome {
-  key: string;
-  far: string; // how it reads from orbit (a jungle is canopy)
-  alt: string; // second tone, in patches
-  open: string; // open ground between the landcover polygons, near the camera
-  cold?: string; // far and open colour towards the poles (cold deserts)
-}
-
-// Ids from 1, in the order of scripts/bake-biomes.mjs CLASS_OF.
-export const BIOMES: readonly Biome[] = [
-  { key: "rainforest", far: "#1f3a1c", alt: "#284520", open: "#4a6a35" },
-  { key: "dryForest", far: "#3d4a26", alt: "#4f5530", open: "#6a6a3c" },
-  { key: "savanna", far: "#7a7140", alt: "#6b6a3a", open: "#857a48" },
-  { key: "broadleaf", far: "#33482a", alt: "#3c5030", open: "#55663f" },
-  { key: "conifer", far: "#26362a", alt: "#2f3f2c", open: "#4e5a42" },
-  { key: "taiga", far: "#263224", alt: "#343d2c", open: "#56604a" },
-  { key: "steppe", far: "#77754a", alt: "#6c6d45", open: "#7d7a4e" },
-  { key: "swamp", far: "#3f5236", alt: "#4a5a3c", open: "#4a5a3c" },
-  { key: "mountainMeadow", far: "#6b6a4d", alt: "#5f604a", open: "#6e6c50" },
-  { key: "tundra", far: "#6a6a55", alt: "#5d6050", open: "#6e6d58" },
-  { key: "mediterranean", far: "#5d6040", alt: "#6b6847", open: "#6c6a45" },
-  { key: "desert", far: "#a08a5c", alt: "#8c7a58", open: "#a08a5c", cold: "#8a806a" },
-  { key: "mangrove", far: "#2b4028", alt: "#2f4529", open: "#3f5236" },
-  { key: "ice", far: C.ice, alt: "#d2dcdc", open: C.ice },
-];
-
-export const biomeId = (key: string): number => BIOMES.findIndex((b) => b.key === key) + 1;
-
-export interface BiomeMap {
-  width: number;
-  height: number;
-  ids: Uint8Array; // class id per pixel, row by row from 90 deg N, columns from 180 deg W
-}
-
-export async function decodeBiomeMap(png: ArrayBuffer | Uint8Array): Promise<BiomeMap> {
-  const { width, height, rgba } = await decodePng(png);
-  const ids = new Uint8Array(width * height);
-  for (let i = 0; i < ids.length; i++) ids[i] = rgba[i * 4];
-  return { width, height, ids };
-}
-
-let loading: Promise<BiomeMap> | null = null;
-export function loadBiomeMap(): Promise<BiomeMap> {
-  loading ??= fetch(new URL("./biomes.png", import.meta.url), { signal: AbortSignal.timeout(TILE_TIMEOUT_MS) })
-    .then((r) => {
-      if (!r.ok) throw new Error(`biome map: HTTP ${r.status}`);
-      return r.arrayBuffer();
-    })
-    .then(decodeBiomeMap);
-  return loading;
-}
-
-// The class at a point, nearest pixel, no warp.
-export function biomeAt(map: BiomeMap, lng: number, lat: number): number {
-  const { width: W, height: H } = map;
-  const x = Math.floor((((lng + 180) / 360) * W) % W);
-  const y = Math.min(H - 1, Math.max(0, Math.floor(((90 - lat) / 180) * H)));
-  return map.ids[y * W + ((x + W) % W)];
-}
-
 const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-const TONES = BIOMES.map((b) => ({ far: rgb(b.far), alt: rgb(b.alt), open: rgb(b.open), cold: b.cold ? rgb(b.cold) : null }));
+const TONES = BIOMES.map((b: Biome) => ({ far: rgb(b.far), alt: rgb(b.alt), open: rgb(b.open), cold: b.cold ? rgb(b.cold) : null }));
 
 // Value noise on the integer lattice, 0..1.
 function hash(i: number, j: number, k: number): number {
@@ -133,10 +75,51 @@ function addTone(acc: Float64Array, id: number, wgt: number, p: number, cold: nu
   }
 }
 
+// The drape and forest share the same domain warp and four raster samples.
+export interface BiomeStencil {
+  ids: number[];
+  u: number;
+  v: number;
+}
+
+export function biomeStencil(map: BiomeMap, lng: number, lat: number, out = { ids: [0, 0, 0, 0], u: 0, v: 0 }): BiomeStencil {
+  const cl = Math.cos(lat * Math.PI / 180);
+  return sampleBiome(map, lng, lat, cl * Math.cos(lng * Math.PI / 180), cl * Math.sin(lng * Math.PI / 180),
+    Math.sin(lat * Math.PI / 180), 1 / Math.max(0.2, cl), out);
+}
+
+function sampleBiome(map: BiomeMap, lng: number, lat: number, x: number, y: number, z: number, lngScale: number, out: BiomeStencil): BiomeStencil {
+  const { width: W, height: H, ids } = map;
+  let dLat = 0;
+  let dLng = 0;
+  for (const o of WARP) {
+    dLat += (noise(x * o.f, y * o.f, z * o.f) - 0.5) * 2 * o.deg;
+    dLng += (noise(x * o.f + 31.7, y * o.f + 17.3, z * o.f + 5.1) - 0.5) * 2 * o.deg * lngScale;
+  }
+  // The four map pixels around the warped point, by their centres.
+  const u = ((lng + dLng + 180) / 360) * W - 0.5;
+  const v = Math.min(H - 1, Math.max(0, ((90 - lat - dLat) / 180) * H - 0.5));
+  const i0 = Math.floor(u);
+  const j0 = Math.floor(v);
+  const fu = u - i0;
+  const fv = v - j0;
+  const xa = ((i0 % W) + W) % W;
+  const xb = (xa + 1) % W;
+  const ya = j0 * W;
+  const yb = Math.min(H - 1, j0 + 1) * W;
+  out.ids[0] = ids[ya + xa];
+  out.ids[1] = ids[ya + xb];
+  out.ids[2] = ids[yb + xa];
+  out.ids[3] = ids[yb + xb];
+  out.u = fu;
+  out.v = fv;
+  return out;
+}
+
 // Fill `out` (RGBA, row by row) with the base colour of a grid of points: `lngs` per column, `lats` per row (degrees).
 // `near` 0..1 blends from the far colours to the open ground.
 export function fillBiomes(map: BiomeMap, lngs: ArrayLike<number>, lats: ArrayLike<number>, near: number, out: Uint8ClampedArray): void {
-  const { width: W, height: H, ids } = map;
+  const stencil: BiomeStencil = { ids: [0, 0, 0, 0], u: 0, v: 0 };
   const cosLng = Float64Array.from(lngs, (l) => Math.cos((l * Math.PI) / 180));
   const sinLng = Float64Array.from(lngs, (l) => Math.sin((l * Math.PI) / 180));
   const acc = new Float64Array(3);
@@ -150,31 +133,15 @@ export function fillBiomes(map: BiomeMap, lngs: ArrayLike<number>, lats: ArrayLi
       const x = cl * cosLng[c];
       const y = cl * sinLng[c];
       const z = sl;
-      let dLat = 0;
-      let dLng = 0;
-      for (const o of WARP) {
-        dLat += (noise(x * o.f, y * o.f, z * o.f) - 0.5) * 2 * o.deg;
-        dLng += (noise(x * o.f + 31.7, y * o.f + 17.3, z * o.f + 5.1) - 0.5) * 2 * o.deg * lngScale;
-      }
       const patch = 0.65 * noise(x * PATCH[0], y * PATCH[0], z * PATCH[0]) + 0.35 * noise(x * PATCH[1], y * PATCH[1], z * PATCH[1]);
       const p = smooth(0.4, 0.75, patch) * (1 - near);
 
-      // The four map pixels around the warped point, by their centres.
-      const u = ((lngs[c] + dLng + 180) / 360) * W - 0.5;
-      const v = Math.min(H - 1, Math.max(0, ((90 - lat - dLat) / 180) * H - 0.5));
-      const i0 = Math.floor(u);
-      const j0 = Math.floor(v);
-      const fu = u - i0;
-      const fv = v - j0;
-      const xa = ((i0 % W) + W) % W;
-      const xb = (xa + 1) % W;
-      const ya = j0 * W;
-      const yb = Math.min(H - 1, j0 + 1) * W;
+      const { ids, u: fu, v: fv } = sampleBiome(map, lngs[c], lat, x, y, z, lngScale, stencil);
       acc.fill(0);
-      addTone(acc, ids[ya + xa], (1 - fu) * (1 - fv), p, cold, near);
-      addTone(acc, ids[ya + xb], fu * (1 - fv), p, cold, near);
-      addTone(acc, ids[yb + xa], (1 - fu) * fv, p, cold, near);
-      addTone(acc, ids[yb + xb], fu * fv, p, cold, near);
+      addTone(acc, ids[0], (1 - fu) * (1 - fv), p, cold, near);
+      addTone(acc, ids[1], fu * (1 - fv), p, cold, near);
+      addTone(acc, ids[2], (1 - fu) * fv, p, cold, near);
+      addTone(acc, ids[3], fu * fv, p, cold, near);
       const o = (r * lngs.length + c) * 4;
       out[o] = acc[0];
       out[o + 1] = acc[1];

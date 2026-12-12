@@ -243,6 +243,8 @@ export interface StoredArticle {
   extract: string; // up to 800 chars
   url: string;
   lang: "ru" | "en";
+  wikidata?: string; // shared by translations of the same article
+  alternateTitle?: string; // title in the other supported language
   lat: number;
   lng: number;
   x?: number; // local metres, as the client placed it (saves before have none)
@@ -380,7 +382,7 @@ export interface SimState extends PeopleState {
   zones: ZoneState;
   chronicle: ChronicleEntry[]; // oldest first, capped at 1000
   finds: Finds;
-  articles: StoredArticle[]; // oldest first, capped at 500
+  articles: StoredArticle[]; // oldest first, capped per language
   buildings: Record<number, Building>;
   clearings: Clearing[]; // finished ones stay as cleared land
   nextBuildingId: number;

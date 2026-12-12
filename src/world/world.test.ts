@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { pointInRings } from "./landcover";
+import { closestRiver, pointInRings } from "./landcover";
+import type { Line } from "./tiles";
 import { lngLatToTile } from "./mercator";
 import { decodeTerrarium, decodeTerrariumPixels, slopeDegrees } from "./terrain";
 
@@ -45,4 +46,12 @@ describe("pointInRings", () => {
     expect(pointInRings(5, 5, [outer])).toBe(true);
     expect(pointInRings(20, 5, [outer, hole])).toBe(false);
   });
+});
+
+it("identifies the closest river geometry without borrowing a name from a more distant waterway", () => {
+  const named: Line = { cls: "river", name: "Урал", pts: [0, 0, 100, 0], bbox: [0, 0, 100, 0] };
+  const unnamed: Line = { cls: "stream", pts: [0, 20, 100, 20], bbox: [0, 20, 100, 20] };
+  expect(closestRiver([named, unnamed], 40, 19, 30)).toBe(unnamed);
+  expect(closestRiver([unnamed, named], 40, -30, 30)).toBe(named);
+  expect(closestRiver([named, unnamed], 40, 51, 30)).toBeNull();
 });

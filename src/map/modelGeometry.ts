@@ -13,6 +13,12 @@ import { MODEL_COLORS } from "../ui/palette";
 
 export type XY = [number, number];
 
+export interface WorkSpot {
+  at: XY;
+  height: number; // feet in the model's metres, like vertex z
+  facing: number; // radians, measured from east towards north
+}
+
 export interface Model {
   positions: number[]; // x, y, z per vertex
   normals: number[];
@@ -21,6 +27,7 @@ export interface Model {
   indices: number[];
   lift?: number[]; // per vertex: how far groundSeat.ts raised it onto the relief (the facade keeps the height above that)
   smoke?: [number, number, number][]; // chimney tops (x, y, z in the model's metres, like positions): where the smoke comes out (view/engine/smoke.ts)
+  workSpots?: WorkSpot[];
 }
 
 export const MAX_VERTS = 48; // rings with more vertices are simplified

@@ -41,7 +41,9 @@ export function setLang(next: Lang): void {
   }
   const url = new URL(location.href);
   url.searchParams.delete("lang");
-  location.replace(url.toString());
+  // Replacing an unchanged URL with a camera hash can be a same-document navigation.
+  if (url.href === location.href) location.reload();
+  else location.replace(url.href);
 }
 
 // Counted noun: Russian one / few / many, English one / other.

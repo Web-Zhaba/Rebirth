@@ -2,7 +2,8 @@ import { TOWN_VIEW_MPP } from "../view/scale";
 import type { View } from "../view/view";
 import { useEffect } from "preact/hooks";
 import { START_MINUTE_OF_DAY } from "../sim/time";
-import { frame, gameNow, lifeRests, lifeTrips, queryResident, state } from "../simClient";
+import { frame, gameNow, lifeTrips, queryResident, state } from "../simClient";
+import { displayedRests } from "../view/workSpots";
 import { tool } from "../map/tools";
 import { followed, followInfo, stopFollowing } from "./follow";
 import { residentPlace, residentPoint } from "./followModel";
@@ -59,7 +60,7 @@ export function FollowCamera({ view }: { view: View }) {
       const gm = gameNow();
       const minute = (((gm + START_MINUTE_OF_DAY) % 1440) + 1440) % 1440;
       const info = followInfo.peek();
-      const p = residentPlace(lifeTrips.peek(), lifeRests.peek(), target.id, minute);
+      const p = residentPlace(lifeTrips.peek(), displayedRests.peek(), target.id, minute);
       const at = p.walk?.pos ?? (info ? residentPoint(info, p.place, st.buildings) : null);
       if (!at) return;
       const key = `${at[0].toFixed(1)},${at[1].toFixed(1)}`;

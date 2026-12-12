@@ -1,12 +1,12 @@
 import { TUNING } from "../../sim/weather";
-import { CLOUD_BASE_M, CLOUD_TOP_M, FADE_FROM, FADE_TO, GLOBE_EXAGGERATION } from "./constants";
+import { CLOUD_BASE_M, CLOUD_TOP_M } from "./constants";
 import { EARTH_RADIUS_M, localFrame, type LocalFrame, type Vec3 } from "./sphere";
 
 // Pure maths of the ground-shadow layer, mirrored in sky/weather.wgsl (cloudShade).
 
 const RAD = Math.PI / 180;
 
-// Real mid-layer height the shadow is cast from.
+// The real mid-layer height anchors the projected shadow at every zoom.
 export const SHADOW_HEIGHT_M = (CLOUD_BASE_M + CLOUD_TOP_M) / 2;
 // Edge length of the base-noise volume on the ground, metres: patches come out about 0.4 of it, 0.5-2 km.
 export const NOISE_TILE_M = 4000;
@@ -21,12 +21,6 @@ const sstep = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-
-// Cloud height used for the offset: real at street zoom, stretched like the volume on the globe, with the same zoom
-// fade as the volume (FADE_FROM..FADE_TO), so there is no jump at the projection switch (zoom 12).
-export function shadowHeight(zoom: number): number {
-  return SHADOW_HEIGHT_M * (GLOBE_EXAGGERATION + (1 - GLOBE_EXAGGERATION) * sstep(FADE_FROM, FADE_TO, zoom));
-}
 
 // Strength of the sun at an elevation: 0 below SUN_OFF_DEG, 1 from SUN_FULL_DEG.
 export function sunStrength(sinElev: number): number {

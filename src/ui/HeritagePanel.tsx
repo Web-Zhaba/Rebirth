@@ -1,7 +1,9 @@
 import { selectedSite, typedFoundations } from "../map/heritageSpots";
+import { oldWorld } from "../map/excavation";
 import { flash } from "../map/tools";
 import { articles, sendCmd, state } from "../simClient";
 import { buildHeritageView, buildOutlineView, type HeritageView, type OutlineView } from "./heritageModel";
+import { foundationAddress } from "./foundationAddressModel";
 import { InspectorHead, Line, num } from "./InspectorParts";
 import { Button } from "./kit";
 import { closePanel, rightPanel } from "./panels";
@@ -10,6 +12,15 @@ import "./heritage.css";
 import { SEMANTIC_IDS } from "./semanticIds";
 import { decimal, L } from "../i18n";
 import { externalLinksAllowed } from "../platform";
+
+function Address({ value }: { value: NonNullable<ReturnType<typeof foundationAddress>> }) {
+  return (
+    <>
+      {value.street && <Line label={L("Ближайшая улица", "Nearby street")}>{value.street}</Line>}
+      {value.numbers.length > 0 && <Line label={value.numbers.length === 1 ? L("Номер дома", "House number") : L("Номера дома", "House numbers")}>{value.numbers.join(", ")}</Line>}
+    </>
+  );
+}
 
 function Body({ v }: { v: HeritageView }) {
   const order = async () => {
@@ -124,12 +135,14 @@ export function HeritagePanel() {
   const rec = st.finds.foundations.find((f) => f.id === id);
   const site = rec ?? typedFoundations.value.find((t) => t.id === id);
   if (!site) return null;
+  const address = rec ? foundationAddress(rec, st.finds, oldWorld.value?.addressStreets) : null;
   if (!rec || rec.ghost || !rec.cls) {
     const v = rec ? buildOutlineView(rec, st) : null;
     const title = rec && !rec.ghost ? L("Старый фундамент", "Old foundation") : L("Контур старой постройки", "Outline of an old building");
     return (
       <aside class="rs-panel inspector panel her-panel" aria-labelledby={SEMANTIC_IDS.heritageInspectorTitle}>
         <InspectorHead icon="foundations" title={title} chip={v && !v.dug ? { label: v.digging !== null ? L("копают", "digging") : L("контур", "outline"), tone: "build" } : undefined} onClose={closePanel} headingId={SEMANTIC_IDS.heritageInspectorTitle} />
+        {address && <Address value={address} />}
         {v ? <Outline v={v} /> : <div class="people-note">{L("Находка ещё не занесена в записи", "The find is not recorded yet")}</div>}
       </aside>
     );
@@ -138,6 +151,7 @@ export function HeritagePanel() {
   return (
     <aside class="rs-panel inspector panel her-panel" aria-labelledby={SEMANTIC_IDS.heritageInspectorTitle}>
       <InspectorHead icon="foundations" title={v.title} chip={v.stateText ? { label: v.stateText, tone: v.state === "lost" ? "bad" : v.state === "restored" ? "ok" : "build" } : undefined} onClose={closePanel} headingId={SEMANTIC_IDS.heritageInspectorTitle} />
+      {address && <Address value={address} />}
       <Body v={v} />
     </aside>
   );

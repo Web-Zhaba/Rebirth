@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { DAYS_PER_SEASON, START_MINUTE_OF_DAY } from "../sim/clock";
 import { TREE_COLORS } from "../ui/palette";
+import { BIOMES } from "../world/biomeCatalog";
+import { forestProfile, SPECIES } from "../world/trees";
 import { buildTree, crownAt, reedAt } from "./treeModels";
-import { coniferShare, keepAt, MIN_KEEP, scatterDetails, scatterTrees, thinReach, TREE_KINDS, TREE_STRIDE, type DetailPoly, type ForestPoly } from "./treeScatter";
+import { keepAt, MIN_KEEP, scatterDetails, scatterTrees, thinReach, TREE_KINDS, TREE_STRIDE, type DetailPoly, type ForestPoly } from "./treeScatter";
 
 const square = (x0: number, y0: number, x1: number, y1: number): ForestPoly => ({ bbox: [x0, y0, x1, y1], rings: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]] });
-const base = { rect: [-400, -400, 400, 400] as [number, number, number, number], spacing: 6, lat: 59, blocked: () => false };
+const base = { rect: [-400, -400, 400, 400] as [number, number, number, number], spacing: 6, biome: "broadleaf" as const, blocked: () => false };
 const places = (t: Float32Array) => new Set(Array.from({ length: t.length / TREE_STRIDE }, (_, i) => `${t[i * TREE_STRIDE]},${t[i * TREE_STRIDE + 1]}`));
 
 describe("scatterTrees", () => {
@@ -17,7 +19,7 @@ describe("scatterTrees", () => {
     for (let k = 0; k < t.length; k += TREE_STRIDE) {
       expect(t[k]).toBeGreaterThanOrEqual(0);
       expect(t[k]).toBeLessThanOrEqual(120);
-      expect([0, 1, 2]).toContain(t[k + 3]);
+      expect(forestProfile(base.biome).choices.map((choice) => choice.kind)).toContain(t[k + 3]);
       expect(t[k + 2]).toBeGreaterThan(1);
     }
   });
@@ -47,9 +49,39 @@ describe("scatterTrees", () => {
     expect(half / n).toBeLessThan(0.6);
   });
 
-  it("grows more conifers to the north", () => {
-    expect(coniferShare(64)).toBeGreaterThan(coniferShare(50));
-    expect(coniferShare(30)).toBeGreaterThan(0);
+  it("uses the biome palette and density, even at the same forest coordinates", () => {
+    const forests = [square(-100, -100, 100, 100)];
+    const count = (biome: typeof BIOMES[number]["key"]) => scatterTrees({ ...base, biome, forests });
+    const desert = count("desert");
+    const rainforest = count("rainforest");
+    const speciesOf = (trees: Float32Array) => new Set(Array.from({ length: trees.length / TREE_STRIDE },
+      (_, i) => TREE_KINDS[trees[i * TREE_STRIDE + 3]]));
+    expect(speciesOf(desert)).toEqual(new Set(["acacia", "palm"]));
+    expect(speciesOf(rainforest)).toEqual(new Set(["kapok", "palm", "broadleaf"]));
+    expect(desert.length / rainforest.length).toBeCloseTo(0.14, 1);
+    expect(count("ice")).toHaveLength(0);
+  });
+
+  it("covers every mapped biome and assigns every tree species a reachable habitat", () => {
+    const used = new Set<number>();
+    for (const { key } of BIOMES) {
+      const profile = forestProfile(key);
+      expect(profile.density).toBeGreaterThanOrEqual(0);
+      expect(profile.density).toBeLessThanOrEqual(1);
+      if (profile.density === 0) {
+        expect(profile.choices).toHaveLength(0);
+        continue;
+      }
+      let last = 0;
+      for (const { kind, upto } of profile.choices) {
+        expect(SPECIES[kind]).toBeDefined();
+        expect(upto).toBeGreaterThan(last);
+        used.add(kind);
+        last = upto;
+      }
+      expect(last).toBe(1);
+    }
+    expect(used.size).toBe(SPECIES.length);
   });
 });
 
@@ -67,7 +99,8 @@ describe("trees", () => {
       });
       expect(tris[1]).toBeLessThanOrEqual(6);
     }
-    for (const kind of ["conifer", "broadleaf", "birch", "reed"] as const) expect(buildTree(kind, 0).crown).toContain(0); // a trunk, or the reeds' heads
+    expect(new Set(SPECIES.map((s) => JSON.stringify(buildTree(s, 0).positions))).size).toBe(SPECIES.length);
+    for (const kind of [...SPECIES, "reed"] as const) expect(buildTree(kind, 0).crown).toContain(0); // a trunk, or the reeds' heads
     expect(buildTree("boulder", 0).crown).not.toContain(0); // snow lies all over a boulder
   });
 

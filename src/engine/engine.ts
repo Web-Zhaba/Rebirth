@@ -2,7 +2,7 @@ import { buildView, clampState, defaultCamera, liftEyeAboveGround, rayDir, type 
 import { pickGround } from "./camera/pick";
 import { transformPoint } from "./camera/projection";
 import { FrameUniforms, type Highlight } from "./frame/frameUniforms";
-import { motionTime } from "../map/graphicsSettings";
+import { motionTime, nightLight, renderScale } from "../map/graphicsSettings";
 import { HiZ } from "./frame/hiz";
 import { enuAt, geodeticToEcef, sub, type Geodetic, type Vec3 } from "./geo/ellipsoid";
 import { DEPTH_FORMAT, fitCanvas, initGpu, SAMPLE_COUNT, type Gpu, type RenderTarget } from "./gpu/device";
@@ -75,6 +75,7 @@ export class Engine {
   width = 1;
   height = 1;
   highlight: Highlight | null = null; // a class of ground tinted for a tool (frame/frameUniforms.ts HIGHLIGHT)
+  meadowWind = 0; // normalized visual wind strength
   private readonly sky: Sky;
   private readonly frameListeners = new Set<(s: FrameSample) => void>();
   private readonly beforeFrameListeners = new Set<(now: number) => void>();
@@ -222,7 +223,7 @@ export class Engine {
     // new targets are made once. A single change (fullscreen, a rotated phone) shows sharp a settle later.
     const placeholder = this.depth !== null && (this.depth.width <= 1 || this.depth.height <= 1); // mounted before layout
     const settled = !this.depth || placeholder || now - this.resizeAt >= RESIZE_SETTLE_MS;
-    if ((settled && fitCanvas(canvas, this.width, this.height)) || !this.depth) {
+    if ((settled && fitCanvas(canvas, this.width, this.height, renderScale.peek())) || !this.depth) {
       this.color?.destroy();
       this.depth?.destroy();
       const size = [canvas.width, canvas.height];
@@ -252,7 +253,11 @@ export class Engine {
     const t = this.terrain;
     const casters = [t.groundVersion, t.stats.selectionHash, t.stats.nodes, ...this.drawables.map((d) => d.shadowVersion ?? 0)];
     const cast = this.shadow.update(view, light.sun, casters);
-    this.frameU.write(view, { sun: light.sun, sunIntensity: light.intensity, exaggeration: EXAGGERATION, lodTint: this.lodTint, time: motionTime(), highlight: this.highlight }, cast);
+    this.frameU.write(view, {
+      sun: light.sun, sunIntensity: light.intensity, exaggeration: EXAGGERATION, lodTint: this.lodTint,
+      time: motionTime(), highlight: this.highlight, nightLift: nightLight.value,
+      meadowWind: this.meadowWind,
+    }, cast);
 
     const encoder = device.createCommandEncoder({ label: "frame" });
     // The timer spans the shadow passes (when they run), the occluders and the main pass.

@@ -5,6 +5,12 @@ import { emptyRoads } from "./roads";
 import { emptyZones } from "./zones";
 import { isNum, isRecord, parseCity } from "./saveChecks";
 import type { SaveV4 } from "./types";
+import { BIOMES, type BiomeKey } from "../world/biomeCatalog";
+
+// Pre-biome v4 weather sites have no key. The handler resolves it on load without replaying past weather.
+export function savedBiome(value: unknown): BiomeKey | undefined {
+  return BIOMES.find((biome) => biome.key === value)?.key;
+}
 
 // The save format's history, one migration per change. A save must load in any later version, not only the next one
 // (a portal under moderation lags behind the others): the version dispatch is in parseSave (save.ts).
