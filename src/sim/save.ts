@@ -22,7 +22,7 @@ import { NO_ATTRACTION, type Attraction } from "./attraction";
 import { cleanOrder, isTradeOrder, STALL_NAME_MAX, tradePair, type TradeSwap } from "./trade";
 import { DAY_MIN, YEAR_MIN } from "./time";
 import { isNum, isPoint, isRecord, nonNegInt, parseCity } from "./saveChecks";
-import { fromV3, migrateFavorKind, migrateFavors, migrateLegacyForestry, migrateLegacyForestryAcc, oldTrade, savedBiome, savedRegion, savedDurability, savedForageUntil, savedFront, savedWildland, savedShelter, savedHunting, savedWildlifeTaken, savedWildlifeCombat } from "./saveMigrations";
+import { savedPersonalInventory, fromV3, migrateFavorKind, migrateFavors, migrateLegacyForestry, migrateLegacyForestryAcc, oldTrade, savedBiome, savedRegion, savedDurability, savedForageUntil, savedFront, savedWildland, savedShelter, savedHunting, savedWildlifeTaken, savedWildlifeCombat } from "./saveMigrations";
 import { restoreWildlife } from "./wildlife";
 import { parseIncidents } from "./incidents";
 import { FP_COOLDOWN_KEYS, type FpCooldownKey, type FpCooldowns } from "./firstPerson";
@@ -652,7 +652,7 @@ function parseWeather(v: unknown, minute: number): WeatherState {
 // reset the buildings only; a broken generator state or spawn clock is replaced by a default.
 // Saves without (or with broken) residents get the founders back.
 function parseGrowth(sim: Record<string, unknown>, city: City, gameMinutes: number) {
-  const g: ReturnType<typeof emptyGrowth> & { fp?: FirstPersonState } = emptyGrowth(seedOf(city.foundedAt), gameMinutes);
+  const g: ReturnType<typeof emptyGrowth> & { fp?: FirstPersonState; inventory?: import("./residentInventory").Inventory } = emptyGrowth(seedOf(city.foundedAt), gameMinutes);
   if (sim.buildings !== undefined) {
     const b = parseBuildings(sim.buildings, sim.nextBuildingId);
     if (b) {
@@ -663,6 +663,12 @@ function parseGrowth(sim: Record<string, unknown>, city: City, gameMinutes: numb
   const rngOk = Number.isInteger(sim.rng) && (sim.rng as number) >= 0 && (sim.rng as number) < 2 ** 32;
   let rng = rngOk ? (sim.rng as number) : seedOf(city.foundedAt);
   let people = parsePeople(sim, g.buildings);
+  if (sim.inventory !== undefined) {
+    if (!people) return null; // Never attach existing belongings to replacement founders.
+    const inventory=savedPersonalInventory(sim.inventory, (id)=>Object.hasOwn(people!.residents,id));
+    if(inventory===null)return null;
+    if(inventory)g.inventory=inventory;
+  }
   if (!people) {
     const f = createFounders(rng, gameMinutes);
     people = f.people;
@@ -827,9 +833,12 @@ export function parseSave(value: unknown, now: number): SaveV4 | null {
   // both are left out, and the buildings the zones grew stay where they stand.
   const zones = parseZones(sim.zones) ?? emptyZones();
   const wildland = savedWildland(sim.wildland);
-  const region = savedRegion(sim.region, city);
+  let badRegionalInventory=false;
+  const region = savedRegion(sim.region, city,()=>{badRegionalInventory=true;});
+  if(badRegionalInventory)return null;
   const forageUntil = savedForageUntil(sim.forageUntil, sim.gameMinutes);
   const growth = parseGrowth(sim, city, sim.gameMinutes);
+  if (!growth) return null;
   const wildlife = wildland && restoreWildlife(sim.wildlife);
   const wildlifeTaken = wildland && savedWildlifeTaken(sim.wildlifeTaken, sim.gameMinutes);
   const hunting = wildland && savedHunting(sim.hunting, growth, sim.gameMinutes);

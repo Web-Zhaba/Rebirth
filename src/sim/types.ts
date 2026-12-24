@@ -439,6 +439,7 @@ import type { WildlifeDefense, WildlifeLoot } from "./wildlifeFight";
 import type { HunterView, HuntingPost } from "./hunting";
 
 export interface SimState extends PeopleState {
+  inventory?: import("./residentInventory").Inventory; // private worker data; never part of snapshots
   stock: Stock; // the town's total; what lies where is in `stores`
   stores: Record<number, Partial<Stock>>; // store id (0 = the camp, else a finished barn, cellar, yard or warehouse) -> its contents (sim/storage.ts)
   prod: ProdState;
@@ -599,7 +600,7 @@ export interface Housing {
 
 // What the worker streams every tick: no individual residents, only aggregates.
 // Zones, the chronicle, finds and articles travel separately, only when they changed.
-export type SimSnapshot = Omit<SimState, "zones" | "chronicle" | "residents" | "households" | "nextPersonId" | "nextHouseholdId" | "prod" | "finds" | "articles" | "fp" | "hunting" | "wildlifeTaken" | "wildlifeHealth" | "wildlifeDefense" | "wildlifePlayerStrike"> & {
+export type SimSnapshot = Omit<SimState, "inventory" | "zones" | "chronicle" | "residents" | "households" | "nextPersonId" | "nextHouseholdId" | "prod" | "finds" | "articles" | "fp" | "hunting" | "wildlifeTaken" | "wildlifeHealth" | "wildlifeDefense" | "wildlifePlayerStrike"> & {
   hp?: number; // controlled resident health
   hunters?: readonly HunterView[];
   shelters: (TemporaryShelter & { id: number })[]; // self-built shelters by household id
@@ -657,6 +658,7 @@ export interface WorkerInfo {
 
 // One resident, fetched for the follow mode (the map camera can stay on a person).
 export interface ResidentQuery {
+  inventory?: import("./residentInventory").InventoryView;
   kind: "resident";
   id: number;
   name: string;

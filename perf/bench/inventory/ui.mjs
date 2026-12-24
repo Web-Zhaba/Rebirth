@@ -1,0 +1,61 @@
+// Isolated browser smoke. Start Vite on loopback; set BROWSER_EXE to Chromium/Edge.
+import {spawn} from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+const port=process.argv[2]??"46371",url="http://127.0.0.1:"+port,output=path.resolve(process.argv[3]??"inventory-capture");
+await fs.mkdir(output,{recursive:true});
+const profile=await fs.mkdtemp(path.join(os.tmpdir(),"rebirth-inventory-ui-"));
+const executable=process.env.BROWSER_EXE??"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+const child=spawn(executable,["--headless=new","--no-first-run","--disable-background-networking","--disable-sync","--no-default-browser-check","--remote-debugging-port=0","--enable-unsafe-webgpu","--ignore-gpu-blocklist","--enable-unsafe-swiftshader","--window-size=1360,940","--user-data-dir="+profile,"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost","about:blank"],{stdio:"ignore",windowsHide:true});
+const sleep=n=>new Promise(r=>setTimeout(r,n));let ws,send;
+async function until(fn,timeout=40000){const t=Date.now();let last;while(Date.now()-t<timeout){try {const v=await fn();if(v)return v;}catch(e){last=e;}await sleep(175);}throw Error("timeout: "+String(last??fn));}
+try {
+  const dp=await until(async()=>(await fs.readFile(path.join(profile,"DevToolsActivePort"),"utf8")).split(/\r?\n/)[0],12000);
+  const target=await (await fetch("http://127.0.0.1:"+dp+"/json/new?about:blank",{method:"PUT"})).json();
+  ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((ok,no)=>{ws.onopen=ok;ws.onerror=no;});
+  let seq=0;const pending=new Map();ws.onmessage=({data})=>{const r=JSON.parse(data);if(r.id&&pending.has(r.id)){const [ok,no]=pending.get(r.id);pending.delete(r.id);r.error?no(Error(r.error.message)):ok(r.result);}};
+  send=(method,params={})=>new Promise((ok,no)=>{const key=++seq;pending.set(key,[ok,no]);ws.send(JSON.stringify({id:key,method,params}));});
+  const ev=async expression=>{const r=await send("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text);return r.result.value;};
+  await send("Page.enable");await send("Emulation.setDeviceMetricsOverride",{width:1360,height:940,deviceScaleFactor:1,mobile:false});
+  await send("Page.navigate",{url:url+"/perf/bench/inventory/seed.html"});
+  await until(()=>ev("location.pathname==='/perf/bench/inventory/seed.html'&&document.readyState==='complete'"));
+  await ev(`(async()=>{
+    localStorage.setItem('rebirth.lang','ru');
+    const {emptyGrowth}=await import('/src/sim/growth.ts'),{emptyRoads,addRoad}=await import('/src/sim/roads.ts'),{emptyZones}=await import('/src/sim/zones.ts');
+    const {BUILDINGS,startLevel}=await import('/src/sim/buildings.ts'),{idbStorage}=await import('/src/sim/idbStorage.ts');
+    const g=emptyGrowth(97),now=Date.now(),t=BUILDINGS.izba;
+    const b={id:1,template:'izba',zone:t.zone,lot:{cx:0,cy:3+t.d*4,angle:0,w:t.w,d:t.d},side:1,footprint:[[-4,3],[4,3],[4,11],[-4,11]],height:t.height,state:'active',labor:t.labor,done:t.labor,created:0,paid:true,level:startLevel('izba'),streak:0};
+    g.buildings={1:b};g.nextBuildingId=2;g.households[1].home=1;g.stock={...g.stock,food:40,clothes:3,tools:3};g.stores={0:{...g.stock}};
+    const sim={...g,realTime:now,gameMinutes:0,roads:addRoad(emptyRoads(),[[-50,0],[50,0]],"dirt",1,[0]).graph,zones:emptyZones(),region:{neighbors:[],links:[],networkVersion:2}};
+    await idbStorage.put({version:4,city:{name:'Инвентарная слобода',lat:58.378,lng:26.729,foundedAt:now},sim});return true;
+  })()`);
+  await send("Page.navigate",{url:url+"/?lang=ru"});
+  await until(()=>ev("window.simClient?.loaded?.value && window.simClient.city.value?.name==='Инвентарная слобода'"),60000);
+  await ev("window.simClient.setSpeed(0);window.simClient.skipRegionSurvey();true");
+  await ev("(async()=>{(await import('/src/view/selection.ts')).selectedBuilding.value=1;return true})()");
+  await until(()=>ev("!!document.querySelector('.person-follow')"),10000).catch(async(e)=>{console.error(await ev("(async()=>({ui:document.body.innerText.slice(0,3200),selected:(await import('/src/view/selection.ts')).selectedBuilding.value,panel:(await import('/src/ui/panels.ts')).rightPanel.value,buildings:Object.keys(window.simClient.state.value.buildings),house:await window.simClient.queryBuilding(1)}))()"));throw e;});
+  const click=async selector=>{const ok=await ev(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.disabled)return false;e.scrollIntoView({block:'nearest'});e.click();return true;})()`);if(!ok)throw Error("unavailable "+selector);};
+  await click(".person-follow");await until(()=>ev("!!document.querySelector('.resident-bag')"));
+  await click(".resident-bag > summary");
+  const pick=async (k,v)=>ev(`(()=>{const s=document.querySelector('.resident-bag select'), i=document.querySelector('.resident-bag input');s.value=${JSON.stringify(k)};s.dispatchEvent(new Event('change',{bubbles:true}));i.value=${JSON.stringify(v)};i.dispatchEvent(new Event('input',{bubbles:true}));return true;})()`);
+  const current=async()=>ev("(async()=>{const f=await import('/src/ui/follow.ts');return [f.followed.value?.id,f.followInfo.value?.inventory,window.simClient.stock.value];})()");
+  const id=(await current())[0];if(!id)throw Error("owner not selected");
+  await pick("food","0,375");await click(".bag-ops button");await until(async()=>(await current())[1]?.pockets.food===375);
+  await pick("tools","1");await click(".bag-ops button");await until(async()=>(await current())[1]?.pockets.tools===1);
+  await click(".bag-gear > div:nth-child(3) button");await until(async()=>(await current())[1]?.gear.tool==="tools");
+  await pick("clothes","1");await click(".bag-ops button");await until(async()=>(await current())[1]?.pockets.clothes===1);
+  await click(".bag-gear > div:nth-child(1) button");await until(async()=>(await current())[1]?.gear.clothing==="clothes");
+  await ev("(async()=>{(await import('/src/ui/panels.ts')).closePanel();return true})()");await pick("food","0,125");await sleep(200);
+  const snap=await current();if(snap[2].food!==39.625||snap[2].tools!==2||snap[2].clothes!==2)throw Error("stock mismatch: "+JSON.stringify(snap));
+  const rect=await ev("(()=>{const r=document.querySelector('.follow-card').getBoundingClientRect();return {x:Math.max(0,r.left-8),y:Math.max(0,r.top-8),width:r.width+16,height:r.height+16,scale:1.75};})()");
+  const shot=await send("Page.captureScreenshot",{format:"png",clip:rect});await fs.writeFile(path.join(output,"inventory-ui.png"),Buffer.from(shot.data,"base64"));
+  await click(".bag-ops button:nth-child(2)");await until(async()=>(await current())[1]?.pockets.food===250);
+  const recipient=id===1?2:1;
+  await click(".bag-transfer > summary");await ev(`(()=>{const i=document.querySelector('.bag-transfer input');i.value='${recipient}';i.dispatchEvent(new Event('input',{bubbles:true}));return true;})()`);
+  await click(".bag-transfer button");await until(async()=>(await current())[1]?.pockets.food===125);
+  await send("Page.reload");await until(()=>ev("window.simClient?.loaded?.value && !!window.simClient.city.value"));
+  const result=await ev(`(async()=>{const a=await window.simClient.queryResident(${id}),b=await window.simClient.queryResident(${recipient});return {owner:a.id,name:a.name,inventory:a.inventory,recipient:b.id,received:b.inventory.pockets.food,warehouseFood:window.simClient.stock.value.food};})()`);
+  if(result.inventory.pockets.food!==125||result.received!==125||result.warehouseFood!==39.75||result.inventory.gear.tool!=="tools")throw Error("reload mismatch "+JSON.stringify(result));
+  console.log(JSON.stringify(result,null,2));
+}finally{if(send&&ws?.readyState===1){try{await Promise.race([send("Browser.close"),sleep(1200)]);}catch{}ws.close();}else child.kill();}

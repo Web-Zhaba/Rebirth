@@ -1,3 +1,4 @@
+import { discardOwner, inventoryView, type Inv } from "./residentInventory";
 import { BUILDINGS, familyCapacity, foodCapacity, homesOf, recipeOf } from "./buildings";
 import { buildFloor, buildingPriority, capacityOf, worksFromCamp } from "./jobs";
 import { isCleared } from "./clearing";
@@ -99,6 +100,7 @@ export const fullName = (r: Pick<Resident, "first" | "last">): string => `${r.fi
 type Rand = () => number;
 
 interface W extends PeopleState {
+  inventory?: Inv;
   now: number;
 }
 
@@ -111,17 +113,17 @@ export const emptyPeople = (): PeopleState => ({ residents: {}, households: {}, 
 
 // Arrivals and isolated deaths only add or remove entries. Existing records stay
 // shared unless the death changes the surviving family or spouse.
-function copyRoster(s: PeopleState, now: number): W {
-  return { residents: { ...s.residents }, households: { ...s.households }, nextPersonId: s.nextPersonId, nextHouseholdId: s.nextHouseholdId, events: s.events.slice(), now };
+function copyRoster(s: PeopleState & {inventory?: Inv}, now: number): W {
+  return { inventory:s.inventory, residents: { ...s.residents }, households: { ...s.households }, nextPersonId: s.nextPersonId, nextHouseholdId: s.nextHouseholdId, events: s.events.slice(), now };
 }
 
 // The daily rules can change any family and resident, including their membership.
-function cloneW(s: PeopleState, now: number): W {
+function cloneW(s: PeopleState & {inventory?: Inv}, now: number): W {
   const residents: Record<number, Resident> = {};
   for (const r of Object.values(s.residents)) residents[r.id] = { ...r };
   const households: Record<number, Household> = {};
   for (const h of Object.values(s.households)) households[h.id] = { ...h, members: h.members.slice() };
-  return { residents, households, nextPersonId: s.nextPersonId, nextHouseholdId: s.nextHouseholdId, events: s.events.slice(), now };
+  return { inventory:s.inventory, residents, households, nextPersonId: s.nextPersonId, nextHouseholdId: s.nextHouseholdId, events: s.events.slice(), now };
 }
 
 const homePos = (b: { lot: { cx: number; cy: number } } | undefined): [number, number] | undefined => (b ? [b.lot.cx, b.lot.cy] : undefined);
@@ -440,6 +442,7 @@ function removePerson(w: W, r: Resident): void {
     const sp = w.residents[r.spouse];
     if (sp) sp.spouse = null;
   }
+  w.inventory = discardOwner(w.inventory, r.id);
   delete w.residents[r.id];
 }
 
@@ -453,7 +456,7 @@ export function killResident(s: SimState, id: number, cause?: { text: string; po
   if (cause) say(w, "death", cause.text, cause.pos);
   else say(w, "death", L(`${r.sex === "m" ? "Умер" : "Умерла"} ${fullName(r)}`, `${fullName(r)} died`), homePos(s.buildings[s.households[r.household]?.home ?? -1]));
   removePerson(w, w.residents[id]);
-  return { ...s, residents: w.residents, households: w.households, events: w.events.slice(-MAX_EVENTS) };
+  return { ...s, inventory:w.inventory, residents: w.residents, households: w.households, events: w.events.slice(-MAX_EVENTS) };
 }
 
 function canLeave(w: W, r: Resident): boolean {
@@ -789,7 +792,7 @@ export function dailyStep(s: SimState, opts: RuleOpts = {}): SimState {
       const n = h.members.length;
       const pop = Object.keys(w.residents).length;
       stock = { ...stock, food: stock.food * (1 - n / pop) };
-      for (const m of h.members) delete w.residents[m];
+      for (const m of h.members) { w.inventory = discardOwner(w.inventory,m); delete w.residents[m]; }
       delete w.households[h.id];
       say(w, "departure", L(`Семья ${familyGenitive(h.last)} (${n} чел.) покинула поселение`, `The ${h.last} family (${n} ${n === 1 ? "person" : "people"}) left the settlement`), homePos(buildings[h.home]));
     }
@@ -835,6 +838,7 @@ export function dailyStep(s: SimState, opts: RuleOpts = {}): SimState {
     rng,
     stock,
     attraction,
+    inventory: w.inventory,
     residents: w.residents,
     households: w.households,
     nextPersonId: w.nextPersonId,
@@ -987,6 +991,7 @@ export function queryResident(s: SimState, id: number): ResidentQuery | null {
   const mood = s.households[r.household]?.mood ?? MOOD_NEUTRAL;
   return {
     kind: "resident",
+    inventory: inventoryView(s.inventory,id),
     id,
     name: fullName(r),
     age: Math.floor(age),

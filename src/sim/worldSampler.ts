@@ -1,3 +1,4 @@
+import { promoteOrdinalInventory } from "./neighborInventory";
 import { seedOf } from "./growth";
 import { startWeather } from "./weather";
 import { forestGrid, landAt } from "../world/landcover";
@@ -100,10 +101,11 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
         local=local?{...local,weather:local.weather.site?local.weather:startWeather(weather,local.gameMinutes),wildland}
           :await buildNeighborLocal(n,sample,undefined,{weather,wildland,gameMinutes},policy);
       }
+      if(local&&!n.local&&n.ordinalInventory)local=promoteOrdinalInventory(n,local)??undefined;
       if (!local) { neighbors[i]={...n,surveyedLocal:true}; continue; }
       const result=await surveyStreets(n,local,sample,policy);
       if(result?.complete && result.plan) local={...local,zones:{...local.zones,terrain:{...local.zones.terrain,...result.terrain}}};
-      neighbors[i]={...n,local,surveyedLocal:true,...(result.complete ? {surveyedExpansion:true as const,surveyedStreets:finishedStreets(local),expansion:result.plan,frontierSearch:result.search} : {surveyedStreets:undefined,frontierSearch:undefined}),
+      neighbors[i]={...n,ordinalInventory:undefined,local,surveyedLocal:true,...(result.complete ? {surveyedExpansion:true as const,surveyedStreets:finishedStreets(local),expansion:result.plan,frontierSearch:result.search} : {surveyedStreets:undefined,frontierSearch:undefined}),
         population:Object.keys(local.residents).length,economy:{specialty:n.economy!.specialty,stock:local.stock}};
     } catch { /* Preserve the live town and any earlier roads. Retry on the next load. */ }
   }

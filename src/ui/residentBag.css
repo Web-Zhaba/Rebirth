@@ -1,0 +1,13 @@
+.resident-bag { border-top: 1px solid currentColor; padding-top:.35rem; margin-top:.4rem; font-size:.86rem }
+.resident-bag summary { cursor:pointer; font-weight:650 }
+.resident-bag summary small { font-weight:400; margin-left:.3em }
+.resident-bag > p,.resident-bag ul { margin:.35em 0; padding:0; list-style:none }
+.resident-bag li,.bag-gear>div { display:flex; justify-content:space-between; align-items:center; gap:.3em }
+.bag-gear { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.25rem .55rem; margin:.4rem 0 }
+.resident-bag button,.resident-bag select,.resident-bag input { font:inherit; color:inherit; border:1px solid currentColor; background:var(--paper,#f4eedf); padding:.12em .35em; border-radius:.2em; max-width:100% }
+.resident-bag button:disabled { opacity:.62 }
+.bag-gear button { font-size:.85em }
+.bag-field,.bag-ops { display:flex; align-items:center; gap:.35rem; flex-wrap:wrap; margin-top:.3rem }
+.bag-field input { width:5.5em }
+.bag-transfer { margin-top:.4rem }
+.bag-transfer summary { font-size:.9em; font-weight:400 }

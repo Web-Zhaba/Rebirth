@@ -7,6 +7,7 @@ import { enterFirstPersonMode, fpEnabled } from "./firstPersonStore";
 import { followStatus, residentPlace } from "./followModel";
 import { Icon } from "./Icon";
 import { IconButton, Panel } from "./kit";
+import { ResidentBag } from "./ResidentBag";
 import { NeedsBars } from "./NeedsBars";
 import { L } from "../i18n";
 
@@ -37,6 +38,7 @@ export function FollowCard({ view }: { view?: View }) {
       </div>
       <div class="follow-status">{status.text}</div>
       <div class="people-note">{status.note ?? L("Данных о жителе нет", "No data on this resident")}</div>
+      {info?.id===target.id && info.inventory && <ResidentBag key={target.id} id={target.id} bag={info.inventory} />}
       {info?.needs && <NeedsBars needs={info.needs} />}
       {info?.problems && info.problems.length > 0 && <div class="prod-warn">{L("Тяжело:", "Struggling:")} {info.problems.join(", ")}</div>}
       {typeof info?.work === "number" && info.work < 0.95 && <div class="people-note">{L("Силы к работе:", "Fitness for work:")} {Math.round(info.work * 100)}{L(" %", "%")}</div>}

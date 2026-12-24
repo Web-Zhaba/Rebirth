@@ -45,7 +45,7 @@ const homesUnderway = makeIdentityCache((buildings: SimState["buildings"]) => {
 
 // What the main thread sees: aggregates instead of individual residents.
 export function toSnapshot(sim: SimState): SimSnapshot {
-  const { zones: _z, chronicle: _c, residents: _r, households: _h, nextPersonId: _p, nextHouseholdId: _n, prod: _pr, finds: _f, articles: _a, fp: _fp, hunting: _hu, wildlifeTaken: _wt, wildlifeHealth: _wh, wildlifeDefense: _wd, wildlifePlayerStrike: _ws, ...rest } = sim;
+  const { inventory: _inv, zones: _z, chronicle: _c, residents: _r, households: _h, nextPersonId: _p, nextHouseholdId: _n, prod: _pr, finds: _f, articles: _a, fp: _fp, hunting: _hu, wildlifeTaken: _wt, wildlifeHealth: _wh, wildlifeDefense: _wd, wildlifePlayerStrike: _ws, ...rest } = sim;
   if (sim.region) rest.region = regionView(sim.region, sim.gameMinutes);
   const fire = sim.weather.fire;
   if (fire) {

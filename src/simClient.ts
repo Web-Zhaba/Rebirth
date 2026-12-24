@@ -116,13 +116,17 @@ export function sendCmd(cmd: Cmd): Promise<CmdResult> {
   });
 }
 
-const queries = new Map<number, (d: BuildingQuery | ResidentQuery | DialogueQuery | null) => void>();
+type RegionalInventoryView=import("./sim/neighborInventory").RegionalInventoryView;
+export function queryRegionalInventory(settlement:string,id:number):Promise<RegionalInventoryView|null>{
+  return new Promise(resolve=>{const qid=nextCmdId++;queries.set(qid,d=>resolve(d?.kind==="regionalInventory"?d:null));send({t:"query",id:qid,q:{type:"regionalInventory",settlement,id}});});
+}
+const queries = new Map<number, (d: BuildingQuery | ResidentQuery | DialogueQuery | RegionalInventoryView | null) => void>();
 
 // Who lives in / works at a building; null when it does not exist (any more).
 export function queryBuilding(id: number): Promise<BuildingQuery | null> {
   return new Promise((resolve) => {
     const qid = nextCmdId++;
-    queries.set(qid, (d) => resolve(d && d.kind !== "resident" && d.kind !== "dialogue" ? d : null));
+    queries.set(qid, (d) => resolve(d && d.kind !== "resident" && d.kind !== "dialogue" && d.kind !== "regionalInventory" ? d : null));
     send({ t: "query", id: qid, q: { type: "building", id } });
   });
 }

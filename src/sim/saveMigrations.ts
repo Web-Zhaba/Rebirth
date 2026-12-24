@@ -60,8 +60,11 @@ export function savedBiome(value: unknown): BiomeKey | undefined {
   return BIOMES.find((biome) => biome.key === value)?.key;
 }
 
+// v4 additive migration: pre-inventory towns have empty pockets; no communal stock is minted or redistributed.
+export { restoreInventory as savedPersonalInventory } from "./residentInventory";
+import { restoreInventory } from "./residentInventory";
 // Before the region survey, saves have no neighbors. The worker surveys once after loading such a town.
-export function savedRegion(raw: unknown, city?: RegionOrigin): Region | undefined {
+export function savedRegion(raw: unknown, city?: RegionOrigin, onBadInventory?:()=>void): Region | undefined {
   if (!isRecord(raw) || !Array.isArray(raw.neighbors) || raw.neighbors.length > REGION_LIMIT) return;
   const ids = new Set<string>();
   const coords = new Set<string>();
@@ -91,7 +94,11 @@ export function savedRegion(raw: unknown, city?: RegionOrigin): Region | undefin
     if(isRecord(n.local)){
       const local={...n.local};delete local.region;
       const parsed=parseSave({version:4,city:{name:name[0].trim().slice(0,40),lat,lng,foundedAt:1},sim:local},Math.max(1,Number(local.realTime)||1));
-      if(parsed){neighbor.local=parsed.sim;neighbor.population=Object.keys(parsed.sim.residents).length;neighbor.economy.stock=parsed.sim.stock;} else delete neighbor.surveyedLocal;
+      if(parsed){neighbor.local=parsed.sim;neighbor.population=Object.keys(parsed.sim.residents).length;neighbor.economy.stock=parsed.sim.stock;} else {if(local.inventory!==undefined)onBadInventory?.();delete neighbor.surveyedLocal;}
+    }
+    if(!neighbor.local && n.ordinalInventory!==undefined){
+      const inv=restoreInventory(n.ordinalInventory,id=>id<=neighbor.population);
+      if(inv===null)onBadInventory?.();else if(inv)neighbor.ordinalInventory=inv;
     }
     if(neighbor.local && nonNegInt(n.surveyedStreets) && Number(n.surveyedStreets)<=1000)neighbor.surveyedStreets=Number(n.surveyedStreets);
     const search=n.frontierSearch;

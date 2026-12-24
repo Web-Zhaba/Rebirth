@@ -1,3 +1,4 @@
+import { applyInventory } from "./inventoryActions";
 import { foreignPolygon, foreignRoads, FOREIGN_BLOCK } from './neighborCollision';
 import { refreshServices } from "./coverage";
 import { BUILDINGS } from "./buildings";
@@ -44,6 +45,7 @@ export type CmdOutcome =
 // Applies one command of the protocol to the sim state. Session-level commands (setCityIdentity, the admin panel) and
 // the free-finish rule stay in handler.ts; everything a player sends goes through the domain's own rules here.
 export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | undefined, firstPersonEnabled = false): CmdOutcome {
+  if (cmd.type === "inventory") return applyInventory(sim,cmd.op);
   const roads = sim.roads;
   const z = sim.zones;
   let next: RoadGraph = roads;

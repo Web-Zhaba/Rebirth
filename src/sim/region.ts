@@ -14,6 +14,7 @@ export interface NeighborExpansion extends NeighborStreet {
 }
 
 export interface Neighbor {
+  ordinalInventory?: import("./residentInventory").Inventory; // aggregate towns only; not a roster
   id: string;
   name: [ru: string, en: string];
   lng: number;

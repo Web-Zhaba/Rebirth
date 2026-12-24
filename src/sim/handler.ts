@@ -1,3 +1,4 @@
+import { inspectNeighborInventory } from "./neighborInventory";
 import { SaveQueue } from "./saveQueue";
 import { lifeResidentsChanged } from "./lifeResidents";
 import { toSnapshot } from "./snapshot";
@@ -283,6 +284,8 @@ export class Handler {
           const q = msg.q;
           const data = !this.save || !q
             ? null
+            : q.type === "regionalInventory"
+              ? inspectNeighborInventory(this.save.sim.region?.neighbors.find(n => n.id === q.settlement), q.id)
             : q.type === "building"
               ? inspect(this.save.sim, q.id)
               : q.type === "dialogue"

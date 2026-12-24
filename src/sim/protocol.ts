@@ -14,6 +14,7 @@ import type { BuildingQuery, ChronicleEntry, City, ClientSave, DialogueQuery, Di
 export type ArticleInput = Omit<StoredArticle, "at">;
 
 export type Cmd =
+  | { type:"inventory"; op: import("./inventoryActions").InventoryOp }
   // pts and labor are local meters / person-hours; labor has one entry per segment.
   // span: longest water run (m) of the line, for the bridge span limit; houses: lay them along both sides of the new road
   //, once its ground is surveyed
@@ -90,7 +91,7 @@ export type ToWorker =
   | { t: "load"; legacy: string | null; now: number; savePort?: MessagePort }
   | { t: "found"; city: City; now: number; elevation?: number }
   | { t: "cmd"; id: number; cmd: Cmd }
-  | { t: "query"; id: number; q: { type: "building"; id: number } | { type: "resident"; id: number } | { type: "dialogue"; id: number } }
+  | { t: "query"; id: number; q: { type:"regionalInventory"; settlement:string; id:number } | { type: "building"; id: number } | { type: "resident"; id: number } | { type: "dialogue"; id: number } }
   | { t: "flush" }
   | { t: "skipRegionSurvey" }
   // Session setting, not saved: 0 = paused. `now` keeps paused wall time from being owed later.
@@ -119,7 +120,7 @@ export type FromWorker =
   // when their rev changed; the chronicle, finds and articles only when they changed
   | { t: "snapshot"; sim: SimDelta; zones?: ZoneState; chronicle?: ChronicleEntry[]; finds?: Finds; articles?: StoredArticle[] }
   | ({ t: "cmdResult"; id: number } & CmdResult)
-  | { t: "queryResult"; id: number; data: BuildingQuery | ResidentQuery | DialogueQuery | null }
+  | { t: "queryResult"; id: number; data: BuildingQuery | ResidentQuery | DialogueQuery | import("./neighborInventory").RegionalInventoryView | null }
   // cosmetic, once per game day, whenever the families on their way change, and on load; not part of the sim state or saves
   | { t: "life"; day: number; trips: Trip[]; rests: Rest[]; traffic: Record<number, number>; lights: Light[] }
   | { t: "resetDone" }
