@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copyJobsKey, dropOldest, emptyJobsKey, hashWords, sameJobsKey, type JobsKey } from "./forest";
+import { cliffRockTile, copyJobsKey, dropOldest, emptyJobsKey, hashWords, sameJobsKey, type JobsKey } from "./forest";
 
 // The gate that keeps the forest from rebuilding the same job table every frame (forest.ts update): its parts must see
 // every input, or a change under a standing camera would never reach the scatter.
@@ -22,6 +22,16 @@ const filled = (): JobsKey => {
   k.drapeVersion = 900;
   return k;
 };
+
+describe("cliff rock tile prefilter", () => {
+  it("only sends high, rugged ground to the GPU (in real metres)", () => {
+    expect(cliffRockTile(100, 220, 1)).toBe(false);
+    expect(cliffRockTile(900, 930, 1)).toBe(false);
+    expect(cliffRockTile(200, 320, 1)).toBe(true);
+    expect(cliffRockTile(320, 512, 1.6)).toBe(true);
+    expect(cliffRockTile(320, 450, 1.6)).toBe(false);
+  });
+});
 
 describe("the forest's frame key", () => {
   it("calls two frames with the same inputs equal", () => {

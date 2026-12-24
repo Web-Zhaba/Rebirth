@@ -25,7 +25,7 @@ struct Job {
   hPage: vec4f,  // tile uv -> height page uv: xy offset, z scale
   cPage: vec4f,  // tile uv -> cover page uv
   mask: vec4f,   // tile uv -> game mask uv: xy offset, zw scale (0: the mask does not reach the tile)
-  misc: vec4f,   // x maximum keep at the closest point, including the candidate budget
+  misc: vec4f,   // x maximum keep, y cliff-rock reach (0 for ordinary scatter)
   biomes: vec4u, // four packed raster IDs per tile corner
   weights: vec4u, // each corner's bilinear fractions as unorm16 pairs
 };
@@ -226,6 +226,7 @@ fn candidate(idx: u32) -> u32 {
     return REJECTED;
   }
   let g = job.group;
+  let cliff = job.misc.y > 0.0;
   let s = g * 16u;
   let seed = job.seed;
   // details: most cells hold nothing, rejected before any texture is read
@@ -284,7 +285,7 @@ fn candidate(idx: u32) -> u32 {
       return REJECTED;
     }
   } else {
-    let share = sc.cover[id][g] + ruin * sc.ruin[g];
+    let share = select(sc.cover[id][g] + ruin * sc.ruin[g], 0.72, cliff);
     if (h0 >= share || h0 < block) {
       return REJECTED;
     }
@@ -295,11 +296,51 @@ fn candidate(idx: u32) -> u32 {
   if (job.hLayer != NO_PAGE) {
     ground = max(pageHeight(job.hLayer, job.hPage.xy + uv * job.hPage.z), 0.0) * sc.reach.w;
   }
+  var rockSlope = 0.0;
+  var rockTurn = 0.0;
+  if (cliff) {
+    if (job.hLayer == NO_PAGE || (${CLIFF_COVER_MASK}u & (1u << id)) == 0u || block > 0.0) {
+      return REJECTED;
+    }
+    let altitude = ground / sc.reach.w;
+    if (altitude < ${CLIFF_ROCK_MIN_HEIGHT}.0) {
+      return REJECTED;
+    }
+    // Real slope over 24 metres in each direction; clamp to the tile edge.
+    let step = vec2f(24.0 / length(job.east), 24.0 / length(job.south));
+    let a = max(vec2f(0.0), uv - step);
+    let b = min(vec2f(1.0), uv + step);
+    let west = pageHeight(job.hLayer, job.hPage.xy + vec2f(a.x, uv.y) * job.hPage.z);
+    let east = pageHeight(job.hLayer, job.hPage.xy + vec2f(b.x, uv.y) * job.hPage.z);
+    let north = pageHeight(job.hLayer, job.hPage.xy + vec2f(uv.x, a.y) * job.hPage.z);
+    let south = pageHeight(job.hLayer, job.hPage.xy + vec2f(uv.x, b.y) * job.hPage.z);
+    let du = (east - west) / ((b.x - a.x) * length(job.east));
+    let dv = (south - north) / ((b.y - a.y) * length(job.south));
+    rockSlope = length(vec2f(du, dv));
+    rockTurn = atan2(dv, -du);
+    let exposed = select(1.0, 0.28, sc.cover[id].x == 1.0);
+    // Concave folds and moderate slopes collect talus. The sheer walls mostly remain bare.
+    let fold = smoothstep(0.4, 3.0, (east + west + north + south) * 0.25 - altitude);
+    let talus = smoothstep(0.14, 0.40, rockSlope) * (1.0 - smoothstep(0.55, 1.02, rockSlope));
+    let outcrop = 0.09 * smoothstep(0.50, 0.85, rockSlope) * (1.0 - smoothstep(0.9, 1.4, rockSlope));
+    // Fixed broad patches, smoothly interpolated over the coarse scatter grid. Leave room between clusters.
+    let patchUv = vec2f(f32(ci), f32(cj)) / 5.0;
+    let cell = vec2u(floor(patchUv));
+    let f = smoothstep(vec2f(0.0), vec2f(1.0), fract(patchUv));
+    let n0 = mix(rnd(seed, cell.x, cell.y, 81u), rnd(seed, cell.x + 1u, cell.y, 81u), f.x);
+    let n1 = mix(rnd(seed, cell.x, cell.y + 1u, 81u), rnd(seed, cell.x + 1u, cell.y + 1u, 81u), f.x);
+    let cluster = smoothstep(0.40, 0.70, mix(n0, n1, f.y));
+    let alpine = smoothstep(${CLIFF_ROCK_MIN_HEIGHT}.0, 600.0, altitude);
+    let chance = 0.52 * exposed * alpine * cluster * (talus * mix(0.28, 1.0, fold) + outcrop);
+    if (h0 >= chance) {
+      return REJECTED;
+    }
+  }
   // the tile's own up (east x south points down): the target's leans by the distance to it, metres at mountain heights
   let up = normalize(cross(job.south, job.east));
-  let p = job.corner + job.east * uv.x + job.south * uv.y + up * (ground - sc.near.z);
+  var p = job.corner + job.east * uv.x + job.south * uv.y + up * (ground - sc.near.z);
   let d = length(p);
-  let far = sc.far[g];
+  let far = select(sc.far[g], job.misc.y, cliff);
   if (d > far) {
     return REJECTED;
   }
@@ -328,11 +369,15 @@ fn candidate(idx: u32) -> u32 {
     size = choices[i].height * (0.6 + 0.6 * rnd(seed, ci, cj, 5u)) * min(2.0, pow(keep, -0.3)) * mix(1.0, 0.14, young);
   } else {
     let t = rnd(seed, ci, cj, s + 3u);
-    size = mix(sc.sizes[g - 1u].x, sc.sizes[g - 1u].y, t * t);
+    size = select(mix(sc.sizes[g - 1u].x, sc.sizes[g - 1u].y, t * t), mix(7.0, 32.0, t * t), cliff);
   }
   size *= sc.reach.z * fade;
   if (size < 0.05) {
     return REJECTED;
+  }
+  if (cliff) {
+    // Bury the talus in the slope so even large blocks do not hover over the downhill side.
+    p -= up * ((0.31 + min(0.34, 0.32 * rockSlope)) * size);
   }
   let centre = p + up * (0.5 * size);
   if (!visible(centre, 0.75 * size)) {
@@ -350,6 +395,10 @@ fn candidate(idx: u32) -> u32 {
     let threshold = mix(28.0, 38.0, rnd(seed, ci, cj, 9u));
     mesh = size * sc.near.w >= threshold * depth;
   }
+  if (cliff) {
+    let depth = (sc.viewProj * vec4f(centre, 1.0)).w;
+    mesh = size * sc.near.w >= 16.0 * max(1.0, depth);
+  }
   let lod = select(1u, 0u, mesh);
   let slot = kind * 2u + lod;
   let n = atomicAdd(&counts[slot], 1u);
@@ -358,7 +407,8 @@ fn candidate(idx: u32) -> u32 {
   }
   let at = (sc.slots[slot].x + n) * 2u;
   instances[at] = vec4f(p, size);
-  instances[at + 1u] = vec4f(rnd(seed, ci, cj, s + 6u) * TAU, h, 0.85 + 0.3 * fract(h * 13.7), f32(kind));
+  let turn = select(rnd(seed, ci, cj, s + 6u) * TAU, rockTurn + (rnd(seed, ci, cj, s + 6u) - 0.5) * 0.9, cliff);
+  instances[at + 1u] = vec4f(turn, h, 0.85 + 0.3 * fract(h * 13.7), f32(kind));
   return DRAWN;
 }
 

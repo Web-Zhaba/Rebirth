@@ -42,14 +42,24 @@ function reeds(mesh: Mesh): number {
   return first; // the heads start here
 }
 
-// A boulder: a squat faceted lump.
+// A fractured block, with asymmetric planar faces and a buried wedge rather than a round pebble.
 function boulder(mesh: Mesh): void {
-  revolve(mesh, 0, 0, -0.1, [[0.5, 0], [0.62, 0.3], [0.55, 0.65], [0.3, 1.0], [0, 1.1]], rgb(TREE_COLORS.stone), 6);
-  // knock it out of round: each vertex in or out by its angle and height
-  const p = mesh.m.positions;
-  for (let i = 0; i < p.length; i += 3) {
-    const k = 1 + 0.18 * Math.sin(Math.atan2(p[i + 1], p[i]) * 3 + p[i + 2] * 5) + 0.08 * Math.sin(Math.atan2(p[i + 1], p[i]) * 5);
-    (p[i] *= k), (p[i + 1] *= k * 0.85), (p[i + 2] = Math.min(1, p[i + 2]));
+  const base: P3[] = [[-0.62, -0.22, -0.45], [0.28, -0.29, -0.37], [0.64, -0.04, -0.45], [0.28, 0.27, -0.42], [-0.52, 0.26, -0.45]];
+  const shoulder: P3[] = [[-0.60, -0.18, 0.45], [0.23, -0.33, 0.18], [0.67, -0.08, 0.14], [0.27, 0.29, 0.22], [-0.55, 0.27, 0.48]];
+  const crown: P3[] = [[-0.37, -0.02, 0.88], [0.14, -0.23, 0.60], [0.47, -0.06, 0.36], [0.10, 0.21, 0.64], [-0.29, 0.18, 0.82]];
+  const top: P3 = [0.06, 0.01, 0.67];
+  const stone = rgb(TREE_COLORS.stone);
+  for (let i = 0; i < base.length; i++) {
+    const j = (i + 1) % base.length;
+    const hint: P3 = [shoulder[i][0] + shoulder[j][0], shoulder[i][1] + shoulder[j][1], 0];
+    const tint = 0.87 + hash1(i + 360) * 0.18;
+    const side = stone.map((v) => v * tint) as RGB;
+    const upper = stone.map((v) => v * Math.min(1.08, tint + 0.06)) as RGB;
+    mesh.flat(base[i], base[j], shoulder[j], side, undefined, hint);
+    mesh.flat(base[i], shoulder[j], shoulder[i], side, undefined, hint);
+    mesh.flat(shoulder[i], shoulder[j], crown[j], upper, undefined, hint);
+    mesh.flat(shoulder[i], crown[j], crown[i], upper, undefined, hint);
+    mesh.flat(crown[i], crown[j], top, upper);
   }
 }
 

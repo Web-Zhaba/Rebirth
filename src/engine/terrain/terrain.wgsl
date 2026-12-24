@@ -265,18 +265,20 @@ fn snowline(lat: f32) -> f32 {
 // The snow line is a band, not a contour. Exposed ridges and equator-facing walls lose snow;
 // sheltered runs keep it farther down the mountain. Low slopes keep the atlas palette.
 fn heightBelts(albedo: vec3f, h: f32, slope: f32, lat: f32, land: f32,
-               gradient: vec2f, curve: f32, grain: f32) -> vec4f {
+               gradient: vec2f, curve: f32, grain: f32, strata: f32) -> vec4f {
   let alpine = smoothstep(-100.0, 390.0, h - treeline(abs(lat)) + grain * 90.0);
   let ridge = clamp(curve * 3.2, -1.0, 1.0);
   let equatorFace = clamp(clamp(lat / 16.0, -1.0, 1.0) * gradient.y, -0.75, 0.75);
   let exposure = ridge * 140.0 + equatorFace * 150.0;
   let rock = smoothstep(27.0, 44.0, slope + alpine * (3.0 + 5.0 * ridge) + grain * 8.0) * land;
   let snow = smoothstep(-205.0, 165.0, h - snowline(abs(lat)) + 75.0 - exposure + grain * 84.0) *
-    (1.0 - smoothstep(39.0, 59.0, slope + ridge * 6.0)) * land;
+    (1.0 - smoothstep(35.0, 54.0, slope + ridge * 7.0 + grain * 7.0)) * land;
   var c = mix(albedo, ALPINE * DRAPE_GAIN, alpine * land);
   let mineral = clamp(0.52 + 0.38 * ridge + 0.62 * grain + 0.11 * equatorFace, 0.0, 1.0);
   let slate = mix(vec3f(0.047, 0.059, 0.073), vec3f(0.152, 0.139, 0.112), mineral);
-  let stone = mix(ROCK * DRAPE_GAIN, slate, max(alpine, smoothstep(40.0, 61.0, slope)));
+  // Bedding is visible only in the exposed rock: neither the snow nor the valley floor is striped.
+  let stone = mix(ROCK * DRAPE_GAIN, slate, max(alpine, smoothstep(40.0, 61.0, slope))) *
+    (vec3f(1.0) + strata * vec3f(0.39, 0.31, 0.22));
   c = mix(c, stone, rock);
   let snowTint = mix(vec3f(0.76, 0.87, 0.98), vec3f(1.03, 1.02, 1.0), clamp(0.60 + 0.38 * ridge + 0.36 * grain, 0.0, 1.0));
   return vec4f(mix(c, SNOW * SNOW_GAIN * 1.13 * snowTint, snow), max(alpine * land * 0.55, rock * (1.0 - snow)));
@@ -401,7 +403,18 @@ fn fs(v: VsOut) -> @location(0) vec4f {
       grain = groundGrain(v.rel, foot) * (1.0 - smoothstep(36.0, 105.0, foot));
     }
     let lat = degrees(asin(clamp(up.z, -1.0, 1.0)));
-    let belts = heightBelts(albedo, h, slope, lat, 1.0 - water, gradient, curve, grain.a);
+    var strata = 0.0;
+    if (showMaterials && slope > 24.0 && foot < 42.0) {
+      // Fold the beds across the wall, instead of using horizontal altitude stripes.
+      // Both phases repeat exactly at the 2048 m ECEF wrap used by groundGrain.
+      let p = (v.rel + frame.night.yzw) * (6.2831853 / 2048.0);
+      let fold = 36.0 * sin(p.x + p.z) + 17.0 * sin(2.0*p.y - p.x);
+      let bed = (h + fold) / 78.0 + 0.43 * grain.a;
+      let face = abs(fract(bed) - 0.5) * 2.0;
+      let breakLine = 1.0 - smoothstep(0.02, 0.24, face);
+      strata = (0.32 * sin(6.2831853*bed) - breakLine) * (1.0-smoothstep(9.0,42.0,foot));
+    }
+    let belts = heightBelts(albedo, h, slope, lat, 1.0 - water, gradient, curve, grain.a, strata);
     albedo = belts.rgb;
     relief = belts.a;
   }

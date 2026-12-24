@@ -71,6 +71,18 @@ const TREE_FAR_CAP = 12_000;
 const MAX_TILES = 20_000;
 const KEEP_TILES = Math.floor((MAX_TILES * 3) / 4);
 const DETAIL_FAR_CAP = 2_000;
+// Sparse exposed bedrock uses the existing boulder slots (meshes and impostors), but reads at mountain scale.
+const CLIFF_ROCK_SPACING = 52;
+const CLIFF_ROCK_CAP = 6_000;
+const CLIFF_ROCK_MIN_HEIGHT = 320; // real metres above sea level
+const CLIFF_ROCK_MIN_RELIEF = 90; // real metres across a scatter tile
+const CLIFF_COVER_MASK = COVER_TABLE.reduce((mask, c, i) =>
+  c.key === "wood" || c.key === "unmapped" || c.key === "grass" || (c.key.startsWith("grass/") && c.key !== "grass/wet_meadow") || c.key === "rock" || c.key.startsWith("rock/")
+    ? (mask | (1 << (i + 1))) >>> 0 : mask, 0);
+
+export function cliffRockTile(lo: number, hi: number, exaggeration: number): boolean {
+  return hi >= CLIFF_ROCK_MIN_HEIGHT * exaggeration && hi - lo >= CLIFF_ROCK_MIN_RELIEF * exaggeration;
+}
 const SINK = 0.3; // m below the ground, so a slope does not show a floating root
 const TILE_SLACK = 150; // m added to a tile's bounding sphere for its trees
 const JOB_WORDS = 44;
@@ -355,7 +367,7 @@ export class Forest implements Drawable {
     this.jobs = this.jobBuffer(256);
     this.maskTexture = this.createMask(null);
 
-    const scatterModule = createShader(device, "forest scatter", scatterWgsl, { CASTER_MARGIN, SLOTS, COUNTERS, COVER_IDS, PROFILES: gpuProfiles.length, SPECIES: SPECIES.length });
+    const scatterModule = createShader(device, "forest scatter", scatterWgsl, { CASTER_MARGIN, SLOTS, COUNTERS, COVER_IDS, PROFILES: gpuProfiles.length, SPECIES: SPECIES.length, CLIFF_COVER_MASK, CLIFF_ROCK_MIN_HEIGHT });
     const compute = (entryPoint: string) => device.createComputePipeline({ label: `forest ${entryPoint}`, layout: "auto", compute: { module: scatterModule, entryPoint } });
     this.scatterPipe = compute("scatter");
     this.finalizePipe = compute("finalize");
@@ -686,7 +698,8 @@ export class Forest implements Drawable {
     const eyeGeo = ecefToGeodetic(view.eye);
     const treeFar = vegetationReach(view, Math.max(...SPECIES.map((_, i) => this.kinds[i].tall)), TREE_FAR_CAP);
     const detailFar = DETAIL_KINDS.map((_, i) => vegetationReach(view, this.kinds[SPECIES.length + i].tall, DETAIL_FAR_CAP));
-    const maxFar = Math.max(treeFar, ...detailFar);
+    const cliffFar = vegetationReach(view, 18, CLIFF_ROCK_CAP);
+    const maxFar = Math.max(treeFar, cliffFar, ...detailFar);
     this.treeFar = treeFar;
     this.detailFar = detailFar;
     if (view.eyeAboveGround > maxFar) return;
@@ -697,7 +710,7 @@ export class Forest implements Drawable {
     const at = lngLatToTile(eyeGeo.lng, eyeGeo.lat, z);
     const width = (2 * Math.PI * 6378137 * Math.cos((eyeGeo.lat * Math.PI) / 180)) / n;
     const span = Math.ceil(maxFar / width) + 1;
-    type Want = { tile: TileInfo; cover: Resident; keep: number; x: number; y: number; group: number; grid: number; d: number; dMin: number; n: number };
+    type Want = { tile: TileInfo; cover: Resident; keep: number; x: number; y: number; group: number; grid: number; d: number; dMin: number; n: number; cliffFar?: number };
     const trees: Want[] = [];
     const details: Want[] = [];
     const mask = this.maskBox;
@@ -754,6 +767,12 @@ export class Forest implements Drawable {
           const share = Math.max(coverMix[i + 1], add * 0.05);
           details.push({ tile: t, cover, x: tx0, y: ty, group: 1 + i, grid, d, dMin, n: grid * grid * share * weight, keep: 1 });
         });
+        if (dMin < cliffFar && cliffRockTile(t.lo, t.hi, EXAGGERATION)) {
+          const grid = Math.max(8, Math.round(t.width / CLIFF_ROCK_SPACING));
+          const weight = budgetWeight(margin, radius, cliffFar, d);
+          // Even a fully exposed tile keeps at most 72% of its cells.
+          details.push({ tile: t, cover, x: tx0, y: ty, group: 3, grid, d, dMin, n: grid * grid * 0.72 * weight, keep: 1, cliffFar });
+        }
       }
 
     this.treeReach = thinReach(trees, MAX_TREES * BUDGET_SHARE, TREE_NEAR);
@@ -794,7 +813,7 @@ export class Forest implements Drawable {
       words[o + 11] = w.grid;
       words[o + 12] = stride;
       words[o + 13] = w.group;
-      words[o + 14] = t.seed;
+      words[o + 14] = w.cliffFar ? (t.seed ^ 0x9e3779b9) >>> 0 : t.seed;
       const hp = this.terrain.pages.best(z, tx, w.y);
       words[o + 15] = hp ? hp.layer : NO_PAGE;
       const cp = w.cover;
@@ -809,6 +828,7 @@ export class Forest implements Drawable {
         floats.set([(w.x / n - mask[0]) / (mask[2] - mask[0]), (w.y / n - mask[1]) / (mask[3] - mask[1]), sx, sy], o + 28);
       } else floats.set([0, 0, 0, 0], o + 28);
       floats[o + 32] = w.keep;
+      floats[o + 33] = w.cliffFar ?? 0;
       total += cols * cols;
       count++;
     }
