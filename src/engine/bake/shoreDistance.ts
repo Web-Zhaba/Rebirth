@@ -15,6 +15,13 @@ export function buildShoreDistance(mask: Uint8ClampedArray, pageX: number, pageY
   const sourceTop = pad - (pageY % sourceScale) * DRAPE_SIZE;
   const sourceRight = sourceLeft + sourceScale * DRAPE_SIZE - 1;
   const sourceBottom = sourceTop + sourceScale * DRAPE_SIZE - 1;
+  // Coverage is anti-aliased. A nearly white readback sample (or a narrow join between
+  // vector features) is not in itself a physical shore: treating 254 like 0 creates a
+  // full radius of sandy shallows around a one-bit difference in the middle of a lake.
+  const left = Math.max(0, sourceLeft), right = Math.min(size - 1, sourceRight);
+  const top = Math.max(0, sourceTop), bottom = Math.min(size - 1, sourceBottom);
+  const at = (x: number, y: number) =>
+    mask[(Math.max(top, Math.min(bottom, y)) * size + Math.max(left, Math.min(right, x))) * 4];
   let hasLand = false;
   let hasWater = false;
   const field = new Int16Array(size * size);
@@ -24,8 +31,12 @@ export function buildShoreDistance(mask: Uint8ClampedArray, pageX: number, pageY
       // Extend the edge beyond the source tile, where the vector polygons may have been clipped.
       const mx = Math.max(sourceLeft, Math.min(sourceRight, x));
       const alpha = mask[(row + mx) * 4];
-      field[i] = alpha === 255 ? FAR : Math.round((alpha / 255 - 0.5) * STEP);
-      if (alpha < 255) hasLand = true;
+      const land = alpha <= 127;
+      // Preserve subtexel positioning at *real* banks. Never dilate isolated
+      // fractional pixels into coastline. The original island/water mask is untouched.
+      const edge = alpha < 255 && !land && (at(x-1,y) <= 127 || at(x+1,y) <= 127 || at(x,y-1) <= 127 || at(x,y+1) <= 127);
+      field[i] = land || edge ? Math.round((alpha / 255 - 0.5) * STEP) : FAR;
+      if (land) hasLand = true;
       if (alpha > 0 && x >= pad && x < size - pad && y >= pad && y < size - pad) hasWater = true;
     }
   }

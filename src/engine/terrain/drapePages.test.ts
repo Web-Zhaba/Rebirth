@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { DRAPE_MAX_ZOOM, DRAPE_SIZE } from "../bake/drape";
-import { tileKey } from "../geo/mercator";
+import { tileKey, tileToLngLat } from "../geo/mercator";
 import { DrapePages } from "./drapePages";
 
 describe("drape page residency", () => {
-  it("retains vegetation for CPU picking as long as it is resident on the GPU", () => {
+  it("retains precise water and vegetation for CPU picking as long as it is resident on the GPU", () => {
     vi.stubGlobal("GPUTextureUsage", { TEXTURE_BINDING: 4, COPY_DST: 2 });
     try {
       const device = { createTexture: () => ({}), queue: { writeTexture: () => {} } } as unknown as GPUDevice;
@@ -18,10 +18,16 @@ describe("drape page residency", () => {
         pages.upload([page(x)]);
       }
       const older = pages.best(DRAPE_MAX_ZOOM, 0, 100);
-      expect(older?.water).toBeNull(); // out of the CPU water-mask cache
+      expect(older?.water).toBe(0); // uniform mask, stored with no pixel-array allocation
+      const ll=tileToLngLat(DRAPE_MAX_ZOOM,0,100,.5,.5);
+      expect(pages.waterAt(ll.lat,ll.lng)).toBe(0);
       expect(older?.cover).toBe(cover); // still the same cells that render trees on the GPU
-      pages.frame++;
+      older!.drawRevision = pages.drawRevision;
+      // The table can remain unchanged for many animation frames, even though its LRU
+      // timestamp is old. Its live texture layer must still not be recycled.
+      pages.frame += 1000;
       pages.upload([page(80)]);
+      expect(pages.has(page(0).key)).toBe(true);
       expect(pages.has(page(1).key)).toBe(false); // vegetation follows eviction of the GPU page
     } finally {
       vi.unstubAllGlobals();

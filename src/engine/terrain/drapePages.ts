@@ -1,3 +1,4 @@
+import { encodeWater, readWater, type WaterCoverage } from "./waterCoverage";
 import { DRAPE_MAX_ZOOM, DRAPE_SIZE } from "../bake/drape";
 import { keyToTile, lngLatToTile, tileKey } from "../geo/mercator";
 
@@ -7,13 +8,12 @@ import { keyToTile, lngLatToTile, tileKey } from "../geo/mercator";
 //
 // Each page also fills the same layer of `cover`, an r8uint array of vegetation class ids (bake/drape.ts rasterCover)
 // read by the tree scatter. Keep those exact class ids while the page is resident: collision and first-person
-// picking must keep seeing the trees even after the horizon streams in more pages than the water-mask cache holds.
+// picking must keep seeing the trees even after the horizon streams in more pages.
 // The 16 x 16 cover summary also stays resident for the scatter's budget and empty-tile skip.
 
 export const PINNED_ZOOM = 2; // z0-z2 never evicted: the fallback of last resort
 const PINNED_PAGES = 1 + 4 + 16;
 const SPARE = 32; // layers kept free of a frame's pages, so arrivals always find one that is not on screen
-const CPU_COPIES = 64; // water masks kept on the CPU for isWaterAt
 const DEEP_WATER = new Uint8Array(DRAPE_SIZE * DRAPE_SIZE).fill(255);
 
 export interface DrapePage {
@@ -30,8 +30,9 @@ export interface Resident {
   x: number;
   y: number;
   layer: number;
+  drawRevision?: number; // sampled by the currently published GPU table
   lastUsed: number;
-  water: Uint8Array | null; // alpha channel, for CPU queries
+  water: WaterCoverage; // lossless alpha for the lifetime of the GPU page
   cover: Uint8Array; // vegetation cover ids, retained for the lifetime of the GPU page
   blocks: Float32Array;
 }
@@ -43,8 +44,8 @@ export class DrapePages {
   readonly layers: number;
   private pages = new Map<number, Resident>();
   private free: number[] = [];
-  private cpu: number[] = []; // keys with a CPU water copy, oldest first
   frame = 0;
+  drawRevision = 0;
   version = 0; // Bumped when the resident textures change.
 
   constructor(
@@ -113,14 +114,8 @@ export class DrapePages {
       const layer = this.allocate();
       if (layer < 0) return list.slice(n);
       this.version++;
-      const water = new Uint8Array(DRAPE_SIZE * DRAPE_SIZE);
-      for (let i = 0; i < water.length; i++) water[i] = d.rgba[i * 4 + 3];
+      const water = encodeWater(d.rgba);
       this.pages.set(d.key, { key: d.key, ...keyToTile(d.key), layer, lastUsed: this.frame, water, cover: d.cover, blocks: d.blocks });
-      this.cpu.push(d.key);
-      while (this.cpu.length > CPU_COPIES) {
-        const p = this.pages.get(this.cpu.shift()!);
-        if (p) p.water = null;
-      }
       this.device.queue.writeTexture({ texture: this.texture, origin: [0, 0, layer] }, d.rgba, { bytesPerRow: DRAPE_SIZE * 4 }, [DRAPE_SIZE, DRAPE_SIZE, 1]);
       this.device.queue.writeTexture({ texture: this.cover, origin: [0, 0, layer] }, d.cover, { bytesPerRow: DRAPE_SIZE }, [DRAPE_SIZE, DRAPE_SIZE, 1]);
       this.device.queue.writeTexture({ texture: this.shore, origin: [0, 0, layer] }, d.shore ?? DEEP_WATER, { bytesPerRow: DRAPE_SIZE }, [DRAPE_SIZE, DRAPE_SIZE, 1]);
@@ -128,7 +123,7 @@ export class DrapePages {
     return [];
   }
 
-  // Water coverage 0..1 at a point from the finest page that still has a CPU copy, or null when none covers it.
+  // Water coverage 0..1 at a point from the finest resident page, or null when none covers it.
   waterAt(lat: number, lng: number): number | null {
     for (let z = DRAPE_MAX_ZOOM; z >= 0; z--) {
       const f = lngLatToTile(lng, lat, z);
@@ -136,10 +131,10 @@ export class DrapePages {
       const tx = Math.floor(f.x);
       const ty = Math.max(0, Math.min(n - 1, Math.floor(f.y)));
       const p = this.pages.get(tileKey(z, ((tx % n) + n) % n, ty));
-      if (!p?.water) continue;
+      if (!p) continue;
       const i = Math.min(DRAPE_SIZE - 1, Math.floor((f.x - tx) * DRAPE_SIZE));
       const j = Math.min(DRAPE_SIZE - 1, Math.floor((f.y - ty) * DRAPE_SIZE));
-      return p.water[j * DRAPE_SIZE + i] / 255;
+      return readWater(p.water, j * DRAPE_SIZE + i) / 255;
     }
     return null;
   }
@@ -149,7 +144,7 @@ export class DrapePages {
     if (l !== undefined) return l;
     let victim: Resident | null = null;
     for (const p of this.pages.values()) {
-      if (p.z <= PINNED_ZOOM || p.lastUsed >= this.frame) continue;
+      if (p.drawRevision === this.drawRevision || p.z <= PINNED_ZOOM || p.lastUsed >= this.frame) continue;
       if (!victim || p.lastUsed < victim.lastUsed) victim = p;
     }
     if (!victim) return -1;

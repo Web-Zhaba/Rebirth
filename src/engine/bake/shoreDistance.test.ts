@@ -33,6 +33,15 @@ describe("shore distance", () => {
     expect(buildShoreDistance(mask(() => 0), 7, 3, 1)).toBeUndefined();
   });
 
+  it("does not grow shelves from isolated readback noise but preserves a one-pixel island", () => {
+    const noise = (x:number,y:number) => (Math.abs(x*19+y*13)%109===0 ? 254 : 255);
+    expect(buildShoreDistance(mask(noise), 8, 8, 2)).toBeUndefined();
+    const island = buildShoreDistance(mask((x,y) => x===32 && y===52 ? 0 : noise(x,y)),8,8,2)!;
+    expect(texels(island,32,52)).toBe(0);
+    expect(texels(island,33,52)).toBeCloseTo(0.5,1);
+    expect(texels(island,109,109)).toBe(SHORE_PAD);
+  });
+
   it("starts the distance at subtexel water coverage and follows diagonal shores", () => {
     const field = buildShoreDistance(mask((x, y) => x < 40 && y < 40 ? 127 : 255), 7, 3, 1)!;
     expect(field[39 * DRAPE_SIZE + 39]).toBe(0);
