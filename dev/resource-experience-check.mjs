@@ -5,10 +5,10 @@ import {createRequire} from "node:module";
 import {mkdir,realpath,writeFile} from "node:fs/promises";
 import {resolve,join} from "node:path";
 import assert from "node:assert/strict";
-const root=process.cwd(),dep=resolve(process.env.DOMAIN_ROOT||root),output=resolve(process.env.EVIDENCE_DIR||".capture/resource-ui");
+const root=process.cwd(),dep=resolve(process.env.DOMAIN_ROOT||root),output=resolve(process.env.EVIDENCE_DIR||"perf/bench/ui/out/resource-ui");
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||"playwright-core");
 const port=5547,url="http://127.0.0.1:"+port;await mkdir(output,{recursive:true});
-const server=await createServer({root,cacheDir:join(output,"cache"),server:{host:"127.0.0.1",port,strictPort:true,fs:{allow:[root,dep,await realpath(join(root,"node_modules"))]},watch:{ignored:["**/.capture/**"]}},logLevel:"error"});
+const server=await createServer({root,cacheDir:join(output,"cache"),server:{host:"127.0.0.1",port,strictPort:true,fs:{allow:[root,dep,await realpath(join(root,"node_modules"))]},watch:{ignored:["**/.capture/**","**/perf/bench/ui/out/**"]}},logLevel:"error"});
 await server.listen();let browser;
 try{
  browser=await chromium.launch({channel:"msedge",headless:true,args:["--enable-unsafe-webgpu","--ignore-gpu-blocklist","--enable-gpu","--mute-audio"]});
@@ -66,6 +66,9 @@ try{
  await quote.click();await page.waitForSelector(".rv-quote");await page.locator(".rv-quote .btn-primary").click();await page.waitForFunction(()=>window.qa.accepted.length===2);
  await page.evaluate(()=>window.qa.advance());const delivered=await page.evaluate(()=>window.qa.stats());assert.equal(delivered.stock,before.stock+8000);assert.equal(delivered.reserved,0);assert.ok(delivered.money<before.money);
  assert.deepEqual(errors,[]);report.cases.push({lang,width,height,...setup,charters,orbit,selectionToPaintMs:elapsed,before,middle,end,delivered,errors});await context.close();
+ }
+ if(process.env.REBIRTH_FREIGHT_CHECK==="1"){
+ const {freightSmoke}=await import("./resource-freight-smoke.mjs");const context=await browser.newContext({viewport:{width:1200,height:800},reducedMotion:"reduce"}),page=await context.newPage();await page.goto(url);await page.waitForFunction(()=>window.__engine&&window.simClient?.loaded.value,null,{timeout:90000});report.freight=await freightSmoke(page,"/@fs/"+dep.replaceAll("\\","/"),output);await context.close();
  }
  await writeFile(join(output,"evidence.json"),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
 }finally{await browser?.close();await server.close()}
