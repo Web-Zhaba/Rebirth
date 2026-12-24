@@ -37,6 +37,7 @@ export interface LandTile {
   water: Poly[];
 }
 export interface WaterwayTile {
+  known?: true; // absent if the fine vector tile itself was unavailable
   extent: number;
   lines: Line[];
 }
@@ -150,7 +151,9 @@ export function getWaterwayTile(x: number, y: number): Promise<WaterwayTile> {
   return cached(`waterway/${x}/${y}`, async () => {
     const out: WaterwayTile = { extent: 4096, lines: [] };
     const vt = await loadVector(WATERWAY_ZOOM, x, y);
-    const layer = vt?.layers.waterway;
+    if (!vt) return out;
+    out.known = true;
+    const layer = vt.layers.waterway;
     if (!layer) return out;
     out.extent = layer.extent;
     for (let i = 0; i < layer.length; i++) {

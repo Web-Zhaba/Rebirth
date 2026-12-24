@@ -20,6 +20,14 @@ describe("forest survey", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  it("does not mistake missing coarse land or fine waterway tiles for a dry building site", async () => {
+    await expect(landAt(12, 50, true)).rejects.toThrow("Missing land survey");
+    vi.mocked(tiles.getLandTile).mockResolvedValue({ known:true, extent, land:[], water:[] });
+    await expect(landAt(12, 50, true)).rejects.toThrow("Missing waterway survey");
+    vi.mocked(tiles.getWaterwayTile).mockResolvedValue({ known:true, extent, lines:[] });
+    await expect(landAt(12, 50, true)).resolves.toBe("meadow");
+  });
+
   it("matches point lookup including polygon holes, land priority, rivers and water, sampling each tile once", async () => {
     const lat = 50.03, lng = 12.037;
     const frame = makeFrame(lat, lng);

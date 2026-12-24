@@ -42,7 +42,7 @@ export async function landAt(lng: number, lat: number, strict = false): Promise<
   const hit = (p: { bbox: number[]; rings: number[][] }) =>
     x >= p.bbox[0] && x <= p.bbox[2] && y >= p.bbox[1] && y <= p.bbox[3] && pointInRings(x, y, p.rings);
   if (tile.water.some(hit)) return "water";
-  if (await nearRiver(lng, lat, WATERWAY_HALF_M)) return "water";
+  if (await riverNearby(lng, lat, WATERWAY_HALF_M, strict)) return "water";
   const lc = tile.land.find(hit);
   return (lc && CLASS_TO_LAND[lc.cls]) || "meadow";
 }
@@ -163,9 +163,10 @@ export async function nearRiver(lng: number, lat: number, meters = RIVER_DIST_M)
   return (await riverNearby(lng, lat, meters)) !== null;
 }
 
-export async function riverNearby(lng: number, lat: number, meters = RIVER_DIST_M): Promise<Line | null> {
+export async function riverNearby(lng: number, lat: number, meters = RIVER_DIST_M, strict = false): Promise<Line | null> {
   const t = locate(lng, lat, WATERWAY_ZOOM);
   const tile = await getWaterwayTile(t.x, t.y);
+  if (strict && !tile.known) throw new Error("Missing waterway survey");
   const x = t.u * tile.extent;
   const y = t.v * tile.extent;
   const r = meters / ((metersPerPixel(lat, WATERWAY_ZOOM) * 256) / tile.extent); // in tile units
