@@ -21,7 +21,7 @@ export function storeStage(ctx:MarketContext,id:string){
     for(const o of owners){const q=Math.min(left,free(o,b));if(q<=0)continue;const part=takeBatch(rows[o]??[],b,q);
      if(!part||!validBatch(part.taken,ITEM_REGISTRY))return null;
      const next=creditBatch(merged,part.taken);if(!next)return null;
-     merged=next;rows[o]=part.rows;if((left-=q)===0)break;
+     merged=next;if(agg||part.rows.length)rows[o]=part.rows;else delete rows[o];if((left-=q)===0)break;
     }return left===0?merged[0]:null;
   },
   deposit(b:Batch){
