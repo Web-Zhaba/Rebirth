@@ -78,4 +78,10 @@ it("musters station crews at their own reservoir, then follows bends continuousl
   motion.step(orders, rests, .6, params);
   expect(motion.active.get(2)?.phase).toBe("throw");
   expect(sameBucketRoute(orders[0], {...orders[0], pts: [[0,0],[0,10],[10,10]]})).toBe(false);
+  const reassigned = [{...orders[0], call:{ residentId:1, depotId:1, structureId:9, x:10,y:10, sent:140,limit:150,readyAt:145 }}];
+  const waiting = new BucketMotion();
+  waiting.step(reassigned, rests, 0.5, params, undefined, undefined, 144);
+  expect(waiting.active.get(1)?.progress).toBe(0);
+  waiting.step(reassigned, rests, 0.5, params, undefined, undefined, 145);
+  expect(waiting.active.get(1)?.progress).toBe(0.5);
 });

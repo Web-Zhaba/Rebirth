@@ -68,7 +68,7 @@ export class ReleasedResidents {
   }
 
   step(dt: number, params: MotionParams, roads: RoadGraph | null, task: (who: number) =>
-    { goal: XY; walk?: PlacedTrip | null; musterSpeed?: number } | null,
+    { goal: XY; walk?: PlacedTrip | null; musterSpeed?: number; hold?: boolean } | null,
   ): void {
     this.active.clear();
     if (!this.people.size) return;
@@ -103,7 +103,7 @@ export class ReleasedResidents {
       e.walked += travel;
       const pt = travel > 0 ? pointAlongPath(e.route.pts, e.distance, e.length) : null;
       if (pt) { e.at = pt.at; e.dir = pt.dir; }
-      if (!walk && e.distance >= e.length) {
+      if (!walk && !current.hold && e.distance >= e.length) {
         this.remove(who);
         continue;
       }

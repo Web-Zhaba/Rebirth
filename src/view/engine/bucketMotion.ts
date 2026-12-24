@@ -112,7 +112,7 @@ export class BucketMotion {
   readonly active = new Map<number, BucketPlacement>();
   readonly effects: BucketEffect[] = [];
 
-  step(orders: readonly BucketTrip[] | undefined, rests: readonly Rest[], dt: number, params: MotionParams, buildings?: Buildings | null, gathering?: (who: number) => boolean): void {
+  step(orders: readonly BucketTrip[] | undefined, rests: readonly Rest[], dt: number, params: MotionParams, buildings?: Buildings | null, gathering?: (who: number) => boolean, gameMinute?: number): void {
     this.active.clear();
     if (this.previous !== orders || this.previousRests !== rests) {
       this.previous = orders;
@@ -147,7 +147,9 @@ export class BucketMotion {
     const rate = params.mode === "fp" ? 1 : Math.min(3, Math.max(0.5, params.gameMinPerSec / 4));
     for (const [who, route] of this.routes) {
       const dispatch = route.assignment.travel;
-      const speed = params.pausedWho === who || (route.assignment.depotId && gathering?.(who)) ? 0
+      const readyAt = route.assignment.call?.readyAt;
+      const waiting = route.phase === "fill" && readyAt !== undefined && gameMinute !== undefined && gameMinute < readyAt;
+      const speed = params.pausedWho === who || waiting || (route.assignment.depotId && gathering?.(who)) ? 0
         : dispatch ? route.length / dispatch * params.gameMinPerSec : visualSpeedMps(route.outward, params.mode, params.mpp, params.gameMinPerSec);
       let left = speed > 0 ? dt : 0;
       while (left > 0) {

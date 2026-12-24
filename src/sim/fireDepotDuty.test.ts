@@ -9,7 +9,7 @@ import { emptyZones, qkey } from "./zones";
 import { parseSave } from "./save";
 import { makeWildland, WILD_SIDE } from "./wildland";
 import type { Building, SimState } from "./types";
-import { polyLength } from "./walkNet";
+import { polyLength, WALK_SPEED } from "./walkNet";
 
 declare const process: { cpuUsage(): { user: number; system: number }; cpuUsage(start: { user: number; system: number }): { user: number; system: number } };
 const now = 1_800_000_000_000, city = { name: "Test", lat: 45, lng: 1, foundedAt: now };
@@ -61,6 +61,48 @@ describe("fire station dispatch", () => {
     expect(parsed.weather.fire?.depotCalls).toEqual(s.weather.fire?.depotCalls);
     expect(planBuckets(parsed)).toEqual(planBuckets(s));
     expect(planBuckets({ ...s, weather: {...s.weather, fire:{...s.weather.fire!, depotCalls: undefined}}})).toEqual([]);
+  });
+  it("returns from the distant site before a second dispatch, retaining that delay even across reload", () => {
+    const s = town(true);
+    const road = addRoad(emptyRoads(), [[-300,0],[0,0],[200,0]], "dirt", 1, [0,0]);
+    if (!road.ok) throw Error(road.reason);
+    s.roads = road.graph;
+    s.gameMinutes = 420;
+    s.buildings={1:{...b(1,0,"fireDepot"),fireRadius:300},2:b(2,-265,"izba5"),3:b(3,10,"izba5")};
+    s.nextBuildingId=4;
+    s.weather.soil=s.weather.surface=.9;
+    const fire = (structureId:number,intensity:number) => ({ x:s.buildings[structureId].lot.cx, y:s.buildings[structureId].lot.cy,
+      structureId, buildingId:0, phase:"burning" as const, intensity, at:s.gameMinutes });
+    s.weather.fire={...fire(2,.01),neighbors:[fire(3,.72)],priority:2};
+    let cur=dispatchBuckets(s);
+    const outbound=planBuckets(cur);
+    expect(outbound).toHaveLength(3);
+    while(cur.weather.fire?.structureId===2 && cur.gameMinutes<480) cur=sampled(cur);
+    const newTrips=planBuckets(cur);
+    expect(cur.gameMinutes).toBe(440);
+    expect(newTrips).toHaveLength(3);
+    for(const t of newTrips) {
+      const first=outbound.find(q=>q.residentId===t.residentId)!;
+      expect(t.structureId).toBe(3);
+      expect(t.call!.readyAt).toBeCloseTo(cur.gameMinutes+polyLength(first.pts)/WALK_SPEED);
+      expect(t.arrival! - cur.gameMinutes).toBeGreaterThan(275/WALK_SPEED);
+    }
+    const loaded=reload(cur);
+    expect(planBuckets(loaded)).toEqual(newTrips);
+    const resumed=sampled(loaded).weather.fire, continued=sampled(cur).weather.fire;
+    expect(resumed?.intensity).toBe(continued?.intensity);
+    expect(resumed?.depotCalls).toEqual(continued?.depotCalls);
+    expect(resumed?.buckets).toEqual(continued?.buckets);
+
+    // Completing the only incident must not discard the return period.
+    let isolated=dispatchBuckets({...s,weather:{...s.weather,fire:fire(2,.01)}});
+    while(isolated.weather.fire && isolated.gameMinutes<480) isolated=sampled(isolated);
+    expect(isolated.weather.fire).toBeUndefined();
+    expect(isolated.weather.depotReturns).toHaveLength(3);
+    const saved=reload(isolated);
+    expect(saved.weather.depotReturns).toEqual(isolated.weather.depotReturns);
+    saved.weather.fire={...fire(3,.72),at:saved.gameMinutes};
+    expect(planBuckets(saved).map(t=>t.call?.readyAt)).toEqual(isolated.weather.depotReturns!.map(r=>r.until));
   });
   it("uses accessible roads only; a closed depot, a ruined link, a flooded entrance or unavailable crew sends nobody", () => {
     for (const mode of ["closed","unpaid","lost road","flooded","no staff","no workers","response off","unsafe station","unsafe homes"]) {
@@ -114,9 +156,10 @@ describe("fire station dispatch", () => {
     const c = fire.depotCalls![0];
     const old = parseIncidents({fire:{...fire,depotCalls:[{...c,sent:NaN},{...c,x:9999},{...c,limit:9999},{...c,sent: s.gameMinutes+1}]}},s.gameMinutes);
     expect(old.fire?.depotCalls).toBeUndefined();
-    const f = parseIncidents({fire:{...fire,depotCalls:[c,c,{...c,residentId:501}]}},s.gameMinutes).fire!;
+    const f = parseIncidents({fire:{...fire,depotCalls:[c,c,{...c,residentId:501},{...c,residentId:502,readyAt:1e9}]}},s.gameMinutes).fire!;
     expect(f.depotCalls).toHaveLength(2);
     expect(planBuckets({...s,weather:{...s.weather,fire:f}}).some(t=>t.residentId===501)).toBe(false);
+    expect(parseIncidents({depotReturns:[{residentId:1,depotId:1,until:1e9}]},s.gameMinutes).depotReturns).toBeUndefined();
   });
   it("quenches the same roof faster than three volunteers without consuming extra population", () => {
     const run = (depot: boolean) => {

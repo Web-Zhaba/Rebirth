@@ -1,4 +1,4 @@
-import { depotCallsOf, type DepotCall } from "./fireDepotDuty";
+import { depotCallsOf, depotReturnsAfter, MAX_DEPOT_RETURN, type DepotCall } from "./fireDepotDuty";
 import { validFireDepotRadius } from "./fireDepotRadius";
 import type { Evacuee } from "./evacuation";
 import { L } from "../i18n";
@@ -128,7 +128,9 @@ function impact(s: SimState, strike: GroundStrike): SimState {
 type Response = number | ReadonlyMap<number, number>;
 
 function burn(s: SimState, fire: ForestFire, response: Response, buckets: BucketTrip[]): SimState {
-  const w = s.weather;
+  const calls = depotCallsOf(buckets);
+  const returning = depotReturnsAfter(s, fire.depotCalls, calls, fire.buckets);
+  const w = returning || s.weather.depotReturns ? { ...s.weather, depotReturns: returning } : s.weather;
   const { neighbors, trail: past, lost: losses, direction: previous, origin, exposed: priorIds, damaged: damage, priority, buckets: _routes, depotCalls: _orders, ...primary } = fire;
   const points = neighbors ? [primary, ...neighbors] : [primary];
   const beforeDamage = s;
@@ -220,7 +222,6 @@ function burn(s: SimState, fire: ForestFire, response: Response, buckets: Bucket
     const next: ForestFire = { ...living[0], direction, origin: source };
     if (damaged) next.damaged = damaged;
     if (priority && living.some(p => p.structureId === priority)) next.priority = priority;
-    const calls = depotCallsOf(buckets);
     if (calls.length) next.depotCalls = calls;
     if (buckets.length) next.buckets = buckets;
     if (exposed.length) next.exposed = exposed;
@@ -234,7 +235,9 @@ function burn(s: SimState, fire: ForestFire, response: Response, buckets: Bucket
     return newRoof || resolved || released ? dispatchBuckets(updated) : updated;
   }
   // One event and chronicle entry per incident, even for a whole grove.
-  const { fire: _, ...weather } = w;
+  const { fire: _, ...lastWeather } = w;
+  const returns = depotReturnsAfter({ ...s, weather: w }, calls, [], buckets);
+  const weather = returns || w.depotReturns ? { ...lastWeather, depotReturns: returns } : lastWeather;
   const area = lost * WILD_STEP ** 2;
   const text = lost || damaged ? L(
     `Пожар закончился. Выгорело леса: ${area} м². Повреждено зданий: ${damaged}.`,
@@ -252,6 +255,9 @@ function burn(s: SimState, fire: ForestFire, response: Response, buckets: Bucket
 
 // The calm path does not construct an index, allocate lists or visit terrain.
 export function incidentStep(s: SimState, crew: Response = 0, buckets?: BucketTrip[]): SimState {
+  if (s.weather.depotReturns?.some(r => r.until <= s.gameMinutes)) {
+    s = { ...s, weather: { ...s.weather, depotReturns: depotReturnsAfter(s) } };
+  }
   const w = s.weather;
   if (!w.site) return s;
   const front = w.front?.kind === "thunderstorm" ? w.front : undefined;
@@ -324,9 +330,10 @@ function readFire(v: unknown, minute: number): ForestFire | undefined {
         || !nonNegInt(c.structureId) || !isNum(c.x) || !isNum(c.y) || !nonNegInt(c.sent) || c.sent > minute
         || !validFireDepotRadius(c.limit)) continue;
       const sent = c.sent;
+      if (c.readyAt !== undefined && (!isNum(c.readyAt) || c.readyAt < sent || c.readyAt > sent + MAX_DEPOT_RETURN)) continue;
       if (!live.some(p => p.x === c.x && p.y === c.y && (p.structureId ?? 0) === c.structureId && p.at <= sent)) continue;
       residents.add(c.residentId);
-      (fire.depotCalls ??= []).push({ residentId: c.residentId, depotId: c.depotId, x: c.x, y: c.y, structureId: c.structureId, sent: c.sent, limit: c.limit });
+      (fire.depotCalls ??= []).push({ residentId: c.residentId, depotId: c.depotId, x: c.x, y: c.y, structureId: c.structureId, sent: c.sent, limit: c.limit, ...(isNum(c.readyAt) && { readyAt: c.readyAt }) });
     }
   }
   if (nonNegInt(v.priority) && ids.has(v.priority)) fire.priority = v.priority;
@@ -352,9 +359,18 @@ function readFire(v: unknown, minute: number): ForestFire | undefined {
 }
 
 // Reject malformed or stale records individually. Never replay a strike whose cue has already passed.
-export function parseIncidents(raw: Record<string, unknown>, minute: number, front?: WeatherFront): Pick<WeatherState, "fireResponse" | "fire" | "strike" | "pendingStrike"> {
+export function parseIncidents(raw: Record<string, unknown>, minute: number, front?: WeatherFront): Pick<WeatherState, "fireResponse" | "fire" | "strike" | "pendingStrike" | "depotReturns"> {
   const out: ReturnType<typeof parseIncidents> = {};
   if (typeof raw.fireResponse === "boolean") out.fireResponse = raw.fireResponse;
+  if (Array.isArray(raw.depotReturns)) {
+    const seen = new Set<number>();
+    for (const r of raw.depotReturns.slice(0, 96)) {
+      if (!isRecord(r) || !nonNegInt(r.residentId) || !r.residentId || seen.has(r.residentId) || !nonNegInt(r.depotId) || !r.depotId
+        || !isNum(r.until) || r.until <= minute || r.until > minute + MAX_DEPOT_RETURN) continue;
+      seen.add(r.residentId);
+      (out.depotReturns ??= []).push({ residentId: r.residentId, depotId: r.depotId, until: r.until });
+    }
+  }
   const fire = readFire(raw.fire, minute);
   if (fire) out.fire = fire;
   if (front?.kind !== "thunderstorm") return out;

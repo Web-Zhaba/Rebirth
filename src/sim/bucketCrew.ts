@@ -1,4 +1,4 @@
-import { depotCallsOf, planDepotTrips, type DepotCall } from "./fireDepotDuty";
+import { depotCallsOf, depotReturnsAfter, planDepotTrips, type DepotCall } from "./fireDepotDuty";
 import { BUILDINGS } from "./buildings";
 import { residentMoveFactor } from "./needs";
 import { ageOf, isAdultAge, lotFront } from "./people";
@@ -37,7 +37,9 @@ export function dispatchBuckets(s: SimState): SimState {
   const { buckets: _, depotCalls: _old, ...fire } = s.weather.fire;
   const trips = planBuckets(s);
   const calls = depotCallsOf(trips);
-  return { ...s, weather: { ...s.weather, fire: trips.length ? { ...fire, buckets: trips, ...(calls.length && { depotCalls: calls }) } : fire } };
+  const returns = depotReturnsAfter(s, _old, calls, _);
+  const { depotReturns: _returns, ...weather } = s.weather;
+  return { ...s, weather: { ...weather, ...(returns && { depotReturns: returns }), fire: trips.length ? { ...fire, buckets: trips, ...(calls.length && { depotCalls: calls }) } : fire } };
 }
 
 // Emergency duty is available at night too. One local shortest-path tree per
@@ -63,6 +65,7 @@ export function planBuckets(s: SimState): BucketTrip[] {
   const net = roadNet(s.roads);
   if (!net.edges.length) return [];
   const assigned = new Set(trips.map(t => t.residentId));
+  for (const r of s.weather.depotReturns ?? []) if (r.until > s.gameMinutes) assigned.add(r.residentId);
   const homes = new Map<number, Spot | null>();
 
   function recruit(w: Supply, from: Spot): Resident[] {

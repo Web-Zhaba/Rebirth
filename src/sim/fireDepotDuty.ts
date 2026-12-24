@@ -9,14 +9,45 @@ import { residentMoveFactor } from "./needs";
 import { ageOf, isAdultAge, lotFront } from "./people";
 import { roadNet } from "./roadNetCache";
 import type { Building, Resident, SimState } from "./types";
-import { snapToRoad, spotTree, walkTo, WALK_SPEED, type Spot, type Tree } from "./walkNet";
+import { polyLength, snapToRoad, spotTree, walkTo, WALK_SPEED, type Spot, type Tree } from "./walkNet";
 
 type XY = [number, number];
-// Only the accepted order is durable. Never trust a saved route, worker, rate or arrival time.
-export interface DepotCall { residentId: number; depotId: number; x: number; y: number; structureId: number; sent: number; limit: number }
+// The accepted order and earliest station-ready time are durable. Paths and suppression are always derived.
+export interface DepotCall { residentId: number; depotId: number; x: number; y: number; structureId: number; sent: number; limit: number; readyAt?: number }
+export interface DepotReturn { residentId: number; depotId: number; until: number }
 export interface DepotTrip extends BucketTrip { depotId: number; call: DepotCall; arrival: number }
 // About 1 km/h moving a loaded hand pump; the client uses the same trip duration.
 const CART_M_PER_MIN = WALK_SPEED / 4;
+export const MAX_DEPOT_RETURN = Math.ceil(FIRE_DEPOT_RADIUS.max / (WALK_SPEED * 0.5)); // worst-case empty return
+const sameCall = (a: DepotCall, b: DepotCall) =>
+  a.residentId === b.residentId && a.depotId === b.depotId && a.sent === b.sent && a.structureId === b.structureId && a.x === b.x && a.y === b.y;
+
+// Retiring a call reserves the time necessary to walk back and refill at the station.
+// During a partial first approach, only the distance that could have been covered is charged.
+// Once a crew reaches its target we conservatively allow the complete return, even if its visual bucket cycle was underway.
+export function depotReturnsAfter(s: SimState, before: readonly DepotCall[] = [], keep: readonly DepotCall[] = [],
+  trips: readonly BucketTrip[] = []): DepotReturn[] | undefined {
+  if (!s.weather.depotReturns?.length && !before.length) return undefined;
+  const minute = s.gameMinutes;
+  const result = new Map((s.weather.depotReturns ?? []).filter(r => r.until > minute && s.residents[r.residentId])
+    .map(r => [r.residentId, r]));
+  for (const c of before) {
+    if (keep.some(next => sameCall(c, next))) continue;
+    const r = s.residents[c.residentId];
+    if (!r) continue;
+    const factor = residentMoveFactor(r);
+    const route = trips.find(t => t.call && sameCall(t.call, c));
+    const distance = route ? Math.min(c.limit, polyLength(route.pts)) : c.limit;
+    const night = isWorkHour(calendar(c.sent).hour, s.levers) ? 0 : Math.max(0, r.commute ?? 0);
+    const available = Math.max(c.sent + night, c.readyAt ?? 0);
+    const covered = Math.min(distance, Math.max(0, minute - available - 1) * CART_M_PER_MIN * factor);
+    const until = Math.max(c.readyAt ?? 0, minute + Math.min(MAX_DEPOT_RETURN, covered / (WALK_SPEED * factor)));
+    const existing = result.get(c.residentId);
+    if (until > minute && (!existing || until > existing.until))
+      result.set(c.residentId, { residentId: c.residentId, depotId: c.depotId, until });
+  }
+  return result.size ? [...result.values()] : undefined;
+}
 const LOAD = 0.26; // trained crew with the station's hand pump and cistern; intensity per 10 game min
 const key = (x: number, y: number, id = 0) => `${id}:${x}:${y}`;
 interface Depot {
@@ -84,13 +115,13 @@ export function planDepotTrips(s: SimState, points: readonly FirePoint[], statio
 
   const trips: DepotTrip[] = [], assigned = new Set<number>(), loads = new Map<FirePoint, number>();
   const byTarget = new Map(points.map(p => [key(p.x, p.y, p.structureId), p]));
-  const add = (d: Depot, r: Resident, p: FirePoint, path: Route, sent: number, limit: number) => {
+  const add = (d: Depot, r: Resident, p: FirePoint, path: Route, sent: number, limit: number, readyAt?: number) => {
     const { x, y, structureId = 0 } = p;
     const factor = residentMoveFactor(r);
-    const call: DepotCall = { depotId: d.b.id, residentId: r.id, x, y, structureId, sent, limit };
+    const call: DepotCall = { depotId: d.b.id, residentId: r.id, x, y, structureId, sent, limit, ...(readyAt !== undefined && { readyAt }) };
     const muster = isWorkHour(calendar(sent).hour, s.levers) ? 0 : Math.max(0, r.commute ?? 0);
     const travel = path.metres / (CART_M_PER_MIN * factor);
-    trips.push({ depotId: d.b.id, residentId: r.id, structureId, call, wellId: d.b.id, pts: path.pts, travel, arrival: sent + muster + 1 + travel,
+    trips.push({ depotId: d.b.id, residentId: r.id, structureId, call, wellId: d.b.id, pts: path.pts, travel, arrival: Math.max(sent + muster, readyAt ?? sent) + 1 + travel,
       water: LOAD * factor / (1 + path.metres / FIRE_DEPOT_RADIUS.max) });
     assigned.add(r.id);
     loads.set(p, (loads.get(p) ?? 0) + 1);
@@ -100,9 +131,11 @@ export function planDepotTrips(s: SimState, points: readonly FirePoint[], statio
     const p = byTarget.get(key(c.x, c.y, c.structureId));
     if (!d || !r || !p || assigned.has(r.id) || (loads.get(p) ?? 0) >= perPoint) continue;
     const path = route(d, p, c.limit);
-    if (path) add(d, r, p, path, c.sent, c.limit);
+    if (path) add(d, r, p, path, c.sent, c.limit, c.readyAt);
     if (trips.length >= max) return trips;
   }
+  const returns = new Map(depotReturnsAfter(s, s.weather.fire?.depotCalls, depotCallsOf(trips), s.weather.fire?.buckets)
+    ?.map(r => [r.residentId, r.until]));
   const free = new Set([...depots.values()].filter(d => d.crew.some(r => !assigned.has(r.id))));
   const ranked = [...points].sort((a,b) => Number(!!b.structureId && b.structureId === s.weather.fire?.priority) - Number(!!a.structureId && a.structureId === s.weather.fire?.priority)
     || Number(!!b.structureId) - Number(!!a.structureId) || b.intensity-a.intensity || a.at-b.at || a.x-b.x || a.y-b.y);
@@ -116,7 +149,7 @@ export function planDepotTrips(s: SimState, points: readonly FirePoint[], statio
     }
     for (const {d, path} of options.sort((a,b) => a.path.metres-b.path.metres || a.d.b.id-b.d.b.id)) {
       for (const r of d.crew) {
-        if (!assigned.has(r.id)) add(d, r, p, path, s.gameMinutes, d.radius);
+        if (!assigned.has(r.id)) add(d, r, p, path, s.gameMinutes, d.radius, returns.get(r.id));
         if (trips.length >= max) return trips;
         if ((loads.get(p) ?? 0) >= perPoint) break;
       }

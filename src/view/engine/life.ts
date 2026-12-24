@@ -1,4 +1,5 @@
 import { WALK_SPEED } from "../../sim/walkNet";
+import { lotFront } from "../../sim/people";
 import type { HunterView } from "../../sim/hunting";
 import { WildlifeMotion } from "./wildlifeMotion";
 import { effect, type ReadonlySignal } from "@preact/signals";
@@ -220,7 +221,8 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
       return;
     }
     const playerAvatar = playerAvatarHook ? playerAvatarHook(now) : null;
-    minute = (base.gm + Math.min(MAX_EXTRAP, (o.gameMinPerSec() * (performance.now() - base.at)) / 1000) + START_MINUTE_OF_DAY) % DAY_MIN;
+    const gameMinute = base.gm + Math.min(MAX_EXTRAP, (o.gameMinPerSec() * (performance.now() - base.at)) / 1000);
+    minute = (gameMinute + START_MINUTE_OF_DAY) % DAY_MIN;
     const [lng0, lat0] = f.toLngLat(0, 0);
     const key = `${lng0},${lat0}`;
     if (key !== originKey) {
@@ -292,7 +294,7 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
       lastAlarms = orders;
     }
     if (orders?.length || buckets.active.size) {
-      buckets.step(orders, rests, dtSec, params, o.buildings?.peek(), who => !!released.position(who));
+      buckets.step(orders, rests, dtSec, params, o.buildings?.peek(), who => !!released.position(who), gameMinute);
       for (const carrier of buckets.active.values()) placedTrips.push(carrier);
     }
     const evacuees = weather?.fire?.evacuees;
@@ -305,6 +307,9 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
       if (!rest) return null;
       const alarm = buckets.active.get(who);
       if (alarm?.assignment.depotId) return { goal: alarm.at, musterSpeed: WALK_SPEED * params.gameMinPerSec };
+      const returning = weather?.depotReturns?.find(r => r.residentId === who && r.until > gameMinute);
+      const station = returning && o.buildings?.peek()?.[returning.depotId];
+      if (station) return { goal: lotFront(station), musterSpeed: WALK_SPEED * params.gameMinPerSec, hold: true };
       const walk = motion.activeOf(who);
       if (walk?.trip.kind === "walk") return { goal: walk.trip.pts.at(-1)!, walk };
       const spot = scheduledSpot(rest, walksFor(o.trips.peek()).get(who) ?? none);

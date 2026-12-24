@@ -41,6 +41,7 @@ export interface WeatherState {
   strike?: GroundStrike;
   fire?: ForestFire;
   fireResponse?: boolean;
+  depotReturns?: import("./fireDepotDuty").DepotReturn[]; // outstanding station returns across incident boundaries
   dustOffer?: { foundationId: string; expiresAt: number };
   soil: number; // 0..1
   snowpack: number; // m

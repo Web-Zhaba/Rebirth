@@ -37,4 +37,16 @@ describe("released resident", () => {
     for (let i = 0; i < 4; i++) sim.step(0.25, params, null, home);
     expect(sim.position(7)).toBeNull();
   });
+  it("holds the returning brigade at the station until it is free to resume its routine", () => {
+    const sim=new ReleasedResidents();
+    sim.add(person);
+    const station=()=>({goal:[0,7] as [number,number],musterSpeed:10,hold:true});
+    sim.step(.5,params,null,station);
+    sim.step(1,params,null,station);
+    sim.step(.5,params,null,station);
+    expect(sim.position(7)?.at).toEqual([0,7]);
+    expect(sim.active.get(7)?.speedMps).toBe(0);
+    sim.step(.5,params,null,work);
+    expect(sim.position(7)?.at[0]).toBeCloseTo(1.3);
+  });
 });
