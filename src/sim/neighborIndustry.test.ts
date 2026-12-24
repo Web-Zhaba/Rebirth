@@ -2,6 +2,8 @@ import {it,expect} from "vitest";
 import {advanceNeighborTick,buildNeighborLocal} from "./neighborLocal";
 import {startNeighborEconomy} from "./neighborEconomy";
 import {atOutcrop,rockSurvey} from "./neighborIndustry";
+import {canFundQuarry} from "../buildings/neighborStrategy";
+import {RULES} from "../buildings/rules";
 import {withStock} from "./storage";
 import type {Neighbor} from "./region";
 import type {SimState} from "./types";
@@ -45,4 +47,10 @@ it("does not invent rock on unexamined or entirely wooded land",async()=>{
  s={...s,progress:{...s.progress,techs:[...s.progress.techs,"stonework"]}};
  for(let i=0;i<144*5;i++)s=advanceNeighborTick(s);
  expect(rockSurvey(s.zones.terrain)).toHaveLength(0);expect(Object.values(s.buildings).some(b=>b.template==="quarry")).toBe(false);
+});
+
+it("funds the quarry only when its shared construction bill is available",()=>{
+ const bill=RULES.quarry.materials;expect(canFundQuarry({...bill})).toBe(true);
+ expect(canFundQuarry({...bill,logs:bill.logs-0.01})).toBe(false);
+ expect(canFundQuarry({...bill,planks:bill.planks-0.01})).toBe(false);
 });

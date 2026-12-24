@@ -1,6 +1,6 @@
 import { atOutcrop, reserveStone, rockSurvey } from "./neighborIndustry";
 import {playerBuildPolicy,playerLandMask,type NeighborBuildPolicy} from './neighborCollision';
-import { NEIGHBOR_BUILD,starterBuildings,starterStaff } from "../buildings/neighborStrategy";
+import { NEIGHBOR_BUILD,canFundQuarry,starterBuildings,starterStaff } from "../buildings/neighborStrategy";
 import { BUILDINGS, homesOf } from "./buildings";
 import { step, BASE_TICK } from "./clock";
 import { refreshServices } from "./coverage";
@@ -239,17 +239,17 @@ function decide(s:SimState,plan?:NeighborExpansion,policy?:NeighborBuildPolicy):
     const more=wanted(s,NEIGHBOR_BUILD.garden,plan,policy);
     if(more!==s)return more;
   }
-  const quarry=Object.values(s.buildings).find(b=>b.template==="quarry");
-  if(wantsStone && !quarry && s.progress.techs.includes("stonework") && s.stock.logs>=7 && s.stock.planks>=1){
-    const planned=place(s,"quarry",NONE,false,policy,(x,y)=>atOutcrop(rock,x,y));
+  const quarry=Object.values(s.buildings).find(b=>b.template===NEIGHBOR_BUILD.quarry);
+  if(wantsStone && !quarry && s.progress.techs.includes("stonework") && canFundQuarry(s.stock)){
+    const planned=place(s,NEIGHBOR_BUILD.quarry,NONE,false,policy,(x,y)=>atOutcrop(rock,x,y));
     if(planned===s && plan && [plan,...(plan.alternatives??[])].some(c=>atOutcrop(rock,c.to[0],c.to[1]))){
       const extension=expand(s,plan,policy);if(extension!==s)return extension;
     }
     if(planned!==s) return rebalanceJobs({...planned,levers:{...planned.levers,jobs:{...planned.levers.jobs,materials:3}}});
   }
   // Existing shared stores accept the first deliveries. Expand only once the real camp approaches capacity.
-  if(quarry && s.stock.stone>=45 && !Object.values(s.buildings).some(b=>b.template==="stoneyard")){
-    const store=wanted(s,"stoneyard",plan,policy);if(store!==s)return store;
+  if(quarry && s.stock.stone>=45 && !Object.values(s.buildings).some(b=>b.template===NEIGHBOR_BUILD.stoneStore)){
+    const store=wanted(s,NEIGHBOR_BUILD.stoneStore,plan,policy);if(store!==s)return store;
   }
   if(!vacantHouses(s.buildings,s.households).length)return wanted(s,NEIGHBOR_BUILD.house,plan,policy);
   if(!Object.values(s.buildings).some(b=>b.template===NEIGHBOR_BUILD.sawmill)&&s.stock.logs>0)return wanted(s,NEIGHBOR_BUILD.sawmill,plan,policy);
