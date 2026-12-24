@@ -263,6 +263,7 @@ const EMPTY_STOCK: Stock = zeroStock();
 
 // A market at a glance: each stall with what it trades, and the way into the market window (MarketPanel.tsx).
 function MarketSummary() {
+  if(resourcePort.value)return <Section title={L("Рынок физических партий","Physical batch market")}><div class="people-note">{L("Грузы, цена и резерв проверяются по реальным складам и дорогам.","Cargo, price and escrow are checked against actual stores and roads.")}</div><Button variant="primary" onClick={openMarket}>{L("Открыть рынок","Open the market")}</Button></Section>;
   const st = state.value!;
   const v = marketView(st.progress, st.levers.trade, st.economy.trade, st.economy.traders);
   return (

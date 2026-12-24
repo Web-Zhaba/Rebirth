@@ -9,7 +9,7 @@ import type { View } from "../view/view";
 import { atLeastAsClose, CLOSE_UP_MPP, TOWN_START_MPP, TOWN_VIEW_MPP } from "../view/scale";
 import { clearingLogs, isCleared } from "../sim/clearing";
 import { calendar } from "../sim/clock";
-import { JOB_GROUPS, JOB_NAMES, type JobKey, type Priority } from "../sim/buildings";
+import { BUILDINGS, JOB_GROUPS, JOB_NAMES, type JobKey, type Priority } from "../sim/buildings";
 import { CALL, workHours } from "../sim/levers";
 import { SERVICE_LIST } from "../sim/services";
 import { INFLOW } from "../sim/attraction";
@@ -27,6 +27,7 @@ import { tabId, tabPanelId } from "./tabSemantics";
 import { SEMANTIC_IDS } from "./semanticIds";
 import { placesView } from "./placesModel";
 import { stopFollowing } from "./follow";
+import { openMarket } from "./MarketPanel";
 import { openTownhall, hallReady } from "./TownhallPanel";
 import { decimal, L } from "../i18n";
 
@@ -415,7 +416,7 @@ export function TownPanel({ city, view }: { city: City; view: View }) {
         {tab.value === "work" && <WorkTab city={city} view={view} />}
         {tab.value === "services" && <ServicesTab />}
         {tab.value === "events" && <EventsTab view={view} />}
-        {tab.value === "places" && <>{port?<><RealmPicker port={port} view={view} value={realm} choose={setRealm} post/><Diplomacy port={port}/></>:<Neighbors city={city} view={view} />}<PlacesTab /></>}
+        {tab.value === "places" && <>{port?<><RealmPicker port={port} view={view} value={realm} choose={setRealm} post/>{port.market&&Object.values(state.value?.buildings??{}).some(b=>b.state==="active"&&BUILDINGS[b.template]?.trades)&&<Button onClick={openMarket}>{L("Открыть рынок","Open the market")}</Button>}<Diplomacy port={port}/></>:<Neighbors city={city} view={view} />}<PlacesTab /></>}
       </div>
     </aside>
   );
