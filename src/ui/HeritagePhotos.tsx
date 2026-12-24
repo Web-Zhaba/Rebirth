@@ -10,6 +10,7 @@ const sourceNames: Record<HeritagePhoto["source"], string> = {
 };
 
 export type OpenPhoto = (photo: HeritagePhoto, origin: HTMLImageElement) => void;
+export type OpenPhotoAlbum = (photos: readonly HeritagePhoto[], index: number, origin: HTMLImageElement) => void;
 
 export function PhotoCredit({ photo }: { photo: HeritagePhoto }) {
   const license = photo.license?.trim();

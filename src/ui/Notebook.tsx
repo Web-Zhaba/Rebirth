@@ -8,7 +8,7 @@ import { notebookPhotos } from "./notebookLogic";
 import { firstPage, pageForArticle, nextPage, pageKey, searchChronicle, type NotebookTab, type Page } from "./notebookFocusModel";
 import { Compass, PHOTOS_PER_PAGE, spreadCount, type Layout } from "./NotebookLeaf";
 import { Spread, type BookData } from "./NotebookPages";
-import { PhotoCredit, type OpenPhoto } from "./HeritagePhotos";
+import type { OpenPhotoAlbum } from "./HeritagePhotos";
 import { NotebookPhotoViewer } from "./NotebookPhotoViewer";
 import type { HeritagePhoto } from "../heritagePhoto";
 import { play } from "./sound";
@@ -78,7 +78,7 @@ function Reader(props: NotebookProps) {
   const { places, chronicle, onOpenChange } = props;
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
-  const [preview, setPreview] = useState<{ photo: HeritagePhoto; origin: HTMLImageElement } | null>(null);
+  const [preview, setPreview] = useState<{ photos: readonly HeritagePhoto[]; index: number; origin: HTMLImageElement } | null>(null);
   const [page, setPage] = useState<Page>(() => pageForArticle(notebookArticleFocus.peek(), places));
   const [outgoing, setOutgoing] = useState<{ page: Page; query: string; layout: Layout; forward: boolean } | null>(null);
   const [single, setSingle] = useState(() => matchMedia(narrow).matches);
@@ -150,7 +150,9 @@ function Reader(props: NotebookProps) {
     setQuery(value);
     setPage({ ...page, index: single && !layout.chronicle ? layout.left : 0 });
   };
-  const onZoom: OpenPhoto = (photo, origin) => setPreview({ photo, origin });
+  const onZoom: OpenPhotoAlbum = (photos, index, origin) => {
+    if (index >= 0) setPreview({ photos, index, origin });
+  };
   const state = closing ? "closing" : opening ? "opening" : outgoing ? (outgoing.forward ? "forward" : "backward") : "still";
   return <dialog ref={dialog} class="book-dialog" id={SEMANTIC_IDS.notebookPanel} aria-label={title} data-motion={state}
     onClick={e => { if (e.target === e.currentTarget) close(); }}
@@ -179,7 +181,7 @@ function Reader(props: NotebookProps) {
       {next && <Corner forward turn={() => turn(next, true)} />}
       {(opening || closing) && <div class="book-cover" aria-hidden="true"><Compass /></div>}
     </div>
-    {preview && <NotebookPhotoViewer {...preview} credit={<PhotoCredit photo={preview.photo} />} onClose={() => setPreview(null)} />}
+    {preview && <NotebookPhotoViewer {...preview} onClose={() => setPreview(null)} />}
   </dialog>;
 }
 

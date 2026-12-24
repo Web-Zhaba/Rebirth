@@ -3,7 +3,7 @@ import { L } from "../i18n";
 import { externalLinksAllowed } from "../platform";
 import { loadWikiHistory, type WikiHistory } from "../world/wikiHistory";
 import { articleMapTarget } from "./articleMapModel";
-import { Photo, type OpenPhoto } from "./HeritagePhotos";
+import { Photo, type OpenPhoto, type OpenPhotoAlbum } from "./HeritagePhotos";
 import { Icon } from "./Icon";
 import { BookLayout, Compass, contentSpreadCount, Leaf, PHOTOS_PER_PAGE } from "./NotebookLeaf";
 import type { HeritagePhoto } from "../heritagePhoto";
@@ -110,7 +110,7 @@ function Gallery({ photos, index, single, onZoom }: {
 }
 
 export function Dossier({ place, onMap, onItem, previous, onZoom }: BookData & {
-  place: NotebookPlace; previous?: boolean; onZoom: OpenPhoto;
+  place: NotebookPlace; previous?: boolean; onZoom: OpenPhotoAlbum;
 }) {
   const { article: a, site, building } = place;
   const [data, setData] = useState<WikiHistory | null | undefined>();
@@ -132,6 +132,12 @@ export function Dossier({ place, onMap, onItem, previous, onZoom }: BookData & {
     thumbnail: image.src, title: a.title, url: image.file, source: "wikipedia" as const,
     credit: image.credit, license: image.license, licenseUrl: image.licenseUrl,
   } : undefined);
+  const album = [
+    ...(primary?.thumbnail ? [primary] : []),
+    ...gallery.filter(photo => photo.thumbnail && photo.url !== primary?.url),
+  ];
+  const openPhoto: OpenPhoto = (photo, origin) =>
+    onZoom(album, album.findIndex(candidate => candidate.url === photo.url), origin);
   const target = articleMapTarget(a);
   const restored = site?.state === "restored";
   const map = () => { if (target) onMap(target); };
@@ -139,7 +145,7 @@ export function Dossier({ place, onMap, onItem, previous, onZoom }: BookData & {
   return <>
     <Leaf side="left" blankAfterEnd covered={inGallery}>
       <h2 class="book-place" id={!previous ? articleDomId(a.id) : undefined}>{place.title}</h2>
-      {primary ? <div class="book-print"><Photo key={primary.url} photo={primary} onZoom={onZoom} eager /></div> :
+      {primary ? <div class="book-print"><Photo key={primary.url} photo={primary} onZoom={openPhoto} eager /></div> :
         !(restored && building) && <Plan place={place} />}
       {restored && <div class="book-restored">
         {building && <RestoredSketch site={site} building={building} />}
@@ -167,6 +173,6 @@ export function Dossier({ place, onMap, onItem, previous, onZoom }: BookData & {
         {place.items.map(row => <ObjectRecord key={row.id} row={row} onItem={onItem} />)}
       </>}
     </Leaf>
-    {inGallery && <Gallery photos={gallery} index={galleryIndex} single={layout.single} onZoom={onZoom} />}
+    {inGallery && <Gallery photos={gallery} index={galleryIndex} single={layout.single} onZoom={openPhoto} />}
   </>;
 }

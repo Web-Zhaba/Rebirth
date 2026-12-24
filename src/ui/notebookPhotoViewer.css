@@ -6,19 +6,59 @@
 }
 .notebook-photo-viewer[open] { display: grid; place-items: center; }
 .notebook-photo-viewer::backdrop { background: #111713eb; }
-.book-dialog .notebook-photo-viewer .notebook-photo-close {
-  position: absolute; z-index: 1;
-  top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
+.book-dialog .notebook-photo-viewer :is(.notebook-photo-close, .notebook-photo-nav) {
+  position: absolute; z-index: 3;
   width: 40px; height: 40px; display: grid; place-items: center;
   background: var(--frame-deep); border: 1px solid var(--frame-line); color: var(--frame-text);
 }
-.book-dialog .notebook-photo-viewer .notebook-photo-close:hover { background: var(--frame-raise); }
+.book-dialog .notebook-photo-viewer :is(.notebook-photo-close, .notebook-photo-nav):hover:not(:disabled) {
+  background: var(--frame-raise);
+}
+.book-dialog .notebook-photo-viewer .notebook-photo-close {
+  top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
+}
+.notebook-photo-nav { top: 45%; transform: translateY(-50%); }
+.notebook-photo-prev { left: max(8px, env(safe-area-inset-left)); }
+.notebook-photo-prev svg { transform: rotate(180deg); }
+.notebook-photo-next { right: max(8px, env(safe-area-inset-right)); }
 .book-dialog .notebook-photo-viewer :focus-visible { outline: 2px solid var(--frame-warn); }
-.notebook-photo-view { margin: 0; max-width: min(91vw, 1400px); text-align: center; }
-.notebook-photo-view img {
+.notebook-photo-view {
+  --photo-max-height: min(76dvh, 100dvh - 106px);
+  --print-paper: #faf6ea;
+  margin: 0; max-width: min(91vw, 1400px); text-align: center;
+}
+.notebook-photo-view:has(.notebook-photo-stack) { --photo-max-height: min(72dvh, 100dvh - 166px); }
+.notebook-photo-view > img {
+  position: relative; z-index: 2;
   display: block; margin: 0 auto; aspect-ratio: var(--photo-aspect); object-fit: contain;
-  width: min(91vw, calc(min(76dvh, 100dvh - 106px) * var(--photo-aspect)), 1400px);
+  width: min(86vw, calc(var(--photo-max-height) * var(--photo-aspect)), 1400px);
+  border: clamp(5px, 1vw, 11px) solid var(--print-paper);
+  border-bottom-width: clamp(7px, 1.4vw, 15px);
+  background: var(--print-paper);
   box-shadow: var(--shadow-panel);
+}
+.notebook-photo-stack {
+  --card-step: clamp(40px, 14vw, 72px);
+  position: relative; z-index: 1; width: min(86vw, 390px); height: clamp(56px, 8.5dvh, 68px);
+  margin: -27px auto 0;
+}
+.book-dialog .notebook-photo-viewer button.notebook-photo-card {
+  position: absolute;
+  top: 0; left: calc(50% + var(--card-x, 0) * var(--card-step));
+  width: var(--card-step); height: 100%;
+  transform: translateX(-50%);
+}
+.notebook-photo-card img {
+  position: absolute; inset: 0 auto auto 50%; display: block;
+  width: calc(100% + 17px); aspect-ratio: 1.5; object-fit: cover;
+  border: 4px solid var(--print-paper); border-bottom-width: 6px;
+  background: var(--print-paper); box-shadow: 0 2px 6px #0008;
+  transform: translateX(-50%) rotate(var(--card-turn, 0deg));
+  pointer-events: none;
+}
+.notebook-photo-card:is(:hover, :focus-visible) { z-index: 1; }
+.notebook-photo-card:is(:hover, :focus-visible) img {
+  transform: translate(-50%, 10px) rotate(var(--card-turn, 0deg));
 }
 .notebook-photo-caption { margin: .55em auto 0; overflow-wrap: anywhere; }
 .book-dialog .notebook-photo-viewer .notebook-photo-heading {
@@ -31,11 +71,15 @@
   color: var(--frame-warn); text-decoration-color: currentColor;
 }
 .notebook-photo-viewer .heritage-photo-credit { color: var(--frame-dim); font-size: .82em; }
+.notebook-photo-position { color: var(--frame-dim); font-size: .78em; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: no-preference) {
+  .notebook-photo-card img { transition: transform 170ms ease-out; }
   .notebook-photo-viewer::backdrop { animation: notebook-photo-fade 340ms ease-out both; }
-  .notebook-photo-caption { animation: notebook-photo-fade 340ms ease-out both; }
+  .notebook-photo-viewer :is(.notebook-photo-caption, .notebook-photo-stack, .notebook-photo-nav) {
+    animation: notebook-photo-fade 340ms ease-out both;
+  }
   .notebook-photo-viewer[data-closing]::backdrop,
-  .notebook-photo-viewer[data-closing] .notebook-photo-caption {
+  .notebook-photo-viewer[data-closing] :is(.notebook-photo-caption, .notebook-photo-stack, .notebook-photo-nav) {
     animation: notebook-photo-fade 240ms ease-in reverse both;
   }
   @keyframes notebook-photo-fade {

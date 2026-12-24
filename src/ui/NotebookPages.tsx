@@ -6,7 +6,7 @@ import type { NotebookPlace } from "./notebookPlaces";
 import { searchPlaces, type Page } from "./notebookFocusModel";
 import { formatDate, type ChronicleEntry } from "./notebookLogic";
 import { Dossier } from "./NotebookDossier";
-import type { OpenPhoto } from "./HeritagePhotos";
+import type { OpenPhotoAlbum } from "./HeritagePhotos";
 
 export interface BookData {
   places: NotebookPlace[];
@@ -24,7 +24,7 @@ type SpreadProps = BookData & {
   entries: ChronicleEntry[];
   search: (q: string) => void;
   go: (n: number) => void;
-  onZoom: OpenPhoto;
+  onZoom: OpenPhotoAlbum;
 };
 
 function Search({ query, search, events }: Pick<SpreadProps, "query" | "search"> & { events?: boolean }) {
