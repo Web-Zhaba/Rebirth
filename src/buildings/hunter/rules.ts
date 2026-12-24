@@ -8,6 +8,7 @@ const W = { storm: 0.4, tracks: 1.3 };
 // Food without fields: a hunter's hut.
 export const hunter: BuildingRules = {
   id: "hunter",
+  resourceRecipes: ["hunt"],
   name: L("Охотничий пост", "Hunting post"),
   zone: "placed",
   group: "food",

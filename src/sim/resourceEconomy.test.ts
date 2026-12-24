@@ -1,0 +1,105 @@
+import {describe,it,expect} from "vitest";
+import {ITEM_REGISTRY,BULK_IDS,catalogAt,fullService} from "./goods";
+import {createItemLedger,emptyItemLedger,validItemDef} from "./itemLedger";
+import {emptyInventoryV2,issueBatchV2,equipV2,readBagV2} from "./inventoryV2";
+import {RECIPE_CATALOG,RECIPE_BY_ID,runRecipe,recipeForecast,type WorkContext} from "./resourceRecipes";
+import {consumptionPlan,serveFood,stockNeeds,spoilFoodDay,toolWork,clotheDay,constructionMaterial} from "./resourceNeeds";
+import {applyResourceEvent,batchOf,projectedStock,townAccess,takeAvailable,creditAvailable} from "./resourceEvents";
+import {foundResourceEconomy,setupWork,workResourceTown,installMachine,serviceMachine,generatePower,dailyResourceTown,consumeService,receiveHarvest} from "./resourceTown";
+import {RESOURCE_KNOWLEDGE,researchResource,stepResourceEra} from "./resourceProgress";
+import {BUILDINGS} from "./buildings";
+import {initialProgress} from "./tech";
+import {emptyWeather,startWeather} from "./weather";
+import {emptyRoads} from "./roads";
+import type {Building,Resident,Household} from "./types";
+import {fullNeeds,needsAfterDay} from "./needs";
+import type {EraId} from "./epochDefs";
+import {DAYS_PER_SEASON} from "./time";
+const owner="s/store/0",techs=RESOURCE_KNOWLEDGE.map(k=>k.id);
+const recipe=(k:string)=>RECIPE_BY_ID.get(k)!;
+function base(id="dry"):WorkContext{return {state:emptyItemLedger(),stores:[owner],era:5,role:recipe(id).role,techs,season:0,hours:1000};}
+const put=(c:WorkContext,id:string,q:number)=>expect(createItemLedger(c.state,ITEM_REGISTRY).putProduction(owner,batchOf(id,q))).toBe(true);
+const qOf=(c:WorkContext,id:string)=>(c.state.owners[owner]??[]).reduce((a,b)=>a+(b.itemId===id?b.q:0),0);
+function building(id:number,t:string):Building{const b=BUILDINGS[t];return {id,template:t,zone:b.zone,lot:{cx:0,cy:0,angle:0,w:b.w,d:b.d},side:1,footprint:[],height:b.height,state:"active",labor:0,done:0,created:0,paid:true,level:1,streak:0};}
+describe("canonical five-era resources",()=>{
+  it("catalog stages have 15/23/28/32 goods; every active good has a producer and demand, and all 60 defs validate with A1",()=>{
+    expect(BULK_IDS.length).toBe(32);expect(Object.values(ITEM_REGISTRY)).toHaveLength(60);expect(Object.values(ITEM_REGISTRY).every(validItemDef)).toBe(true);
+    expect(([2,3,4,5] as EraId[]).map(e=>catalogAt(e).filter(x=>!x.slot).length)).toEqual([15,23,28,32]);
+    const produced=new Set(RECIPE_CATALOG.flatMap(r=>r.outputs.map(o=>o.itemId)));
+    const consumer=new Set([...RECIPE_CATALOG.flatMap(r=>r.inputs.flatMap(i=>i.ids)),...consumptionPlan({population:1}).accepted,
+      "raw.logs","raw.stone","mat.planks","mat.brick","mat.cement","mat.glass","goods.dishes","goods.furnishings","goods.paperBooks","goods.medicalSupplies","goods.massHousehold","goods.factoryEquipment","raw.liquidFuel","mat.electricalGoods","goods.farmSupplies"]);
+    for(const id of BULK_IDS){expect(produced.has(id),id).toBe(true);expect(consumer.has(id),id).toBe(true);}
+    for(const r of RECIPE_CATALOG){expect(r.laborHours).toBeGreaterThan(0);expect(r.inputs.length>0||!!r.site).toBe(true);for(const d of [...r.outputs.map(x=>x.itemId),...r.inputs.flatMap(x=>x.ids)])expect(ITEM_REGISTRY[d],d).toBeTruthy();}
+    expect(RECIPE_CATALOG.some(x=>x.outputs.some(o=>ITEM_REGISTRY[o.itemId].tags?.includes("issue")))).toBe(false);
+  });
+  it("mixed catch/produce 10 → 8, preserves capacity freed by inputs; unmet input/labour/reservations never mint product",()=>{
+    const c=base(),l=createItemLedger(c.state,ITEM_REGISTRY);put(c,"food.fish",6000);put(c,"food.produce",4000);
+    c.capacity=()=>10;expect(l.reserve("trade",{owner,itemId:"food.fish",state:"fresh"},1)).toBe(true);
+    const before=JSON.stringify(c.state);expect(runRecipe(c,recipe("dry")).missing?.code).toBe("input");expect(JSON.stringify(c.state)).toBe(before);
+    l.release("trade");c.hours=2;const a=runRecipe(c,recipe("dry"));expect(a.cycles).toBe(0);
+    const reloaded:WorkContext={...c,state:JSON.parse(JSON.stringify(c.state)),carryHours:a.carryHours,hours:3};
+    const f=recipeForecast(reloaded,recipe("dry"));expect(f.cycles).toBe(1);expect(qOf(reloaded,"food.fish")).toBe(6000);
+    expect(runRecipe(reloaded,recipe("dry")).cycles).toBe(1);expect(qOf(reloaded,"food.preserved")).toBe(8000);
+    expect(qOf(reloaded,"food.fish")+qOf(reloaded,"food.produce")).toBe(0);
+    const h=base("hunt");h.sourceCycles={game:1};h.capacity=(_,group)=>group==="goods"?0:Infinity;expect(runRecipe(h,recipe("hunt")).missing?.code).toBe("capacity");expect(h.state.owners).toEqual({});
+  });
+  it("runs seeded limits and conservation under partial capacity and inputs",()=>{let seed=12345678;const rnd=(n:number)=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n;};
+    for(let i=0;i<100;i++){const c=base("saw"),n=20+rnd(10000);put(c,"raw.logs",n);c.hours=rnd(30);c.capacity=()=>n/1000;const actual=runRecipe(c,recipe("saw"));
+    expect(qOf(c,"raw.logs")+actual.cycles*160).toBe(n);expect(qOf(c,"mat.planks")).toBe(actual.cycles*100);expect(actual.laborSpent).toBeLessThanOrEqual(c.hours+1e-8);}
+  });
+  it("winter demand counts portions once; fish first, honey last; fresh fish vs preserves vs cellar",()=>{
+    const c=base();put(c,"food.grain",6000);put(c,"food.fish",3000);put(c,"food.honey",7000);expect(serveFood(c.state,[owner],4000).used).toEqual({"food.fish":3000,"food.grain":1000});
+    expect(stockNeeds({population:10,batches:c.state.owners[owner]},3,[batchOf("food.meat",1000)])[0].shortageQ).toBe(29000);
+    function rot(id:string,cool:boolean){const b=base();put(b,id,100000);return spoilFoodDay(b.state,owner,emptyWeather(),cool?"cool":"open",{});}
+    expect(rot("food.fish",false)).toBeGreaterThan(rot("food.fish",true));expect(rot("food.fish",true)).toBeGreaterThan(rot("food.preserved",false));
+  });
+  it("draws service from equipped tool only once; quality extends life, not output; warmth doesn't heat an unheated home",()=>{
+    const c=base(),inv=emptyInventoryV2(),l=createItemLedger(c.state,ITEM_REGISTRY);
+    put(c,"gear.tool.field.simple",2);const key={itemId:"gear.tool.field.simple",quality:"normal" as const,state:"new" as const};
+    expect(issueBatchV2(inv,7,l,{...key,owner},1)).toBe(true);expect(equipV2(inv,7,key,"tool",ITEM_REGISTRY)).toBe(true);
+    expect(toolWork(c.state,[owner],inv,7,"field",120)).toEqual({effectiveHours:1.2,personal:120,communal:0,uncovered:0});
+    expect(readBagV2(inv,7).worn?.tool?.serviceRemaining).toBe(fullService(key.itemId)-120);expect(l.read(owner)[0].serviceRemaining).toBe(fullService(key.itemId));
+    expect(toolWork(c.state,[owner],inv,8,"workshop",100).effectiveHours).toBe(.8);expect(toolWork(emptyItemLedger(),[],inv,9,"workshop",100).effectiveHours).toBe(.5);
+    put(c,"gear.clothing.warm",1);const g=clotheDay(c.state,[owner],inv,8,true);expect(g.coatShare).toBe(1);
+    const rr:Resident={id:8,first:"a",last:"b",sex:"m",born:0,household:1,spouse:null,job:null,commute:null,idleDays:0,literate:false,school:0,needs:fullNeeds()};
+    const hh:Household={id:1,last:"b",home:null,members:[8],arrived:0,founder:true,mood:60};
+    const daily={now:1,fed:1,served:1,gather:false,cold:true,hours:0};
+    const mild=needsAfterDay(rr,hh,undefined,{...daily,coatShare:g.coatShare}).warmth;expect(mild).toBeLessThan(100);expect(mild).toBeGreaterThan(needsAfterDay(rr,hh,undefined,daily).warmth);
+    expect(fullService(key.itemId,"masterwork")/fullService(key.itemId)).toBe(1.5);
+  });
+  it("rejects unavailable imports, pays one climate option or actual local labour and commits service use as one physical transaction",()=>{
+    const c=base(),req={climate:"dry-hot" as const,localEarth:true,options:["mat.brick","raw.stone","raw.logs"]};
+    expect(constructionMaterial(c.state,[owner],req,1,3)).toBeNull();expect(constructionMaterial(c.state,[owner],req,1,4)).toEqual({itemId:null,q:0,labor:4});
+    put(c,"raw.stone",1000);expect(constructionMaterial(c.state,[owner],req,1,0)).toEqual({itemId:"raw.stone",q:1000,labor:0});expect(c.state.owners).toEqual({});
+    const a={state:c.state,stores:[{owner,metres:50}],capacity:()=>1};creditAvailable(a,batchOf("goods.dishes",1));expect(consumeService(a,"dining")).toBe(true);
+    expect(!consumeService(a,"dining")).toBe(true);
+  });
+  it("paid quality and carry survive reload; machine installation, physical fuel and finite shared power, breakdown and hand fallback",()=>{
+    const b=building(3,"smithy"),town={roads:emptyRoads(),buildings:{3:b}},local=foundResourceEconomy("s",town),a=townAccess("s",local.ledger,town);
+    expect(takeAvailable(a,["food.grain","food.preserved"],4000000)).toBe(3000000);
+    for(const [id,q] of [["goods.factoryEquipment",1],["mat.machineParts",3],["raw.coal",100],["mat.fittings",2000]] as const)expect(creditAvailable(a,batchOf(id,q))).toBe(q);
+    expect(installMachine(local,town,b,4)).toBe(true);expect(installMachine(local,town,b,4)).toBe(false);expect(local.ledger.owners["s/installed/3"][0].q).toBe(1);
+    expect(generatePower(local,town,b,22,"raw.coal",1)).toBe(4);
+    expect(setupWork(local.economy,b,"electricGoods","normal","electric")).toBe(true);
+    let r=workResourceTown(local,town,b,{era:5,techs,season:0,hours:4,interval:22})!;expect(r.cycles).toBeGreaterThan(0);expect(local.economy.power.remaining).toBe(4-r.powerUsed);
+    const restored=JSON.parse(JSON.stringify(local)) as typeof local;r=workResourceTown(restored,town,b,{era:5,techs,season:0,hours:1,interval:23})!;
+    expect(r.mode).toBe("hand");expect(r.fallback?.code).toBe("power");expect(serviceMachine(restored,town,b)).toBe(true);
+  });
+  it("requires actual knowledge, food and contiguous observed days to progress; no mandatory foreign town",()=>{
+    let p=initialProgress(),streak={lastDay:-1,days:0},day=0;
+    for(const e of [1,2,3,4] as const){for(const k of RESOURCE_KNOWLEDGE)if(k.era<=e)p=researchResource(p,k.id,k.hours);
+      for(let n=0;n<(e<=2?7:10);n++){const ev={day:day++,population:120,fedShare:1,market:true,administration:true,localDeliveries:1,industrialOutput:true,poweredSpecialists:true};
+        const t=stepResourceEra(p,streak,ev);p={...p,era:t.era};streak=t.streak;expect(stepResourceEra(p,streak,ev).streak).toEqual(streak);}
+      expect(p.era).toBe(e+1);}
+  });
+  it("first winter: actual eight-day calendar, riverside choice vs inland grain-only settlement, and saved counters",()=>{
+    const town={roads:emptyRoads(),buildings:{}},weather=startWeather({lat:58.378,lng:26.729,elev:60,seed:42,phase:0},24*1440);
+    function winter(river:boolean){let s=foundResourceEconomy("s",town);const a=townAccess("s",s.ledger,town);takeAvailable(a,["food.grain","food.preserved"],3000000);
+      if(river){creditAvailable(a,batchOf("food.fish",100000));const c={...base(),state:s.ledger,hours:25};expect(runRecipe(c,recipe("dry")).cycles).toBe(5);}
+      else {expect(receiveHarvest(a,100,"grain").foodQ).toBe(100000);}
+      let served=0,lost=0;for(let day=24;day<24+DAYS_PER_SEASON;day++){if(day===28)s=JSON.parse(JSON.stringify(s));const r=dailyResourceTown(s,town,{day,population:12,heatWoodQ:150,weather})!;
+        served+=r.servedQ;lost+=r.spoiledQ;expect(r.fedShare).toBe(1);expect(dailyResourceTown(s,town,{day,population:12,heatWoodQ:150,weather})).toBeNull();}
+      return {servedKg:served/1000,lostKg:lost/1000,leftKg:projectedStock(townAccess("s",s.ledger,town)).food};}
+    const riverside=winter(true),inland=winter(false);console.info("B_WINTER "+JSON.stringify({riverside,inland}));expect(inland.servedKg).toBe(67.2);expect(riverside.servedKg).toBe(67.2);
+  });
+});

@@ -8,6 +8,7 @@ const W = { storm: 0.3, deepSnow: 0.8, haul: 1.15, thaw: 0.6 };
 
 export const woodcutter: BuildingRules = {
   id: "woodcutter",
+  resourceRecipes: ["cut"],
   name: L("Лесозаготовка", "Woodcutter"),
   zone: "placed",
   group: "materials",

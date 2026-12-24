@@ -4,6 +4,7 @@ import { workshopWeather } from "../workshop";
 
 export const pottery: BuildingRules = {
   id: "pottery",
+  resourceRecipes: ["pottery","brick","glass","cement","homewares"],
   name: L("Гончарня", "Pottery"),
   zone: "craft",
   group: "crafts",

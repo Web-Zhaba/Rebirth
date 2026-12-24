@@ -7,6 +7,7 @@ const W = { storm: 0.2, ice: 0.35 };
 
 export const fisher: BuildingRules = {
   id: "fisher",
+  resourceRecipes: ["catch"],
   name: L("Рыболовный причал", "Fishing pier"),
   zone: "placed",
   group: "food",

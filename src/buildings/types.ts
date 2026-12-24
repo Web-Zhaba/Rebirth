@@ -23,6 +23,7 @@ export interface BuildingRules {
   labor: number; // person-hours to build
   crew: number; // people a house holds (all its families), or the jobs of a workplace
   homes?: number; // families a house holds when built (default: 1 for a house, 0 for any other building)
+  resourceRecipes?: readonly string[]; // V5 production options, bound to this actual workplace
   materials: Materials; // m3 of logs, m3 of planks, t of stone
 
   // Optional parts: a building without one has none of it.

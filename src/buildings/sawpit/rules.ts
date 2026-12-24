@@ -7,6 +7,7 @@ const W = { cold: 0.85, coldBelow: -20, rain: 0.9 };
 
 export const sawpit: BuildingRules = {
   id: "sawpit",
+  resourceRecipes: ["saw"],
   name: L("Лесопилка", "Sawmill"),
   zone: "placed",
   group: "materials",

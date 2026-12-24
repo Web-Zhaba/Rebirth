@@ -8,6 +8,7 @@ const W = { rain: 0.7, storm: 0.5 };
 // Alternative food: fruit trees.
 export const orchard: BuildingRules = {
   id: "orchard",
+  resourceRecipes: ["garden"],
   name: L("Сад", "Orchard"),
   zone: "placed",
   group: "food",

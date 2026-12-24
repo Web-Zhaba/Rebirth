@@ -8,6 +8,7 @@ const W = { coldBelow: 10, wind: 8 };
 // Alternative food: bees.
 export const apiary: BuildingRules = {
   id: "apiary",
+  resourceRecipes: ["honey"],
   name: L("Пасека", "Apiary"),
   zone: "placed",
   group: "food",

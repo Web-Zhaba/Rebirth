@@ -8,6 +8,7 @@ const W = { frostBelow: -1, drought: 0.4, mud: 0.7 };
 // Food without fields: a kitchen garden by the houses.
 export const garden: BuildingRules = {
   id: "garden",
+  resourceRecipes: ["garden","fibre"],
   name: L("Огород", "Vegetable garden"),
   zone: "placed",
   group: "food",

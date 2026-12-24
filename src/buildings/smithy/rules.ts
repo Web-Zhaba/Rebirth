@@ -4,6 +4,7 @@ import { workshopWeather } from "../workshop";
 
 export const smithy: BuildingRules = {
   id: "smithy",
+  resourceRecipes: ["fittings","steel","parts","equipment","electricGoods","make.gear.tool.*"],
   name: L("Кузница", "Smithy"),
   zone: "craft",
   group: "crafts",

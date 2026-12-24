@@ -4,6 +4,7 @@ import type { BuildingRules } from "../types";
 // A cellar that keeps the food stock better than a barn.
 export const cellar: BuildingRules = {
   id: "cellar",
+  resourceRecipes: ["dry"],
   name: L("Погреб", "Cellar"),
   zone: "placed",
   group: "services",

@@ -4,6 +4,7 @@ import { workshopWeather } from "../workshop";
 
 export const weaver: BuildingRules = {
   id: "weaver",
+  resourceRecipes: ["weave","leather","care","warmWoven","make.gear.clothing.*"],
   name: L("Ткацкая мастерская", "Weaving workshop"),
   zone: "craft",
   group: "crafts",

@@ -173,6 +173,7 @@ export function needProblems(n: Needs): string[] {
 
 export interface NeedsDay {
   now: number;
+  coatShare?: number; // V5: actual warm garment service for this resident; never a source of heat.
   fed: number; // share of the day's food need that the barns met, 0..1
   served: number; // share of the household's goods need, 0..1
   gather: boolean; // the household has a tavern or a chapel to gather at
@@ -201,7 +202,7 @@ export function needsAfterDay(r: Resident, h: Household, home: Building | undefi
   if (age >= 7 && age < 15) social += NEEDS.socialSchool;
   social = clamp100(social);
 
-  const warmth = clamp100(day.cold ? n.warmth - NEEDS.coldDrop : n.warmth + (h.home === null ? NEEDS.warmTent : NEEDS.warmRecover));
+  const warmth = clamp100(day.cold ? n.warmth - NEEDS.coldDrop * (1 - 0.35 * Math.max(0, Math.min(1, day.coatShare ?? 0))) : n.warmth + (h.home === null ? NEEDS.warmTent : NEEDS.warmRecover));
 
   return { food, rest, social, warmth };
 }
