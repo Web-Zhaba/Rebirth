@@ -1,6 +1,6 @@
 import { ITEM_REGISTRY, fullService } from "./goods";
 import type { Batch, ItemLedgerState, InventoryV2, SlotId, MaterialRequest } from "./itemTypes";
-import { createItemLedger,sameBatch,uint } from "./itemLedger";
+import { consumePoolService,createItemLedger,sameBatch,uint } from "./itemLedger";
 import { drawWornServiceV2 as drawSlot } from "./inventoryV2";
 import type { WeatherState } from "./weather";
 import { spoilage } from "./weatherEffects";
@@ -20,7 +20,7 @@ export function stockNeeds(s:DemandPopulation&{batches:readonly Batch[]},season:
   return [{family:"food" as const,shortageQ:need,accepted:FOOD_ORDER}];
 }
 export function freeQ(state:ItemLedgerState,owner:string,b:Batch){
-  let free=b.q;for(const h of Object.values(state.reservations))if(h.source.owner===owner&&sameBatch(b,h.source))free-=h.q;return Math.max(0,free);
+  let free=b.q;for(const id in state.reservations){if(!Object.hasOwn(state.reservations,id))continue;const h=state.reservations[id];if(h.source.owner===owner&&sameBatch(b,h.source))free-=h.q;}return Math.max(0,free);
 }
 /** Consume up to the requested amount; same food substitutes for any other at a 1:1 portion rate. */
 export function serveFood(state:ItemLedgerState,owners:readonly string[],requestedQ:number){
@@ -48,20 +48,21 @@ function toolRate(id:string,p:ToolPurpose){
   return (p===target?1:.8)*generation;
 }
 function drawPool(state:ItemLedgerState,owners:readonly string[],slot:SlotId,amount:number,score:(id:string)=>number){
+  if(!amount||!owners.length)return {taken:0,weighted:0};
   let left=amount,weighted=0;
   // A well-kept older public tool may beat an almost spent expensive successor. Quality changes life, not its work rate.
-  const rank=(b:Batch)=>{const rate=score(b.itemId);if(slot!=="tool")return rate;const hours=(b.serviceRemaining??0)/(100*b.q);return rate-.5*ITEM_REGISTRY[b.itemId].basePriceMinor/Math.max(1,hours);};
-  const options=[...new Set(owners)].flatMap(owner=>(state.owners[owner]??[]).filter(b=>ITEM_REGISTRY[b.itemId]?.slot===slot&&score(b.itemId)>0).map(b=>({owner,b}))).sort((a,b)=>rank(b.b)-rank(a.b)||a.b.itemId.localeCompare(b.b.itemId));
-  for(const {owner,b} of options){if(!left)break;
-    const live=state.owners[owner]?.find(x=>sameBatch(x,b));if(!live)continue;const free=freeQ(state,owner,live);if(!free||!live.serviceRemaining)continue;
-    // Isolate only the freely usable service. Copy-on-write makes failed replacements atomic.
-    const temp:ItemLedgerState={owners:{[owner]:state.owners[owner]},reservations:state.reservations},l=createItemLedger(temp,ITEM_REGISTRY);
-    const service=Number(BigInt(live.serviceRemaining)*BigInt(free)/BigInt(live.q)),n=Math.min(left,service);
-    if(!n||!l.consume({owner,...live},free))continue;
-    const remain=service-n,unit=fullService(b.itemId,b.quality),count=Math.min(free,Math.ceil(remain/unit));
-    if(remain&&!l.putProduction(owner,{...live,state:"used",q:count,serviceRemaining:remain}))continue;
-    if(temp.owners[owner])state.owners[owner]=temp.owners[owner];else delete state.owners[owner];
-    left-=n;weighted+=n*score(b.itemId);
+  const options:{owner:string;b:Batch;rate:number;rank:number}[]=[];
+  for(const owner of owners.length===1?owners:new Set(owners))for(const b of state.owners[owner]??[]){
+    const d=ITEM_REGISTRY[b.itemId];if(d?.slot!==slot)continue;
+    const rate=score(b.itemId);if(!(rate>0))continue;
+    const rank=slot==="tool"?rate-.5*d.basePriceMinor/Math.max(1,(b.serviceRemaining??0)/(100*b.q)):rate;
+    options.push({owner,b,rate,rank});
+  }
+  if(options.length>1)options.sort((a,b)=>b.rank-a.rank||a.b.itemId.localeCompare(b.b.itemId));
+  for(const {owner,b,rate} of options){
+    if(!left)break;
+    const n=consumePoolService(state,ITEM_REGISTRY,owner,b,left,fullService(b.itemId,b.quality));
+    left-=n;weighted+=n*rate;
   }
   return {taken:amount-left,weighted};
 }

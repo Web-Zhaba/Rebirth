@@ -1,7 +1,7 @@
 import type { EraId } from "./epochDefs";
 import { FULL_ROLES } from "./resourceRoles";
 import { ITEM_REGISTRY, fullService, QUALITY_COST } from "./goods";
-import type { Batch, ItemLedgerState, OwnerCapacity, QualityId } from "./itemTypes";
+import type { Batch, HeldItem, ItemLedgerState, OwnerCapacity, QualityId } from "./itemTypes";
 import { createItemLedger, sameBatch, uint } from "./itemLedger";
 
 export type WorkMode="hand"|"manufacture"|"mechanical"|"electric";
@@ -78,17 +78,17 @@ export interface WorkContext {
 export interface RecipeResult {cycles:number;carryHours:number;laborSpent:number;powerUsed:number;machineWear:number;mode:WorkMode;missing?:MissingReason;fallback?:MissingReason}
 const no=(mode:WorkMode,code:MissingCode,id?:string,carryHours=0):RecipeResult=>({cycles:0,carryHours,laborSpent:0,powerUsed:0,machineWear:0,mode,missing:{code,id}});
 const capDefault:OwnerCapacity=()=>Infinity;
-function trial(c:WorkContext,recipe:RecipeDef,n:number,quality:QualityId,extra:readonly Input[]){
+function trial(c:WorkContext,recipe:RecipeDef,n:number,quality:QualityId,extra:readonly Input[],owners:readonly string[],held:readonly HeldItem[]){
   // Copy-on-write by store, not the whole town/region. Core replaces rather than mutating its row arrays.
-  const state:ItemLedgerState={owners:{},reservations:c.state.reservations}, owners=[...new Set(c.stores)].sort((a,b)=>(c.haulMetres?.[a]??0)-(c.haulMetres?.[b]??0));
+  const state:ItemLedgerState={owners:{},reservations:c.state.reservations};
   for(const s of owners) if(c.state.owners[s])state.owners[s]=c.state.owners[s];
   const cap=c.capacity??capDefault, ledger=createItemLedger(state,ITEM_REGISTRY,cap);let haul=0;
   const cart=(id:string,s:string,q:number)=>{const d=ITEM_REGISTRY[id];haul+=q/d.quantaPerUnit*d.massTonnesPerUnit*(c.haulMetres?.[s]??0)/2000;};
-  for(const input of [...recipe.inputs,...extra]){
+  for(const input of extra.length?[...recipe.inputs,...extra]:recipe.inputs){
     let left=n*input.q;
     for(const id of input.ids)for(const owner of owners)for(const b of state.owners[owner]??[]){
       if(b.itemId!==id||!left)continue;
-      let free=b.q;for(const h of Object.values(state.reservations))if(h.source.owner===owner&&sameBatch(b,h.source))free-=h.q;
+      let free=b.q;for(const h of held)if(h.source.owner===owner&&sameBatch(b,h.source))free-=h.q;
       const take=Math.min(free,left);if(take<=0)continue;
       if(!ledger.consume({owner,...b},take))return {reason:{code:"input",id} as MissingReason};left-=take;cart(id,owner,take);
     }
@@ -117,6 +117,8 @@ function solve(c:WorkContext,r:RecipeDef,commit:boolean):RecipeResult{
   if(q!=="normal"&&(!r.outputs.some(x=>ITEM_REGISTRY[x.itemId].qualities)||c.era<(q==="sturdy"?2:3)))return no(wanted,"quality",q);
   const seasonal=r.seasonal?.[c.season]??1;if(!seasonal)return no(wanted,"season");
   const source=r.site?c.sourceCycles?.[r.site]??0:Infinity;if(r.site&&(!uint(source)||source===0))return no(wanted,"site",r.site,c.carryHours??0);
+  const owners=c.stores.length<=1?c.stores:[...new Set(c.stores)].sort((a,b)=>(c.haulMetres?.[a]??0)-(c.haulMetres?.[b]??0));
+  const held=Object.values(c.state.reservations);
   let mode=wanted, fallback:MissingReason|undefined;
   const fallbackToHand=(code:MissingCode,id?:string)=>{mode="hand";fallback={code,id};};
   if(modes[mode].era>c.era)fallbackToHand("era");
@@ -124,21 +126,23 @@ function solve(c:WorkContext,r:RecipeDef,commit:boolean):RecipeResult{
     if(!uint(c.machineService)||c.machineService===0)fallbackToHand("maintenance");
     else if(mode==="electric"&&(!uint(c.powerAvailable)||c.powerAvailable===0))fallbackToHand("power");
   }
-  if(mode==="mechanical"&&trial(c,r,1,q,[i("raw.coal",1)]).reason?.id==="raw.coal")fallbackToHand("input","raw.coal");
+  const coal=mode==="mechanical"?[i("raw.coal",1)]:[];
+  const poweredFirst=mode==="mechanical"?trial(c,r,1,q,coal,owners,held):undefined;
+  if(poweredFirst?.reason?.id==="raw.coal")fallbackToHand("input","raw.coal");
   const powered=mode==="electric"||mode==="mechanical";
   const hours=recipeLaborHours(r,q,mode,seasonal);
   const work=c.hours+(c.carryHours??0),capCycles=Math.min(source,powered?c.machineService!:Infinity,mode==="electric"?c.powerAvailable!:Infinity,1000000);
-  const extra=mode==="mechanical"?[i("raw.coal",1)]:[];
-  const first=trial(c,r,1,q,extra);if(!first.state)return {...no(mode,first.reason!.code,first.reason!.id,c.carryHours??0),fallback};
+  const extra=mode==="mechanical"?coal:[];
+  const first=mode==="mechanical"&&poweredFirst?poweredFirst:trial(c,r,1,q,extra,owners,held);if(!first.state)return {...no(mode,first.reason!.code,first.reason!.id,c.carryHours??0),fallback};
   const ceiling=Math.floor(work/hours+1e-10);
   let hi=Math.min(capCycles,ceiling),lo=0,best:ReturnType<typeof trial>|undefined;
   while(lo<hi){
-    const mid=lo+Math.ceil((hi-lo)/2),s=trial(c,r,mid,q,extra);
+    const mid=lo+Math.ceil((hi-lo)/2),s=mid===1?first:trial(c,r,mid,q,extra,owners,held);
     if(s.state&&s.haul!+mid*hours<=work+1e-9){lo=mid;best=s;}else hi=mid-1;
   }
   const exact=best?.state?best:undefined,spent=lo*hours+(exact?.haul??0);
   // Only fractional eligible work is banked. Full output stopped by a shortage may not accrue for free.
-  const canContinue=lo===0||lo<capCycles&&!!trial(c,r,lo+1,q,extra).state;
+  const canContinue=lo===0||lo<capCycles&&!!trial(c,r,lo+1,q,extra,owners,held).state;
   const carry=canContinue?Math.max(0,Math.min(work-spent,hours+(first.haul??0)-1e-10)):0;
   if(exact&&commit)for(const owner of exact.owners!){const next=exact.state!.owners[owner];if(next)c.state.owners[owner]=next;else delete c.state.owners[owner];}
   return {cycles:lo,carryHours:carry,laborSpent:spent,mode,powerUsed:mode==="electric"?lo:0,machineWear:powered?lo:0,...(fallback&&{fallback}),...(lo===0&&{missing:{code:"labor" as const}})};

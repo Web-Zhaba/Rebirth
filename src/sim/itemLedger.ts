@@ -18,23 +18,25 @@ export function validItemDef(d: ItemDef): boolean {
        [d.servicePerPiece.normal,d.servicePerPiece.sturdy,d.servicePerPiece.masterwork].every(positive)));
 }
 export function validBatch(value:unknown, registry: ItemRegistry): value is Batch {
-  if(!rec(value)||!cleanId(value.itemId)||!positive(value.q)||Object.keys(value).some(k=>!["itemId","q","quality","state","serviceRemaining"].includes(k))) return false;
+  if(!rec(value)||!cleanId(value.itemId)||!positive(value.q))return false;
+  for(const k in value)if(Object.hasOwn(value,k)&&k!=="itemId"&&k!=="q"&&k!=="quality"&&k!=="state"&&k!=="serviceRemaining")return false;
   const d=own(registry,value.itemId); if(!d || d.id!==value.itemId) return false;
   if(value.quality!==undefined && (!d.qualities || !d.qualities.some(q=>q===value.quality))) return false;
   if(d.qualities && value.quality===undefined) return false;
-  if(value.state!==undefined && !(d.slot ? ["new","used","worn"] : d.category==="food" ? ["fresh","aging"] : []).some(s=>s===value.state)) return false;
+  const s=value.state;if(s!==undefined&&!(d.slot?s==="new"||s==="used"||s==="worn":d.category==="food"&&(s==="fresh"||s==="aging")))return false;
   if(!d.slot)return value.serviceRemaining===undefined;
   if(!uint(value.serviceRemaining))return false;
   if(d.servicePerPiece===undefined)return true; // optional only for non-production structural test registries
   if(!rec(d.servicePerPiece))return false;
   const cap=own(d.servicePerPiece,(value.quality??"normal") as QualityId);
-  // Whole-piece service cap. Multiplication stays exact even for the largest safe quantity.
-  return positive(cap)&&BigInt(value.serviceRemaining)<=BigInt(cap)*BigInt(value.q);
+  // A finite product within the safe range is exact. A larger product
+  // is necessarily >= any allowed service value, so rounding cannot change this comparison.
+  return positive(cap)&&value.serviceRemaining<=cap*value.q;
 }
 export function takeBatch(rows:readonly Batch[],key:BatchKey,q:number): {rows:Batch[]; taken:Batch}|null {
   const idx=rows.findIndex(x=>sameBatch(x,key)); if(idx<0 || !positive(q) || rows[idx].q<q) return null;
   const old=rows[idx], next=rows.slice(), taken={...old,q};
-  if(old.serviceRemaining!==undefined) {
+  if(old.serviceRemaining!==undefined && q!==old.q) {
     // At legal save maxima service*q exceeds IEEE's exact integer range.
     taken.serviceRemaining=Number(BigInt(old.serviceRemaining)*BigInt(q)/BigInt(old.q));
   }
@@ -42,8 +44,9 @@ export function takeBatch(rows:readonly Batch[],key:BatchKey,q:number): {rows:Ba
   else next[idx]={...old,q:old.q-q,...(old.serviceRemaining!==undefined && {serviceRemaining:old.serviceRemaining-taken.serviceRemaining!})};
   return {rows:next,taken};
 }
-export function creditBatch(rows:readonly Batch[], batch:Batch): Batch[]|null {
-  const next=rows.slice(), i=next.findIndex(x=>sameBatch(x,batch));
+export function creditBatch(rows:readonly Batch[], batch:Batch): Batch[]|null {return creditOwnedRows(rows.slice(),batch);}
+function creditOwnedRows(next:Batch[],batch:Batch):Batch[]|null {
+  const i=next.findIndex(x=>sameBatch(x,batch));
   if(i<0){next.push({...batch});return next;}
   const old=next[i],q=old.q+batch.q,service=(old.serviceRemaining??0)+(batch.serviceRemaining??0);
   if(!uint(q)||!uint(service)||(old.serviceRemaining===undefined)!==(batch.serviceRemaining===undefined)) return null;
@@ -56,23 +59,46 @@ export function accrueQuanta(numerator:number, elapsed:number, denominator:numbe
   return uint(q)?{q,remainder:Number(n%d)}:null;
 }
 export function emptyItemLedger(): ItemLedgerState {return {owners:{},reservations:{}};}
-export function createItemLedger(state:ItemLedgerState, registry:ItemRegistry, capacity:OwnerCapacity=()=>Infinity): ItemLedger {
+const noCapacity:OwnerCapacity=()=>Infinity;
+function batchRowsFit(owner:string,next:readonly Batch[],registry:ItemRegistry,capacity:OwnerCapacity) {
+  const used=new Map<string,number>();
+  for(const b of next) {
+    const d=own(registry,b.itemId); if(!d)return false;
+    const n=(used.get(d.capacityGroup)??0)+(b.q/d.quantaPerUnit)*d.capacityPerUnit;
+    if(!Number.isFinite(n))return false;
+    used.set(d.capacityGroup,n);
+  }
+  for(const [g,n] of used)if(!(n<=capacity(owner,g)))return false;
+  return true;
+}
+// Use service from the freely available part of one gear stack. Exactly the same
+// split/debit and used-stack merge as the ledger's consume + put, without a new
+// ledger/owner map or a second split of that identical unreserved batch.
+export function consumePoolService(state:ItemLedgerState,registry:ItemRegistry,owner:string,key:BatchKey,amount:number,unit:number):number {
+  if(!cleanId(owner)||!positive(amount)||!positive(unit))return 0;
+  const rows=own(state.owners,owner);if(!rows)return 0;
+  const live=rows.find(x=>sameBatch(x,key));if(!live||!validBatch(live,registry)||!live.serviceRemaining)return 0;
+  const def=own(registry,live.itemId);if(!def?.slot||(def.servicePerPiece&&def.servicePerPiece[live.quality??"normal"]!==unit))return 0;
+  let free=live.q;for(const id in state.reservations){if(!Object.hasOwn(state.reservations,id))continue;const h=state.reservations[id];if(h.source.owner===owner&&sameBatch(live,h.source))free-=h.q;}
+  if(free<=0)return 0;
+  const part=takeBatch(rows,live,free);if(!part||!part.taken.serviceRemaining)return 0;
+  const n=Math.min(amount,part.taken.serviceRemaining),remain=part.taken.serviceRemaining-n;
+  let next=part.rows;
+  if(remain){
+    const used:Batch={...live,state:"used",q:Math.min(free,Math.ceil(remain/unit)),serviceRemaining:remain};
+    if(!validBatch(used,registry))return 0;
+    const merged=creditOwnedRows(next,used);
+    if(!merged||!batchRowsFit(owner,merged,registry,noCapacity))return 0;next=merged;
+  }
+  if(next.length)state.owners[owner]=next;else delete state.owners[owner];return n;
+}
+export function createItemLedger(state:ItemLedgerState, registry:ItemRegistry, capacity:OwnerCapacity=noCapacity): ItemLedger {
   const rows=(owner:string)=>own(state.owners,owner)??[];
   const save=(owner:string,v:Batch[])=>{if(v.length)state.owners[owner]=v;else delete state.owners[owner];};
-  function canFit(owner:string, next:readonly Batch[]) {
-    const used=new Map<string,number>();
-    for(const b of next) {
-      const d=own(registry,b.itemId); if(!d) return false;
-      const n=(used.get(d.capacityGroup)??0)+(b.q/d.quantaPerUnit)*d.capacityPerUnit;
-      if(!Number.isFinite(n))return false;
-      used.set(d.capacityGroup,n);
-    }
-    for(const [g,n] of used) if(!(n<=capacity(owner,g))) return false;
-    return true;
-  }
+  const canFit=(owner:string,next:readonly Batch[])=>batchRowsFit(owner,next,registry,capacity);
   function free(source:StackRef,except?:string) {
     let n=rows(source.owner).find(x=>sameBatch(x,source))?.q??0;
-    for(const h of Object.values(state.reservations)) if(h.id!==except && h.source.owner===source.owner && sameBatch(h.source,source)) n-=h.q;
+    for(const id in state.reservations){if(!Object.hasOwn(state.reservations,id))continue;const h=state.reservations[id];if(h.id!==except&&h.source.owner===source.owner&&sameBatch(h.source,source))n-=h.q;}
     return n;
   }
   function stage(source:StackRef,to:string,q:number,except?:string) {
