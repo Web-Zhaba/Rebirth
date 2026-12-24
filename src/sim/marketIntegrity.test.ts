@@ -5,6 +5,7 @@ import {CANON_VERSION} from "./worldTypes";
 import {prepareMarketWorld,commitCharter,moneySupply,marketStore,type MarketContext,type MarketWorld,type Route,type TradeOrder} from "./marketDomain";
 import {ITEM_REGISTRY,fullService} from "./goods";
 import {emptyInventoryV2} from "./inventoryV2";
+import {validBatch,validItemDef} from "./itemLedger";
 import {parseSaveV5,validLedgerV2} from "./saveV5";
 import {validateMarketWorld} from "./worldMarketValidation";
 import {quoteOrder,dispatchOrder,advanceShipments,recallShipment,occupiedCarts} from "./shipmentLedger";
@@ -81,10 +82,64 @@ describe("market ledger integrity",()=>{
   expect(pack(ctx)).toEqual(before);expect(advanceShipments(done,20)).toBe(done);
  });
  it("cannot drain a reserved last lot; selling only its free portion keeps the real reservation address",()=>{
-  const {ctx,p,s}=start();ctx.locals[p].ledger.reservations.hold={id:"hold",source:{owner:s,...grain},q:1000};
+  const {ctx,p,s}=start();ctx.locals[p].ledger.reservations.hold={id:"hold",source:{owner:s,itemId:grain.itemId,state:grain.state},q:1000};
   const before=pack(ctx);expect(quoteOrder(ctx,sell(p)).ok).toBe(false);expect(dispatchOrder(ctx,sell(p)).ok).toBe(false);expect(pack(ctx)).toEqual(before);
   const r=book(ctx,{...sell(p),offer:{...grain,q:2000}}),n=reload(r.ctx);
   expect(n.locals[p].ledger.owners[s]).toEqual([{...grain,q:1000}]);
   expect(n.locals[p].ledger.reservations).toEqual(ctx.locals[p].ledger.reservations);
+ });
+ it("refuses fractional pieces and impossible catalog wear before quote, debit, or save",()=>{
+  const max=fullService("gear.clothing.shirt"),bad=[shirt("normal",.5,1700),shirt("normal",1.5,3400),shirt("normal",1,max+1)];
+  for(const b of bad){
+   const {ctx,p}=start([], [b]),before=pack(ctx),o=buy(p,{...b,q:1});
+   expect(quoteMinor(b,10000)).toBeNull();
+   expect(()=>quoteOrder(ctx,o)).not.toThrow();expect(quoteOrder(ctx,o).ok).toBe(false);expect(dispatchOrder(ctx,o).ok).toBe(false);
+   expect(pack(ctx)).toEqual(before);expect(parseSaveV5(before,policy)).toBeNull();expect(validateMarketWorld(before.world as unknown as Record<string,unknown>)).toBe(false);
+  }
+  const {ctx,p}=start([], [shirt()]);
+  expect(quoteOrder(ctx,buy(p,shirt("normal",.5,1700))).ok).toBe(false);
+  expect(dispatchOrder(ctx,buy(p,shirt("normal",.5,1700))).ok).toBe(false);
+  expect(parseSaveV5(pack(ctx),policy)).not.toBeNull();
+ });
+ it("quality-specific service bounds preserve exact split/recall and reject forged cargo on V5 load",()=>{
+  const max=fullService("gear.clothing.shirt","sturdy"),b=shirt("sturdy",2,max*2-1),{ctx,p}=start([], [b]),assets=totals(ctx);
+  expect(quoteMinor(shirt("sturdy",1,max),10000)).not.toBeNull();
+  expect(quoteMinor(shirt("sturdy",1,max+1),10000)).toBeNull();
+  const r=book(ctx,buy(p,{...b,q:1})),j=r.ctx.world.shipments[r.id];
+  expect(j.cargo[0].serviceRemaining).toBe(max-1);expect(lots(r.ctx,peer)[0].serviceRemaining).toBe(max);
+  const forged=pack(r.ctx);forged.world.shipments[r.id].cargo[0].serviceRemaining=max+1;
+  expect(parseSaveV5(forged,policy)).toBeNull();
+  const moving=reload(advanceShipments(reload(r.ctx),10)),back=recallShipment(moving,r.id,p);if(!back.ok)throw Error(back.reason);
+  const returned=reload(advanceShipments(back.ctx,10));expect(lots(returned,peer)).toEqual([b]);expect(totals(returned)).toEqual(assets);expect(returned.world.money).toEqual(ctx.world.money);
+ });
+ it("catalog cap is enforced consistently on local warehouses, pockets, worn and reciprocal cargo; valid whole gear still uses prior value",()=>{
+  for(const d of Object.values(ITEM_REGISTRY)){
+   expect(validItemDef(d)).toBe(true);
+   if(d.slot){
+    const base=(d.slot==="tool"?500:d.slot==="clothing"?34:100)*100;
+    expect(d.servicePerPiece).toEqual({normal:base,sturdy:Math.round(base*1.25),masterwork:Math.round(base*1.5)});
+    expect(Object.isFrozen(d.servicePerPiece)).toBe(true);
+   }
+  }
+  const cap=fullService("gear.clothing.shirt"),bad=shirt("normal",1,cap+1),good=shirt();
+  expect(validBatch(bad,ITEM_REGISTRY)).toBe(false);expect(validBatch(good,ITEM_REGISTRY)).toBe(true);expect(quoteMinor(good,10000)).toBe(100);
+  expect(validBatch(shirt("normal",Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER),ITEM_REGISTRY)).toBe(true);
+  const local=start([bad]),invalid=pack(local.ctx),o={...sell(local.p),offer:{itemId:bad.itemId,q:1,quality:bad.quality,state:bad.state}};
+  expect(parseSaveV5(invalid,policy)).toBeNull();expect(quoteOrder(local.ctx,o).ok).toBe(false);expect(dispatchOrder(local.ctx,o).ok).toBe(false);
+  expect(pack(local.ctx)).toEqual(invalid);
+  const poorDest=start([bad],[grain]),purchase=buy(poorDest.p,grain),poorBefore=pack(poorDest.ctx);
+  expect(quoteOrder(poorDest.ctx,purchase).ok).toBe(false);expect(dispatchOrder(poorDest.ctx,purchase).ok).toBe(false);expect(pack(poorDest.ctx)).toEqual(poorBefore);
+  const valid=start([good],[{...fish,q:25000}]),saved=pack(valid.ctx);
+  const pocket=copy(saved);pocket.sim.inventory.pages["0"]={"1":{version:2,entries:[good]}};expect(parseSaveV5(pocket,policy)).not.toBeNull();
+  pocket.sim.inventory.pages["0"]["1"].entries=[bad];expect(parseSaveV5(pocket,policy)).toBeNull();
+  const worn=copy(saved);const {q:_,...goodWorn}=good;worn.sim.inventory.pages["0"]={"1":{version:2,entries:[],worn:{clothing:{...goodWorn,serviceRemaining:cap}}}};
+  expect(parseSaveV5(worn,policy)).not.toBeNull();worn.sim.inventory.pages["0"]["1"].worn!.clothing!.serviceRemaining++;
+  expect(parseSaveV5(worn,policy)).toBeNull();
+  const exchange:TradeOrder={from:peer,to:valid.p,seq:1,offer:{...fish,q:25000},payment:{mode:"barter",offer:{itemId:good.itemId,q:1,quality:good.quality,state:good.state}}};
+  const r=book(valid.ctx,exchange),loaded=reload(r.ctx);expect(loaded.world.shipments[r.id].returnCargo).toEqual([good]);
+  const forged=pack(loaded);forged.world.shipments[r.id].returnCargo[0].serviceRemaining=cap+1;
+  expect(parseSaveV5(forged,policy)).toBeNull();
+  const done=reload(advanceShipments(loaded,100));expect(lots(done,peer)).toEqual([good]);expect(totals(done)).toEqual(totals(valid.ctx));
+  expect(done.world.money).toEqual(valid.ctx.world.money);
  });
 });

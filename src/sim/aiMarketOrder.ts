@@ -1,5 +1,5 @@
 import type {Batch} from "./itemTypes";
-import {uint,takeBatch} from "./itemLedger";
+import {uint,takeBatch,validBatch} from "./itemLedger";
 import {ITEM_REGISTRY} from "./goods";
 import {marketBatchPrice} from "./marketQuotes";
 import {own,type MarketContext,type TradeOrder} from "./marketDomain";
@@ -16,7 +16,7 @@ function largest(min:number,max:number,ok:(q:number)=>boolean){
 // Quote all candidate sizes against a single immutable current route. Only the chosen size dispatches.
 export function chooseAIOrder(ctx:MarketContext,from:string,to:string,wanted:AIOffer,reciprocals:readonly AIOffer[]):TradeResult{
  const def=own(ITEM_REGISTRY,wanted.batch.itemId),max=Math.min(wanted.maxQ,wanted.batch.q);
- if(!def||!uint(max)||!max)return fail("stock");
+ if(!def||!validBatch(wanted.batch,ITEM_REGISTRY)||!uint(max)||!max)return fail("stock");
  const route=ctx.route(from,to);if(!route)return fail("route");
  const c:MarketContext={...ctx,route:(a,b,p)=>a===from&&b===to&&!p?route:ctx.route(a,b,p)};
  const make=(q:number,back?:Batch):TradeOrder=>({from,to,seq:nextOrderSequence(c.world,from),offer:{...wanted.batch,q},payment:back?{mode:"barter",offer:back}:{mode:"money"}});
@@ -31,7 +31,7 @@ export function chooseAIOrder(ctx:MarketContext,from:string,to:string,wanted:AIO
  // No feasible useful cash order: negotiate exact current local value of both genuinely wanted lots,
  // including wear, quality and integer rounding. Base price ratios alone can reject otherwise fair barter.
  const value=(batch:Batch,q:number,dest:string)=>{const part=slice(batch,q);return part?marketBatchPrice(c.world,part,dest)??0:0;};
- const ranked=reciprocals.filter(x=>x.batch.itemId!==wanted.batch.itemId&&uint(x.maxQ)&&x.maxQ>0)
+ const ranked=reciprocals.filter(x=>x.batch.itemId!==wanted.batch.itemId&&validBatch(x.batch,ITEM_REGISTRY)&&uint(x.maxQ)&&x.maxQ>0)
   .sort((a,b)=>a.batch.itemId<b.batch.itemId?-1:a.batch.itemId>b.batch.itemId?1:(a.batch.quality??"").localeCompare(b.batch.quality??"","en")||(a.batch.state??"").localeCompare(b.batch.state??"","en")).slice(0,8);
  for(const other of ranked){
   const limit=Math.min(other.maxQ,other.batch.q),maxBack=value(other.batch,limit,from);if(!maxBack)continue;

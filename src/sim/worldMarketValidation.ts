@@ -12,6 +12,7 @@ const keys=(o:Record<string,unknown>,fields:string)=>Object.keys(o).every(k=>fie
 // Extension hook AFTER A structural V5 validation; no repair by dropping bad cargo or clearing escrow.
 export function validateMarketWorld(raw:Record<string,unknown>):boolean{
  if(!rec(raw.market)||!rec(raw.money)||!rec(raw.money.balances)||!rec(raw.money.escrow)||!rec(raw.factions)||!rec(raw.settlements)||!rec(raw.shipments))return false;
+ if(!Object.values(raw.settlements).every(n=>rec(n)&&(n.mode!=="aggregate"||validRowsV2(n.batches,ITEM_REGISTRY,1024))))return false;
  const w=raw as unknown as MarketWorld,m=raw.market;
  if(!keys(raw,"canonVersion seed day playerSettlementId money settlements shipments territory factions market")||
  !keys(m,"version supply serial lastDay sequences ratios relations treaties disputes lastOffer funded endowed assets workCarry turnover")||m.version!==1||m.funded!==w.playerSettlementId||m.lastDay!==w.day||!uint(m.serial)||!uint(m.supply)||!(m.endowed===true||m.endowed===undefined))return false;

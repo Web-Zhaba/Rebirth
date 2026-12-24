@@ -1,5 +1,5 @@
 import { ITEM_REGISTRY, fullService } from "./goods";
-import {uint} from "./itemLedger";
+import {uint,validBatch} from "./itemLedger";
 import type {Batch} from "./itemTypes";
 import {own,type MarketWorld} from "./marketDomain";
 
@@ -15,7 +15,7 @@ export function marketBatchPrice(w:MarketWorld,b:Batch,destination:string):numbe
 // One upward rounding on the entire offered line. Splitting never underpays. Wear adjusts gear prices only.
 export function quoteMinor(b:Batch,bps:number):number|null{
  const d=own(ITEM_REGISTRY,b.itemId);
- if(!d||!uint(b.q)||!b.q||!uint(bps)||bps<7500||bps>15000)return null;
+ if(!d||!validBatch(b,ITEM_REGISTRY)||!uint(bps)||bps<7500||bps>15000)return null;
  const svc=fullService(b.itemId),remaining=b.serviceRemaining;
  if(d.slot&&(!uint(remaining)||remaining===0))return null;
  const units=d.slot&&remaining!==undefined?BigInt(remaining):BigInt(b.q);

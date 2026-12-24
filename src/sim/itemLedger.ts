@@ -1,5 +1,5 @@
 import { isEraId } from "./epochDefs";
-import type { Batch, BatchKey, ItemDef, ItemLedger, ItemLedgerState, ItemRegistry, OwnerCapacity, StackRef, StockView } from "./itemTypes";
+import type { Batch, BatchKey, ItemDef, ItemLedger, ItemLedgerState, ItemRegistry, OwnerCapacity, QualityId, StackRef, StockView } from "./itemTypes";
 
 export const uint = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const positive = (v:unknown): v is number => uint(v) && v > 0;
@@ -13,7 +13,9 @@ export function validItemDef(d: ItemDef): boolean {
     positive(d.quantaPerUnit) && (d.unit==="piece"?d.quantaPerUnit===1:d.quantaPerUnit>=1000) &&
     [d.cartLoadUnits,d.capacityPerUnit,d.massTonnesPerUnit].every(x=>Number.isFinite(x)&&x>0) && uint(d.basePriceMinor) &&
     (!d.slot || (d.category==="gear" && d.unit==="piece" && ["tool","clothing","armor","weapon"].includes(d.slot))) &&
-    (!d.qualities || (!!d.slot && d.qualities.length>0 && d.qualities.every(x=>["normal","sturdy","masterwork"].includes(x))));
+    (!d.qualities || (!!d.slot && d.qualities.length>0 && d.qualities.every(x=>["normal","sturdy","masterwork"].includes(x)))) &&
+    (d.servicePerPiece===undefined || (!!d.slot && rec(d.servicePerPiece) && Object.keys(d.servicePerPiece).length===3 &&
+       [d.servicePerPiece.normal,d.servicePerPiece.sturdy,d.servicePerPiece.masterwork].every(positive)));
 }
 export function validBatch(value:unknown, registry: ItemRegistry): value is Batch {
   if(!rec(value)||!cleanId(value.itemId)||!positive(value.q)||Object.keys(value).some(k=>!["itemId","q","quality","state","serviceRemaining"].includes(k))) return false;
@@ -21,7 +23,13 @@ export function validBatch(value:unknown, registry: ItemRegistry): value is Batc
   if(value.quality!==undefined && (!d.qualities || !d.qualities.some(q=>q===value.quality))) return false;
   if(d.qualities && value.quality===undefined) return false;
   if(value.state!==undefined && !(d.slot ? ["new","used","worn"] : d.category==="food" ? ["fresh","aging"] : []).some(s=>s===value.state)) return false;
-  return d.slot ? uint(value.serviceRemaining) : value.serviceRemaining===undefined;
+  if(!d.slot)return value.serviceRemaining===undefined;
+  if(!uint(value.serviceRemaining))return false;
+  if(d.servicePerPiece===undefined)return true; // optional only for non-production structural test registries
+  if(!rec(d.servicePerPiece))return false;
+  const cap=own(d.servicePerPiece,(value.quality??"normal") as QualityId);
+  // Whole-piece service cap. Multiplication stays exact even for the largest safe quantity.
+  return positive(cap)&&BigInt(value.serviceRemaining)<=BigInt(cap)*BigInt(value.q);
 }
 export function takeBatch(rows:readonly Batch[],key:BatchKey,q:number): {rows:Batch[]; taken:Batch}|null {
   const idx=rows.findIndex(x=>sameBatch(x,key)); if(idx<0 || !positive(q) || rows[idx].q<q) return null;

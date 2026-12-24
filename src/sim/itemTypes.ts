@@ -12,6 +12,8 @@ export interface ItemDef {
   unit: Unit; quantaPerUnit: number; massTonnesPerUnit: number; capacityGroup: string;
   capacityPerUnit: number; cartLoadUnits: number; basePriceMinor: number;
   qualities?: readonly QualityId[]; slot?: SlotId; tags?: readonly string[];
+  /** Catalog service cap per whole piece; optional for legacy/custom structural registries. */
+  servicePerPiece?: Readonly<Record<QualityId,number>>;
 }
 export type ItemRegistry = Readonly<Record<ItemId, ItemDef>>;
 export interface BatchKey { itemId: ItemId; quality?: QualityId; state?: BatchState }

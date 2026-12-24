@@ -117,6 +117,11 @@ const bulk: readonly BulkRow[] = [
   ["goods.massHousehold","Массовые бытовые изделия","Household goods",5,"piece","goods",110,1,.008,20,"household"],
 ];
 const qualities: readonly QualityId[] = Object.freeze(["normal","sturdy","masterwork"] as const);
+export const QUALITY_SERVICE = Object.freeze({normal:1,sturdy:1.25,masterwork:1.50});
+function serviceForSlot(slot:SlotId):Readonly<Record<QualityId,number>>{
+ const base=(slot==="tool"?500:slot==="clothing"?34:100)*100;
+ return Object.freeze({normal:Math.round(base*QUALITY_SERVICE.normal),sturdy:Math.round(base*QUALITY_SERVICE.sturdy),masterwork:Math.round(base*QUALITY_SERVICE.masterwork)});
+}
 type GearRow = readonly [id:string, ru:string, en:string, era:EraId, price:number];
 const gear: readonly GearRow[] = [
   ["gear.clothing.shirt","Рубаха","Shirt",1,100],["gear.clothing.warm","Тёплая куртка","Warm coat",1,180],
@@ -145,14 +150,12 @@ export const ITEM_REGISTRY:ItemRegistry = Object.freeze(Object.fromEntries([
     const craft=slot==="tool"||slot==="clothing";
     return entry({id,names:{ru,en},era,category:"gear",family:slot,slot,unit:"piece",quantaPerUnit:1,capacityGroup:"goods",
       basePriceMinor,capacityPerUnit:1,massTonnesPerUnit:slot==="tool"?.004:.003,cartLoadUnits:slot==="tool"?15:20,
-      ...(craft?{qualities}:{}),tags:Object.freeze([purpose,craft?"craft":"issue"])});
+      servicePerPiece:serviceForSlot(slot),...(craft?{qualities}:{}),tags:Object.freeze([purpose,craft?"craft":"issue"])});
   })
 ]));
 export const catalogAt = (era:EraId) => Object.values(ITEM_REGISTRY).filter(d=>d.era<=era);
 export const BULK_IDS:readonly string[]=Object.freeze(bulk.map(r=>r[0]));
 export const QUALITY_COST = Object.freeze({normal:1,sturdy:1.30,masterwork:1.65});
-export const QUALITY_SERVICE = Object.freeze({normal:1,sturdy:1.25,masterwork:1.50});
 export function fullService(id:string,quality:QualityId="normal"):number {
-  const d=ITEM_REGISTRY[id];return d?.slot?Math.round((d.slot==="tool"?500:d.slot==="clothing"?34:100)*100*QUALITY_SERVICE[quality]):0;
+  return ITEM_REGISTRY[id]?.servicePerPiece?.[quality]??0;
 }
-

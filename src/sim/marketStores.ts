@@ -18,7 +18,7 @@ export function storeStage(ctx:MarketContext,id:string){
   withdraw(b:TradeLine):Batch|null{
     if(!uint(b.q)||b.q===0)return null;
     let left=b.q,merged:Batch[]=[];
-    for(const o of owners){const q=Math.min(left,free(o,b));if(q<=0)continue;const part=takeBatch(rows[o]??[],b,q);
+    for(const o of owners){const live=rows[o]?.find(x=>sameBatch(x,b));if(live&&!validBatch(live,ITEM_REGISTRY))return null;const q=Math.min(left,free(o,b));if(q<=0)continue;const part=takeBatch(rows[o]??[],b,q);
      if(!part||!validBatch(part.taken,ITEM_REGISTRY))return null;
      const next=creditBatch(merged,part.taken);if(!next)return null;
      merged=next;if(agg||part.rows.length)rows[o]=part.rows;else delete rows[o];if((left-=q)===0)break;
@@ -27,7 +27,7 @@ export function storeStage(ctx:MarketContext,id:string){
   deposit(b:Batch){
    const def=own(ITEM_REGISTRY,b.itemId);if(!def||!validBatch(b,ITEM_REGISTRY))return false;
    let remainder=[b];
-   for(const o of owners){const current=rows[o]??[],used=current.reduce((n,x)=>{const d=ITEM_REGISTRY[x.itemId];return n+(d.capacityGroup===def.capacityGroup?x.q*d.capacityPerUnit/d.quantaPerUnit:0)},0);
+   for(const o of owners){const current=rows[o]??[];if(current.some(x=>!validBatch(x,ITEM_REGISTRY)))return false;const used=current.reduce((n,x)=>{const d=ITEM_REGISTRY[x.itemId];return n+(d.capacityGroup===def.capacityGroup?x.q*d.capacityPerUnit/d.quantaPerUnit:0)},0);
     const capacity=port.capacity(o,def.capacityGroup),room=Math.floor(Math.max(0,capacity-used)*def.quantaPerUnit/def.capacityPerUnit+1e-8);
     if(!(room>=1))continue;const q=Math.min(remainder[0].q,room),part=takeBatch(remainder,b,q);
     if(!part)return false;const next=creditBatch(current,part.taken);if(!next)return false;rows[o]=next;remainder=part.rows;
