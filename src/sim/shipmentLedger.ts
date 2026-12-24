@@ -22,6 +22,10 @@ export function validRoute(r:Route):boolean{
   r.path.every(p=>Array.isArray(p)&&p.length===2&&p.every(v=>Number.isFinite(v)&&Math.abs(v)<=3e7))&&Math.abs(pathLength(r.path)-r.metres)<1e-4;
 }
 const load=(b:Batch)=>{const d=ITEM_REGISTRY[b.itemId];return b.q/d.quantaPerUnit/d.cartLoadUnits;};
+const cartsFor=(lots:readonly Batch[])=>Math.ceil(lots.reduce((sum,b)=>sum+load(b),0));
+export function occupiedCarts(jobs:readonly TradeShipment[],id:string):number{
+ return jobs.reduce((n,j)=>n+(j.from===id?cartsFor(j.cargo):0)+(j.to===id?cartsFor(j.returnCargo):0),0);
+}
 function plan(ctx:MarketContext,o:TradeOrder){
  const {world:w}=ctx,a=own(w.settlements,o.from),b=own(w.settlements,o.to),pa=own(ctx.ports,o.from),pb=own(ctx.ports,o.to);
  if(!a||!b||a===b||!o.offer||!uint(o.offer.q)||o.offer.q===0||!uint(o.seq)||o.seq!==nextOrderSequence(w,o.from)||!o.payment||!["money","barter"].includes(o.payment.mode))return fail("order");
@@ -38,7 +42,8 @@ function plan(ctx:MarketContext,o:TradeOrder){
  if(o.payment.mode==="barter"){const offer=o.payment.offer;if(!offer||offer.itemId===o.offer.itemId||!uint(offer.q)||!(pa.demand(offer)>=offer.q))return fail("demand");
    back=to.withdraw(offer);if(!back)return fail("stock");
  }
- if(!(load(goods)<=pa.carts&&(!back||load(back)<=pb.carts))||!uint(pa.carts)||!uint(pb.carts))return fail("capacity");
+ if(!uint(pa.carts)||!uint(pb.carts)||cartsFor([goods])>Math.max(0,pa.carts-occupiedCarts(jobs,a.id))||
+  back&&cartsFor([back])>Math.max(0,pb.carts-occupiedCarts(jobs,b.id)))return fail("capacity");
  // Availability including both debits is staged; delivery repeats capacity checks because rooms can fill on the road.
  const debited=to.publish(from.publish(ctx));
  const receive=storeStage(debited,b.id),counter=storeStage(debited,a.id);

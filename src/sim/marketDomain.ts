@@ -29,7 +29,8 @@ export interface MarketWorld extends WorldState {market:MarketBook;shipments:Rec
 export interface LocalMarket {settlementId:string;ledger:ItemLedgerState}
 export interface Port {
  open:boolean; demand:(key:BatchKey)=>number; // unfilled actual demand, after other firm inbound
- communalOwners:readonly string[]; capacity:OwnerCapacity; carts:number;
+ communalOwners:readonly string[]; capacity:OwnerCapacity;
+ carts:number; // TOTAL physically available working carts, including those currently booked by shipments
 }
 export interface MarketContext {
  world:MarketWorld; locals:Record<string,LocalMarket>; ports:Readonly<Record<string,Port>>;

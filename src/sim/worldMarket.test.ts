@@ -3,7 +3,7 @@ import geo from "../../dev/caravan-canada.json";
 import {makeFrame} from "../world/frame";
 import {prepareMarketWorld,tradeAccount,marketStore,commitCharter,moneySupply,transfer,type MarketContext,type TradeOrder,type MarketWorld} from "./marketDomain";
 import {CANON_VERSION,WORLD_CURRENCY,type WorldState,type WorldSettlement} from "./worldTypes";
-import {quoteOrder,dispatchOrder,advanceShipments,recallShipment,firmInbound} from "./shipmentLedger";
+import {quoteOrder,dispatchOrder,advanceShipments,recallShipment,firmInbound,nextOrderSequence,occupiedCarts} from "./shipmentLedger";
 import {localTradeRoute,networkTradeRoute} from "./worldMarketRoutes";
 import {offerTreaty,decideTreaty,collectContribution,advancePolitics,openDispute,resolveDispute} from "./politics";
 import {promoteMarketTown,demoteMarketTown} from "./marketMaterialization";
@@ -65,6 +65,26 @@ describe("physical V5 markets",()=>{
   expect(advanceShipments(recall.ctx,90).world.money.escrow).toEqual(mid.world.money.escrow);
   const done=advanceShipments({...recall.ctx,route:road},30);
   expect(done.world.money).toEqual(c.world.money);expect(done.world.settlements).toEqual(c.world.settlements);
+ });
+ it("books actual transport across orders, blocks and returns without releasing carts twice",()=>{
+  const c=ctx(),r=book(c),job=r.ctx.world.shipments[r.id],second=order({seq:2,offer:{itemId:"food.fish",state:"fresh",q:1000}});
+  expect(occupiedCarts(Object.values(r.ctx.world.shipments),A)).toBe(1);
+  expect(occupiedCarts(Object.values(r.ctx.world.shipments),B)).toBe(0);
+  expect(quoteOrder(r.ctx,second)).toMatchObject({ok:false,reason:"capacity"});
+  const mid=advanceShipments(r.ctx,10),blocked=advanceShipments({...mid,route:()=>undefined},10),loaded={...blocked,world:packed(blocked.world)};
+  const restore={...loaded,route:road};expect(quoteOrder(restore,second)).toMatchObject({ok:false,reason:"capacity"});
+  const recalled=recallShipment(restore,r.id,A);if(!recalled.ok)throw Error(recalled.reason);
+  expect(quoteOrder(recalled.ctx,second)).toMatchObject({ok:false,reason:"capacity"});
+  const returned=advanceShipments(recalled.ctx,10);expect(occupiedCarts(Object.values(returned.world.shipments),A)).toBe(0);
+  expect(dispatchOrder(returned,second).ok).toBe(true);
+  const swap=book(c,order({payment:{mode:"barter",offer:{itemId:"food.fish",state:"fresh",q:7500}}}));
+  expect(occupiedCarts(Object.values(swap.ctx.world.shipments),A)).toBe(1);
+  expect(occupiedCarts(Object.values(swap.ctx.world.shipments),B)).toBe(1);
+  const other=order({from:B,to:A,offer:{itemId:"food.grain",state:"fresh",q:1000},seq:nextOrderSequence(swap.ctx.world,B)});
+  expect(quoteOrder(swap.ctx,other)).toMatchObject({ok:false,reason:"capacity"});
+  const done=advanceShipments(swap.ctx,swap.ctx.world.shipments[swap.id].duration);
+  expect(occupiedCarts(Object.values(done.world.shipments),B)).toBe(0);expect(dispatchOrder(done,other).ok).toBe(true);
+  expect(moneySupply(done.world.money)).toBe(moneySupply(c.world.money));
  });
  it("both barter lots leave once and stay in transit when a room fills",()=>{
   const c=ctx(),r=book(c,order({payment:{mode:"barter",offer:{itemId:"food.fish",state:"fresh",q:7500}}}));

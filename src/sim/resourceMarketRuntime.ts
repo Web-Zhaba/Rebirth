@@ -94,8 +94,8 @@ function prepare(input:ResourceMarketRuntime,minute=input.home.gameMinutes,plann
   staff.set(n.id,usable.map(([id])=>id));
   const at=d.town.buildings[usable[0]?.[0]]?lotFront(d.town.buildings[usable[0][0]]):[0,0] as [number,number];
   const a=townAccess(n.id,d.resource.ledger,d.town,at);
-  const busy=Object.values(w.shipments).filter(j=>j.from===n.id||j.payment==="barter"&&j.to===n.id).length;
-  ports[n.id]={open:marketStaff.length>0,communalOwners:a.stores.map(s=>s.owner),capacity:a.capacity,carts:Math.max(0,Math.ceil(usable.reduce((v,[,s])=>v+s,0))-busy),demand:()=>0};
+  
+  ports[n.id]={open:marketStaff.length>0,communalOwners:a.stores.map(s=>s.owner),capacity:a.capacity,carts:Math.ceil(usable.reduce((v,[,s])=>v+s,0)),demand:()=>0};
   locals[n.localRef]={settlementId:n.id,ledger:d.resource.ledger};
  }
  const route=(from:string,to:string,previous?:Route):Route|undefined=>{
