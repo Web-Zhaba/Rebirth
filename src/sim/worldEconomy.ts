@@ -58,7 +58,7 @@ function produceAggregate(w:MarketWorld,id:string,h:Hub|undefined,o:DayOptions,c
  let machine=h?.machineService??0,power=h?.power??0;
  const carry={...w.market.workCarry};
  for(const job of (h?.works??[]).slice(0,12)){
-  const recipe=RECIPE_BY_ID.get(job.recipeId);if(!recipe||!Number.isFinite(job.hours)||job.hours<=0||hours<=0)continue;
+  const recipe=RECIPE_BY_ID.get(job.recipeId);if(!recipe||!recipe.outputs.length||!Number.isFinite(job.hours)||job.hours<=0||hours<=0)continue;
   const key=id+"/"+recipe.id+"/normal",amount=Math.min(job.hours,hours),prev=carry[key]??0;
   const r=runRecipe({state,stores:[store],capacity,era:n.eraId,techs:h?.techs??[],role:recipe.role,season:o.season,hours:amount,mode:job.mode,
    carryHours:prev,sourceCycles:sources,machineService:machine,powerAvailable:power},recipe);
