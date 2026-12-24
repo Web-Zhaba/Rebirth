@@ -725,9 +725,15 @@ export class Handler {
       const previous = this.journalWrite;
       if (!barrier && previous?.inputs === inputs && previous.size === inputs.length &&
           previous.last === last && !this.writes.hasFailed) return previous.done;
-      const snapshot = { ...checkpoint, regionJournal: { anchor: checkpoint.sim.realTime, inputs: inputs.slice() } };
-      const done = this.writes.write(snapshot, true);
-      this.journalWrite = { inputs, size: inputs.length, last, done };
+      const size = inputs.length;
+      const done = this.writes.write(() => {
+        // The journal only appends or replaces its last clock block. Pin that
+        // block as well as the length so a delayed flush sees the exact prefix.
+        const prefix = inputs.slice(0, size);
+        if (last !== undefined) prefix[size - 1] = last;
+        return { ...checkpoint, regionJournal: { anchor: checkpoint.sim.realTime, inputs: prefix } };
+      }, barrier);
+      this.journalWrite = { inputs, size, last, done };
       return done;
     }
     this.persistedAt = Math.max(this.persistedAt, save.sim.realTime);
@@ -761,7 +767,7 @@ export class Handler {
     if (this.regionInputs && !this.busy) {
       if(this.replayFrom===this.regionInputs.length && this.replayFrom>0)this.regionInputs.push({t:"clock",now});
       else queueSurveyClock(this.regionInputs,now);
-      if(this.save && now-this.persistedAt>=PERSIST_MS){this.persistedAt=now;void this.persist(this.save);}
+      if(this.save && now-this.persistedAt>=PERSIST_MS){this.persistedAt=now;void this.persist(this.save, true);}
       return;
     }
     this.tickNow(now);

@@ -335,7 +335,7 @@ describe("handler", () => {
     release();
     await Promise.all(pending);
     expect(saves.map((s) => Object.keys(s.sim.roads.edges).length)).toEqual([1, 4]);
-    expect(out.filter((m) => m.t === "cmdResult" && m.ok).map((m) => m.id)).toEqual([1, 2, 3, 4]);
+    expect(out.flatMap((m) => m.t === "cmdResult" && m.ok ? [m.id] : [])).toEqual([1, 2, 3, 4]);
     const reopened = setup(saves[1]);
     await reopened.h.handle({ t: "load", legacy: null, now: NOW });
     expect(reopened.out[0]).toMatchObject({ t: "loaded", save: { sim: { roads: saves[1].sim.roads } } });

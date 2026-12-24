@@ -1,3 +1,4 @@
+import { recoverSurveyJournal } from "./surveyJournal";
 import { expect, it, vi } from "vitest";
 import { Handler } from "./handler";
 import { buildNeighborLocal } from "./neighborLocal";
@@ -61,4 +62,46 @@ it("accepts a survey after 30 seconds; flush journals an unacknowledged road acr
    expect(raw!.sim.region).toEqual(completed.sim.region);
    expect(raw).not.toHaveProperty("regionJournal");
  }finally{vi.useRealTimers();}
+});
+
+it("coalesces waiting survey commands, pins flush clocks and replays each road once", async () => {
+  const saved: SaveV4[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((ok) => { release = ok; });
+  let collecting = false;
+  const ack: number[] = [];
+  const h = new Handler({
+    get: async () => null,
+    put: async (s) => {
+      if (!collecting) return;
+      saved.push(structuredClone(s));
+      if (saved.length === 1) await gate;
+    },
+    clear: async () => {},
+  }, (m) => { if (m.t === "cmdResult" && m.ok) ack.push(m.id); },
+  undefined, undefined, undefined, undefined, () => new Promise<Region>(() => {}));
+  await h.handle({ t: "found", city, now, elevation: 0 });
+  collecting = true;
+  const road = (id: number) => h.handle({ t: "cmd", id, cmd: {
+    type: "addRoad", kind: "path", pts: [[(id - 1) * 50, 0], [id * 50, 0]], snapTol: 5, labor: [10],
+  } });
+  const first = road(1);
+  await Promise.resolve();
+  const waiting = [first, road(2), road(3)];
+  h.tick(now + 250);
+  const flush = h.handle({ t: "flush" });
+  h.tick(now + 500); // replaces the last clock block in the live journal
+  waiting.push(flush, road(4), road(5));
+  expect(ack).toEqual([]);
+  release();
+  await Promise.all(waiting);
+  const logs = saved.map((s) => recoverSurveyJournal(s, now + 500)!.inputs.slice(0, -2));
+  expect(logs.map((xs) => xs.filter((x) => x.t === "cmd").length)).toEqual([1, 3, 3, 5]);
+  expect(logs.map((xs) => xs.find((x) => x.t === "clocks")?.count)).toEqual([undefined, undefined, 1, 2]);
+  expect(ack).toEqual([]);
+  await h.handle({ t: "skipRegionSurvey" });
+  await h.idle();
+  expect(ack).toEqual([1, 2, 3, 4, 5]);
+  expect(Object.keys(saved.at(-1)!.sim.roads.edges)).toHaveLength(5);
+  expect(saved.at(-1)).not.toHaveProperty("regionJournal");
 });

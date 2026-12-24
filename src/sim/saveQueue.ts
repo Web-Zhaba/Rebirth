@@ -1,10 +1,12 @@
 import type { SaveV4 } from "./types";
 
+type SaveSource = SaveV4 | (() => SaveV4);
+
 // Each save contains all preceding changes. A queued write can therefore cover later
 // callers too, until it starts or an explicit flush or session boundary seals it.
 export class SaveQueue {
   private tail = Promise.resolve();
-  private pending?: { save: SaveV4 };
+  private pending?: { save: SaveSource };
   private failed = false;
 
   constructor(
@@ -16,7 +18,7 @@ export class SaveQueue {
     return this.failed;
   }
 
-  write(save: SaveV4, barrier = false): Promise<void> {
+  write(save: SaveSource, barrier = false): Promise<void> {
     if (!barrier && this.pending) {
       this.pending.save = save;
       return this.tail;
@@ -28,7 +30,8 @@ export class SaveQueue {
       if (this.pending === batch) this.pending = undefined;
       let failed = false;
       try {
-        await this.put(batch.save);
+        // Materialize a journal only if this batch actually reaches storage.
+        await this.put(typeof batch.save === "function" ? batch.save() : batch.save);
       } catch (e) {
         failed = true;
         console.error("save:", e);
