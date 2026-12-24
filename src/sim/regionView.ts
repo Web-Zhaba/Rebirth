@@ -1,3 +1,4 @@
+import { availablePartnerMarkets } from "./trade";
 import type { Region } from "./region";
 interface Cache { hour:number; links:Region["links"]; ids:string; value:Region }
 const cache=new WeakMap<object,Cache>();
@@ -9,6 +10,6 @@ export function regionView(region:Region,minutes:number):Region {
   const ids=region.neighbors.map(n=>n.id+(n.local?"+":"-")).join("/");
   const previous=cache.get(key);
   if(previous && previous.hour===hour && previous.links===region.links && previous.ids===ids) return previous.value;
-  const neighbors=region.neighbors.map(({local,expansion:_plan,...n})=>local ? {...n,scene:{buildings:local.buildings,roads:local.roads,techs:local.progress.techs,activeTech:local.progress.research.active?.techId??null}} : n);
+  const neighbors=region.neighbors.map(({local,expansion:_plan,...n})=>local ? {...n,scene:{marketApproach:availablePartnerMarkets(local)[0]?.metres??null,buildings:local.buildings,roads:local.roads,techs:local.progress.techs,activeTech:local.progress.research.active?.techId??null}} : n);
   const value={...region,neighbors};cache.set(key,{hour,links:region.links,ids,value});return value;
 }

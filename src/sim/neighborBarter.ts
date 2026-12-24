@@ -1,30 +1,17 @@
 import { STOCK_KEYS } from "./goods";
 import { offers } from "./neighborEconomy";
 import { lotFront } from "./people";
-import { marketStrength } from "./production";
 import { MAX_BARTERS, type BarterReceipt, type Neighbor, type Region } from "./region";
 import { Ledger } from "./storage";
-import { TRADE, TRADE_EPS, tradeRate, type TradeGood, type TradeSwap } from "./trade";
-import { marketGateRoutes, neighborReach } from "./tradeRoutes";
+import { availablePartnerMarkets, TRADE, TRADE_EPS, tradeRate, type TradeGood, type TradeSwap } from "./trade";
+import { neighborReach } from "./tradeRoutes";
 import type { SimState } from "./types";
 import type { Reach } from "./regionalHaul";
 
 type Town = Neighbor & {local:SimState; economy:NonNullable<Neighbor["economy"]>};
-type Gate = {market:number; metres:number; points:number};
+type Gate = ReturnType<typeof availablePartnerMarkets>[number];
 const cmp = (a:string,b:string) => a < b ? -1 : a > b ? 1 : 0;
 const physical = (n:Neighbor):n is Town => !!n.local && !!n.economy;
-
-// The player's orders clear first. tradeDay already charged the receiving village the face
-// value of what it received. Reserve those exact points before allocating any peer labour.
-function availableGates(n:Town, used:number): Gate[] {
-  const staff = marketStrength(n.local);
-  return marketGateRoutes(n.local).flatMap(({market,metres}) => {
-    const capacity = (staff.get(market) ?? 0) * TRADE.perWorker;
-    const reserved = Math.min(capacity,used);
-    used -= reserved;
-    return capacity-reserved > TRADE_EPS ? [{market,metres,points:capacity-reserved}] : [];
-  });
-}
 
 function update(n:Town, ledger:Ledger):Town {
   return {...n, local:{...n.local,stock:ledger.stock,stores:ledger.stores}, economy:{...n.economy,stock:ledger.stock}};
@@ -68,7 +55,7 @@ export function clearNeighborBarter(region:Region,day:number,player:readonly Tra
   if (towns.size<2) return noMarket();
   const used=new Map<string,number>();
   for (const tx of player) if (tx.partnerId) used.set(tx.partnerId,(used.get(tx.partnerId)??0)+tx.gave*TRADE.value[tx.give]);
-  const gates=new Map([...towns].map(([id,n])=>[id,availableGates(n,used.get(id)??0)]));
+  const gates=new Map([...towns].map(([id,n])=>[id,availablePartnerMarkets(n.local,used.get(id)??0)]));
   const ids=[...towns.keys()].filter(id=>gates.get(id)!.length).sort(cmp);
   const pairs:{a:string;b:string;road:Reach}[]=[];
   if (ids.length>1) {

@@ -4,7 +4,7 @@ import type { ComponentChildren } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import { city, state, stock } from "../simClient";
 import { byGood, zeroStock } from "../sim/goods";
-import { orderKeep, routeWork, STALL_NAME_MAX, TRADE, TRADE_EPS, TRADE_GOODS, tradeCapacity, tradePair, tradeRate, type TradeGood, type TradeOrder } from "../sim/trade";
+import { orderKeep, routeWork, throughPartnerGate, STALL_NAME_MAX, TRADE, TRADE_EPS, TRADE_GOODS, tradeCapacity, tradePair, tradeRate, type TradeGood, type TradeOrder } from "../sim/trade";
 import { offers } from "../sim/neighborEconomy";
 import { landTradeRoutes } from "../sim/tradeRoutes";
 import type { Stock } from "../sim/types";
@@ -342,7 +342,9 @@ function Ledger({ s, v, orders, workers }: { s: Stall; v: MarketView; orders: Tr
   const order = s.order?.partnerId === picked ? s.order : null;
   const st = stock.value ?? EMPTY_STOCK;
   const routes = useMemo(() => snapshot && landTradeRoutes(snapshot), [snapshot?.region, snapshot?.roads, snapshot?.buildings]);
-  const route = picked ? routes?.get(picked)?.[0] : undefined;
+  const gate = picked ? routes?.get(picked)?.[0] : undefined;
+  const approach = partner?.scene ? partner.scene.marketApproach??null : undefined;
+  const route = !gate || approach===null ? undefined : throughPartnerGate(gate,approach??0);
   const taken = new Set(orders.filter((_, i) => i !== s.index).map(tradePair));
   const free = (give: TradeGood, get: TradeGood) => give !== get && !!quote && quote.buys[give] > TRADE_EPS && quote.sells[get] > TRADE_EPS && !taken.has(tradePair({ partnerId: picked, give, get }));
   const set = (next: TradeOrder[]) => act({ type: "setTrade", orders: next });
@@ -364,7 +366,7 @@ function Ledger({ s, v, orders, workers }: { s: Stall; v: MarketView; orders: Tr
         </select>
       </label>
       {!partners.length && <Note>{L("Соседние поселения ещё не найдены.", "No neighboring settlements have been found yet.")}</Note>}
-      {partner && <Note tone={route ? undefined : "warn"}>{route ? L(`Рынок связан дорогой: ${num(route.metres / 1000)} км.`, `Connected to the market: ${num(route.metres / 1000)} km by road.`) : L("Нет маршрута от рынка. Закончите подъезд в пределах 4 м от сухопутного участка региональной дороги или от самого поселения.", "No route from the market. Finish a feeder within 4 m of a land section of a regional road, or reach the settlement directly.")}</Note>}
+      {partner && <Note tone={route ? undefined : "warn"}>{route ? L(`Рынок связан дорогой: ${num(route.metres / 1000)} км.`, `Connected to the market: ${num(route.metres / 1000)} km by road.`) : gate && approach===null ? L("Дорога до поселения есть, но у партнёра нет действующего рынка с торговцами на дороге от въезда.", "The road reaches the settlement, but no staffed working market is connected to its gate.") : L("Нет маршрута от рынка. Закончите подъезд в пределах 4 м от сухопутного участка региональной дороги или от самого поселения.", "No route from the market. Finish a feeder within 4 m of a land section of a regional road, or reach the settlement directly.")}</Note>}
       {!s.order?.partnerId && s.order && <Note>{L("Старый заказ не торгует без выбранного партнёра.", "This old order cannot trade until you choose a partner.")}</Note>}
       {s.order?.partnerId && !order && <Note>{L("Текущий заказ не изменится, пока вы не выберете товары.", "The existing order stays active until you select goods.")}</Note>}
       <div class="mk-rate">
