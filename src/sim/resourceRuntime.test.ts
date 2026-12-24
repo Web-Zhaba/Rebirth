@@ -41,6 +41,10 @@ describe("Resource V5 actual town + canonical domain",()=>{
      const bad=structuredClone(serialized);bad.sim.body[bodyKey]={};
      expect(parseSaveV5(bad,resourceSavePolicy)).toBeNull();
    }
+   for(const [key,value] of [["weather",{}],["prod",{}],["finds",{}],["levers",{}],["summary",{}],["incoming",[null]],["events",[null]],["wildlife","bad"]]){
+     const broken=structuredClone(serialized);broken.sim.body[key as string]=value;
+     expect(parseSaveV5(broken,resourceSavePolicy),String(key)).toBeNull();
+   }
    const bad=structuredClone(serialized);bad.sim.body.residents=null;
    expect(restoreResourceGame(bad,now)).toBeNull();
    const misowned=structuredClone(serialized);misowned.sim.ledger.owners[id+"/store/999"]=[{itemId:"raw.logs",q:1}];

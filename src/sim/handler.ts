@@ -122,6 +122,7 @@ export class Handler {
   private survey: Promise<void> | null = null;
   private regionTask: Promise<void> | null = null;
   private corridorTask:Promise<void>|null=null;
+  private lastResourceRegionDay=-1;
   private regionInputs: SurveyInput[] | null = null;
   private replayFrom=0;
   private regionCheckpoint: SaveV4 | null = null;
@@ -233,7 +234,7 @@ export class Handler {
   private surveyResourceRegion():void{
     const c=this.resourceController,view=this.save;
     if(!c||!view||this.regionTask)return;
-    const session=this.posted;let skipped=false;
+    const session=this.posted;this.lastResourceRegionDay=dayOf(view.sim.gameMinutes);let skipped=false;
     const original=view.sim;
     this.post({t:"regionSurvey",pending:true});
     const skip=new Promise<undefined>(resolve=>{this.skipSurvey=()=>{skipped=true;resolve(undefined);};});
@@ -427,7 +428,8 @@ export class Handler {
           this.allowFound=true;this.post({t:"resourceLegacy",present:loaded.legacy});this.post({t:"loaded",save:null,migrated:false});return;
         case "invalid":case "future":this.post({t:"loadFailed",reason:"invalid",raw:loaded.raw});return;
         case "loaded":{
-          const save={...loaded.view,sim:this.settle(loaded.view.sim)};
+          let save={...loaded.view,sim:this.settle(loaded.view.sim)};
+          if(save.sim.weather.fire?.depotCalls?.length)save={...save,sim:dispatchBuckets(save.sim)};
           this.setSave(save);this.layRoadHouses();this.postLoaded(this.save!,false);this.postLife();this.publishResourceRevision();
           this.surveyRegion();this.enrich();return;
         }
@@ -523,7 +525,7 @@ export class Handler {
     this.skipSurvey?.(); this.skipSurvey=null; this.regionCheckpoint=null;
     this.regionInputs = null;
     this.journalWrite = undefined;
-    this.regionTask = null;this.corridorTask=null;
+    this.regionTask = null;this.corridorTask=null;this.lastResourceRegionDay=-1;
     this.postedRev = save ? save.sim.zones.rev : -1;
     this.postedChronicle = save ? save.sim.chronicle : null;
     this.postedFinds = save ? save.sim.finds : null;
@@ -894,13 +896,23 @@ export class Handler {
     const prev = cur.gameMinutes;
     const resource=this.resourceController;
     if(resource){
+      // A paused or not-yet-due poll changes only the wall anchor, not every
+      // authoritative resource body and its political/warehouse projections.
+      if(pace.speed===0||cur.realTime+tickMs(cur.gameMinutes,pace)>now){
+        const anchor=pace.speed===0?Math.max(now,cur.realTime):cur.realTime;
+        if(anchor!==this.save.sim.realTime)this.save={...this.save,sim:{...cur,realTime:anchor}};
+        return;
+      }
       try{
         const view=resource.advance({...this.save,sim:cur},now,pace);
         const sim=kindsChanged(cur.roads,view.sim.roads)?this.settle(view.sim):view.sim;
         this.save={...view,sim};
         if(sim.gameMinutes===prev)return;
         this.postSnapshot();this.refreshLife(cur,sim);this.publishResourceRevision();
-        if(dayOf(prev)!==dayOf(sim.gameMinutes))this.surveyResourceCorridor();
+        if(dayOf(prev)!==dayOf(sim.gameMinutes)){
+          this.surveyResourceCorridor();
+          if(dayOf(sim.gameMinutes)-this.lastResourceRegionDay>=7)this.surveyResourceRegion();
+        }
         if(now-this.persistedAt>=PERSIST_MS){this.persistedAt=now;void this.persist(this.save,true);}
       }catch(e){this.post({t:"error",message:errorText(e)});this.post({t:"saveStatus",failed:true});this.speed=0;}
       return;

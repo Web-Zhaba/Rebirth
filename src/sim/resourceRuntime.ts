@@ -6,7 +6,7 @@ import { validateMarketWorld } from "./worldMarketValidation";
 import { type SaveV5Policy, parseSaveV5 } from "./saveV5";
 import type { FoundRequest, LocalResourceState, SaveV5 } from "./worldTypes";
 import { parseCity, isNum } from "./saveChecks";
-import { parseRoads, parseZones, parseBuildings, parsePeople } from "./save";
+import { parseRoads, parseZones, parseBuildings, parsePeople, validFreshBodyExtras, parseFirstPerson } from "./save";
 import { restoreCanonicalRegionGeometry,validAggregateCorridors,type CertifiedAggregateCorridor } from "./canonRegionSurvey";
 import { rec, createItemLedger, emptyItemLedger, uint } from "./itemLedger";
 import { ITEM_REGISTRY } from "./goods";
@@ -23,7 +23,11 @@ import type { City, SimState, RoadHouses, Stock } from "./types";
 import type { Region } from "./region";
 import type { WeatherState } from "./weather";
 import type { TownRead } from "./resourceRead";
-import { consumptionPlan } from "./resourceNeeds";
+import { freeQ } from "./resourceNeeds";
+import { foodPerDay } from "./people";
+import { needsStats } from "./needs";
+import { firmInbound } from "./shipmentLedger";
+import type { Pair } from "./resourceRead";
 import { dayOf } from "./time";
 import { advanceMarketTick, resourceCaravanView, type ResourceCaravan } from "./resourceMarketRuntime";
 import { promoteMarketTown, type DetailedMarket } from "./marketMaterialization";
@@ -67,10 +71,10 @@ function resource(s:ResourceTownSave):ResourceTown {
   return {settlementId:s.settlementId,gameMinutes:s.gameMinutes,ledger:s.ledger,inventory:s.inventory,economy:s.economy};
 }
 function live(s:ResourceTownSave,now:number,region?:Region):DetailRuntime {
-  const v=resource(s),town:SimState={...s.body,realTime:now,gameMinutes:s.gameMinutes,stock:zeroStock(),stores:{},...(region&&{region})};
+  const v=resource(s),town:SimState={...s.body,realTime:now,gameMinutes:s.gameMinutes,stock:zeroStock(),stores:{},...(s.body.fp&&{fp:parseFirstPerson(s.body.fp,s.body.residents)}),...(region&&{region})};
   return {town:{...town,stock:displayStock(v,town)},resource:v};
 }
-function townBody(raw:unknown):raw is TownBody {
+function townBody(raw:unknown,minute:number):raw is TownBody {
   if(!rec(raw)||!isNum(raw.realTime)||raw.realTime<=0||!uint(raw.rng)||raw.rng>0xffffffff)return false;
   const keys="realTime roads zones wildland wildlife wildlifeTaken combatAnimals wildlifeLoot wildlifeHealth wildlifeDefense wildlifePlayerStrike hunting forageUntil chronicle finds articles buildings clearings fieldPatches nextBuildingId rng incoming attraction coverage landValue summary levers progress weather gov history fp prod".split(" ");
   if(!Object.keys(raw).every(k=>["residents","households","nextPersonId","nextHouseholdId","events",...keys].includes(k)))return false;
@@ -78,7 +82,7 @@ function townBody(raw:unknown):raw is TownBody {
   if(!["clearings","fieldPatches","chronicle","articles","incoming","history","events"].every(k=>Array.isArray(raw[k])))return false;
   if(!parseRoads(raw.roads)||!parseZones(raw.zones))return false;
   const buildings=parseBuildings(raw.buildings,raw.nextBuildingId);if(!buildings)return false;
-  const people=parsePeople(raw,buildings);if(!people)return false;
+  const people=parsePeople(raw,buildings);if(!people||people.events.length!==(raw.events as unknown[]).length||!validFreshBodyExtras(raw,minute,buildings,people.residents))return false;
   for(const [id,b] of Object.entries(raw.buildings)){
     if(!rec(b)||typeof b.paid!=="boolean"||b.paid!==buildings[Number(id)]?.paid||b.level!==buildings[Number(id)]?.level)return false;
     if((b.styleId!==undefined||b.materialProfileId!==undefined)&&(!b.paid||!isStyleStamp(b)))return false;
@@ -94,9 +98,9 @@ function localBody(s:Readonly<Record<string,unknown>>):Record<string,unknown>|nu
 function validLocal(s:Readonly<Record<string,unknown>>,w:Readonly<Record<string,unknown>>):boolean{
   const keys=["settlementId","gameMinutes","ledger","inventory","economy","body","details","regional","revision"];
   const b=s.body;
-  if(Object.keys(s).some(k=>!keys.includes(k))||!townBody(b)||!rec(s.ledger)||!rec(w.settlements)||typeof s.settlementId!=="string")return false;
+  if(Object.keys(s).some(k=>!keys.includes(k))||!uint(s.gameMinutes)||s.gameMinutes%BASE_TICK!==0||!townBody(b,s.gameMinutes)||!rec(s.ledger)||!rec(w.settlements)||typeof s.settlementId!=="string")return false;
   const local=w.settlements[s.settlementId];if(!rec(local)||local.mode!=="localRef"||local.population!==Object.keys(b.residents).length||local.eraId!==b.progress.era||!isNum(s.gameMinutes)||!rec(s.economy))return false;
-  if(s.economy.lastDay!==-1&&s.economy.lastDay!==dayOf(s.gameMinutes)||w.day!==dayOf(s.gameMinutes))return false;
+  if(s.economy.lastDay!==dayOf(s.gameMinutes)&&!(dayOf(s.gameMinutes)===0&&s.economy.lastDay===-1)||w.day!==dayOf(s.gameMinutes))return false;
   if(b.weather.site&&(b.weather.site.lng!==(local.lngLat as number[])[0]||b.weather.site.lat!==(local.lngLat as number[])[1]))return false;
   if(!validResourceEconomy(s.economy,s.ledger as unknown as ResourceTown["ledger"],s.settlementId,id=>Object.hasOwn(b.buildings,id)))return false;
   // No hidden legacy holdings in a nested regional record. Canonical identities
@@ -164,14 +168,26 @@ export function createResourceGame(request:FoundRequest,now:number,survey:Worker
   return parseSaveV5(packResourceGame(runtime),resourceSavePolicy)?{ok:true,runtime}:{ok:false,reason:"invalid-founding-state"};
 }
 export function resourceTownRead(r:ResourceRuntime):TownRead {
-  const a=siteAccess(r.player,r.home),owners=a.stores.map(s=>s.owner),stock=createItemLedger(r.player.ledger,ITEM_REGISTRY,a.capacity).stockTotals(owners);
-  const food=stock.rows.filter(b=>ITEM_REGISTRY[b.itemId].category==="food").reduce((n,b)=>n+b.q,0);
-  const needs=consumptionPlan(r.world.settlements[r.player.settlementId]).foodQ;
-  return {world:worldSummary(r.world),stock,treasuryMinor:r.world.money.balances[tradeAccount(r.player.settlementId)]??0,
-    foodDays:needs?food/needs:null,incoming:Object.values(r.world.shipments).filter(j=>j.to===r.player.settlementId).flatMap(j=>j.cargo),era:r.home.progress.era};
+  const a=siteAccess(r.player,r.home),owners=a.stores.map(s=>s.owner),ledger=r.player.ledger;
+  const stock=createItemLedger(ledger,ITEM_REGISTRY,a.capacity).stockTotals(owners);
+  const items=owners.flatMap(owner=>(ledger.owners[owner]??[]).map(b=>({owner,b})));
+  const food=items.reduce((n,{owner,b})=>n+(ITEM_REGISTRY[b.itemId].category==="food"?freeQ(ledger,owner,b):0),0);
+  const needs=foodPerDay(r.home.residents,r.home.gameMinutes,r.home.levers,r.home.weather)*1000;
+  const groups:{id:string;name:Pair;unit:Pair}[]=[
+    {id:"food",name:["Еда","Food"],unit:["кг","kg"]},
+    {id:"wood",name:["Древесина","Timber"],unit:["м³","m³"]},
+    {id:"stone",name:["Камень и сырьё","Stone and bulk materials"],unit:["т","t"]},
+    {id:"goods",name:["Изделия","Goods"],unit:["экв. мест","slot equivalents"]},
+  ];
+  const supply=groups.map(g=>({name:g.name,unit:g.unit,capacity:owners.reduce((n,o)=>n+a.capacity(o,g.id),0),
+    used:Math.round(100*items.reduce((n,{b})=>{const d=ITEM_REGISTRY[b.itemId];return n+(d.capacityGroup===g.id?b.q/d.quantaPerUnit*d.capacityPerUnit:0);},0))/100}));
+  const stockDetails=items.slice(0,256).map(({owner,b})=>{const id=owner.split("/").at(-1);const location:Pair=id==="0"?["Лагерь","Camp"]:[`Склад №${id}`,`Store #${id}`];return {...b,location};});
+  const health=needsStats(r.home.residents,r.home.households,r.home.gameMinutes),pct=Math.round(health.work*100);
+  const household:Pair=[`Сытость ${Math.round(health.avg.food)}%; тепло ${Math.round(health.avg.warmth)}%`,`Satiety ${Math.round(health.avg.food)}%; warmth ${Math.round(health.avg.warmth)}%`];
+  return {world:worldSummary(r.world),stock:{...stock,truncated:stock.truncated||items.length>stockDetails.length},
+    treasuryMinor:r.world.money.balances[tradeAccount(r.player.settlementId)]??0,foodDays:needs?food/needs:null,
+    incoming:firmInbound(r.world,r.player.settlementId),era:r.home.progress.era,supply,stockDetails,household,work:[`${pct}% рабочей готовности`,`${pct}% work readiness`]};
 }
-
-
 /** Legacy-shaped object is a transient renderer/rule view, never a storage backend. */
 export function resourceGameView(r:ResourceRuntime):SaveV4 {
   const canon=canonicalRegion(r.world,r.city),source=r.region??canon;

@@ -39,11 +39,11 @@ export function physicalStyle(v:ResourceTown,town:SimState,culture:LocalCulture)
  * or fake purchased shelter: if even that is unavailable the family waits. */
 export function resourceShelters(v:ResourceTown,previous:SimState,town:SimState,culture:LocalCulture):SimState {
   const biomeKey=town.weather.site?.biome;
-  if(!biomeKey||!isEraId(town.progress.era))return town;
+  if(!biomeKey||!isEraId(town.progress.era)||previous.households===town.households&&previous.weather.site?.biome===biomeKey)return town;
   let households=town.households;
   for(const [key,h] of Object.entries(town.households)){
-    const shelter=h.shelter;if(!shelter||isStyleStamp(shelter))continue;
-    const old=previous.households[Number(key)]?.shelter;
+    const shelter=h.shelter,old=previous.households[Number(key)]?.shelter;
+    if(!shelter||shelter===old&&!!shelter.styleId&&!!shelter.materialProfileId||isStyleStamp(shelter))continue;
     let stamp=old&&old.kind===shelter.kind&&isStyleStamp(old)?{styleId:old.styleId,materialProfileId:old.materialProfileId}:null;
     if(!stamp){
       const {access,items}=available(v,town,[shelter.x,shelter.y]);

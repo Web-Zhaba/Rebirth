@@ -22,10 +22,28 @@ export const LEGACY_FAMILIES:Readonly<Record<keyof Stock,readonly string[]>>=Obj
   food:FOOD_ORDER,logs:["raw.logs"],planks:["mat.planks"],stone:["raw.stone"],dishes:["goods.dishes"],furniture:["goods.furnishings"],
   clothes:Object.keys(ITEM_REGISTRY).filter(id=>id.startsWith("gear.clothing.")),tools:Object.keys(ITEM_REGISTRY).filter(id=>id.startsWith("gear.tool.")),
 });
-export function projectedStock(access:ResourceAccess):Readonly<Stock>{
+const LEGACY_KEYS=Object.keys(LEGACY_FAMILIES) as (keyof Stock)[];
+const LEGACY_ITEM_FAMILY=new Map<string,keyof Stock>();
+const LEGACY_SCALES:Partial<Record<keyof Stock,number>>={};
+for(const key of LEGACY_KEYS)for(const id of LEGACY_FAMILIES[key]){
+  const scale=ITEM_REGISTRY[id].quantaPerUnit;
+  if(LEGACY_SCALES[key]!==undefined&&LEGACY_SCALES[key]!==scale)throw Error("Inconsistent projection units");
+  LEGACY_SCALES[key]=scale;LEGACY_ITEM_FAMILY.set(id,key);
+}
+/** Pure presentation of selected physical owners. No access-distance work,
+ * and no per-batch scan of every family. Sum integer quanta before division
+ * so the same stores display identically regardless of their haul ordering. */
+export function projectedStoreStock(state:ItemLedgerState,owners:Iterable<string>):Readonly<Stock>{
   const s:Stock={food:0,logs:0,planks:0,stone:0,dishes:0,furniture:0,clothes:0,tools:0};
-  for(const {owner} of access.stores)for(const b of access.state.owners[owner]??[])for(const [k,ids] of Object.entries(LEGACY_FAMILIES))if(ids.includes(b.itemId))s[k as keyof Stock]+=b.q/ITEM_REGISTRY[b.itemId].quantaPerUnit;
+  for(const owner of owners)for(const b of state.owners[owner]??[]){
+    const family=LEGACY_ITEM_FAMILY.get(b.itemId);if(!family)continue;
+    const total=s[family]+b.q;if(!Number.isSafeInteger(total))throw RangeError("Projection exceeds integer range");s[family]=total;
+  }
+  for(const key of LEGACY_KEYS)s[key]/=LEGACY_SCALES[key]??1;
   return Object.freeze(s);
+}
+export function projectedStock(access:ResourceAccess):Readonly<Stock>{
+  return projectedStoreStock(access.state,access.stores.map(s=>s.owner));
 }
 export type EconomicMove={kind:"debit";ids:readonly string[];q:number}|{kind:"credit";batch:Batch};
 export interface MoveResult {ok:boolean;haulHours:number;missing?:string;changes:{owner:string;itemId:string;q:number}[]}

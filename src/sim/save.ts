@@ -654,6 +654,52 @@ function parseWeather(v: unknown, minute: number): WeatherState {
 // Saves from before growth have none of these fields: defaults, not an error. Broken buildings
 // reset the buildings only; a broken generator state or spawn clock is replaced by a default.
 // Saves without (or with broken) residents get the founders back.
+/** V5 current-state validation for nested rule inputs. Unlike V4 migration,
+ * a missing/damaged required part cannot silently replace a simulation body. */
+export function validFreshBodyExtras(raw:Record<string,unknown>,minute:number,buildings:Record<number,Building>,residents:Record<number,Resident>):boolean{
+  const w=raw.weather,p=raw.prod,l=raw.levers,f=raw.finds;
+  const finiteFields=(v:unknown,keys:readonly string[])=>isRecord(v)&&keys.every(k=>isNum(v[k]));
+  const numberTable=(v:unknown)=>isRecord(v)&&Object.entries(v).every(([k,n])=>String(Number(k))===k&&Number.isSafeInteger(Number(k))&&isNum(n)&&n>=0);
+  if(!isRecord(w)||!isRecord(w.now)||!finiteFields(w.now,["temp","cloud","precip","wind"])||typeof w.now.snow!=="boolean"||
+      !finiteFields(w,["soil","snowpack","frozen","ice","gdd","stress","stressDays","frost","crop"])||
+      !finiteFields(w.day,["min","max","rain"])||!finiteFields(w.yesterday,["min","max","rain"]))return false;
+  if(w.site!==null){
+    const site=parseWeatherSite(w.site);
+    if(!site||!isRecord(w.site)||site.lng!==w.site.lng||site.lat!==w.site.lat||site.seed!==w.site.seed||site.elev!==w.site.elev||site.phase!==w.site.phase||site.biome!==w.site.biome)return false;
+  }
+  const front=savedFront(w.front,minute);if(w.front!==undefined&&!front)return false;
+  const incidents=parseIncidents(w,minute,front);
+  if(w.fire!==undefined&&!incidents.fire||w.pendingStrike!==undefined&&!incidents.pendingStrike||w.strike!==undefined&&!incidents.strike||
+    w.depotReturns!==undefined&&(!Array.isArray(w.depotReturns)||w.depotReturns.length!==(incidents.depotReturns?.length??0)))return false;
+  if(w.surface!==undefined&&!isNum(w.surface)||w.frontReady!==undefined&&!isNum(w.frontReady)||w.fireResponse!==undefined&&typeof w.fireResponse!=="boolean")return false;
+  if(!isRecord(p)||!isRecord(p.fields)||!isRecord(p.flags)||!numberTable(p.today)||!numberTable(p.yesterday)||!finiteFields(p.orchard,["year","frost","stress","days","hot"]))return false;
+  const parsedP=parseProd(p),flags=p.flags;
+  if(Object.keys(parsedP.fields).length!==Object.keys(p.fields).length||!isNum(flags.year)||!isNum(flags.rot)||
+    !["sowing","harvest","done","closed","hungry"].every(k=>typeof flags[k]==="boolean")||
+    p.fieldWork!==undefined&&(!isRecord(p.fieldWork)||Object.keys(parsedP.fieldWork??{}).length!==Object.keys(p.fieldWork).length)||
+    p.haul!==undefined&&!numberTable(p.haul)||p.trade!==undefined&&(!Array.isArray(p.trade)||p.trade.length))return false;
+  if(!isRecord(l)||typeof l.strada!=="boolean"||typeof l.adultSchool!=="boolean"||!["normal","reduced","generous"].includes(String(l.rations))||
+    !isNum(l.tolokaReady)||!isRecord(l.jobs)||!JOB_KEYS.every(k=>isPriority((l.jobs as Record<string,unknown>)[k]))||
+    !Array.isArray(l.trade)||l.trade.length!==0||!Array.isArray(l.stallNames)||!l.stallNames.every(s=>typeof s==="string")||
+    l.priority!==null&&(!Number.isSafeInteger(l.priority)||l.priority===0)||
+    l.toloka!==null&&(!isRecord(l.toloka)||!Number.isSafeInteger(l.toloka.site)||l.toloka.site===0||!isNum(l.toloka.until)))return false;
+  if(!isRecord(f)||!isRecord(f.fates)||!["foundations","pois","streets","revealed","features"].every(k=>Array.isArray(f[k])))return false;
+  const found=parseFinds(f);
+  if(!(["foundations","pois","streets","revealed","features"] as const).every(k=>found[k].length===(f[k] as unknown[]).length)||Object.keys(found.fates).length!==Object.keys(f.fates).length)return false;
+  if(!numberTable(raw.coverage)||!numberTable(raw.landValue)||!finiteFields(raw.attraction,["food","mood","jobs","services","score","cap"]))return false;
+  if(!Array.isArray(raw.clearings)||parseClearings(raw.clearings).length!==raw.clearings.length||
+    !Array.isArray(raw.fieldPatches)||parseFieldPatches(raw.fieldPatches,undefined).length!==raw.fieldPatches.length||
+    !Array.isArray(raw.incoming)||parseIncoming(raw.incoming,buildings).length!==raw.incoming.length)return false;
+  if(!Array.isArray(raw.articles)||parseArticles(raw.articles).length!==raw.articles.length||!Array.isArray(raw.chronicle)||parseChronicle(raw.chronicle).length!==raw.chronicle.length)return false;
+  if(raw.summary!==null&&!parseSummary(raw.summary))return false;
+  if(raw.gov!==null&&!parseGov(raw.gov)||!Array.isArray(raw.history)||parseHistory(raw.history).length!==raw.history.length)return false;
+  if(raw.wildland!==undefined&&!savedWildland(raw.wildland))return false;
+  if(raw.wildlife!==undefined&&(!raw.wildland||!Array.isArray(raw.wildlife)||restoreWildlife(raw.wildlife)?.length!==raw.wildlife.length))return false;
+  if(raw.wildlifeTaken!==undefined&&!numberTable(raw.wildlifeTaken)||raw.forageUntil!==undefined&&!numberTable(raw.forageUntil))return false;
+  if(raw.fp!==undefined&&!parseFirstPerson(raw.fp,residents))return false;
+  return true;
+}
+
 function parseGrowth(sim: Record<string, unknown>, city: City, gameMinutes: number) {
   const g: ReturnType<typeof emptyGrowth> & { fp?: FirstPersonState; inventory?: import("./residentInventory").Inventory } = emptyGrowth(seedOf(city.foundedAt), gameMinutes);
   if (sim.buildings !== undefined) {
@@ -703,7 +749,7 @@ function parseGrowth(sim: Record<string, unknown>, city: City, gameMinutes: numb
   return g;
 }
 
-function parseFirstPerson(raw: unknown, residents: Record<number, Resident>): FirstPersonState | undefined {
+export function parseFirstPerson(raw: unknown, residents: Record<number, Resident>): FirstPersonState | undefined {
   if (!isRecord(raw) || !Number.isInteger(raw.residentId)) return undefined;
   const residentId = raw.residentId as number;
   if (!residents[residentId]) return undefined;
