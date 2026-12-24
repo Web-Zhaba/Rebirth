@@ -8,9 +8,8 @@ import type { DemPage } from "../stream/demStream";
 // height at its centre, (i + 0.5) / 256 across the tile, and heights between centres are bilinear. Pages are 258 x 258:
 // texel (i + 1, j + 1) = pixel (i, j), plus a 1-texel border copied from the eight same-zoom neighbours when they are
 // resident (patched in both directions on upload), else clamped from the edge. With the border, bilinear across a tile
-// edge is the exact global bilinear surface and two nodes meeting at the edge compute the same height. terrain.ts
-// clamps instead, but both terrain systems use the same pixel-centre convention. In rugged highlands the renderer also
-// sharpens the DEM in the bake worker; rules continue to read the unmodified geographical source.
+// edge is the same bilinear DEM surface on both sides. The engine and the geographical
+// rules both use the original source elevations in metres, without a separate visual height field.
 
 export const DEM_MAX_ZOOM = 11; // MapLibre's terrain zoom (src/world/nature.ts TERRAIN_ZOOM); deeper nodes reuse z11
 const PINNED_ZOOM = 2; // z0-z2 (21 pages) are never evicted: the fallback of last resort
@@ -176,7 +175,7 @@ export class HeightPages {
     return [];
   }
 
-  // Baked visual height (m, before vertical exaggeration) at a point from the finest page that still has a CPU copy, or null.
+  // Source elevation (m) at a point from the finest page that still has a CPU copy, or null.
   heightAt(lat: number, lng: number): number | null {
     const q = this.cpuPageAt(lat, lng);
     return q ? samplePage(q.cpu, q.fx, q.fy) : null;

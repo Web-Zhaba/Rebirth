@@ -16,6 +16,7 @@ import { EXAGGERATION, NO_PAGE, type Terrain } from "../terrain/terrain";
 import { COVER_TABLE, DETAIL_KINDS, DETAIL_SIZE, DETAIL_SPACING, RUIN_ADD, TREE_SPACING } from "../../world/forestMix";
 import { SPECIES, TREE_KINDS } from "../../world/trees";
 import type { BiomeMap } from "../../world/biomeMap";
+import { biomeId } from "../../world/biomeCatalog";
 import { forestChoices, forestSlotCaps, gpuProfiles, tileForest } from "./forestProfiles";
 import "../frame/frameUniforms";
 import { CASTER_MARGIN, ForestVisibility } from "./forestVisibility";
@@ -71,14 +72,28 @@ const TREE_FAR_CAP = 12_000;
 const MAX_TILES = 20_000;
 const KEEP_TILES = Math.floor((MAX_TILES * 3) / 4);
 const DETAIL_FAR_CAP = 2_000;
-// Sparse exposed bedrock uses the existing boulder slots (meshes and impostors), but reads at mountain scale.
-const CLIFF_ROCK_SPACING = 52;
-const CLIFF_ROCK_CAP = 6_000;
+// Natural talus uses the existing boulder slots (meshes and impostors), at real human scale.
+const CLIFF_ROCK_SPACING = 14;
+export const CLIFF_ROCK_CAP = 1_200;
+export const CLIFF_ROCK_MIN_SIZE = 0.3;
+export const CLIFF_ROCK_MAX_SIZE = 2.2;
 const CLIFF_ROCK_MIN_HEIGHT = 320; // real metres above sea level
 const CLIFF_ROCK_MIN_RELIEF = 90; // real metres across a scatter tile
-const CLIFF_COVER_MASK = COVER_TABLE.reduce((mask, c, i) =>
-  c.key === "wood" || c.key === "unmapped" || c.key === "grass" || (c.key.startsWith("grass/") && c.key !== "grass/wet_meadow") || c.key === "rock" || c.key.startsWith("rock/")
+export const CLIFF_COVER_MASK = COVER_TABLE.reduce((mask, c, i) =>
+  c.key === "unmapped" || c.key === "grass" || c.key === "grass/fell" || c.key === "grass/tundra" || c.key === "grass/heath" || c.key === "grass/scrub" || c.key === "rock" || c.key.startsWith("rock/")
     ? (mask | (1 << (i + 1))) >>> 0 : mask, 0);
+
+export const CLIFF_STONE_MASK = COVER_TABLE.reduce((mask, c, i) =>
+  c.key === "rock" || c.key.startsWith("rock/") ? (mask | (1 << (i + 1))) >>> 0 : mask, 0);
+const CLIFF_ALPINE_BIOMES = ((1 << biomeId("mountainMeadow")) | (1 << biomeId("tundra"))) >>> 0;
+
+// Same snowline curve as the terrain material, using absolute latitude in degrees.
+export function talusSnowline(lat: number): number {
+  const levels = [5000, 5200, 5600, 5800, 4400, 2800, 2000, 1300, 400, 0];
+  const band = Math.max(0, Math.min(9, Math.abs(lat) / 10));
+  const i = Math.min(8, Math.floor(band));
+  return levels[i] + (levels[i + 1] - levels[i]) * (band - i);
+}
 
 export function cliffRockTile(lo: number, hi: number, exaggeration: number): boolean {
   return hi >= CLIFF_ROCK_MIN_HEIGHT * exaggeration && hi - lo >= CLIFF_ROCK_MIN_RELIEF * exaggeration;
@@ -367,7 +382,7 @@ export class Forest implements Drawable {
     this.jobs = this.jobBuffer(256);
     this.maskTexture = this.createMask(null);
 
-    const scatterModule = createShader(device, "forest scatter", scatterWgsl, { CASTER_MARGIN, SLOTS, COUNTERS, COVER_IDS, PROFILES: gpuProfiles.length, SPECIES: SPECIES.length, CLIFF_COVER_MASK, CLIFF_ROCK_MIN_HEIGHT });
+    const scatterModule = createShader(device, "forest scatter", scatterWgsl, { CASTER_MARGIN, SLOTS, COUNTERS, COVER_IDS, PROFILES: gpuProfiles.length, SPECIES: SPECIES.length, CLIFF_COVER_MASK, CLIFF_ROCK_MIN_HEIGHT, CLIFF_ROCK_MIN_SIZE, CLIFF_ROCK_MAX_SIZE, CLIFF_STONE_MASK, CLIFF_ALPINE_BIOMES, CLIFF_ICE_BIOME: biomeId("ice") });
     const compute = (entryPoint: string) => device.createComputePipeline({ label: `forest ${entryPoint}`, layout: "auto", compute: { module: scatterModule, entryPoint } });
     this.scatterPipe = compute("scatter");
     this.finalizePipe = compute("finalize");
@@ -698,7 +713,7 @@ export class Forest implements Drawable {
     const eyeGeo = ecefToGeodetic(view.eye);
     const treeFar = vegetationReach(view, Math.max(...SPECIES.map((_, i) => this.kinds[i].tall)), TREE_FAR_CAP);
     const detailFar = DETAIL_KINDS.map((_, i) => vegetationReach(view, this.kinds[SPECIES.length + i].tall, DETAIL_FAR_CAP));
-    const cliffFar = vegetationReach(view, 18, CLIFF_ROCK_CAP);
+    const cliffFar = vegetationReach(view, 1.5, CLIFF_ROCK_CAP);
     const maxFar = Math.max(treeFar, cliffFar, ...detailFar);
     this.treeFar = treeFar;
     this.detailFar = detailFar;
@@ -829,6 +844,7 @@ export class Forest implements Drawable {
       } else floats.set([0, 0, 0, 0], o + 28);
       floats[o + 32] = w.keep;
       floats[o + 33] = w.cliffFar ?? 0;
+      floats[o + 34] = w.cliffFar ? talusSnowline(t.lat) : 0;
       total += cols * cols;
       count++;
     }

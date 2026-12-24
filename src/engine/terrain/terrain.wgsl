@@ -68,7 +68,7 @@ fn pageHeight(layer: u32, uv: vec2f) -> f32 {
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-// Drawn height: exaggerated, with negative terrain clamped to the sea-level datum.
+// Drawn height in source metres, with negative terrain clamped to the sea-level datum.
 fn drawnHeight(layer: u32, uv: vec2f) -> f32 {
   if (layer == NO_PAGE) {
     return 0.0;
@@ -405,14 +405,15 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     let lat = degrees(asin(clamp(up.z, -1.0, 1.0)));
     var strata = 0.0;
     if (showMaterials && slope > 24.0 && foot < 42.0) {
-      // Fold the beds across the wall, instead of using horizontal altitude stripes.
-      // Both phases repeat exactly at the 2048 m ECEF wrap used by groundGrain.
-      let p = (v.rel + frame.night.yzw) * (6.2831853 / 2048.0);
-      let fold = 36.0 * sin(p.x + p.z) + 17.0 * sin(2.0*p.y - p.x);
-      let bed = (h + fold) / 78.0 + 0.43 * grain.a;
-      let face = abs(fract(bed) - 0.5) * 2.0;
-      let breakLine = 1.0 - smoothstep(0.02, 0.24, face);
-      strata = (0.32 * sin(6.2831853*bed) - breakLine) * (1.0-smoothstep(9.0,42.0,foot));
+      // Mineral joints follow locally sheared rock fabric, not elevation contours. Mip-filtered
+      // solid noise cuts out sections of each joint; nothing changes the mesh or silhouette.
+      // Integer shears retain the 2048 m wrap of the eye-stable ECEF material coordinates.
+      let p = v.rel + frame.night.yzw;
+      let fabric = grainBand(vec3f(p.x + p.z, p.y - p.x, p.z), 256.0, foot * 1.7);
+      let joints = grainBand(vec3f(p.x - p.y, p.y + 2.0*p.z, p.z), 64.0, foot * 2.4);
+      let seam = 1.0 - smoothstep(0.013, 0.085, abs(fabric.a + 0.37 * joints.a));
+      let broken = smoothstep(-0.13, 0.23, grain.a + 0.5 * joints.a);
+      strata = (0.32 * fabric.a - 0.62 * seam * broken) * (1.0 - smoothstep(5.0, 24.0, foot));
     }
     let belts = heightBelts(albedo, h, slope, lat, 1.0 - water, gradient, curve, grain.a, strata);
     albedo = belts.rgb;
@@ -432,7 +433,13 @@ fn fs(v: VsOut) -> @location(0) vec4f {
       let equatorSlope = max(0.0, sign(up.z) * gradient.y);
       let retention = clamp(1.0 - 0.7 * equatorSlope - 1.4 * curve, 0.60, 1.23);
       let depth = gw.x * retention;
-      snow = snowShare(townXY(v.rel), smoothstep(0.5, 0.8, dot(n, up)), depth, foot) * (1.0 - water);
+      // Even a deep local snowpack does not plate an entire cliff in white. A convex
+      // shoulder sheds snow earlier; a concave couloir of the same inclination holds it.
+      let shoulder = clamp(curve * 7.0, -1.0, 1.0);
+      let shedding = smoothstep(22.0, 46.0, slope + 8.0 * shoulder + 2.5 * equatorSlope + 4.0 * grain.a);
+      let exposedStone = smoothstep(0.12, 0.55, relief);
+      let catchSnow = smoothstep(0.5, 0.8, dot(n, up)) * (1.0 - exposedStone * shedding);
+      snow = snowShare(townXY(v.rel), catchSnow, depth, foot) * (1.0 - water);
       albedo = mix(albedo, srgbToLinear(weather.snowCol.rgb) * SNOW_GAIN, snow);
     }
     n = normalize(mix(n, up, ice));

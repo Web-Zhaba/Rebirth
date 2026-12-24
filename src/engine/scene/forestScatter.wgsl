@@ -25,7 +25,7 @@ struct Job {
   hPage: vec4f,  // tile uv -> height page uv: xy offset, z scale
   cPage: vec4f,  // tile uv -> cover page uv
   mask: vec4f,   // tile uv -> game mask uv: xy offset, zw scale (0: the mask does not reach the tile)
-  misc: vec4f,   // x maximum keep, y cliff-rock reach (0 for ordinary scatter)
+  misc: vec4f,   // x maximum keep, y talus reach (0 for ordinary scatter), z permanent snow altitude
   biomes: vec4u, // four packed raster IDs per tile corner
   weights: vec4u, // each corner's bilinear fractions as unorm16 pairs
 };
@@ -303,7 +303,10 @@ fn candidate(idx: u32) -> u32 {
       return REJECTED;
     }
     let altitude = ground / sc.reach.w;
-    if (altitude < ${CLIFF_ROCK_MIN_HEIGHT}.0) {
+    let absLat = abs(degrees(asin(clamp(normalize(cross(job.south, job.east)).z, -1.0, 1.0))));
+    let snowHeight = job.misc.z;
+    let treeHeight = 3900.0 * clamp((72.0 - absLat) / 52.0, 0.0, 1.0);
+    if (biome == ${CLIFF_ICE_BIOME}u || altitude < ${CLIFF_ROCK_MIN_HEIGHT}.0 || altitude >= snowHeight) {
       return REJECTED;
     }
     // Real slope over 24 metres in each direction; clamp to the tile edge.
@@ -318,11 +321,13 @@ fn candidate(idx: u32) -> u32 {
     let dv = (south - north) / ((b.y - a.y) * length(job.south));
     rockSlope = length(vec2f(du, dv));
     rockTurn = atan2(dv, -du);
-    let exposed = select(1.0, 0.28, sc.cover[id].x == 1.0);
+    let mappedRock = (${CLIFF_STONE_MASK}u & (1u << id)) != 0u;
+    let alpineBiome = (${CLIFF_ALPINE_BIOMES}u & (1u << biome)) != 0u;
+    // Unmapped or meadow land needs evidence of an alpine zone and a fold; mapped scree can occur lower.
+    let exposed = select(select(0.13, 0.46, alpineBiome || altitude > treeHeight - 200.0), 0.9, mappedRock);
     // Concave folds and moderate slopes collect talus. The sheer walls mostly remain bare.
     let fold = smoothstep(0.4, 3.0, (east + west + north + south) * 0.25 - altitude);
-    let talus = smoothstep(0.14, 0.40, rockSlope) * (1.0 - smoothstep(0.55, 1.02, rockSlope));
-    let outcrop = 0.09 * smoothstep(0.50, 0.85, rockSlope) * (1.0 - smoothstep(0.9, 1.4, rockSlope));
+    let talus = smoothstep(0.16, 0.36, rockSlope) * (1.0 - smoothstep(0.53, 0.82, rockSlope));
     // Fixed broad patches, smoothly interpolated over the coarse scatter grid. Leave room between clusters.
     let patchUv = vec2f(f32(ci), f32(cj)) / 5.0;
     let cell = vec2u(floor(patchUv));
@@ -330,15 +335,15 @@ fn candidate(idx: u32) -> u32 {
     let n0 = mix(rnd(seed, cell.x, cell.y, 81u), rnd(seed, cell.x + 1u, cell.y, 81u), f.x);
     let n1 = mix(rnd(seed, cell.x, cell.y + 1u, 81u), rnd(seed, cell.x + 1u, cell.y + 1u, 81u), f.x);
     let cluster = smoothstep(0.40, 0.70, mix(n0, n1, f.y));
-    let alpine = smoothstep(${CLIFF_ROCK_MIN_HEIGHT}.0, 600.0, altitude);
-    let chance = 0.52 * exposed * alpine * cluster * (talus * mix(0.28, 1.0, fold) + outcrop);
+    let alpine = smoothstep(${CLIFF_ROCK_MIN_HEIGHT}.0, 600.0, altitude) * (1.0 - smoothstep(snowHeight - 450.0, snowHeight, altitude));
+    let chance = 0.52 * exposed * alpine * cluster * talus * mix(select(0.08, 0.32, mappedRock), 1.0, fold);
     if (h0 >= chance) {
       return REJECTED;
     }
   }
   // the tile's own up (east x south points down): the target's leans by the distance to it, metres at mountain heights
   let up = normalize(cross(job.south, job.east));
-  var p = job.corner + job.east * uv.x + job.south * uv.y + up * (ground - sc.near.z);
+  var p = job.corner + job.east * uv.x + job.south * uv.y + up * (ground - select(sc.near.z, 0.0, cliff));
   let d = length(p);
   let far = select(sc.far[g], job.misc.y, cliff);
   if (d > far) {
@@ -369,15 +374,15 @@ fn candidate(idx: u32) -> u32 {
     size = choices[i].height * (0.6 + 0.6 * rnd(seed, ci, cj, 5u)) * min(2.0, pow(keep, -0.3)) * mix(1.0, 0.14, young);
   } else {
     let t = rnd(seed, ci, cj, s + 3u);
-    size = select(mix(sc.sizes[g - 1u].x, sc.sizes[g - 1u].y, t * t), mix(7.0, 32.0, t * t), cliff);
+    size = select(mix(sc.sizes[g - 1u].x, sc.sizes[g - 1u].y, t * t), mix(${CLIFF_ROCK_MIN_SIZE}, ${CLIFF_ROCK_MAX_SIZE}, t * t), cliff);
   }
   size *= sc.reach.z * fade;
   if (size < 0.05) {
     return REJECTED;
   }
   if (cliff) {
-    // Bury the talus in the slope so even large blocks do not hover over the downhill side.
-    p -= up * ((0.31 + min(0.34, 0.32 * rockSlope)) * size);
+    // Bury a fraction of each stone rather than a fixed depth that hides smaller talus.
+    p -= up * ((0.18 + min(0.20, 0.28 * rockSlope)) * size);
   }
   let centre = p + up * (0.5 * size);
   if (!visible(centre, 0.75 * size)) {

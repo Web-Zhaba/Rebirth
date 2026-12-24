@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cliffRockTile, copyJobsKey, dropOldest, emptyJobsKey, hashWords, sameJobsKey, type JobsKey } from "./forest";
+import { coverIdOf } from "../../world/forestMix";
+import { CLIFF_COVER_MASK, CLIFF_ROCK_CAP, CLIFF_ROCK_MAX_SIZE, CLIFF_ROCK_MIN_SIZE, CLIFF_STONE_MASK, talusSnowline, cliffRockTile, copyJobsKey, dropOldest, emptyJobsKey, hashWords, sameJobsKey, type JobsKey } from "./forest";
 
 // The gate that keeps the forest from rebuilding the same job table every frame (forest.ts update): its parts must see
 // every input, or a change under a standing camera would never reach the scatter.
@@ -24,6 +25,26 @@ const filled = (): JobsKey => {
 };
 
 describe("cliff rock tile prefilter", () => {
+  it("keeps talus below the permanent snow belt and within human scale", () => {
+    expect(CLIFF_ROCK_MIN_SIZE).toBe(0.3);
+    expect(CLIFF_ROCK_MAX_SIZE).toBe(2.2);
+    expect(CLIFF_ROCK_CAP).toBeLessThanOrEqual(1200);
+    expect(talusSnowline(46)).toBeCloseTo(3440);
+    expect(talusSnowline(-46)).toBeCloseTo(3440);
+    expect(talusSnowline(80)).toBe(400);
+    expect(talusSnowline(90)).toBe(0);
+  });
+  it("only allows exposed rock or open, dry cover; gives mapped scree priority", () => {
+    const allowed = (cls: string, sub = "") => (CLIFF_COVER_MASK & (1 << coverIdOf(cls, sub))) !== 0;
+    expect(allowed("rock", "scree")).toBe(true);
+    expect(allowed("grass", "fell")).toBe(true);
+    expect(allowed("wood")).toBe(false);
+    expect(allowed("farmland")).toBe(false);
+    expect(allowed("wetland")).toBe(false);
+    expect(allowed("water")).toBe(false);
+    expect(CLIFF_STONE_MASK & (1 << coverIdOf("rock", "scree"))).not.toBe(0);
+    expect(CLIFF_STONE_MASK & (1 << coverIdOf("grass", "fell"))).toBe(0);
+  });
   it("only sends high, rugged ground to the GPU (in real metres)", () => {
     expect(cliffRockTile(100, 220, 1)).toBe(false);
     expect(cliffRockTile(900, 930, 1)).toBe(false);

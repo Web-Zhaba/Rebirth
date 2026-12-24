@@ -30,7 +30,7 @@ registerWgsl("water", waterWgsl);
 // draw. Lives on the main thread; DEM decoding is in the bake worker. Vertex blocks are built here: with separable trig
 // (nodeMesh.ts) a node costs ~20 us, so a worker round trip would not pay.
 
-export const EXAGGERATION = 1.6; // the old MapLibre relief's
+export const EXAGGERATION = 1; // One source metre is one world metre, for rendering, picking and placement.
 
 const MAX_NODES = 4096; // chunk-table capacity per frame
 const SLOTS = 1024; // resident node vertex blocks
@@ -199,7 +199,7 @@ export class Terrain {
     });
   }
 
-  // Drawn terrain height (exaggerated, sea clamped to 0) from CPU page copies, or null when nothing covers the point.
+  // Drawn terrain height (source metres, sea clamped to 0) from CPU page copies, or null when nothing covers the point.
   groundAt = (lat: number, lng: number): number | null => {
     const h = this.pages.heightAt(lat, lng);
     return h === null ? null : Math.max(h, 0) * EXAGGERATION;
@@ -216,7 +216,7 @@ export class Terrain {
   // Water coverage 0..1 under a point from the drape pages, or null before any page covers it.
   waterAt = (lat: number, lng: number): number | null => this.drape.waterAt(lat, lng);
 
-  // Drawn (exaggerated) height ranges over tiles, from the finest resident page: the quadtree's bounds, the forest's tiles.
+  // Drawn height ranges in source metres over tiles, from the finest resident page: the quadtree's bounds, the forest's tiles.
   readonly ranges: HeightRanges = {
     source: (z, x, y) => this.pages.source(z, x, y),
     version: () => this.pages.version,
