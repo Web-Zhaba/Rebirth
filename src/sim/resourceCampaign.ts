@@ -41,3 +41,7 @@ export function settleResourceCampaign(v:ResourceTown,s:SimState,fedShare:number
   v.economy.activity=next;
   return gate.era===s.progress.era?s:{...s,progress:{...s.progress,era:gate.era}};
 }
+
+export const startResourceResearch=enqueueResourceResearch;
+export const resourceResearchStep=tickResourceKnowledge;
+

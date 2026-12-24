@@ -133,6 +133,11 @@ it("runs the same inherited game work and midnight entrypoints without a writabl
     }return {series,ms:duration};
   }
   const numbers={legacy:run("legacy"),fresh:run("fresh"),preserved:run("preserved")};
+  const stats=(xs:number[])=>{xs.sort((a,b)=>a-b);return {medianMs8:xs[Math.floor(xs.length/2)],p95Ms8:xs[Math.ceil(xs.length*.95)-1]};};
+  const samples:{legacy:number[];fresh:number[];preserved:number[]}={legacy:[],fresh:[],preserved:[]};
+  const order=["legacy","fresh","preserved"] as const;
+  for(let i=0;i<35;i++)for(let j=0;j<3;j++){const k=order[(i+j)%3],ms=run(k).ms;if(i>=5)samples[k].push(ms);}
+  console.info("B_WORKER_TIMINGS "+JSON.stringify({trials:30,days:8,legacy:stats(samples.legacy),fresh:stats(samples.fresh),preserved:stats(samples.preserved)}));
   console.info("B_WORKER_WINTER "+JSON.stringify(numbers));expect(numbers.legacy.series.at(-1)).toBeCloseTo(32.8,4);
   let s=scenario();const v=foundResourceEconomy("s",s),a=townAccess("s",v.ledger,s);
   takeAvailable(a,["food.grain","food.preserved"],3000000);s={...s,stock:displayStock(v,s)};s=produceStep(s,2,1,v);
@@ -140,3 +145,28 @@ it("runs the same inherited game work and midnight entrypoints without a writabl
   const old=displayStock(v,s).stone;const ops=townPhysicalPorts(v,s);expect(ops.repair(s.buildings[1],{stone:.1,logs:0,planks:0})).toBe(1);expect(displayStock(v,s).stone).toBeCloseTo(old-.1);
 });
 
+
+import {payConstructionBill,eligibleConstruction} from "./resourceConstruction";
+import {validResourceProgress} from "./resourceProgress";
+import {validResourceEconomy} from "./resourceValidation";
+import {enqueueResourceResearch,resourceResearchStep} from "./resourceCampaign";
+it("a dry site charges one real structural material or counted earth labour; bad material and unknown research fail closed",()=>{
+  const s=scenario(),v=foundResourceEconomy("s",s),b=building(4,"izba"),p={...b,state:"building" as const,paid:false},
+    materials={logs:1,planks:0,stone:0},a=townAccess("s",v.ledger,s);
+  const x={resources:v,town:s,materialFor:()=>({climate:"dry-hot" as const,options:["raw.stone","raw.logs"],localEarth:true})};
+  const stone=displayStock(v,s).stone;expect(payConstructionBill(x,p,materials,true)?.paidItem).toBe("raw.stone");expect(displayStock(v,s).stone).toBe(stone);
+  expect(payConstructionBill(x,p,materials)?.paidItem).toBe("raw.stone");expect(displayStock(v,s).stone).toBeCloseTo(stone-.6);
+  takeAvailable(a,["raw.stone"],1e6);takeAvailable(a,["raw.logs"],1e6);
+  expect(payConstructionBill(x,p,materials)).toEqual({paidItem:null,hand:2.4,haul:0,styled:true});
+  expect(eligibleConstruction({...x,materialFor:()=>null},p)).toBe(false);expect(payConstructionBill({resources:v,town:s},p,materials)).toBeNull();
+  const safe=initialProgress();expect(validResourceProgress(safe)).toBe(true);
+  for(const node of RESOURCE_KNOWLEDGE) {
+    if(node.era>safe.era)safe.era=node.era;
+    if(node.requires.every(k=>safe.techs.includes(k)))safe.techs.push(node.id);
+  }
+  safe.era=5;expect(validResourceProgress(safe)).toBe(true);expect(validResourceProgress({...safe,techs:[...safe.techs,"bad"]})).toBe(false);
+  s.progress={...initialProgress(),era:2,techs:RESOURCE_KNOWLEDGE.filter(k=>k.era<=2&&k.id!=="townCraft").map(k=>k.id)};
+  const research=enqueueResourceResearch(s,"townCraft");expect(research).not.toBeNull();expect(resourceResearchStep(v,research!,1440).progress.research.active!.done).toBeGreaterThan(0);
+  expect(validResourceEconomy(JSON.parse(JSON.stringify(v.economy)),v.ledger,"s",()=>true)).toBe(true);
+  expect(validResourceEconomy({...v.economy,machineHours:{"99":100}},v.ledger,"s",()=>true)).toBe(false);
+});

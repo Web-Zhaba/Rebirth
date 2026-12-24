@@ -1,7 +1,8 @@
 import { settleResourceCampaign } from "./resourceCampaign";
+import { eligibleConstruction,payConstructionBill,type PhysicalConstruction } from "./resourceConstruction";
 import type { ResourceTown } from "./resourceTown";
 import { receiveHarvest } from "./resourceTown";
-import { actualWork,autoStation,displayStock,householdResources,residentToolHours,siteAccess,paySiteWithHandCosts } from "./resourceLocal";
+import { actualWork,autoStation,displayStock,householdResources,residentToolHours,siteAccess } from "./resourceLocal";
 import { RECIPE_BY_ID } from "./resourceRecipes";
 import { ITEM_REGISTRY } from "./goods";
 import { storePoints,haulMetres } from "./storage";
@@ -176,11 +177,12 @@ export function payMaterials(
   first = false, // the clearings take their crews before the buildings (see clearingsFirst)
   lever?: SiteLever,
   ledger?: Ledger,
-  physical?:{resources:ResourceTown;town:SimState},
+  physical?:PhysicalConstruction,
 ): { buildings: Record<number, Building>; stock: Stock } {
   let out = buildings;
   let st = ledger ? ledger.stock : stock;
-  for (const id of allocateLabor(buildings, personHours, crewHours, clearings, first, lever).keys()) {
+  const paidLever=physical?{...lever,canWork:(b:Building)=>(!lever?.canWork||lever.canWork(b))&&eligibleConstruction(physical,b)}:lever;
+  for (const id of allocateLabor(buildings, personHours, crewHours, clearings, first, paidLever).keys()) {
     let b = buildings[id];
     // A finished house being upgraded is served like a building under construction.
     const up = b.state === "active" ? b.upgrade : undefined;
@@ -189,7 +191,7 @@ export function payMaterials(
     let hand = 0;
     let haul = 0;
     if (m) {
-      if(physical){const cost=paySiteWithHandCosts(physical.resources,physical.town,b,m,HAND_HOURS);hand=cost.hand;haul=cost.haul;}else{
+      if(physical){const cost=payConstructionBill(physical,b,m);if(!cost)continue;hand=cost.hand;haul=cost.haul;if(cost.styled&&physical.stamp)b=physical.stamp(b,cost.paidItem);}else{
       hand = handHours(m, st);
       if (ledger) for (const g of ["logs", "planks", "stone"] as const) haul += ledger.take(g, Math.min(st[g], m[g]), lotFront(b)).haul;
       else {

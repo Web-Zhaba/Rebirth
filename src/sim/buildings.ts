@@ -240,6 +240,7 @@ export const clearingsFirst = (stock: Stock): boolean => stock.logs < BUILDINGS.
 export interface SiteLever {
   priority?: number | null;
   focus?: number | null;
+  canWork?:(b:Building)=>boolean; // optional resource-bill eligibility; a blocked site must not consume the crew
 }
 
 function allocate(buildings: Record<number, Building>, clearings: readonly Clearing[], personHours: number, crewHours: number, first: boolean, lever?: SiteLever) {
@@ -251,7 +252,7 @@ function allocate(buildings: Record<number, Building>, clearings: readonly Clear
     for (const key of Object.keys(buildings)) {
       const b = buildings[Number(key)];
       const rem = remainingLabor(b);
-      if (rem > EPS && !b.awaitsRoad && (b.zone === "res") === homes) sites.push([Number(key), rem, (crewHours * siteCrew(b)) / CREW]);
+      if (rem > EPS && !b.awaitsRoad && (b.zone === "res") === homes && (!lever?.canWork||lever.canWork(b))) sites.push([Number(key), rem, (crewHours * siteCrew(b)) / CREW]);
     }
   if (!first) sites.push(...fell);
   const pi = lever?.priority != null ? sites.findIndex(([id]) => id === lever.priority) : -1;
