@@ -8,6 +8,7 @@ import { allocateLabor, BUILDINGS, floorArea, isFarm, recipeOf, FOUNDING_STOCK, 
 import { assignedHa, assignFields, bears, expectedKg, FIELD, haOf, HARVEST_END_DAY, ORCHARD_YEARS, pruneFieldWork, remainingHours, sowCredit, windowAt, workOf } from "./fields";
 import { DIG, growDig, radiusOf } from "./excavation";
 import { ageOf, foodOutlook, foodPerDay, forageKg, idleResidents, lotFront, MAX_EVENTS, productionScales } from "./people";
+import { residentJobCounts } from "./residentJobs";
 import { haulHours, Ledger } from "./storage";
 import { siteMaterials } from "./maintenanceCost";
 import { adminOf, adminFactor } from "./governance";
@@ -728,8 +729,7 @@ export function marketTraders(s: MarketSource): number {
 // through their seasons, the orchards in their bearing autumn. The fields are the harvest's business (sim/harvest.ts).
 export function foodMakers(s: Pick<SimState, "residents" | "buildings" | "gameMinutes"> & Partial<Pick<SimState, "levers" | "prod" | "progress" | "weather" | "wildland" | "clearings" | "fieldPatches" | "forageUntil" | "wildlife">>): number {
   const length = workLength(s.levers);
-  const hands = new Map<number, number>();
-  for (const r of Object.values(s.residents)) if (r.job !== null) hands.set(r.job, (hands.get(r.job) ?? 0) + 1);
+  const hands = residentJobCounts(s.residents);
   let kg = 0;
   for (const [id, n] of hands) {
     const b = s.buildings[id];
@@ -762,6 +762,7 @@ export function economyStats(s: SimState): EconomyStats {
   const need = foodPerDay(s.residents, s.gameMinutes, s.levers, s.weather);
   const harvest = harvestStats(s);
   const income = foodIncome(s, harvest);
+  const firewood = heatDemand(s);
   const yesterday: Stock = zeroStock();
   for (const [key, n] of Object.entries(s.prod.yesterday)) {
     const b = s.buildings[Number(key)];
@@ -808,14 +809,14 @@ export function economyStats(s: SimState): EconomyStats {
     foodIn: income,
     avgMood: hs > 0 ? moods / hs : 0,
     forage: income.forage,
-    brushwood: brushwood(s, heatDemand(s)),
-    outlook: foodOutlook(s),
+    brushwood: brushwood(s, firewood),
+    outlook: foodOutlook(s, { forage: income.forage, workers: residentJobCounts(s.residents) }),
     eveningWares: eveningRate(s),
     ...(s.prod.trade ? { trade: s.prod.trade } : {}),
     traders: marketTraders(s),
     fieldWork: fieldWork(s.weather),
     buildFactor: buildFactor(s.weather),
-    firewood: heatDemand(s),
+    firewood,
     ...(s.weather.fire && {
       fireCrews: s.weather.fireResponse !== false && isWorkHour(hour, s.levers) ? fireCrewHoursByBuilding(s, 1, productionScales(s)).size : 0,
     }),

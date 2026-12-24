@@ -292,6 +292,29 @@ export function regenerateCells(graph: RoadGraph, fields: readonly Field[], terr
   return cells;
 }
 
+// While surveying we only fill missing terrain. The road, overlap and field
+// decisions are already in the current cells. A pending front cell also shades
+// dry cells behind it, so resolve pending cells in the original depth order.
+export function surveyedZones(z: ZoneState, roads: RoadGraph, samples: Record<string, TerrainInfo>): ZoneState {
+  const terrain = { ...z.terrain, ...samples };
+  const rev = z.rev + 1;
+  // A concurrent edit can have supplied a sample in the meantime. An overwrite
+  // can unblock a whole column, including cells no longer marked pending.
+  if (Object.keys(samples).some((k) => z.terrain[k])) {
+    return { ...z, terrain, rev, cells: regenerateCells(roads, z.fields, terrain) };
+  }
+  let cells = z.cells;
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i];
+    if (c.block !== "pending") continue;
+    const block = terrainBlock(c, terrain) ?? (c.depth > 0 ? cells[i - 1].block : null);
+    if (block === c.block) continue;
+    if (cells === z.cells) cells = cells.slice();
+    cells[i] = { ...c, block };
+  }
+  return { ...z, terrain, rev, cells };
+}
+
 // Terrain grid points still to be sampled.
 export function pendingKeys(cells: readonly LotCell[]): string[] {
   const set = new Set<string>();

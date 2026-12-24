@@ -175,6 +175,7 @@ function savedRegionalLinks(raw: unknown, sites: Set<string>): RegionalLink[] | 
 //   year (`fromV3`).
 // - v4 — the current format. Older shapes inside it ("saves from before goods groups", "before house levels", ...)
 //   are read with their fallbacks by the parsers of save.ts, never rejected: a broken entry is dropped, not the save.
+//   The article parser treats photo lookups from before photoCatalogVersion as pending while preserving the gallery.
 
 // v3 had a 360-day year. Game time and every timestamp stay as they are (the date is re-read in the
 // new calendar); `born` is rescaled so each resident keeps their age in years, school days scale with the year.

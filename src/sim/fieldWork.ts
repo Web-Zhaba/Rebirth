@@ -1,4 +1,5 @@
 import { isCleared } from "./clearing";
+import { makeIdentityCache } from "./memo";
 import { BUILDINGS } from "./buildings";
 import {
   FIELD_WORK_PROFILES,
@@ -502,18 +503,14 @@ export function fieldWorkWorkerAssignments(
   return profile.assignWorkers(sim, b, workerCount, depleted, freshSpots);
 }
 
+const hasFishing = makeIdentityCache((buildings: SimState["buildings"]) =>
+  Object.values(buildings).some((b) => isFieldWorkBuilding(b) && fieldWorkKindOf(b) === "fishing"));
+
 /** Signature of field patches and seasonal ice state used to decide when visual life trips/rests must rebuild. */
 export function fieldWorkSig(sim: Pick<SimState, "fieldPatches" | "buildings" | "weather">): string {
   let depleted = 0;
-  let fishing = false;
   for (const p of sim.fieldPatches) if (p.phase === "depleted") depleted++;
-  for (const b of Object.values(sim.buildings)) {
-    if (isFieldWorkBuilding(b) && fieldWorkKindOf(b) === "fishing") {
-      fishing = true;
-      break;
-    }
-  }
-  const ice = fishing ? (sim.weather.ice > SIGNS.iceAbove ? 1 : 0) : 0;
+  const ice = hasFishing(sim.buildings) && sim.weather.ice > SIGNS.iceAbove ? 1 : 0;
   const { fire, pendingStrike, fireResponse } = sim.weather;
   // Only reservations and assignments move workers. Intensity changes every tick.
   let incident = pendingStrike ? `reserved:${pendingStrike.id}` : "";

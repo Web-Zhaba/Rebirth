@@ -29,6 +29,7 @@ const LINKS: { name: string; href: string; what: string }[] = [
   { name: "NASA SVS / Ernie Wright", href: "https://science.nasa.gov/svs/cgi-moon-kit/", what: L("карта поверхности Луны по данным LRO", "lunar surface map from LRO data") },
   { name: "Astronomy Engine (Don Cross)", href: "https://github.com/cosinekitty/astronomy", what: L("эфемериды Солнца и Луны, MIT", "solar and lunar ephemerides, MIT") },
   { name: "Wikimedia Commons", href: "https://commons.wikimedia.org/", what: L("фотографии с указанием автора и лицензии", "photos with individual credits and licenses") },
+  { name: "PastVu", href: "https://pastvu.com/", what: L("архивные фотографии с привязкой к карте", "geotagged historical photographs") },
 ];
 
 // «Об игре»: every attribution the licences ask for. The source list is CREDITS.md.

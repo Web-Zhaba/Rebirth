@@ -31,6 +31,7 @@ The in-game «Об игре» dialog (the info button at the right end of the to
 - Place and address search: [Photon](https://photon.komoot.io) by komoot, over OpenStreetMap data (© OpenStreetMap contributors, ODbL).
 - Article extracts in the notebook: Wikipedia, CC BY-SA 4.0, each with a link to its article.
 - Archive details: structured data from [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) (CC0). Photos from [Wikimedia Commons](https://commons.wikimedia.org/) carry the file's credit, license, and source link.
+- Nearby historical photographs: [PastVu](https://pastvu.com/). Previews are served by PastVu and link to the original entry.
 
 ## Sky
 

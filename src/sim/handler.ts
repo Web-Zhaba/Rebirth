@@ -1,49 +1,43 @@
+import { SaveQueue } from "./saveQueue";
+import { lifeResidentsChanged } from "./lifeResidents";
+import { toSnapshot } from "./snapshot";
 import { finishedStreets, needsStreetSurvey, needsWorldStreetSurvey } from "./neighborDistrict";
 import { pollTimes, queueSurveyClock, recoverSurveyJournal, type SurveyInput } from "./surveyJournal";
-import { evacuationOrders } from "./evacuation";
-import { houseGoods, refreshServices, serviceStats } from "./coverage";
+import { refreshServices, serviceStats } from "./coverage";
 import { finishAll, grantStock, nextEra, reveal, unlockAll } from "./admin";
 import { advanceTo, tickFraction, tickMs, type Pace, type Speed } from "./clock";
 import { BUILDINGS } from "./buildings";
 import { overTerrain } from "./clearing";
-import { scarcity } from "./heritage";
 import { applyStroke, planStroke, roadSpans } from "./stroke";
-import { museumStaff } from "./museum";
-import { researchView } from "./research";
-import { govView, seatActive } from "./government";
-import { callBlock, setFormCmd } from "./leverCmds";
-import { jobReport } from "./jobReport";
-import { digInfos } from "./excavation";
+import { seatActive } from "./government";
+import { setFormCmd } from "./leverCmds";
 import { computeLife, lifeLayoutChanged } from "./life";
 import { snapshotDelta, type Posted } from "./delta";
-import { regionView } from "./regionView";
 
 import type { RegionSurvey } from "./region";
 import { emptyGrowth, reconcile, seedOf } from "./growth";
-import { freeHomes, isWorkplace, peopleStats, queryBuilding, queryResident, rebalanceJobs, resettleShelterJobs, syncPeople } from "./people";
+import { isWorkplace, queryBuilding, queryResident, rebalanceJobs, resettleShelterJobs, syncPeople } from "./people";
 import { isFlagDesign } from "./heraldry";
-import { inflowPerDay } from "./attraction";
-import { shelterSitesChanged, temporaryShelters } from "./shelters";
+import { shelterSitesChanged } from "./shelters";
 import type { Cmd, FromWorker, ToWorker } from "./protocol";
-import { economyStats, productionInfo } from "./production";
+import { productionInfo } from "./production";
 import { SERVICES, isService } from "./services";
 import { emptyRoads, kindsChanged } from "./roads";
 import { migrateLegacy, parseCity, parseSave } from "./save";
 import { dayOf } from "./time";
-import { hunterViews, wildlifeStep } from "./hunting";
-import { hpOf } from "./wildlifeFight";
+import { wildlifeStep } from "./hunting";
 import type { Wildland } from "./wildland";
 import { startWeather, type WeatherState } from "./weather";
-import { fieldProgress } from "./fields";
 import type { BuildingQuery, ChronicleEntry, ClientSave, Finds, RoadHouses, SaveV4, SimSnapshot, SimState, StoredArticle, TerrainInfo } from "./types";
-import { emptyZones, pendingKeys, qpoint, regenerateCells } from "./zones";
+import { emptyZones, pendingKeys, qpoint, regenerateCells, surveyedZones } from "./zones";
 import { fieldWorkSig, pendingFieldWorkKeys } from "./fieldWork";
-import { applyCmd, finite, rezone } from "./commands";
+import { applyCmd, finite } from "./commands";
 import { buildDialogue } from "./dialogue";
-import { fpViewOf } from "./firstPerson";
 import { makeFrame, type Frame } from "../world/frame";
 import type { BiomeKey } from "../world/biomeCatalog";
 import { L } from "../i18n";
+
+export { toSnapshot };
 
 export interface Storage {
   get(): Promise<unknown>;
@@ -60,39 +54,6 @@ const HIDDEN_SLOW_MS = 5 * 60_000; // a tab hidden this long runs at the slower 
 
 // Errors go to the console of the main thread, which cannot see the worker's stack: send it along.
 const errorText = (e: unknown): string => (e instanceof Error ? (e.stack ?? e.message) : String(e));
-
-// What the main thread sees: aggregates instead of individual residents.
-export function toSnapshot(sim: SimState): SimSnapshot {
-  const { zones: _z, chronicle: _c, residents: _r, households: _h, nextPersonId: _p, nextHouseholdId: _n, prod: _pr, finds: _f, articles: _a, fp: _fp, hunting: _hu, wildlifeTaken: _wt, wildlifeHealth: _wh, wildlifeDefense: _wd, wildlifePlayerStrike: _ws, ...rest } = sim;
-  if (sim.region) rest.region = regionView(sim.region,sim.gameMinutes);
-  const fire = sim.weather.fire;
-  if (fire) {
-    const evacuees = evacuationOrders(sim);
-    if (evacuees.length) rest.weather = { ...sim.weather, fire: { ...fire, evacuees } };
-  }
-  const houseMood: Record<number, number> = {}; // the mean of the families of a house
-  const houseResidents: Record<number, number> = {};
-  const families: Record<number, number> = {};
-  for (const h of Object.values(sim.households)) {
-    if (h.home === null) continue;
-    const n = (families[h.home] ?? 0) + 1;
-    families[h.home] = n;
-    houseMood[h.home] = ((houseMood[h.home] ?? 0) * (n - 1) + h.mood) / n;
-    houseResidents[h.home] = (houseResidents[h.home] ?? 0) + h.members.length;
-  }
-  for (const id in houseMood) houseMood[id] = Math.round(houseMood[id]);
-  const houseGoodsShare = Object.fromEntries(houseGoods(sim.households));
-  const ps = peopleStats(sim);
-  const free = freeHomes(sim.buildings, sim.households, sim.incoming, sim.weather.fire).length;
-  const underway = Object.values(sim.buildings).filter((b) => b.zone === "res" && b.state !== "active").length;
-  return { ...rest, shelters: temporaryShelters(sim.households), people: { ...ps, housing: { tents: ps.tents, free, underway }, jobs: jobReport(sim) }, economy: economyStats(sim), services: serviceStats(sim), houseMood, houseGoods: houseGoodsShare, houseResidents, digs: digInfos(sim), callBlock: callBlock(sim), inflow: inflowNow(sim), research: researchView(sim), heritageMul: scarcity(sim.finds), fieldProgress: fieldProgress(sim), museumStaff: museumStaff(sim), govView: govView(sim), fpView: import.meta.env.DEV ? fpViewOf(sim) : null, hunters: hunterViews(sim), ...(import.meta.env.DEV && sim.fp && { hp: hpOf(sim, sim.fp.residentId) }) };
-}
-
-// The inflow the town draws right now: its free homes and the families a day they bring (attraction.ts).
-function inflowNow(sim: SimState): SimSnapshot["inflow"] {
-  const free = freeHomes(sim.buildings, sim.households, sim.incoming, sim.weather.fire).length;
-  return { free, perDay: inflowPerDay(sim.attraction, free) };
-}
 
 // Who lives or works in a building, with production details for producers.
 function inspect(sim: SimState, id: number): BuildingQuery | null {
@@ -112,6 +73,8 @@ function inspect(sim: SimState, id: number): BuildingQuery | null {
 
 const toClientSave = (save: SaveV4, snap: SimSnapshot): ClientSave => ({ version: 4, city: save.city, sim: { ...snap, zones: save.sim.zones, chronicle: save.sim.chronicle, finds: save.sim.finds, articles: save.sim.articles } });
 const ENRICH_BATCH = 32;
+const ENRICH_PUBLISH = 128;
+const ENRICH_PROGRESS_MS = 50;
 const ENRICH_RETRY_MS = 30_000;
 
 // Looks up land type and slope at a local point. Injected so tests need no network.
@@ -146,8 +109,11 @@ export class Handler {
   private busy = false; // loading, founding or resetting: other messages wait in `queue`
   private queue: ToWorker[] = [];
   private allowFound = true; // the worker only opens a session after acquiring the save lock
-  private writes = Promise.resolve();
-  private saveFailed = false;
+  private readonly writes = new SaveQueue(
+    (save) => this.storage.put(save),
+    (failed) => this.post({ t: "saveStatus", failed }),
+  );
+  private journalWrite?: { inputs: SurveyInput[]; size: number; last?: SurveyInput; done: Promise<void> };
   private enriching: Promise<void> | null = null;
   private survey: Promise<void> | null = null;
   private regionTask: Promise<void> | null = null;
@@ -165,7 +131,7 @@ export class Handler {
   private free = false; // admin: whatever is started finishes at once; session setting
   private firstPersonEnabled = false; // admin: experimental first-person access for this session
   private hiddenAt: number | null = null; // wall time the tab was hidden
-  private persistedAt = 0; // wall time of the last save by tick()
+  private persistedAt = 0; // wall anchor of the most recently scheduled save
 
   constructor(
     private storage: Storage,
@@ -235,7 +201,8 @@ export class Handler {
       if(this.regionInputs===inputs){
         this.regionInputs=null; this.regionCheckpoint=null; this.skipSurvey=null;
         this.post({t:"regionSurvey",pending:false});
-        if(this.save && (region || inputs.length))await this.persist(this.save);
+        this.journalWrite = undefined;
+        if(this.save && (region || inputs.length))await this.persist(this.save, true);
       }
     }).finally(()=>{
       if(this.regionTask!==task)return;
@@ -260,7 +227,7 @@ export class Handler {
   async handle(msg: ToWorker): Promise<void> {
     if(this.regionInputs && !this.busy){
       if(msg.t==="skipRegionSurvey"){this.skipSurvey?.();return;}
-      if(msg.t==="flush"){if(this.save)await this.persist(this.save);return;}
+      if(msg.t==="flush"){if(this.save)await this.persist(this.save, true);return;}
       if(msg.t==="cmd"||msg.t==="speed"||msg.t==="visibility"){
         if(msg.t==="cmd" && (msg.cmd.type==="admin" || msg.cmd.type.startsWith("fp"))){
           this.post({t:"cmdResult",id:msg.id,ok:false,reason:L("Дождитесь обследования соседних поселений","Wait for the regional survey")});return;
@@ -327,7 +294,7 @@ export class Handler {
         case "cmd":
           return await this.command(msg.id, msg.cmd);
         case "flush":
-          if (this.save) await this.persist(this.save);
+          if (this.save) await this.persist(this.save, true);
           return;
         case "speed":
           if (!validSpeed(msg.speed) || !finite(msg.now)) return;
@@ -345,9 +312,10 @@ export class Handler {
           this.busy = true;
           this.skipSurvey?.(); this.skipSurvey=null; this.regionCheckpoint=null;
           this.regionInputs = null;
+          this.journalWrite = undefined;
           this.regionTask = null; // a survey that finishes while storage is clearing must not recreate the town
           try {
-            await this.writes;
+            await this.writes.idle();
             await this.storage.clear();
             this.setSave(null);
             this.allowFound = false; // reset reloads the page before a new town is founded
@@ -382,8 +350,9 @@ export class Handler {
     this.allowFound = false;
     this.skipSurvey?.(); this.skipSurvey=null; this.regionCheckpoint=null;
     this.regionInputs = null;
+    this.journalWrite = undefined;
     this.regionTask = null;
-    await this.writes;
+    await this.writes.idle();
     const raw = await this.storage.get();
     const outstanding=recoverSurveyJournal(raw,now);
     const version = typeof raw === "object" && raw !== null ? (raw as { version?: unknown }).version : undefined;
@@ -460,9 +429,11 @@ export class Handler {
   private setSave(save: SaveV4 | null): void {
     this.save = save;
     this.posted = null;
+    this.enriching = null;
     this.survey = null;
     this.skipSurvey?.(); this.skipSurvey=null; this.regionCheckpoint=null;
     this.regionInputs = null;
+    this.journalWrite = undefined;
     this.regionTask = null;
     this.postedRev = save ? save.sim.zones.rev : -1;
     this.postedChronicle = save ? save.sim.chronicle : null;
@@ -504,14 +475,24 @@ export class Handler {
   }
 
   // Walkers, carts, traffic and lights for the current game day and the families on their way; cosmetic, so a failure only costs the visuals.
+  private refreshLife(before: SimState, after: SimState): void {
+    const from = this.lifeFrom;
+    // Job priorities and trade settings alone don't change the timetable.
+    // A reassignment changes the roster and still refreshes the routes.
+    if (!from || dayOf(after.gameMinutes) !== from.day || after.incoming !== from.incoming ||
+        after.levers.strada !== from.levers.strada || after.levers.toloka !== from.levers.toloka ||
+        fieldWorkSig(after) !== from.fieldWorkSig || lifeResidentsChanged(from.residents, after.residents, after.fp) ||
+        shelterSitesChanged(from.households, after.households) || lifeLayoutChanged(before, after)) this.postLife();
+  }
+
   private postLife(): void {
     if (!this.save) return;
     try {
       const { incoming, residents, levers, households } = this.save.sim;
       const day = dayOf(this.save.sim.gameMinutes);
-      this.lifeFrom = { day, fieldWorkSig: fieldWorkSig(this.save.sim), incoming, residents, levers, households };
       const { trips, rests, traffic, lights } = computeLife(this.save.sim, day);
       this.post({ t: "life", day, trips, rests, traffic, lights });
+      this.lifeFrom = { day, fieldWorkSig: fieldWorkSig(this.save.sim), incoming, residents, levers, households };
     } catch (e) {
       this.post({ t: "error", message: errorText(e) });
     }
@@ -520,7 +501,8 @@ export class Handler {
   // Samples terrain for cells still pending; results are merged and cells regenerated per batch.
   private enrich(): void {
     if (this.enriching || !this.sampler) return;
-    this.enriching = this.enrichLoop().finally(() => {
+    const task = this.enrichLoop().finally(() => {
+      if (this.enriching !== task) return;
       this.enriching = null;
       if (this.failed.size > 0 && !this.retryTimer) {
         this.retryTimer = setTimeout(() => {
@@ -530,6 +512,7 @@ export class Handler {
         }, ENRICH_RETRY_MS);
       }
     });
+    this.enriching = task;
   }
 
   private async enrichLoop(): Promise<void> {
@@ -538,13 +521,19 @@ export class Handler {
       for (;;) {
         const save = this.save;
         if (!save) return;
-        const keys = [...new Set([...pendingKeys(save.sim.zones.cells), ...pendingFieldWorkKeys(save.sim)])].filter((k) => !this.failed.has(k));
+        // A surveyed dry cell behind a failed front cell can still be shaded
+        // "pending". Request only missing samples, or this loop never goes idle.
+        const keys = [...new Set([...pendingKeys(save.sim.zones.cells), ...pendingFieldWorkKeys(save.sim)])]
+          .filter((k) => !this.failed.has(k) && !save.sim.zones.terrain[k]);
         if (keys.length === 0) return;
         const session = this.posted;
         const city = save.city;
         const frame = makeFrame(city.lat, city.lng);
-        const terrainBefore = save.sim.zones.terrain;
+        let changed = false;
+        let pending = 0;
+        let started = performance.now();
         for (let n = 0; n < keys.length; n += ENRICH_BATCH) {
+          if (this.posted !== session) return;
           const got: Record<string, TerrainInfo> = {};
           const failed: string[] = [];
           await Promise.all(
@@ -561,25 +550,35 @@ export class Handler {
           const cur = this.save;
           if (!cur || this.posted !== session) return; // reset or loaded another save meanwhile
           for (const k of failed) this.failed.add(k);
-          if (Object.keys(got).length === 0) continue;
-          const z = cur.sim.zones;
-          const zones = rezone({ ...z, terrain: { ...z.terrain, ...got } }, cur.sim.roads, z.fields);
-          const buildings = reconcile(cur.sim.buildings, cur.sim.roads);
-          this.save = { ...cur, sim: syncPeople({ ...cur.sim, zones, buildings }) };
-          this.layRoadHouses();
-          this.save = { ...this.save, sim: resettleShelterJobs(this.save.sim) };
-          this.postSnapshot();
-          if (shelterSitesChanged(cur.sim.households, this.save.sim.households)) this.postLife();
-          await this.persist(this.save);
-        }
-        // Terrain can make a new foot shortcut possible. Rebuild routes once per completed survey, not per cell.
-        if (this.save && this.posted === session && this.save.sim.zones.terrain !== terrainBefore) {
-          if (Object.values(this.save.sim.buildings).some(isWorkplace)) {
-            this.save = { ...this.save, sim: rebalanceJobs(this.save.sim) };
-            this.postSnapshot();
-            await this.persist(this.save);
+          const count = Object.keys(got).length;
+          if (count) {
+            // Road edits and load reconcile their own geometry. Sampling only
+            // changes ground. Keep the original order of house and shelter claims.
+            const zones = surveyedZones(cur.sim.zones, cur.sim.roads, got);
+            this.save = { ...cur, sim: { ...cur.sim, zones } };
+            this.layRoadHouses();
+            this.save = { ...this.save, sim: resettleShelterJobs(this.save.sim) };
+            changed = true;
+            pending += count;
           }
-          this.postLife();
+          const last = n + ENRICH_BATCH >= keys.length;
+          const updated = this.save!.sim;
+          const moved = shelterSitesChanged(cur.sim.households, updated.households);
+          // Rebuild foot shortcuts once and include any new jobs in the final write.
+          if (last && changed && Object.values(updated.buildings).some(isWorkplace)) {
+            const sim = rebalanceJobs(updated);
+            if (sim !== updated) this.save = { ...this.save!, sim };
+          }
+          const progress = moved || cur.sim.buildings !== updated.buildings ||
+            pending >= ENRICH_PUBLISH || performance.now() - started >= ENRICH_PROGRESS_MS;
+          if ((last && changed) || (pending && progress)) {
+            this.postSnapshot();
+            if (moved || last) this.postLife();
+            await this.persist(this.save!);
+            if (this.posted !== session) return;
+            pending = 0;
+            started = performance.now();
+          }
         }
       }
     } catch (e) {
@@ -595,11 +594,12 @@ export class Handler {
     if (!save || !queued?.length) return;
     let sim = save.sim;
     const keep: RoadHouses[] = [];
+    const pending = new Set<number>();
+    for (const c of sim.zones.cells) if (c.block === "pending") pending.add(c.edge);
     for (const r of queued) {
       const edges = r.edges.filter((e) => Object.hasOwn(sim.roads.edges, e));
       if (edges.length === 0) continue;
-      const on = new Set(edges);
-      if (sim.zones.cells.some((c) => on.has(c.edge) && c.block === "pending")) {
+      if (edges.some((id) => pending.has(id))) {
         keep.push(edges.length === r.edges.length ? r : { ...r, edges });
         continue;
       }
@@ -688,7 +688,7 @@ export class Handler {
       if (r.roads) this.layRoadHouses(); // the houses of the roads drawn «с домами» wait for their ground's survey
       if (r.unchanged) this.post({ t: "cmdResult", id, ok: true }); // nothing new: no save
       else {
-        await this.finishCommand(id, sim, r.ids, r.detail);
+        await this.finishCommand(id, sim, r.ids, r.detail, cmd.type === "fpMove");
         if(this.upgradeRegion && this.regionSurvey && !this.regionTask && this.save && this.corridorOrder(cmd) && this.waitingFrontier(this.save.sim))this.surveyRegion();
       }
     } catch (e) {
@@ -697,40 +697,38 @@ export class Handler {
   }
 
   // Posts, persists and acknowledges a command that already changed this.save.
-  private async finishCommand(id: number, before: SimState, ids?: number[], detail?: string): Promise<void> {
+  private async finishCommand(id: number, before: SimState, ids?: number[], detail?: string, move = false): Promise<void> {
     if (this.free) this.save = { ...this.save!, sim: finishAll(this.save!.sim) };
     const sim = this.save?.sim;
     if (sim && (sim.roads !== before.roads || sim.buildings !== before.buildings || sim.zones !== before.zones || sim.households !== before.households)) {
       this.save = { ...this.save!, sim: resettleShelterJobs(sim) };
     }
     this.postSnapshot();
-    const from = this.lifeFrom;
-    const after = this.save?.sim;
-    if (after && (!from || lifeLayoutChanged(before, after) || fieldWorkSig(after) !== from.fieldWorkSig ||
-        after.incoming !== from.incoming || after.levers !== from.levers || lifeResidentsChanged(from.residents, after.residents, after.fp) ||
-        shelterSitesChanged(from.households, after.households))) this.postLife();
-    await this.persist(this.save!);
+    const save = this.save!;
+    this.refreshLife(before, save.sim);
+    await this.persist(save);
     this.post({ t: "cmdResult", id, ok: true, ...(ids ? { ids } : {}), ...(detail ? { detail } : {}) });
-    this.enrich();
+    // Camera motion never adds lots or field-work sites.
+    if (!move || save.sim.zones !== before.zones || save.sim.buildings !== before.buildings) this.enrich();
   }
 
-  private persist(save: SaveV4): Promise<void> {
-    if(this.regionCheckpoint && this.regionInputs) save=Object.assign({},this.regionCheckpoint,{regionJournal:{anchor:this.regionCheckpoint.sim.realTime,inputs:this.regionInputs.slice()}});
-    // Opening separate IndexedDB transactions can reorder writes. Commit snapshots in the order they were taken.
-    this.writes = this.writes.then(async () => {
-      let failed = false;
-      try {
-        await this.storage.put(save);
-      } catch (e) {
-        failed = true;
-        console.error("save:", e);
-      }
-      if (failed !== this.saveFailed) {
-        this.saveFailed = failed;
-        this.post({ t: "saveStatus", failed });
-      }
-    });
-    return this.writes;
+  private persist(save: SaveV4, barrier = false): Promise<void> {
+    const inputs = this.regionInputs;
+    const checkpoint = this.regionCheckpoint;
+    if (checkpoint && inputs) {
+      // Replay doesn't consume the journal. Only appends and clock-run replacements
+      // change it, so replay can await the exact checkpoint already written.
+      const last = inputs.at(-1);
+      const previous = this.journalWrite;
+      if (!barrier && previous?.inputs === inputs && previous.size === inputs.length &&
+          previous.last === last && !this.writes.hasFailed) return previous.done;
+      const snapshot = { ...checkpoint, regionJournal: { anchor: checkpoint.sim.realTime, inputs: inputs.slice() } };
+      const done = this.writes.write(snapshot, true);
+      this.journalWrite = { inputs, size: inputs.length, last, done };
+      return done;
+    }
+    this.persistedAt = Math.max(this.persistedAt, save.sim.realTime);
+    return this.writes.write(save, barrier);
   }
 
   private pace(now: number): Pace {
@@ -782,40 +780,19 @@ export class Handler {
     }
     this.save = { ...this.save, sim };
     this.postSnapshot();
-    const from = this.lifeFrom;
-    if (!from || dayOf(sim.gameMinutes) !== from.day || fieldWorkSig(sim) !== from.fieldWorkSig || sim.incoming !== from.incoming ||
-        sim.levers !== from.levers || shelterSitesChanged(from.households, sim.households) || lifeResidentsChanged(from.residents, sim.residents, sim.fp) ||
-        lifeLayoutChanged(cur, sim)) this.postLife();
+    this.refreshLife(cur, sim);
     // A built street opens a new physical frontier. Do not fetch every poll, or repeatedly
     // retry failed tiles in a loop. Outstanding surveys use the same ordered input journal.
     if(this.upgradeRegion && this.regionSurvey && !this.regionTask && ((dayOf(prev)!==dayOf(sim.gameMinutes)&&this.waitingFrontier(sim)) || sim.region?.neighbors.some(n=>{
       const before=cur.region?.neighbors.find(p=>p.id===n.id)?.local;
       return n.local && before && n.local.roads!==before.roads && finishedStreets(n.local)>finishedStreets(before) && needsStreetSurvey(n);
     })))this.surveyRegion();
-    // Persist every few wall seconds, not every tick (commands and flush save as well).
+    // Keep scheduled recovery points even during a backlog of commands.
     if (now - this.persistedAt >= PERSIST_MS) {
       this.persistedAt = now;
-      void this.persist(this.save);
+      void this.persist(this.save, true);
     }
   }
 }
 
 const validSpeed = (v: unknown): v is Speed => v === 0 || v === 1 || v === 2 || v === 4;
-
-// Ignore pure needs updates on the first-person avatar so continuous living doesn't resend the whole town's life data every tick.
-function lifeResidentsChanged(prev: SimState["residents"], next: SimState["residents"], fp: SimState["fp"]): boolean {
-  if (prev === next) return false;
-  if (!fp?.active) return true;
-  const prevKeys = Object.keys(prev);
-  const nextKeys = Object.keys(next);
-  if (prevKeys.length !== nextKeys.length) return true;
-  for (const k of nextKeys) {
-    const id = Number(k);
-    if (id === fp.residentId) {
-      const a = prev[id];
-      const b = next[id];
-      if (!a || !b || a.job !== b.job || a.household !== b.household || a.inClass !== b.inClass) return true;
-    } else if (prev[id] !== next[id]) return true;
-  }
-  return false;
-}
