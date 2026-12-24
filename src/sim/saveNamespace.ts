@@ -30,11 +30,19 @@ export async function withResourceSessionV5(opts:{
       if(!active)return Promise.reject(new Error("Session closed"));
       const task=tail.then(()=>fn());tail=task.catch(()=>{});return task;
     }
-    const write=async(v:SaveV5)=>{const checked=structuredClone(v);if(!parseSaveV5(checked,opts.policy))throw new Error("Invalid V5 candidate");await queue.write(checked,true);if(queue.hasFailed)throw new Error("V5 save failed");};
+    // Snapshot synchronously on invocation, not when an older queued write finishes.
+    // The domain is allowed to create a later candidate before this promise settles.
+    function staged(v:SaveV5,fn:(checked:SaveV5)=>Promise<void>):Promise<void> {
+      if(!active)return Promise.reject(new Error("Session closed"));
+      let copy:SaveV5;
+      try{copy=structuredClone(v);}catch(e){return Promise.reject(e);}
+      return serial(()=>fn(copy));
+    }
+    const write=async(checked:SaveV5)=>{if(!parseSaveV5(checked,opts.policy))throw new Error("Invalid V5 candidate");await queue.write(checked,true);if(queue.hasFailed)throw new Error("V5 save failed");};
     const session:ResourceSession={
       load:()=>serial(async()=>{kind=undefined;const raw=await opts.storage.get();const r=classifySaveV5(raw,raw==null?await opts.readLegacyRaw():undefined,opts.policy);kind=r.kind;return r;}),
-      start:(v,confirmed)=>serial(async()=>{if(!confirmed||(kind!=="missing"&&kind!=="legacy"))throw new Error("New V5 game not approved or slot occupied");await write(v);kind="loaded";}),
-      put:v=>serial(async()=>{if(kind!=="loaded")throw new Error("No valid V5 session");await write(v);}),
+      start:(v,confirmed)=>staged(v,async checked=>{if(!confirmed||(kind!=="missing"&&kind!=="legacy"))throw new Error("New V5 game not approved or slot occupied");await write(checked);kind="loaded";}),
+      put:v=>staged(v,async checked=>{if(kind!=="loaded")throw new Error("No valid V5 session");await write(checked);}),
       reset:confirmed=>serial(async()=>{if(!confirmed||kind===undefined)throw new Error("Reset not confirmed");await opts.storage.clear();kind=undefined;}),
       exportLegacy:()=>serial(opts.readLegacyRaw),exportCurrent:()=>serial(()=>opts.storage.get()),
     };

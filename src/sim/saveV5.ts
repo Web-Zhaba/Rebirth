@@ -11,11 +11,11 @@ export interface SaveV5Policy {
   items: ItemRegistry;
   canon(kind:"faction"|"culture"|"leader",id:string):boolean;
   roster(factionIds:readonly string[], settlementIds:readonly string[],seed:number):boolean;
-  localRef(ref:string,settlement:string):boolean;
+  localRef(ref:string,settlement:string,sim:Readonly<Record<string,unknown>>,world:Readonly<Record<string,unknown>>):boolean;
   owner(ref:string,sim:Readonly<Record<string,unknown>>):boolean;
-  resident(id:number):boolean;
-  worldExtension?(world:Readonly<Record<string,unknown>>):boolean;
-  localExtension?(sim:Readonly<Record<string,unknown>>):boolean;
+  resident(id:number,sim:Readonly<Record<string,unknown>>):boolean;
+  worldExtension?(world:Readonly<Record<string,unknown>>,sim:Readonly<Record<string,unknown>>):boolean;
+  localExtension?(sim:Readonly<Record<string,unknown>>,world:Readonly<Record<string,unknown>>):boolean;
 }
 function keysOnly(v:Record<string,unknown>,keys:readonly string[]) {return Object.keys(v).every(k=>keys.includes(k));}
 function table(v:unknown,limit:number,check:(row:Record<string,unknown>,k:string)=>boolean) {
@@ -41,6 +41,11 @@ export function validLedgerV2(raw:unknown,items:ItemRegistry,validOwner:(id:stri
   });
 }
 export function parseSaveV5(raw:unknown,p:SaveV5Policy): SaveV5|null {
+  // A domain-specific extension may inspect a malformed local record. Refuse it
+  // as invalid so recovery keeps its original bytes rather than failing load.
+  try {return checkSaveV5(raw,p);} catch {return null;}
+}
+function checkSaveV5(raw:unknown,p:SaveV5Policy): SaveV5|null {
   if(!rec(raw)||!keysOnly(raw,["version","city","sim","world","roadHouses"])||raw.version!==5||!parseCity(raw.city)||!rec(raw.sim)||!rec(raw.world))return null;
   const s=raw.sim,w=raw.world;
   if(w.canonVersion!==CANON_VERSION||!uint(w.day)||!uint(w.seed)||w.seed>0xffffffff||!cleanId(w.playerSettlementId)||w.playerSettlementId!==s.settlementId||!rec(w.factions)||!rec(w.settlements)||!rec(w.money)||!rec(w.money.balances))return null;
@@ -52,7 +57,7 @@ export function parseSaveV5(raw:unknown,p:SaveV5Policy): SaveV5|null {
   if(!table(towns,4096,(t,id)=>{
     if(t.id!==id||!(t.ownerId===null||has(fac,t.ownerId))||!cleanId(t.cultureId)||!p.canon("culture",t.cultureId)||!lngLat(t.lngLat)||!isEraId(t.eraId)||!uint(t.population)||"local" in t||"region" in t)return false;
     if(t.mode==="aggregate")return !("localRef" in t)&&validRowsV2(t.batches,p.items,1024)&&(t.inventory===undefined||validInventoryV2(t.inventory,p.items,ordinal=>ordinal<=(t.population as number)));
-    if(t.mode!=="localRef"||"batches" in t||"inventory" in t||!cleanId(t.localRef)||localRefs.has(t.localRef)||!p.localRef(t.localRef,id)||!uint(t.revision))return false;
+    if(t.mode!=="localRef"||"batches" in t||"inventory" in t||!cleanId(t.localRef)||localRefs.has(t.localRef)||!p.localRef(t.localRef,id,s,w)||!uint(t.revision))return false;
     localRefs.add(t.localRef);return true;
   })||!has(towns,localTown))return null;
   const player=towns[localTown];if(!rec(player)||player.mode!=="localRef"||!lngLat(player.lngLat)||!rec(raw.city)||player.lngLat[0]!==raw.city.lng||player.lngLat[1]!==raw.city.lat||!p.roster(Object.keys(fac),Object.keys(towns),w.seed))return null;
@@ -62,13 +67,13 @@ export function parseSaveV5(raw:unknown,p:SaveV5Policy): SaveV5|null {
     if(!pos(e.minor)||!uint(total+=e.minor))return false;
     const sh=rec(w.shipments)?w.shipments[k]:null;return rec(sh)&&sh.payment==="money"&&pos(e.minor)&&e.minor===sh.quoteMinor&&e.payer!==e.payee&&has(balances,e.payer)&&has(balances,e.payee);
   }))return null;
-  if(!finite(s.gameMinutes)||s.gameMinutes<0||!validInventoryV2(s.inventory,p.items,p.resident)||!validLedgerV2(s.ledger,p.items,id=>{
+  if(!finite(s.gameMinutes)||s.gameMinutes<0||!validInventoryV2(s.inventory,p.items,id=>p.resident(id,s))||!validLedgerV2(s.ledger,p.items,id=>{
     // Cargo and a resident bag have dedicated physical owners. Never mirror them in local stores.
     const [settlement,kind,local,...rest]=id.split("/");return p.owner(id,s)&&settlement===localTown&&["store","installed","service"].includes(kind)&&!!local&&rest.length===0;
   }))return null;
-  if(p.worldExtension?!p.worldExtension(w):Object.keys(w).some(k=>!["canonVersion","seed","day","playerSettlementId","money","settlements","shipments","territory","factions"].includes(k)))return null;
+  if(p.worldExtension?!p.worldExtension(w,s):Object.keys(w).some(k=>!["canonVersion","seed","day","playerSettlementId","money","settlements","shipments","territory","factions"].includes(k)))return null;
   if("stock" in s||"stores" in s||"region" in s)return null;
-  if(p.localExtension?!p.localExtension(s):Object.keys(s).some(k=>!["ledger","inventory","settlementId","gameMinutes"].includes(k)))return null;
+  if(p.localExtension?!p.localExtension(s,w):Object.keys(s).some(k=>!["ledger","inventory","settlementId","gameMinutes"].includes(k)))return null;
   if(raw.roadHouses!==undefined&&(!Array.isArray(raw.roadHouses)||raw.roadHouses.length>65536||!raw.roadHouses.every(r=>rec(r)&&cleanId(r.template)&&typeof r.only==="boolean"&&Array.isArray(r.edges)&&r.edges.length<=65536&&r.edges.every(pos))))return null;
   return raw as unknown as SaveV5; // wholly validated above; retain approved extension fields verbatim
 }
