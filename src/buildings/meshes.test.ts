@@ -69,6 +69,19 @@ describe("building meshes", () => {
     }
   });
 
+  it("gives all firefighters their own outside station on any road-facing edge", () => {
+    const t = BUILDINGS.fireDepot;
+    const ring = lot(t.along, t.deep);
+    for (const front of [[0, -1], [1, 0], [0, 1], [-1, 0]] as XY[]) {
+      const { workSpots = [], positions, facade } = buildTownModel(ring, t.height, t.id, { front });
+      expect(workSpots).toHaveLength(t.jobs);
+      expect(workSpots.every(s => pointInRing(s.at[0], s.at[1], ring))).toBe(true);
+      expect(workSpots.every(s => s.at[0] * front[0] + s.at[1] * front[1] > 0)).toBe(true);
+      expect(new Set(workSpots.map(s => s.at.join(","))).size).toBe(t.jobs);
+      expect(positions.every(Number.isFinite) && facade.every(Number.isFinite)).toBe(true);
+    }
+  });
+
   it("places market sellers behind both rows of counters, facing the aisle on a rotated lot", () => {
     const t = BUILDINGS.market;
     const ring = turn(lot(t.along, t.deep), 0.8).map(([x, y]): XY => [x + 18, y + 40]);

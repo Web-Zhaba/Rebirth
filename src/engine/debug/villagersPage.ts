@@ -6,8 +6,9 @@ import { L } from "../../i18n";
 // Villagers preview (dev page /dev/villagers.html): a row of residents of different ages on a flat patch, each with a random
 // look from its seed (sex, stature by age, hair, clothes); one action for all. Drag to orbit, wheel to zoom.
 
-const AGES = [1, 3, 6, 10, 14, 18, 25, 33, 41, 52, 63, 74];
-const SPACING = 0.9; // m between figures
+const FIRE_PREVIEW = new URLSearchParams(location.search).has("firefighters");
+const AGES = FIRE_PREVIEW ? [30, 30, 33, 33] : [1, 3, 6, 10, 14, 18, 25, 33, 41, 52, 63, 74];
+const SPACING = FIRE_PREVIEW ? 1.15 : 0.9; // m between figures
 const FOVY = 0.7;
 const ROW_HALF = ((AGES.length - 1) * SPACING) / 2 + 1; // m: half the row and a margin
 const TARGET: Vec3 = [0, 0.85, 0];
@@ -90,7 +91,8 @@ async function main(): Promise<void> {
     list.replaceChildren(...looks.map((l) => el("li", summary(l))));
   };
   const reroll = (): void => {
-    looks = AGES.map((age) => villagerLook(Math.floor(Math.random() * 2 ** 32), age));
+    looks = FIRE_PREVIEW ? AGES.map((age, i) => villagerLook(i < 2 ? 7 : 17, age, i < 2 ? "m" : "f", i % 2 === 1))
+      : AGES.map((age) => villagerLook(Math.floor(Math.random() * 2 ** 32), age));
     crowd();
   };
 
@@ -112,13 +114,17 @@ async function main(): Promise<void> {
   const details = el("details");
   details.append(el("summary", "Жители по возрасту"), list);
   panel.append(row, again, details);
+  if (FIRE_PREVIEW) {
+    panel.replaceChildren(el("h1", "Пожарные · форма II эпохи"), el("p", "Реальные модели жителей. Слева направо: обычный житель, пожарный; обычная жительница, пожарная.", "hint"));
+    Object.assign(panel.style, { width: "290px", top: "16px", left: "16px" });
+  }
   ui.append(panel);
   reroll();
 
   // Orbit around the row: drag to turn and tilt, wheel to zoom. Figures face +z, the camera starts in front of them.
   let yaw = 0;
   let pitch = 0.18;
-  let zoom = 1;
+  let zoom = FIRE_PREVIEW ? 1.5 : 1;
   let drag: { x: number; y: number } | null = null;
   canvas.addEventListener("pointerdown", (e) => {
     drag = { x: e.clientX, y: e.clientY };

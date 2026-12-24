@@ -1,5 +1,5 @@
-import { GATE, PATTERN, prism, revolve, rgb, shade, square } from "../../map/modelGeometry";
-import { body, beam, frameOf, part, pick, splitLot, type Ctx, type TownModel } from "../../map/townKit";
+import { PATTERN, prism, revolve, rgb, shade, square } from "../../map/modelGeometry";
+import { body, beam, edgeBox, frameOf, part, pick, splitLot, type Ctx, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
 
 // A village fire watch: masonry equipment shed, timber alarm tower and an open water tub.
@@ -10,7 +10,14 @@ function depot(c: Ctx): void {
   const timber = pick(c, TOWN_COLORS.planks), stone = pick(c, TOWN_COLORS.stone);
   const red = rgb("#954b37"), dark = rgb("#514035"), brass = rgb("#c69a54");
   body(h, { eaves: 3.2, roof: "gable", rise: 1.65, overhang: 0.25,
-    wall: stone, roofC: red, pat: PATTERN.masonry, doorPat: PATTERN.masonry + GATE, plinth: true });
+    wall: stone, roofC: red, pat: PATTERN.masonry, doorPat: PATTERN.masonry, plinth: false });
+  // Masonry is a separate shader pattern, so the two leaves are actual boards.
+  const gate = street;
+  prism(c.mesh, edgeBox(h.uv, gate, -1.48, 1.48, .001, .12), 0, 2.75, dark, dark);
+  for (const [a, b] of [[-1.3, -.045], [.045, 1.3]]) {
+    prism(c.mesh, edgeBox(h.uv, gate, a, b, .12, .17), .08, 2.57, red, red, PATTERN.boards);
+    for (const z of [.48, 1.95]) prism(c.mesh, edgeBox(h.uv, gate, a, b, .17, .205), z, z + .085, dark, dark);
+  }
 
   // Square lookout rising above the shed's ridge, capped by a small wooden pyramidal roof.
   const tower = [h.cu, h.cv] as const;
