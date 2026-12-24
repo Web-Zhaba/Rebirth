@@ -108,6 +108,7 @@ function trial(c:WorkContext,recipe:RecipeDef,n:number,quality:QualityId,extra:r
   return {state,haul,owners};
 }
 const modes:Record<WorkMode,{speed:number;era:EraId}>={hand:{speed:1,era:1},manufacture:{speed:1.15,era:3},mechanical:{speed:2,era:4},electric:{speed:3,era:5}};
+export function recipeLaborHours(r:RecipeDef,quality:QualityId,mode:WorkMode,seasonal=1){return r.laborHours*QUALITY_COST[quality]/(seasonal*modes[mode].speed);}
 function solve(c:WorkContext,r:RecipeDef,commit:boolean):RecipeResult{
   const q=c.quality??"normal",wanted=c.mode??"hand";
   if(!Number.isFinite(c.hours)||c.hours<0||!Number.isFinite(c.carryHours??0)||(c.carryHours??0)<0||!Object.hasOwn(modes,wanted)||!Object.hasOwn(QUALITY_COST,q))return no(wanted,"invalid");
@@ -125,7 +126,7 @@ function solve(c:WorkContext,r:RecipeDef,commit:boolean):RecipeResult{
   }
   if(mode==="mechanical"&&trial(c,r,1,q,[i("raw.coal",1)]).reason?.id==="raw.coal")fallbackToHand("input","raw.coal");
   const powered=mode==="electric"||mode==="mechanical";
-  const hours=r.laborHours*QUALITY_COST[q]/(seasonal*modes[mode].speed);
+  const hours=recipeLaborHours(r,q,mode,seasonal);
   const work=c.hours+(c.carryHours??0),capCycles=Math.min(source,powered?c.machineService!:Infinity,mode==="electric"?c.powerAvailable!:Infinity,1000000);
   const extra=mode==="mechanical"?[i("raw.coal",1)]:[];
   const first=trial(c,r,1,q,extra);if(!first.state)return {...no(mode,first.reason!.code,first.reason!.id,c.carryHours??0),fallback};

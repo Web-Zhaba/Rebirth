@@ -259,14 +259,17 @@ export const returnedTo = (s: Pick<SimState, "finds">, foundationId: string): bo
 
 // Puts a find to use: seeds raise the fields' yield, machine parts studied feed craft research, rails melted make tools
 // and are gone from the museum for good.
-export function useFind(s: SimState, id: unknown): FateResult {
+export function useFind(s: SimState, id: unknown, salvageRails?:(at:[number,number])=>boolean): FateResult {
   const item = check(s, id);
   if (typeof item === "string") return { ok: false, reason: item };
   if (!item.usable) return { ok: false, reason: L("Эту находку не пустить в дело", "This find cannot be put to use") };
   let out = withFate(s, item.id, "used");
   if (item.kind === "seeds") out = { ...out, progress: { ...out.progress, seeds: (out.progress.seeds ?? 0) + 1 } };
   else if (item.kind === "parts") out = { ...out, progress: { ...out.progress, restored: { ...out.progress.restored, craft: Math.round(((out.progress.restored.craft ?? 0) + FIND.partsWeight) * 100) / 100 } } };
-  else if (item.kind === "rails") out = { ...out, stock: { ...out.stock, tools: out.stock.tools + FIND.railTools } };
+  else if (item.kind === "rails") {
+    if (salvageRails) { if (!salvageRails([item.x,item.y])) return {ok:false,reason:L("Нет места для железа","No room for recovered iron")}; }
+    else out = { ...out, stock: { ...out.stock, tools: out.stock.tools + FIND.railTools } };
+  }
   return { ok: true, sim: out };
 }
 

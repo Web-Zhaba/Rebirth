@@ -274,7 +274,7 @@ export function wildlifeFocus(s: Pick<SimState, "wildlife" | "wildlifeLoot" | "c
   return nearest;
 }
 
-export function playerWildlife(s: SimState, id: number, action: FightFocus["action"]): { ok: true; sim: SimState; detail: string } | { ok: false; reason: string } {
+export function playerWildlife(s: SimState, id: number, action: FightFocus["action"], land?: (kg:number,at:[number,number])=>number): { ok: true; sim: SimState; detail: string } | { ok: false; reason: string } {
   const fp = s.fp;
   if (!fp?.active || !s.residents[fp.residentId]) return { ok: false, reason: L("Нет управляемого жителя", "No controlled resident") };
   if (fp.interior) return { ok: false, reason: L("Сначала выйдите из дома.", "Leave the house first.") };
@@ -284,14 +284,14 @@ export function playerWildlife(s: SimState, id: number, action: FightFocus["acti
   if (action === "collect") {
     const item = s.wildlifeLoot?.[id];
     if (!item || item.until <= s.gameMinutes) return { ok: false, reason: L("Добыча больше недоступна", "The game is no longer available") };
-    const ledger = new Ledger(s);
-    const { stored } = ledger.put("food",item.kg,[fp.x,fp.y]);
+    const ledger = land ? null : new Ledger(s);
+    const stored = land ? land(item.kg,[fp.x,fp.y]) : ledger!.put("food",item.kg,[fp.x,fp.y]).stored;
     if (stored <= 1e-8) return { ok: false, reason: L("Нет места для добычи", "There is no room in the stores") };
     const wildlifeLoot = { ...s.wildlifeLoot };
     if (stored >= item.kg - 1e-8) delete wildlifeLoot[id];
     else wildlifeLoot[id] = { ...item, kg: item.kg - stored };
     const detail = L(`Добыча: ${ru.toLowerCase()} · +${massText(stored)}`, `Game: ${en.toLowerCase()} · +${massText(stored)}`);
-    return { ok: true, detail, sim: { ...s, stock: { ...ledger.stock }, stores: ledger.stores, wildlifeLoot,
+    return { ok: true, detail, sim: { ...s, ...(ledger && {stock:ledger.stock,stores:ledger.stores}), wildlifeLoot,
       events: say(s.events,s.gameMinutes,"food",detail,[fp.x,fp.y]) } };
   }
   if (s.wildlifePlayerStrike?.id === fp.residentId && s.wildlifePlayerStrike.ready > s.gameMinutes)

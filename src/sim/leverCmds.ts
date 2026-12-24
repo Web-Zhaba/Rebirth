@@ -177,15 +177,16 @@ export function callBlock(s: Pick<SimState, "stock" | "buildings" | "households"
   return null;
 }
 
-export function callSettlers(s: SimState): LeverResult {
+export function callSettlers(s: SimState, pay?: (foodKg:number,pieces:number)=>boolean): LeverResult {
   const free = freeHomes(s.buildings, s.households, s.incoming, s.weather.fire);
   const bad = callBlock(s, free.length);
   if (bad) return fail(bad);
+  if (pay && !pay(CALL.food,CALL.goods)) return fail(L("Часть припасов уже зарезервирована", "Some supplies have already been reserved"));
   const house = free[0];
   const [r, rng] = nextRandom(s.rng);
   const arrive = s.gameMinutes + CALL.minMinutes + r * (CALL.maxMinutes - CALL.minMinutes);
   const incoming = [...s.incoming, { house, arrive }].sort((a, b) => a.arrive - b.arrive);
-  const next: SimState = { ...s, rng, incoming, stock: { ...takeGoods(s.stock, CALL.goods)!, food: s.stock.food - CALL.food } };
+  const next: SimState = { ...s, rng, incoming, stock: pay ? s.stock : { ...takeGoods(s.stock, CALL.goods)!, food: s.stock.food - CALL.food } };
   return done(next, L(`Позвали поселенцев: ушло ${CALL.food} кг еды и ${CALL.goods} шт товаров, семья будет в течение суток`, `Settlers called: ${CALL.food} kg of food and ${CALL.goods} goods spent; a family will arrive within a day`));
 }
 

@@ -453,6 +453,7 @@ export function applyFpTalk(
   targetId: number,
   topic: DialogueTopicId,
   acceptFavor?: boolean,
+  shareFood?: (kg:number,at:[number,number])=>boolean,
 ): { ok: true; sim: SimState; detail: string } | { ok: false; reason: string } {
   if (!sim.fp?.active) return { ok: false, reason: L("Режим от первого лица не включён", "First-person mode is not active") };
   if (sim.fp.interior) return { ok: false, reason: L("Сначала выйдите из дома.", "Leave the house first.") };
@@ -518,11 +519,13 @@ export function applyFpTalk(
       nextHouseholds = { ...nextHouseholds, [th.id]: { ...th, mood: clamp100(th.mood + 2) } };
     }
     nextTargetNeeds = { ...nextTargetNeeds, social: clamp100(nextTargetNeeds.social + 10) };
-    if (tn.food < 40 && sim.stock.food >= 0.35) {
+    if (tn.food < 40 && (shareFood ? shareFood(.35,[sim.fp.x,sim.fp.y]) : sim.stock.food >= 0.35)) {
+      if (!shareFood) {
       const ledger = new Ledger(sim);
       ledger.take("food", 0.35, [sim.fp.x, sim.fp.y]);
       nextStock = { ...ledger.stock };
       nextStores = ledger.stores;
+      }
       nextTargetNeeds = { ...nextTargetNeeds, food: clamp100(nextTargetNeeds.food + 30) };
       nextRel = clamp100(nextRel + 10);
       detail = L(`Поделились едой с ${target.first} (+30 сытости жителю, +знакомство)`, `Shared food with ${target.first} (+30 food to villager, +friendship)`);

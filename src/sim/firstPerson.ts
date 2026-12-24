@@ -59,7 +59,7 @@ import { cropOf, workshopMul } from "./tech";
 import { calendar, dayOf } from "./time";
 import { foodInReach, forageFuel, wildFoodKg, wildFoodName } from "./forage";
 import { brushwoodAimMatches, brushwoodInReach, type BrushwoodTarget } from "./brushwood";
-import type { Field, Needs, Resident, SimState, Stock } from "./types";
+import type { Building, Field, Needs, Resident, SimState, Stock } from "./types";
 import { orchardQuality, workFactor } from "./weatherEffects";
 
 const EPS = 1e-9;
@@ -607,23 +607,31 @@ function advanceFavors(
   return { sim: { ...sim, fp: { ...fp, favors: nextFavors } }, ready };
 }
 
-function completeConstructionSite(before: SimState, after: SimState): SimState {
+function completeConstructionSite(before: SimState, after: SimState, physical?:FpResourcePort): SimState {
   let next = after;
   next = { ...next, events: reportBuilt(before.buildings, next.buildings, next.events, next.gameMinutes) };
-  next = completeRestorations(completeExcavations(next));
+  next = completeRestorations(completeExcavations(next,physical?(at,stone)=>{physical.store(next,"raw.stone").put("stone",stone,at)}:undefined));
   next = refreshServices(rebalanceJobs(next));
   return next;
 }
 
+export type FpStore = Pick<Ledger,"stock"|"stores"|"put"|"take">;
+export interface FpResourcePort {
+  store:(s:SimState,output?:string)=>FpStore;
+  construction:(s:SimState,b:Building,m:NonNullable<ReturnType<typeof materialsOf>>)=>{b:Building;hand:number;haul:number}|null;
+  work:(s:SimState,b:Building,h:number,season:number,field:number,wild:number,ripe:boolean)=>{ok:boolean;detail:string;made:number};
+}
 function workOnField(
   sim: SimState,
   f: Field,
   hours: number,
-  ledger: Ledger,
-): { sim: SimState; detail: string; foodMade: number } {
+  ledger: FpStore,
+  physical = false,
+): { sim: SimState; detail: string; foodMade: number; blocked?:boolean } {
   const cal = calendar(sim.gameMinutes);
   const win = windowAt(sim.gameMinutes);
   if (win === null) {
+    if(physical)return {sim,blocked:true,detail:L("Сейчас нет сезонных работ","No seasonal work is due"),foodMade:0};
     ledger.put("food", 0.4, fieldCentroid(f));
     return {
       sim: { ...sim, stock: { ...ledger.stock }, stores: ledger.stores },
@@ -635,6 +643,7 @@ function workOnField(
   const crop = cropOf(sim);
   const rem = remainingHours(f, w, win, crop);
   if (rem <= EPS) {
+    if(physical)return {sim,blocked:true,detail:L("Поле уже обработано","Field work already complete"),foodMade:0};
     ledger.put("food", 0.3, fieldCentroid(f));
     return {
       sim: { ...sim, stock: { ...ledger.stock }, stores: ledger.stores },
@@ -678,6 +687,7 @@ export function performFpWork(
   sim: SimState,
   target: FpWorkTarget,
   quality: number,
+  physical?: FpResourcePort,
 ): { ok: true; sim: SimState; detail: string } | { ok: false; reason: string } {
   if (!sim.fp?.active) return { ok: false, reason: L("Режим от первого лица не включён", "First-person mode is not active") };
   const r = sim.residents[sim.fp.residentId];
@@ -717,14 +727,17 @@ export function performFpWork(
       if (b.state !== "active" && b.awaitsRoad) {
         return { ok: false, reason: L("Сначала достройте дорогу к этому участку", "Build the road to this site first") };
       }
-      const ledger = new Ledger(cur);
+      const ledger = physical?.store(cur) ?? new Ledger(cur);
       let workingB = b;
       const up = workingB.state === "active" ? workingB.upgrade : undefined;
       if (up ? !up.paid : !workingB.paid) {
         const m = up ? upgradeMaterials(workingB) : materialsOf(workingB);
         let hand = 0;
         let haul = 0;
-        if (m) {
+        if(m && physical) {
+          const paid=physical.construction(cur,workingB,m);if(!paid)return {ok:false,reason:L("Не хватает материала для строительства","Construction material is unavailable")};
+          workingB=paid.b;hand=paid.hand;haul=paid.haul;
+        } else if (m) {
           hand = handHours(m, ledger.stock);
           for (const g of ["logs", "planks", "stone"] as const) {
             haul += ledger.take(g, Math.min(ledger.stock[g], m[g]), lotFront(workingB)).haul;
@@ -769,7 +782,7 @@ export function performFpWork(
         buildings: { ...cur.buildings, [b.id]: workingB },
       };
       if (workingB.state === "active" && (prevBuildings[b.id].state !== "active" || workingB.level > prevBuildings[b.id].level)) {
-        cur = completeConstructionSite({ ...cur, buildings: prevBuildings }, cur);
+        cur = completeConstructionSite({ ...cur, buildings: prevBuildings }, cur, physical);
       }
       favorRes = advanceFavors(cur, ["build"], 1, b.id);
       cur = favorRes.sim;
@@ -783,7 +796,8 @@ export function performFpWork(
     } else if (isFarm(b.template)) {
       const assign = assignFields(cur.zones.fields, cur.buildings);
       const mine = cur.zones.fields.filter((f) => assign.get(f.id) === b.id);
-      const ledger = new Ledger(cur);
+      const ledger = physical?.store(cur,"food.grain") ?? new Ledger(cur);
+      if(physical && !mine.length)return {ok:false,reason:L("Нет закреплённого поля","No assigned field")};
       if (mine.length === 0) {
         ledger.put("food", 0.5, lotFront(b));
         cur = { ...cur, stock: { ...ledger.stock }, stores: ledger.stores };
@@ -796,13 +810,21 @@ export function performFpWork(
           win !== null
             ? mine.find((f) => remainingHours(f, workOf(cur.prod.fields, f.id, cal.year), win, crop) > EPS) ?? mine[0]
             : mine[0];
-        const res = workOnField(cur, targetField, hours, ledger);
+        const res = workOnField(cur, targetField, hours, ledger, !!physical);
+        if(res.blocked)return {ok:false,reason:res.detail};
         cur = res.sim;
         detail = res.detail;
       }
       favorRes = advanceFavors(cur, ["food", "work"], 1, b.id);
       cur = favorRes.sim;
-    } else if (recipeOf(b.template)) {
+    } else if (physical && t.resourceRecipes?.length) {
+      const cal=calendar(cur.gameMinutes),mul=isFieldWorkBuilding(b)?fieldWorkYieldFactor(cur,b):1;
+      const out=physical.work(cur,b,hours*workFactor(b.template,cur.weather),cal.season,mul,recipeOf(b.template)?.wildFood?forageFuel(cur,b,t.reach??150):1,bears(b,cur.gameMinutes));
+      if(!out.ok)return {ok:false,reason:out.detail};detail=out.detail;
+      if(out.made>0){cur={...cur,prod:{...cur.prod,today:{...cur.prod.today,[b.id]:(cur.prod.today[b.id]??0)+out.made}}};
+        if(isFieldWorkBuilding(b)){const adv=advanceFieldWork(cur,b,out.made,hours,cur.fieldPatches,cur.prod.fieldWork??{});cur={...cur,fieldPatches:adv.fieldPatches,prod:{...cur.prod,fieldWork:adv.accMap}};}}
+      favorRes=advanceFavors(cur,["work"],1,b.id);cur=favorRes.sim;
+    } else if (recipeOf(b.template) && !physical) {
       const recipe = recipeOf(b.template)!;
       const cal = calendar(cur.gameMinutes);
       const wf = Math.max(0.25, workFactor(b.template, cur.weather));
@@ -902,7 +924,7 @@ export function performFpWork(
     const e = cur.roads.edges[target.id];
     if (!e) return { ok: false, reason: L("Дорога не найдена", "Road not found") };
     const prevRoads = cur.roads;
-    const ledger = new Ledger(cur);
+    const ledger = physical?.store(cur) ?? new Ledger(cur);
     let nextEdge = e;
     if (e.done < e.labor) {
       if (e.stone !== undefined) {
@@ -950,12 +972,16 @@ export function performFpWork(
     const c = cur.clearings.find((x) => x.id === target.id);
     if (!c) return { ok: false, reason: L("Вырубка не найдена", "Clearing not found") };
     if (isCleared(c)) return { ok: false, reason: L("Участок уже расчищен", "Clearing is already done") };
+    let gained=0;
+    if(physical){const l=physical.store(cur,"raw.logs");cur=advanceClearings(cur,new Map([[c.id,hours]]),(at,m3)=>{gained+=l.put("logs",m3,at).stored});}
+    else {
     const beforeLogs = cur.stock.logs;
     cur = advanceClearings(cur, new Map([[c.id, hours]]));
-    const gained = Math.max(0, cur.stock.logs - beforeLogs);
+    gained = Math.max(0, cur.stock.logs - beforeLogs);
     const ledger = new Ledger({ ...cur, stock: { ...cur.stock, logs: beforeLogs } });
     if (gained > 0) ledger.put("logs", gained, [cur.fp!.x, cur.fp!.y]);
     cur = { ...cur, stock: { ...ledger.stock }, stores: ledger.stores };
+    }
     const nowDone = cur.clearings.find((x) => x.id === c.id);
     detail =
       nowDone && isCleared(nowDone)
@@ -966,8 +992,9 @@ export function performFpWork(
   } else if (target.kind === "field") {
     const f = cur.zones.fields.find((x) => x.id === target.id);
     if (!f) return { ok: false, reason: L("Поле не найдено", "Field not found") };
-    const ledger = new Ledger(cur);
-    const res = workOnField(cur, f, hours, ledger);
+    const ledger = physical?.store(cur,"food.grain") ?? new Ledger(cur);
+    const res = workOnField(cur, f, hours, ledger, !!physical);
+    if(res.blocked)return {ok:false,reason:res.detail};
     cur = res.sim;
     detail = res.detail;
     const farmId = assignFields(cur.zones.fields, cur.buildings).get(f.id);
@@ -988,10 +1015,10 @@ export function performFpWork(
     }
     const wf = Math.max(0.35, workFactor(b.template, cur.weather));
     const amount = round2(profile.fp.extractBaseRate * q * Math.max(0.35, eff) * wf);
-    const ledger = new Ledger(cur);
+    const ledger = physical?.store(cur,res.patch.kind==="fishing"?"food.fish":"raw.logs") ?? new Ledger(cur);
     const { stored } = ledger.put(profile.fp.extractGood, amount, [res.patch.x, res.patch.y]);
-    const made = profile.fp.extractGood === "food" ? amount : stored;
-    if (profile.fp.extractGood !== "food" && made <= 1e-4) {
+    const made = !physical && profile.fp.extractGood === "food" ? amount : stored;
+    if ((physical || profile.fp.extractGood !== "food") && made <= 1e-4) {
       return { ok: false, reason: profile.fp.extractStoreFullReason };
     }
     const today = { ...cur.prod.today, [b.id]: (cur.prod.today[b.id] ?? 0) + made };
@@ -1031,8 +1058,10 @@ export function performFpWork(
     const today = dayOf(cur.gameMinutes);
     const forageUntil = Object.fromEntries(Object.entries(cur.forageUntil ?? {}).filter(([, day]) => day > today));
     forageUntil[plant.id] = today + (plant.kind === "mushrooms" ? 2 : 4);
-    const ledger = new Ledger(cur);
-    const { stored } = ledger.put("food", kg, [x, y]);
+    const ledger = physical?.store(cur,"food.produce") ?? new Ledger(cur);
+    // The part eaten on the spot is not also put in the warehouse.
+    const snack=physical?Math.min(kg,.1):0;
+    const { stored } = ledger.put("food", kg-snack, [x, y]);
     const rn = needsOf(cur.residents[r.id]);
     cur = withNeeds({ ...cur, forageUntil, stock: { ...ledger.stock }, stores: ledger.stores }, r.id, {
       ...rn,
@@ -1046,7 +1075,7 @@ export function performFpWork(
       return { ok: false, reason: L("Подойдите к дереву в лесу и наведитесь на него", "Move close to a tree in the woods and aim at it") };
     }
     const m3 = round2(0.35 * q);
-    const ledger = new Ledger(cur);
+    const ledger = physical?.store(cur,"raw.logs") ?? new Ledger(cur);
     const { stored } = ledger.put("logs", m3, [cur.fp!.x, cur.fp!.y]);
     cur = { ...cur, stock: { ...ledger.stock }, stores: ledger.stores };
     detail = L(`Собран хворост: +${round2(stored)} м³ брёвен`, `Gathered brushwood: +${round2(stored)} m³ logs`);
@@ -1097,6 +1126,7 @@ export function finishFpSleep(sim: SimState, buildingId?: number): { sim: SimSta
 export function performFpNeed(
   sim: SimState,
   action: FpNeedAction,
+  physical?: FpResourcePort,
 ): { ok: true; sim: SimState; detail: string; sleepTicks?: number } | { ok: false; reason: string } {
   if (!sim.fp?.active) return { ok: false, reason: L("Режим от первого лица не включён", "First-person mode is not active") };
   const r = sim.residents[sim.fp.residentId];
@@ -1119,7 +1149,7 @@ export function performFpNeed(
   if (blocked) return { ok: false, reason: blocked.reason };
 
   if (action.kind === "eat") {
-    const ledger = new Ledger(sim);
+    const ledger = physical?.store(sim) ?? new Ledger(sim);
     if (ledger.stock.food < 0.35 - EPS) {
       return { ok: false, reason: L("На складе нет еды — добудьте провизию или соберите дикоросы", "No food in store — produce food or forage in the wild") };
     }
@@ -1170,7 +1200,7 @@ export function performFpNeed(
 
   if (action.kind === "warm") {
     const temp = sim.weather.now.temp;
-    const ledger = new Ledger(sim);
+    const ledger = physical?.store(sim) ?? new Ledger(sim);
     if (temp < 15) {
       if (ledger.stock.logs < 0.02 - EPS) {
         return { ok: false, reason: L("Нет дров — нарубите леса или наберите хвороста", "No firewood — chop timber or gather brushwood") };
