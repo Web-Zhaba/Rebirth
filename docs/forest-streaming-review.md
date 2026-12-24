@@ -83,4 +83,3 @@ GPU layer capacity. JS heap snapshots are not process RAM or full VRAM.
 
 Evidence includes original/fixed warm, offline and recovered PNGs from the actual
 engine, raw frame/request/coordinate logs and the exact reproducer scripts.
-

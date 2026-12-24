@@ -38,4 +38,3 @@ export function source(z: number, x: number, y: number): Promise<DrapeSource> {
   while (sources.size > SOURCES) sources.delete(sources.keys().next().value!);
   return p;
 }
-
