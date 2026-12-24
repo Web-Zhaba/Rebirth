@@ -35,8 +35,19 @@ function blockTest(n:Neighbor,s:SimState,player?:NeighborBuildPolicy){
 }
 export function needsStreetSurvey(n:Neighbor,player?:NeighborBuildPolicy){
  const s=n.local;if(!s)return false;
+ // A purchased road is authoritative. Never replace its project while the workers are building it;
+ // completion has its own topology wake. Only not-yet-started, positively surveyed corridors can go stale.
+ if(n.expansion && Object.values(s.roads.edges).some(e=>e.done<e.labor))return false;
  if(n.surveyedStreets!==finishedStreets(s))return true;
- if(n.expansion)return false;
+ if(n.expansion){
+  const nodes=Object.values(s.roads.nodes),close=(p:Pt)=>nodes.some(node=>Math.hypot(node.x-p[0],node.y-p[1])<.1);
+  const blocked=blockTest(n,s,player);
+  return [n.expansion,...(n.expansion.alternatives??[])].every(p=>{
+   if(!close(p.from)||close(p.to))return true;
+   const r=addRoad(s.roads,[p.from,p.to],"dirt",1,[p.labor]);
+   return !r.ok || blocked({from:p.from,to:p.to,r});
+  });
+ }
  const search=n.frontierSearch;if(!search)return true; // one-time migration of older terminal negatives
  if(search.next>0)return dayOf(s.gameMinutes)>search.day;
  // A proven water-only dead end has no gates. No terrain or network call is needed to recheck geometry.

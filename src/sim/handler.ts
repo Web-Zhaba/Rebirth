@@ -187,9 +187,15 @@ export class Handler {
     return startWeather({ lat: city.lat, lng: city.lng, elev: finite(height) ? height : 0, biome, seed: seedOf(city.foundedAt), phase: city.lat < 0 ? 0.5 : 0 }, t);
   }
 
+  // These player orders can change a building/field footprint or a reserved road corridor.
+  private corridorOrder(cmd:Cmd):boolean {
+    return cmd.type==="addRoad"||cmd.type==="upgradeRoad"||cmd.type==="removeRoad"||
+      cmd.type==="placeBuilding"||cmd.type==="demolish"||cmd.type==="addField"||cmd.type==="removeField";
+  }
+
   private waitingFrontier(sim:SimState):boolean {
     const origin=sim.region?.origin;
-    return !!origin && !!sim.region?.neighbors.some(n=>n.frontierSearch&&!n.expansion&&needsWorldStreetSurvey(n,origin,sim));
+    return !!origin && !!sim.region?.neighbors.some(n=>(n.frontierSearch || (n.expansion && n.surveyedStreets!==undefined))&&needsWorldStreetSurvey(n,origin,sim));
   }
 
   private surveyRegion(restored?:SurveyInput[]): void {
@@ -236,7 +242,7 @@ export class Handler {
       this.regionTask=null;
       // A street can finish while the input journal is replayed. Renew that new
       // frontier once (not a failed survey whose graph never changed).
-      const changedDuringReplay=surveyed && this.save && (dayOf(minute)!==dayOf(this.save.sim.gameMinutes)||inputs.some(e=>e.t==="cmd"&&(e.cmd.type==="demolish"||e.cmd.type==="removeRoad"||e.cmd.type==="removeField")));
+      const changedDuringReplay=surveyed && this.save && (dayOf(minute)!==dayOf(this.save.sim.gameMinutes)||inputs.some(e=>e.t==="cmd"&&this.corridorOrder(e.cmd)));
       if((changedDuringReplay && this.save && this.waitingFrontier(this.save.sim)) || existing && this.save?.sim.region?.neighbors.some(n=>{
         const old=existing.neighbors.find(a=>a.id===n.id)?.local;
         return old && n.local && needsStreetSurvey(n) && finishedStreets(n.local)>finishedStreets(old);
@@ -683,7 +689,7 @@ export class Handler {
       if (r.unchanged) this.post({ t: "cmdResult", id, ok: true }); // nothing new: no save
       else {
         await this.finishCommand(id, sim, r.ids, r.detail);
-        if(this.upgradeRegion && this.regionSurvey && !this.regionTask && this.save && (cmd.type==="demolish"||cmd.type==="removeRoad"||cmd.type==="removeField") && this.waitingFrontier(this.save.sim))this.surveyRegion();
+        if(this.upgradeRegion && this.regionSurvey && !this.regionTask && this.save && this.corridorOrder(cmd) && this.waitingFrontier(this.save.sim))this.surveyRegion();
       }
     } catch (e) {
       reject(e instanceof Error ? e.message : String(e));
