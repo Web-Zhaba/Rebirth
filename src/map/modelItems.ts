@@ -10,6 +10,7 @@ import type { Light } from "./life";
 import { buildScaffold, type Model, type XY } from "./modelGeometry";
 import { drapeRoad, seatBridge, seatBuilding, seatDrape, seatPier, seatTerrace, type Ground } from "./groundSeat";
 import { buildRoadModel } from "./roadModels";
+import { approachMesh } from "./approachMesh";
 import { buildJunctionModel, type RoadJunction } from "./roadJunctions";
 import { buildShelterModel } from "./shelterModels";
 import { buildTownModel, townSeat } from "./townModels";
@@ -33,7 +34,7 @@ export interface ModelItem {
   height: number;
   kind: string;
   progress: number;
-  style: "heritage" | "town" | "road" | "junction" | "patch" | "field" | "shelter";
+  style: "heritage" | "town" | "road" | "approach" | "junction" | "patch" | "field" | "shelter";
   level?: number; // town: 2 for a rebuilt house
   flag?: FlagDesign; // the town hall's colours
   front?: XY | null; // town: unit vector towards the street (the door side)
@@ -69,7 +70,7 @@ export function coverOf(items: readonly { ring: readonly XY[] }[]): XY[] {
 const BRIDGES = new Set(["footbridge", "bridge", "stonebridge"]);
 // Flat roads and aprons lie on the ground and are drawn without depth writes; bridges stand up (deck over piles, arches,
 // parapets) and need depth like buildings do (townMesh.ts).
-export const isFlatRoad = (it: ModelItem): boolean => it.style === "junction" || (it.style === "road" && !BRIDGES.has(it.kind));
+export const isFlatRoad = (it: ModelItem): boolean => it.style === "approach" || it.style === "junction" || (it.style === "road" && !BRIDGES.has(it.kind));
 const PLINTH = TOWN_COLORS.stone[1];
 
 // An item's model on the relief (ground: town metres -> exaggerated ground height; null: flat ground).
@@ -82,7 +83,7 @@ export function seatedModelOf(it: ModelItem, ground: Ground | null): Model {
   }
   const m = modelOf(it);
   if (!ground) return m;
-  if (it.style === "junction") return drapeRoad(m, ground);
+  if (it.style === "approach" || it.style === "junction") return drapeRoad(m, ground);
   if (it.style === "shelter") return seatDrape(m, ground);
   if (it.style === "town") {
     const mode = townSeat(it.kind);
@@ -103,6 +104,7 @@ export function modelOf(it: ModelItem): Model {
     return buildFieldPatchModel(cx, cy, it.radius ?? 9, it.kind, it.seed ?? 1, null);
   }
   // the road items always give a junction item its arms; the style alone cannot carry them
+  if (it.style === "approach") return approachMesh(it.ring);
   if (it.style === "junction") return buildJunctionModel(it.junction!);
   if (it.style === "shelter") return buildShelterModel(it.ring, it.height, it.kind);
   if (it.style === "road") return buildRoadModel(it.ring, isRoadKind(it.kind) ? it.kind : "path", { start: it.ends?.[0], end: it.ends?.[1] });
@@ -145,6 +147,7 @@ export const keyOf = (it: ModelItem, p: number, k: number): string => {
     return `field|${f?.worked ? 1 : 0}|${f?.harvBand ?? 0}|${f?.ploughed ? 1 : 0}|${gt}|${it.seed ?? 0}|${ring}`;
   }
   if (it.style === "patch") return `patch|${it.kind}|${it.seed ?? 0}|${it.radius ?? 9}|${ring}`;
+  if (it.style === "approach") return `approach|${ring}`;
   if (it.style === "road") return `road|${it.kind}|${it.ends?.map((e) => (e ? 1 : 0)).join("") ?? ""}|${ring}`;
   if (it.style === "junction") return `junction|${it.junction ? armKey(it.junction) : ""}|${ring}`;
   if (p < 1) return `site|${it.height}|${p}|${ring}`;

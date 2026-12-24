@@ -20,6 +20,8 @@ import { TREE_KINDS, TREES_FROM_ZOOM } from "../../map/treeScatter";
 import { canopySnow, WIND_DIR } from "../../map/weatherMath";
 import { ruinsShown } from "../ruinsShown";
 import { shelterClearings } from "../layers/shelters";
+import { approaches } from "../layers/approaches";
+import { APPROACH_CLEAR_WIDTH } from "../../map/approachMesh";
 import { mppAtZoom } from "../view";
 
 // The forest on the engine (engine/scene/forest.ts): the old tree layer's models, look and rules, grown on the GPU
@@ -71,6 +73,7 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
     void frame.value;
     void buildingSet.value; // lots never move: only a building that appears or goes changes the mask
     void roadShape.value;
+    void approaches.value;
     void zones.value;
     void clearingSteps.value;
     void shelterClearings.value;
@@ -188,6 +191,8 @@ function buildMask(tf: Frame, ruins: readonly { ring: [number, number][] }[] | n
       const b = g.nodes[e.b];
       if (a && b) lines.push({ a: [a.x, a.y], b: [b.x, b.y], w: (ROAD_KINDS[e.kind]?.width ?? 3) + 4 });
     }
+  for (const { pts } of approaches.peek()) for (let i = 1; i < pts.length; i++)
+    lines.push({ a: pts[i - 1], b: pts[i], w: APPROACH_CLEAR_WIDTH });
   const z = zones.peek();
   const polys = [
     ...shelterClearings.peek().map((pts) => ({ pts, share: 1 })),

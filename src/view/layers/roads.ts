@@ -6,6 +6,7 @@ import { frame, roads, stock } from "../../simClient";
 import type { ModelItem } from "../../map/modelItems";
 import { roadChains, type RoadChain, type RoadState } from "../../map/roadChains";
 import { roadJunctions } from "../../map/roadJunctions";
+import { approaches } from "./approaches";
 
 // Roads for every renderer: chains of the graph by kind and state, the model items of the built ones (3D ribbons and the
 // aprons where roads meet), and the chains still under construction as lines in lng/lat for the 2D drawing. Built roads
@@ -51,7 +52,7 @@ export const roadItems: ReadonlySignal<ModelItem[]> = computed(() => {
   const list = chains.value;
   const g = roads.value;
   const state = edgeState.value;
-  if (!list || !g || !state) return lastItems;
+  if (!list || !g || !state) { lastSig = ""; return (lastItems = []); }
   const built = list.filter((ch) => ch.state === "built");
   const junctions = roadJunctions(g, (e) => state.of(e) === "built");
   const nodes = new Set(junctions.map((j) => j.node));
@@ -64,6 +65,8 @@ export const roadItems: ReadonlySignal<ModelItem[]> = computed(() => {
     style: "road",
     ends: [nodes.has(ch.nodes[0]), nodes.has(ch.nodes[ch.nodes.length - 1])],
   }));
+  // Draw the dirt beneath road ribbons: a path can meet stone without painting brown over it.
+  out.unshift(...approaches.value.map(({ id, pts }): ModelItem => ({ id: "approach:" + id, ring: pts, kind: "frontage", height: 0, progress: 1, style: "approach" })));
   for (const j of junctions)
     out.push({ id: `junction${j.node}`, ring: [j.p], height: 0, kind: j.arms[0].kind, progress: 1, style: "junction", junction: j });
   const sig = itemSig(out);

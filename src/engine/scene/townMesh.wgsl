@@ -370,13 +370,21 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   let ay = max(fwidth(v.f.y), 1e-4);
   let axy = max(max(fwidth(v.xy.x), fwidth(v.xy.y)), 1e-4);
   let surface = i32(v.f.w + 0.5);
-  let code = surface & 63;
+  let wornApproach = (surface & 63) == 40;
+  let code = select(surface & 63, 30, wornApproach);
   let isRoad = code >= 30 && code < 38;
   let dk = select(0, code / 10, code < 30); // 1 door, 2 gate
   let p = code - dk * 10;
   var col = v.c;
   var shingleGrain = 1.0;
   let n = normalize(v.n);
+  if (wornApproach) {
+    // Sparse flecks of soil meet the grass outside the compacted centre. Local metres keep the verge still.
+    let across = abs(v.f.y) * 2.0 / max(v.f.z, 0.01);
+    let coarse = vnoise(v.xy * 3.8);
+    let fine = mix(vnoise(v.xy * 15.0), 0.5, smoothstep(0.03, 0.16, axy));
+    if (across > 0.63 + 0.36 * coarse + 0.17 * fine) { discard; }
+  }
   if (isRoad) {
     col = road(v.c, code, v.f, z, v.xy, aw, ay, az, axy);
     if ((code == 30 || code == 31 || code == 35 || code == 37) && axy < 0.5) {
