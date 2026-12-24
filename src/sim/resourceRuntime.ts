@@ -33,6 +33,7 @@ import { advanceMarketTick, resourceCaravanView, type ResourceCaravan } from "./
 import { promoteMarketTown, type DetailedMarket } from "./marketMaterialization";
 import { applyResourceEvent } from "./resourceEvents";
 import { step, tickMs, capGap, type Pace, BASE_TICK } from "./clock";
+import { forkResourceTown } from "./resourceDraft";
 import { isEraId } from "./epochDefs";
 import type { SaveV4 } from "./types";
 
@@ -215,10 +216,10 @@ export function syncLocalWorld(r:ResourceRuntime):ResourceRuntime {
 }
 /** Clock authority: each existing local exactly 10 minutes, then D moves previous shipments and settles the calendar. */
 export function advanceResourceStep(r:ResourceRuntime,realDelta:number,sleeping=false):ResourceRuntime {
-  const player=structuredClone(r.player),details:Record<string,DetailRuntime>={};
+  const player=forkResourceTown(r.player),details:Record<string,DetailRuntime>={};
   const home={...step(r.home,sleeping,player,r.world.settlements[player.settlementId]),realTime:r.home.realTime+realDelta};
   for(const [ref,d] of Object.entries(r.details)){
-    const resource=structuredClone(d.resource),town={...step(d.town,false,resource,r.world.settlements[resource.settlementId]),realTime:home.realTime};
+    const resource=forkResourceTown(d.resource),town={...step(d.town,false,resource,r.world.settlements[resource.settlementId]),realTime:home.realTime};
     details[ref]={town,resource};
   }
   const next=syncLocalWorld({...r,home,player,details});

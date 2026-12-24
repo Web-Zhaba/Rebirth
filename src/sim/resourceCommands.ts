@@ -20,6 +20,7 @@ import type {QualityId} from "./itemTypes";
 import type {GearOp} from "./resourceRead";
 import type {SimState,RoadHouses} from "./types";
 import {uint} from "./itemLedger";
+import {forkResourceTown} from "./resourceDraft";
 export {resourceBagRead};
 export {resourceWorkRead,resourceTechRead} from "./resourceCommandWork";
 export type ResourceDirectCommand={type:"resourceGear";op:GearOp}|{type:"resourceWork";id:number;recipeId:string;quality?:QualityId;mode?:string}|{type:"resourceResearch";id:string};
@@ -33,11 +34,6 @@ const geometry=new Set(["addRoad","removeRoad","upgradeRoad","addField","removeF
 const finite=(x:unknown)=>typeof x==="number"&&Number.isFinite(x);
 const noStores=Object.freeze({});
 function view(t:ResourceTown,s:SimState):SimState{const {inventory:_v1,...fields}=s;return {...fields,stock:displayStock(t,s),stores:noStores};}
-function stage(t:ResourceTown,ids:number[]=[]):ResourceTown {
-  // Core ledger writes replace row arrays; reservations are never modified by command staging.
-  const pages={...t.inventory.pages};for(const p of new Set(ids.filter(uint).map(n=>Math.floor(n/256))))if(pages[p])pages[p]={...pages[p]};
-  return {...t,ledger:{owners:{...t.ledger.owners},reservations:{...t.ledger.reservations}},inventory:{version:2,pages},economy:structuredClone(t.economy)};
-}
 function oldGear(t:ResourceTown,s:SimState,op:Extract<Cmd,{type:"inventory"}>["op"]):GearOp|null {
   if(!op)return null;const read=resourceBagRead(t,s,op.id);if(!read)return null;
   if(op.kind==="unequip")return {kind:"unequip",id:op.id,slot:op.slot};
@@ -55,7 +51,7 @@ export function stageResourceCommand(t:ResourceTown,s:SimState,cmd:Cmd|ResourceD
   if(cmd.type==="setTrade"||cmd.type==="recallCaravan")return bad(L("Используйте рынок физических партий","Use the physical batch market"));
   if(cmd.type.startsWith("fp")&&(!import.meta.env.DEV||!opt.firstPersonEnabled))return bad();
   const gp=cmd.type==="resourceGear"?cmd.op:cmd.type==="inventory"?oldGear(t,s,cmd.op):null;
-  let v=stage(t,gp?[gp.id,...(gp.kind==="transfer"&&gp.to?[gp.to]:[])]:[]),sim=view(v,s);
+  let v=forkResourceTown(t),sim=view(v,s);
   const done=(r:CmdOutcome):StagedResourceCmd=>r.ok?{...r,handled:true,resources:v,sim:view(v,r.sim)}:{handled:true,...r};
   try{
     if(geometry.has(cmd.type)){
@@ -89,7 +85,7 @@ export function stageResourceCommand(t:ResourceTown,s:SimState,cmd:Cmd|ResourceD
       const r=performFpNeed(sim,a,port());if(!r.ok||!r.sleepTicks)return done(r);
       if(!opt.stepSleep)return bad(L("Сон требует действующих часов кампании","Sleeping requires the campaign clock"));
       // Sleeping runs normal V5 days. Detach sparse bags as the clock may issue or inherit on any page.
-      v=structuredClone(v);sim=r.sim;for(let i=0;i<r.sleepTicks;i++){const tick=opt.stepSleep(v,sim);v=tick.resources;sim=tick.sim;
+      v=forkResourceTown(v);sim=r.sim;for(let i=0;i<r.sleepTicks;i++){const tick=opt.stepSleep(v,sim);v=tick.resources;sim=tick.sim;
         if(a.buildingId&&burningStructures(sim.weather.fire)?.has(a.buildingId))return done({ok:true,sim,detail:L("Пожар! Пора выйти из дома","Fire! Leave the house")});}
       return done({ok:true,...finishFpSleep(view(v,sim),a.buildingId)});
     }

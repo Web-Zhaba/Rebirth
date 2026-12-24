@@ -17,6 +17,7 @@ import type {Region} from "./region";
 import type {Pace} from "./clock";
 import {resettleShelterJobs} from "./people";
 import {rec} from "./itemLedger";
+import {forkResourceTown} from "./resourceDraft";
 import {resourceShelters,physicalStyle} from "./resourceStyle";
 import {stageResourceCommand,resourceBagRead,resourceWorkRead,resourceTechRead,type ResourceDirectCommand} from "./resourceCommands";
 
@@ -72,7 +73,7 @@ export class ResourceController {
   geometry(view:SaveV4):SaveV4 {
     const current=this.game!,base=this.rebase(view);
     if(base.home.households===current.home.households)return view;
-    const player=structuredClone(base.player),home=resourceShelters(player,current.home,base.home,base.world.settlements[player.settlementId]);
+    const player=forkResourceTown(base.player),home=resourceShelters(player,current.home,base.home,base.world.settlements[player.settlementId]);
     const next=syncLocalWorld({...base,home,player});return this.update(next);
   }
   async persist(view:SaveV4):Promise<void>{
@@ -122,7 +123,7 @@ export class ResourceController {
       result=applyCmd(base.home,cmd as Cmd,base.roadHouses,fpEnabled);
       if(!result.ok)return result;
       if(JSON.stringify(result.sim.stock)!==JSON.stringify(base.home.stock)||result.sim.inventory!==undefined||Object.keys(result.sim.stores).length)return failed("legacy-resource-write");
-      player=structuredClone(base.player);
+      player=forkResourceTown(base.player);
     }
     const home=resourceShelters(player,base.home,resettleShelterJobs(result.sim),advanced.world.settlements[player.settlementId]);
     const runtime=syncLocalWorld({...advanced,home,player,...(result.roads&&{roadHouses:result.roadHouses})});

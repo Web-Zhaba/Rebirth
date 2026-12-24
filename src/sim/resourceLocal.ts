@@ -2,7 +2,7 @@ import { createItemLedger } from "./itemLedger";
 import { discardBagV2,hasBagV2,inheritBagV2,readBagV2 } from "./inventoryV2";
 import { ITEM_REGISTRY, needsAt, NEED_PER_PERSON } from "./goods";
 import { BUILDINGS, type Materials } from "./buildings";
-import { batchOf,creditAvailable,projectedStock,townAccess,takeAvailable,applyResourceEvent } from "./resourceEvents";
+import { batchOf,creditAvailable,projectedStoreStock,townAccess,takeAvailable,applyResourceEvent } from "./resourceEvents";
 import { clotheDay,freeQ,serveFood,spoilFoodDay,toolWork } from "./resourceNeeds";
 import { heatBuildings,setupWork,workResourceTown, type ResourceTown } from "./resourceTown";
 import { RECIPE_BY_ID } from "./resourceRecipes";
@@ -15,7 +15,7 @@ import { SERVICE } from "./services";
 import type { SimState,Building } from "./types";
 import type { EraId } from "./epochDefs";
 export function siteAccess(v:ResourceTown,s:SimState,at?:[number,number]){return townAccess(v.settlementId,v.ledger,s,at);}
-export const displayStock=(v:ResourceTown,s:SimState)=>projectedStock(siteAccess(v,s));
+export const displayStock=(v:ResourceTown,s:SimState)=>projectedStoreStock(v.ledger,storePoints(s.buildings).map(p=>v.settlementId+"/store/"+p.id));
 export function autoStation(v:ResourceTown,b:Building){
   if(v.economy.work[b.id])return v.economy.work[b.id].recipe;
   const first=BUILDINGS[b.template]?.resourceRecipes?.[0];if(!first)return;
