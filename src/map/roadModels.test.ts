@@ -63,7 +63,8 @@ describe("buildRoadModel", () => {
   it("gives each surface its pattern", () => {
     expect(codes(buildRoadModel(STRAIGHT, "path")).has(PATTERN.track)).toBe(true);
     expect(codes(buildRoadModel(STRAIGHT, "dirt")).has(PATTERN.ruts)).toBe(true);
-    expect(codes(buildRoadModel(STRAIGHT, "stone")).has(PATTERN.cobbles)).toBe(true);
+    expect(codes(buildRoadModel(STRAIGHT, "stone")).has(PATTERN.groundCobbles)).toBe(true);
+    expect(codes(buildRoadModel(STRAIGHT, "stonebridge")).has(PATTERN.groundCobbles)).toBe(false);
     expect(codes(buildRoadModel(STRAIGHT, "bridge")).has(PATTERN.deck)).toBe(true);
     expect(codes(buildRoadModel(STRAIGHT, "stonebridge")).has(PATTERN.ashlar)).toBe(true);
   });

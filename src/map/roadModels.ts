@@ -155,7 +155,9 @@ function groundRoad(mesh: Mesh, pts: readonly XY[], kind: RoadKind, joined: { st
   const st = stations(pts, GROUND_STEP);
   const w = ROAD_KINDS[kind].width, hw = w / 2;
   const z = groundRoadZ(kind);
-  const { col, pat } = roadSurface(kind);
+  const { col, pat: surface } = roadSurface(kind);
+  // Stone bridge decks keep code 32. Only a road resting on the ground has a broken soil verge.
+  const pat = surface === PATTERN.cobbles ? PATTERN.groundCobbles : surface;
   if (!st.length) {
     if (pts.length && Number.isFinite(pts[0][0] + pts[0][1]) && !joined.start && !joined.end) disc(mesh, pts[0], hw, z, col, pat, w);
     return;

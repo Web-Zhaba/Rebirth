@@ -235,8 +235,40 @@ export function seatPier(model: Model, ring: readonly XY[], ground: Ground): Mod
   return out;
 }
 
+// Roads are seated onto the relief, not left with their original flat (0,0,1) normals.
+// Average the area-weighted faces of the actual seated triangles, welding duplicate
+// centre-line vertices of the two ribbon halves. No extra DEM requests.
+function roadNormals(model: Model): number[] {
+  const sums = new Map<string, P3>();
+  const p = model.positions, norms: P3[] = [];
+  for (let k = 0; k < p.length; k += 3) {
+    const key = `${p[k]},${p[k + 1]},${p[k + 2]}`;
+    let sum = sums.get(key);
+    if (!sum) sums.set(key, sum = [0, 0, 0]);
+    norms.push(sum);
+  }
+  for (let k = 0; k < model.indices.length; k += 3) {
+    const ia = model.indices[k], ib = model.indices[k + 1], ic = model.indices[k + 2];
+    const a = ia * 3, b = ib * 3, c = ic * 3;
+    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+    const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+    const s = ux * vy - uy * vx < 0 ? -1 : 1;
+    const nx = s * (uy * vz - uz * vy), ny = s * (uz * vx - ux * vz), nz = s * (ux * vy - uy * vx);
+    for (const i of [ia, ib, ic]) {
+      const n = norms[i]; n[0] += nx; n[1] += ny; n[2] += nz;
+    }
+  }
+  const out = model.normals.slice();
+  for (let i = 0; i < norms.length; i++) {
+    const n = norms[i], l = Math.hypot(...n);
+    if (l > 1e-8) for (let j = 0; j < 3; j++) out[i * 3 + j] = n[j] / l;
+  }
+  return out;
+}
+
 export function drapeRoad(model: Model, ground: Ground): Model {
-  return shifted(model, (x, y, z) => z + ground(x, y) + ROAD_LIFT);
+  const seated = shifted(model, (x, y, z) => z + ground(x, y) + ROAD_LIFT);
+  return { ...seated, normals: roadNormals(seated) };
 }
 
 export function seatBridge(model: Model, pts: readonly XY[], ground: Ground): Model {

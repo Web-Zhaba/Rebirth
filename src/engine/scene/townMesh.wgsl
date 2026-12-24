@@ -371,7 +371,8 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   let axy = max(max(fwidth(v.xy.x), fwidth(v.xy.y)), 1e-4);
   let surface = i32(v.f.w + 0.5);
   let wornApproach = (surface & 63) == 40;
-  let code = select(surface & 63, 30, wornApproach);
+  let stoneRibbon = (surface & 63) == 41;
+  let code = select(select(surface & 63, 32, stoneRibbon), 30, wornApproach);
   let isRoad = code >= 30 && code < 38;
   let dk = select(0, code / 10, code < 30); // 1 door, 2 gate
   let p = code - dk * 10;
@@ -387,7 +388,20 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   }
   if (isRoad) {
     col = road(v.c, code, v.f, z, v.xy, aw, ay, az, axy);
-    // Road levels use one surface everywhere, including under trees. Weather darkens them below.
+    // All ground ribbons (including the cap discs) have a small irregular verge, in metres.
+    // The highest point is still the specified road width. Bridge decks stay intact.
+    let groundRibbon = code == 30 || code == 31 || stoneRibbon;
+    if (!wornApproach && (groundRibbon || code >= 35) && axy < 0.45) {
+      let width = max(abs(v.f.z), 0.01);
+      let nearRim = select(abs(v.f.y) * 2.0 / width, v.f.x, code >= 35);
+      if (nearRim > 0.72) {
+        let grains = 0.62 * vnoise(v.xy * 3.6) + 0.38 * vnoise(v.xy * 0.9);
+        let fade = 1.0 - smoothstep(0.13, 0.45, axy);
+        let rough = select(min(0.22, width * 0.09) / (width * 0.5), 0.22, code >= 35);
+        if (nearRim > 1.0 - fade * rough * (0.18 + 0.82 * grains)) { discard; }
+      }
+    }
+    // The same colours and grain everywhere. Weather and the common building light are applied below.
     if ((code == 30 || code == 31 || code == 35 || code == 37) && axy < 0.5) {
       // Earth continues across junction aprons, regardless of each road's direction.
       let dirt = vnoise(v.xy * 1.35) - 0.5;
