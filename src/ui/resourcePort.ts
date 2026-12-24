@@ -12,7 +12,7 @@ export interface ResourcePort {
  market?(partnerId?:string):Promise<MarketRead>;quote?(order:Order):Promise<Quote>;dispatch?(order:Order):Promise<Reply>;recall?(id:string):Promise<Reply>;
  supply?():Promise<readonly SupplyChoice[]>;requisition?(itemId:string,q:number,sequence:number):Promise<Reply>;
  diplomacy?():Promise<DiplomacyRead>;offer?(proposal:TreatyOffer):Promise<Reply>;decide?(id:string,accept:boolean):Promise<Reply>;
- bag?(residentId:number):Promise<BagRead>;gear?(op:GearOp):Promise<Reply>;
+ bag?(residentId:number):Promise<BagRead|null>;gear?(op:GearOp):Promise<Reply>;
  workplace?(id:number):Promise<WorkRead|null>;setWork?(id:number,recipeId:string,quality?:QualityId,mode?:string):Promise<Reply>;
  technology?():Promise<TechRead>;research?(id:string):Promise<Reply>;legacyArchive?:()=>Promise<void>
 }
