@@ -90,7 +90,8 @@ export type Cmd =
     };
 
 export type ToWorker =
-  | { t: "load"; legacy: string | null; now: number; savePort?: MessagePort }
+  | { t: "resource"; id: number; request: import("./resourceProtocol").ResourceRequest }
+  | { t: "load"; legacy: string | null; now: number; savePort?: MessagePort; legacySavePort?:MessagePort }
   | { t: "found"; city: City; now: number; elevation?: number }
   | { t: "cmd"; id: number; cmd: Cmd }
   | { t: "query"; id: number; q: { type:"regionalInventory"; settlement:string; id:number } | { type: "building"; id: number } | { type: "resident"; id: number } | { type: "dialogue"; id: number } }
@@ -100,7 +101,7 @@ export type ToWorker =
   | { t: "speed"; speed: Speed; now: number }
   // The tab was hidden or shown; hidden for long enough, the town runs at the slower hidden-tab rate.
   | { t: "visibility"; hidden: boolean; now: number }
-  | { t: "reset" };
+  | { t: "reset"; confirmed?:boolean };
 
 export interface CmdResult {
   ok: boolean;
@@ -110,6 +111,9 @@ export interface CmdResult {
 }
 
 export type FromWorker =
+  | import("./resourceProtocol").ResourceResult
+  | {t:"resourceRevision";revision:number;atlasRevision:number}
+  | {t:"resourceLegacy";present:boolean}
   | { t: "loaded"; save: ClientSave | null; migrated: boolean }
   | { t: "cityChanged"; city: City }
   | { t: "loadFailed"; reason: "locked" | "unavailable" }

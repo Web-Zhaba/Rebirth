@@ -1,5 +1,5 @@
 import type { Platform, PlatformHooks } from "./index";
-import { crazyGamesStorage } from "./crazygamesStorage";
+import { crazyGamesStorage, crazyGamesStorageV5 } from "./crazygamesStorage";
 
 // CrazyGames HTML5 SDK v3 (https://docs.crazygames.com/sdk/intro/). Its script tag sits in index.html (vite.config.ts),
 // where the portal's QA tool looks for it; on a host that is not CrazyGames (or localhost) the SDK reports `disabled`
@@ -57,6 +57,7 @@ export async function initCrazyGames(signal: AbortSignal): Promise<Platform> {
   let adPending = false;
   return {
     saveStorage: crazyGamesStorage(sdk.data),
+    resourceStorage:crazyGamesStorageV5(sdk.data),
     lang: sdk.user?.systemInfo?.locale?.split("-")[0] || null,
     listen(h) {
       hooks = h;

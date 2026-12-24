@@ -5,6 +5,7 @@ import type { Storage } from "../sim/handler";
 
 export interface Platform {
   saveStorage?: Storage;
+  resourceStorage?:import("../sim/saveNamespace").SaveStorage<import("../sim/worldTypes").SaveV5>&{readLegacyRaw():unknown};
   // The portal's interface language as an ISO 639-1 code ('ru', 'en', ...), or null when there is no portal.
   lang: string | null;
   // Loading is over and the player can act.

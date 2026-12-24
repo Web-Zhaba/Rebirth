@@ -9,6 +9,59 @@ import { serveSaveStorage } from "./sim/savePort";
 import type { BuildingQuery, City, ClientState, DialogueQuery, ResidentQuery } from "./sim/types";
 import { makeFrame, type Frame } from "./world/frame";
 import { platform } from "./platform";
+import { RESOURCE_V5_ENABLED } from "./sim/saveNamespace";
+import { RESOURCE_V5_PRIVATE_QA, type ResourceRequest } from "./sim/resourceProtocol";
+import type { SaveV5 } from "./sim/worldTypes";
+import { installResourcePort, type ResourcePort } from "./ui/resourcePort";
+import { CANON_FACTIONS } from "./sim/worldCanon";
+import { ITEM_REGISTRY } from "./sim/goods";
+const resourceMode=RESOURCE_V5_ENABLED||RESOURCE_V5_PRIVATE_QA;
+const resourceRevision=signal(0),atlasRevision=signal(0);
+const resourcePending=new Map<number,{resolve:(value:unknown)=>void;reject:(error:Error)=>void}>();
+let resourceAdapter:ResourcePort|null=null;
+function resourceCall<T>(request:ResourceRequest):Promise<T>{
+  return new Promise<T>((resolve,reject)=>{
+    const id=nextCmdId++,timer=setTimeout(()=>{resourcePending.delete(id);reject(Error("Resource worker timed out"));},90000);
+    resourcePending.set(id,{resolve:value=>{clearTimeout(timer);resolve(value as T);},reject:error=>{clearTimeout(timer);reject(error);}});
+    try{send({t:"resource",id,request});}catch(e){resourcePending.get(id)?.reject(Error(String(e)));resourcePending.delete(id);}
+  });
+}
+function installV5Adapter(legacy=false){
+  const adapter:ResourcePort={
+    roster:CANON_FACTIONS,registry:ITEM_REGISTRY,revision:resourceRevision,atlasRevision,
+    preview:(factionId,lngLat)=>resourceCall({kind:"preview",factionId,lngLat}),
+    found:async request=>{
+      if(!loaded.peek()||loadFailure.peek()||city.peek()||foundPending.peek())return {ok:false,reason:"unavailable"};
+      foundPending.value=true;
+      try{return await resourceCall({kind:"found",request,confirmed:true,now:Date.now()});}
+      finally{foundPending.value=false;}
+    },
+    town:()=>resourceCall({kind:"town"}),
+    atlas:(bounds,lod)=>resourceCall({kind:"atlas",bounds,lod}),
+    market:partnerId=>resourceCall({kind:"market",partnerId}),
+    quote:order=>resourceCall({kind:"quote",order}),
+    dispatch:order=>resourceCall({kind:"dispatch",order}),
+    recall:id=>resourceCall({kind:"recall",id}),
+    diplomacy:()=>resourceCall({kind:"diplomacy"}),
+    offer:offer=>resourceCall({kind:"offer",offer}),
+    decide:(id,accept)=>resourceCall({kind:"decide",id,accept}),
+    bag:id=>resourceCall({kind:"bag",id}),
+    gear:op=>resourceCall({kind:"gear",op}),
+    workplace:id=>resourceCall({kind:"workplace",id}),
+    setWork:(id,recipeId,quality,mode)=>resourceCall({kind:"setWork",id,recipeId,quality,mode}),
+    technology:()=>resourceCall({kind:"technology"}),
+    research:id=>resourceCall({kind:"research",id}),
+    ...(legacy&&{legacyArchive:async()=>{
+      const raw=await resourceCall<unknown>({kind:"legacyArchive"});
+      if(raw===null||raw===undefined)throw Error("No earlier save");
+      const data=typeof raw==="string"?raw:JSON.stringify(raw);
+      const url=URL.createObjectURL(new Blob([data],{type:"application/octet-stream"}));
+      const link=document.createElement("a");link.href=url;link.download="rebirth-legacy-save"+(typeof raw==="string"?".txt":".json");link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }})
+  };
+  resourceAdapter=adapter;installResourcePort(adapter);
+}
 
 const LEGACY_KEY = import.meta.env.MODE === "swiss-pilot" ? "rebirth-swiss-pilot-v1.legacy" : "rebirth.save";
 
@@ -152,6 +205,12 @@ export function queryDialogue(id: number): Promise<DialogueQuery | null> {
 function onWorkerMessage(e: MessageEvent<FromWorker>): void {
   const m = e.data;
   switch (m.t) {
+    case "resourceRevision":resourceRevision.value=m.revision;atlasRevision.value=m.atlasRevision;break;
+    case "resourceLegacy":if(resourceMode)installV5Adapter(m.present);break;
+    case "resourceResult":{
+      const p=resourcePending.get(m.id);resourcePending.delete(m.id);
+      if(m.ok)p?.resolve(m.data);else p?.reject(Error(m.reason));break;
+    }
     case "loaded": {
       const founded = foundPending.peek() && m.save !== null;
       if (m.migrated) {
@@ -240,11 +299,20 @@ function onWorkerError(error: ErrorEvent): void {
   for (const done of queries.values()) done(null);
   pending.clear();
   queries.clear();
+  for(const p of resourcePending.values())p.reject(Error("Resource worker unavailable"));
+  resourcePending.clear();
 }
 
 export function load(): void {
+  if(resourceMode&&!resourceAdapter)installV5Adapter();
   if (import.meta.env.VITE_PLATFORM === "crazygames") {
     const storage = platform.saveStorage;
+    if(resourceMode){
+      const v5=platform.resourceStorage;if(!v5){loadFailure.value="unavailable";return;}
+      const {port1,port2}=new MessageChannel();serveSaveStorage<SaveV5>(port1,v5);
+      const raw=v5.readLegacyRaw(),legacy=typeof raw==="string"?raw:null;
+      simWorker().postMessage({t:"load",legacy,now:Date.now(),savePort:port2} satisfies ToWorker,[port2]);return;
+    }
     if (!storage) {
       loadFailure.value = "unavailable";
       return;
@@ -284,7 +352,7 @@ export function found(c: City, elevation?: number): void {
 export const flush = () => send({ t: "flush" });
 export const reset = () => {
   resetFailed.value = false;
-  send({ t: "reset" });
+  send({ t: "reset", ...(resourceMode&&{confirmed:true}) });
 };
 
 export function setSpeed(v: Speed): void {
