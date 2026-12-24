@@ -1,3 +1,4 @@
+import { WALK_SPEED } from "../../sim/walkNet";
 import type { HunterView } from "../../sim/hunting";
 import { WildlifeMotion } from "./wildlifeMotion";
 import { effect, type ReadonlySignal } from "@preact/signals";
@@ -20,7 +21,7 @@ import type { Building, RoadGraph } from "../../sim/types";
 import type { WeatherState } from "../../sim/weather";
 import { updateWater } from "./waterThrow";
 import { EvacuationMotion } from "./evacuationMotion";
-import { BucketMotion } from "./bucketMotion";
+import { BucketMotion, sameBucketRoute } from "./bucketMotion";
 import { LifeMotion, type LifeViewMode } from "./lifeMotion";
 import { residentEyeAt, type ResidentEye } from "./residentEye";
 import { ReleasedResidents, type ReleasePose } from "./releasedResident";
@@ -131,6 +132,7 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
   const motion = new LifeMotion();
   const released = new ReleasedResidents();
   const buckets = new BucketMotion();
+  let lastAlarms: Parameters<BucketMotion["step"]>[0];
   const escape = new EvacuationMotion();
   let spray: ReturnType<typeof updateWater>;
   const buf = [new Float32Array(64 * DOT_FLOATS), new Float32Array(64 * DOT_FLOATS), new Float32Array(64 * DOT_FLOATS)];
@@ -258,6 +260,7 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
     let nc = 0;
     let nw = 0;
     walkers = [];
+    const priorSnapshot = snapshot;
     snapshot = [];
     const eye = close ? dots.toLocal(v!.eye) : null;
     const width = engine.width;
@@ -271,8 +274,25 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
     const placedTrips = motion.step(trips, minute, dtSec, params);
     const weather = rests.length ? conditions?.peek() : undefined;
     const orders = weather?.fireResponse === false ? undefined : weather?.fire?.buckets;
+    if (orders !== lastAlarms) {
+      const takeOver = (who: number) => {
+        if (released.position(who)) return;
+        const r = restOf(who);
+        if (!r) return;
+        const visible = priorSnapshot.find(p => p.who === who);
+        const old = buckets.active.get(who) ?? motion.activeOf(who) ?? scheduledSpot(r, walksFor(o.trips.peek()).get(who) ?? none);
+        if (!visible && !old) return;
+        released.add({ residentId: who, age: r.age, sex: r.sex, x: visible?.x ?? old!.at[0], y: visible?.y ?? old!.at[1], heading: visible?.heading ?? headingOf(old!.dir) });
+      };
+      for (const t of orders ?? []) if (t.depotId) {
+        const old = buckets.active.get(t.residentId)?.assignment;
+        if (!sameBucketRoute(old, t)) takeOver(t.residentId);
+      }
+      for (const t of lastAlarms ?? []) if (t.depotId && !orders?.some(q => q.residentId === t.residentId)) takeOver(t.residentId);
+      lastAlarms = orders;
+    }
     if (orders?.length || buckets.active.size) {
-      buckets.step(orders, rests, dtSec, params, o.buildings?.peek());
+      buckets.step(orders, rests, dtSec, params, o.buildings?.peek(), who => !!released.position(who));
       for (const carrier of buckets.active.values()) placedTrips.push(carrier);
     }
     const evacuees = weather?.fire?.evacuees;
@@ -283,6 +303,8 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
     released.step(dtSec, params, o.roads?.peek() ?? null, who => {
       const rest = restOf(who);
       if (!rest) return null;
+      const alarm = buckets.active.get(who);
+      if (alarm?.assignment.depotId) return { goal: alarm.at, musterSpeed: WALK_SPEED * params.gameMinPerSec };
       const walk = motion.activeOf(who);
       if (walk?.trip.kind === "walk") return { goal: walk.trip.pts.at(-1)!, walk };
       const spot = scheduledSpot(rest, walksFor(o.trips.peek()).get(who) ?? none);

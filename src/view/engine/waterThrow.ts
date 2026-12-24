@@ -28,7 +28,8 @@ export function updateWater(engine: Engine, spray: BucketSpray | undefined, effe
     const filling = fx.phase === "fill";
     if (filling ? fx.progress < 0.21 || fx.progress > 0.72 : fx.progress < 0.36) continue;
     const b = buildings[filling ? fx.wellId : fx.structureId];
-    if (!b) continue;
+    const woodland = !filling && fx.structureId === 0;
+    if (!b && !woodland) continue;
     if (!spray) {
       spray = new BucketSpray(engine);
       engine.drawables.push(spray);
@@ -36,8 +37,8 @@ export function updateWater(engine: Engine, spray: BucketSpray | undefined, effe
     const [x, y, z] = fx.release ?? fx.origin;
     const [dx, dy] = fx.dir;
     const [lng, lat] = frame.toLngLat(x, y);
-    const reach = filling ? 0 : wallRange(x, y, dx, dy, b.footprint);
-    const rise = filling ? 0 : Math.min(1.8, 0.56 * reach, b.height * 0.42);
+    const reach = filling ? 0 : woodland ? 2.2 : wallRange(x, y, dx, dy, b.footprint);
+    const rise = filling ? 0 : Math.min(1.8, 0.56 * reach, woodland ? 0.9 : b.height * 0.42);
     spray.add(lat, lng, z, dx, dy, fx.progress, reach, rise, fx.who);
   }
   return spray;

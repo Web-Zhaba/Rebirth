@@ -68,7 +68,7 @@ export class ReleasedResidents {
   }
 
   step(dt: number, params: MotionParams, roads: RoadGraph | null, task: (who: number) =>
-    { goal: XY; walk?: PlacedTrip | null } | null,
+    { goal: XY; walk?: PlacedTrip | null; musterSpeed?: number } | null,
   ): void {
     this.active.clear();
     if (!this.people.size) return;
@@ -90,7 +90,7 @@ export class ReleasedResidents {
         e.length = tripLength(pts);
       }
       const speed = who === params.pausedWho ? 0
-        : Math.min(7, visualSpeedMps(e.route, params.mode, params.mpp, params.gameMinPerSec));
+        : current.musterSpeed ?? Math.min(7, visualSpeedMps(e.route, params.mode, params.mpp, params.gameMinPerSec));
       const step = e.fresh ? 0 : speed * dt;
       e.fresh = false;
       // Either meet a moving resident on their route, or reach today's work/home point.

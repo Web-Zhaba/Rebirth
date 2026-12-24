@@ -126,8 +126,8 @@ function forestArea(cells: number) {
 export const FIRE_RESPONSE_LABEL = L("Автоматическое тушение пожаров", "Automatic firefighting");
 const wellReach = BUILDINGS.well.service!.reach;
 export const FIRE_RESPONSE_HINT = L(
-  `Днём и ночью жители носят воду к горящим зданиям. От колодца до здания по готовым дорогам должно быть не больше ${wellReach} м. В рабочие часы лесорубы прерывают рубку, чтобы тушить лес поблизости.`,
-  `Day and night, residents carry water to burning buildings within ${wellReach} m of a well along completed roads. During work hours, loggers pause harvesting to fight nearby forest fires.`,
+  `Днём и ночью жители носят воду к горящим зданиям. От колодца до здания по готовым дорогам должно быть не больше ${wellReach} м. В рабочие часы лесорубы прерывают рубку, чтобы тушить лес поблизости. Пожарные из депо выезжают и к домам, и к лесным очагам в заданном радиусе.`,
+  `Day and night, residents carry water to burning buildings within ${wellReach} m of a well along completed roads. During work hours, loggers pause harvesting to fight nearby forest fires. Trained crews from a fire station respond to buildings and woodland within its selected reach.`,
 );
 
 export function fireSummary(ws: WeatherState, crews = 0) {
@@ -155,10 +155,12 @@ export function fireSummary(ws: WeatherState, crews = 0) {
     : count >= 8 ? `${label} · ${forestArea(stands)}`
     : count === 1 ? label : `${label} · ${count} ${plural(count, "очаг", "очага", "очагов", "fire")}`;
   const crewCount = `${crews} ${plural(crews, "бригада", "бригады", "бригад", "crew")}`;
-  const carriers = ws.fireResponse !== false && structures ? fire.buckets?.length ?? 0 : 0;
-  const canRespond = structures > 0 || unreachable < count;
+  const firefighters = ws.fireResponse !== false ? fire.buckets?.filter(t => t.depotId).length ?? 0 : 0;
+  const carriers = ws.fireResponse !== false ? fire.buckets?.length ?? 0 : 0;
+  const canRespond = structures > 0 || unreachable < count || firefighters > 0 || ws.fireResponse === false;
   const response = !canRespond ? L("Вне досягаемости", "Out of reach")
     : ws.fireResponse === false ? L("Тушение выкл.", "Response off")
+    : firefighters ? L(`Пожарные на выезде: ${firefighters}`, `Firefighters dispatched: ${firefighters}`)
     : carriers ? L(`Носят воду · ${carriers} чел.`, `Carrying water · ${carriers}`)
     : structures ? L("Воду не несут", "No water carriers")
     : crews === 0 ? L("Нет бригад на смене", "No crews on duty")
@@ -200,8 +202,8 @@ export function weatherChip(ws: WeatherState | null | undefined, season: number,
       if (eco?.fireCrews) rows.push({ label: L("Бригады лесорубов", "Logging crews"), value: String(eco.fireCrews) });
       if (ws.fireResponse === false) notes.push(L("Включите тушение в предупреждении о пожаре.", "Enable firefighting in the fire alert."));
       else if (!fire.carriers) notes.push(L(
-        `Нужны свободные взрослые и работающий колодец в пределах ${wellReach} м по дороге. Постройте колодец ближе к домам и соедините его дорогой.`,
-        `Firefighting requires available adults and a working well within ${wellReach} m by road. Build a well near houses and connect it by road.`,
+        `Добровольцам нужны свободные взрослые и работающий колодец в пределах ${wellReach} м по дороге. Вместо колодца может выехать бригада из пожарного депо, если до дома есть путь в её радиусе.`,
+        `Volunteer bucket crews need available adults and a working well within ${wellReach} m by road. Alternatively, a staffed fire station can cover the house if a route is within its dispatch range.`,
       ));
     }
     if (fire.unreachable && fire.unreachable < fire.count) notes.push(L(`Вне досягаемости лесорубов: ${fire.unreachable}.`, `Out of reach of loggers: ${fire.unreachable}.`));

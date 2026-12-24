@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Rest } from "../../map/life";
-import { BucketMotion } from "./bucketMotion";
+import { BucketMotion, sameBucketRoute } from "./bucketMotion";
 
 it("carries water to the door, returns empty and freezes during pause and dialogue", () => {
   const motion = new BucketMotion();
@@ -58,4 +58,24 @@ it("stages the first two adults at the well rim and short of the house entrance"
   expect(fill.dir).toEqual([0, 1]);
   expect(cast.dir).toEqual([0, 1]);
   expect(pts).toEqual([[0, 1], [0, 0], [12, 0], [12, 3]]);
+});
+
+it("musters station crews at their own reservoir, then follows bends continuously and waits when paused", () => {
+  const motion = new BucketMotion();
+  const rests: Rest[] = [1,2,3].map(who => ({ who, age: 30, sex: "f", home: null }));
+  const pts: [number,number][] = [[0,0],[10,0],[10,10]];
+  const orders = rests.map(({who}) => ({ residentId:who, wellId:1, depotId:1, structureId:9, travel:2, water:0.2, pts }));
+  const params = { mode:"map", mpp:0.2, gameMinPerSec:1 } as const;
+  motion.step(orders, rests, 0.1, params, undefined, () => true);
+  expect([...motion.active.values()].map(q=>q.at)).toEqual([[0,0],[0,0],[0,0]]);
+  expect([...motion.active.values()].every(q=>q.phase==="fill" && q.progress===0)).toBe(true);
+  motion.step(orders, rests, 1.5, params);
+  expect(motion.active.get(2)?.at).toEqual([5,0]);
+  motion.step([...orders], rests, 1, {...params,gameMinPerSec:0});
+  expect(motion.active.get(2)?.at).toEqual([5,0]);
+  motion.step(orders, rests, 1, params);
+  expect(motion.active.get(2)?.at).toEqual([10,5]);
+  motion.step(orders, rests, .6, params);
+  expect(motion.active.get(2)?.phase).toBe("throw");
+  expect(sameBucketRoute(orders[0], {...orders[0], pts: [[0,0],[0,10],[10,10]]})).toBe(false);
 });
