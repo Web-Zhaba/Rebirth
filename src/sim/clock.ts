@@ -25,7 +25,7 @@ import { calendar, dayOf, START_MINUTE_OF_DAY } from "./time";
 import type { SimState } from "./types";
 import { weatherStep } from "./weather";
 import { wildlifeStep } from "./hunting";
-import { wildlifeFightStep } from "./wildlifeFight";
+import { wildlifeFightStep, wildlifeOutdoorTargets } from "./wildlifeFight";
 import { planBuckets } from "./bucketCrew";
 import { repairBuildings, weatherBuildings } from "./structureFire";
 import { incidentStep } from "./incidents";
@@ -170,7 +170,9 @@ export function step(s: SimState, sleeping = false): SimState {
   }
   if (repairHours > 1e-8) cur = repairBuildings(cur, repairHours);
   cur = completeRestorations(completeExcavations(retireDigs(cur)));
-  const sampled = wildlifeStep(wildlifeFightStep(weatherStep({ ...cur, gameMinutes: s.gameMinutes + BASE_TICK }), BASE_TICK));
+  const withWeather = weatherStep({ ...cur, gameMinutes: s.gameMinutes + BASE_TICK });
+  const outdoors = withWeather.wildlife?.length ? wildlifeOutdoorTargets(withWeather) : [];
+  const sampled = wildlifeStep(wildlifeFightStep(withWeather, BASE_TICK, outdoors), outdoors);
   let next = researchStep(advanceDustOffer(cur.weather, incidentStep(sampled, response, buckets)), BASE_TICK);
   if (import.meta.env.DEV && next.fp?.active) next = stepFirstPerson(next, BASE_TICK, sleeping);
   // New roads and workplaces open jobs immediately, including existing workplaces reached for the first time.

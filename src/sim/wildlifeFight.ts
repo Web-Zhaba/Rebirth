@@ -2,15 +2,17 @@ import { L } from "../i18n";
 import { ANIMALS, type AnimalKind } from "../world/wildlifeCatalog";
 import { recipeOf } from "./buildings";
 import { syncFirstPerson } from "./firstPerson";
-import { isWorkHour } from "./levers";
-import { ageOf, fullName, isAdultAge, killResident, lotFront } from "./people";
+import { computeLife, lifeLayoutChanged, type LifeData } from "./life";
+import { fieldWorkSig } from "./fieldWork";
+import { placeAt, standAt, type Trip } from "../map/life";
+import { ageOf, fullName, isAdultAge, killResident } from "./people";
 import { say } from "./production";
 import { Ledger } from "./storage";
-import { calendar, DAY_MIN } from "./time";
+import { dayOf, DAY_MIN, START_MINUTE_OF_DAY } from "./time";
 import type { SimState } from "./types";
 import { massText } from "./units";
 import { animalHealth, combatStep, type CombatTarget } from "./wildlifeCombat";
-import { isWildlifeGround, type WildAnimal } from "./wildlife";
+import { isWildlifeGround, wildlifeLineClear, type WildAnimal } from "./wildlife";
 
 export const RESIDENT_HP = 100;
 export const GAME_RESPAWN = 4 * DAY_MIN;
@@ -43,14 +45,7 @@ const townHunter = (s: SimState, id: number) => {
   return b?.state === "active" && recipeOf(b.template)?.hunting === true;
 };
 
-function route(s: Pick<SimState, "buildings" | "wildland">, a: Point, b: Point): boolean {
-  const n = Math.max(1, Math.ceil(Math.sqrt(d2(a, b)) / 1.75));
-  for (let i = 1; i <= n; i++) {
-    const t = i / n;
-    if (!isWildlifeGround(s, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) return false;
-  }
-  return true;
-}
+const route = wildlifeLineClear;
 
 function advanceDefender(s: SimState, at: Point, to: Point, metres: number): Point {
   const distance = Math.sqrt(d2(at, to));
@@ -64,102 +59,116 @@ function advanceDefender(s: SimState, at: Point, to: Point, metres: number): Poi
   return at;
 }
 
-function residentBase(s: SimState, id: number, atWork: boolean): Point {
-  const r = s.residents[id];
-  const home = s.households[r.household]?.home;
-  const base = (atWork && r.job !== null ? s.buildings[r.job] : undefined) ?? (home ? s.buildings[home] : undefined);
-  const a = (id * 2.39996323) % (2 * Math.PI);
-  if (!base) return { x: 4 * Math.cos(a), y: 4 * Math.sin(a) };
-  const [x,y] = lotFront(base);
-  const p = { x: x + 1.8 * Math.cos(a), y: y + 1.8 * Math.sin(a) };
-  if (isWildlifeGround(s, p.x, p.y)) return p;
-  return { x, y };
+// Reuse the same daily walk/rest plan as the figures on screen: an indoor
+// resident must never materialize outside their house when a predator arrives.
+let planned: { state: SimState; life: LifeData; walks: Map<number, Trip[]>; field: string } | undefined;
+function planFor(s: SimState) {
+  const prev = planned?.state, day = dayOf(s.gameMinutes), field = fieldWorkSig(s);
+  const rosterChanged = !prev || (prev.residents !== s.residents && (
+    Object.keys(prev.residents).length !== Object.keys(s.residents).length || Object.values(s.residents).some(r => {
+      const old = prev.residents[r.id];
+      return !old || old.job !== r.job || old.household !== r.household || old.inClass !== r.inClass;
+    })));
+  const homesChanged = !prev || (prev.households !== s.households && Object.values(s.households).some(h => {
+    const old = prev.households[h.id];
+    return !old || old.home !== h.home || old.shelter !== h.shelter;
+  }));
+  if (!planned || !prev || planned.life.day !== day || prev.levers !== s.levers || prev.incoming !== s.incoming ||
+      prev.wildland !== s.wildland || rosterChanged || homesChanged || field !== planned.field || lifeLayoutChanged(prev,s)) {
+    const life = computeLife(s, day);
+    const walks = new Map<number, Trip[]>();
+    for (const w of life.trips) if (w.who !== undefined) {
+      const list = walks.get(w.who);
+      if (list) list.push(w); else walks.set(w.who,[w]);
+    }
+    planned = { state:s, life, walks, field };
+  }
+  return planned;
 }
 
-function participants(s: SimState, animals: readonly WildAnimal[], minutes: number): {
-  targets: CombatTarget[]; defenders: Record<number, WildlifeDefense>;
-} {
-  const preds = animals.filter(a => ANIMALS[a.kind].hostile);
-  const atWork = isWorkHour(calendar(s.gameMinutes).hour, s.levers);
-  const defenders: Record<number, WildlifeDefense> = {};
-  const targets: CombatTarget[] = [];
-  if (s.fp?.active && !s.fp.interior && s.residents[s.fp.residentId]) {
+export function wildlifeOutdoorTargets(s: SimState): CombatTarget[] {
+  const out: CombatTarget[] = [];
+  const occupied = new Set<number>();
+  if (s.fp?.active) {
     const { residentId: id, x, y } = s.fp;
-    targets.push({ id, x, y, hunter: townHunter(s, id), player: true, respond: false, hp: hpOf(s, id) });
+    occupied.add(id);
+    if (!s.fp.interior && s.residents[id]) out.push({ id, x, y, hunter: townHunter(s,id), player:true, respond:false, hp:hpOf(s,id) });
   }
-  const position = new Map<number, CombatTarget>();
   for (const [k,p] of Object.entries(s.hunting ?? {})) {
     const o = p.outing;
     const r = o && s.residents[o.hunter];
-    if (!o || !r || r.job !== Number(k) || s.buildings[Number(k)]?.state !== "active" || targets[0]?.id === r.id) continue;
-    position.set(r.id, { id: r.id, x: o.x, y: o.y, hunter: true, hp: hpOf(s, r.id),
-      ...(o.phase === "strike" && { prey: o.prey }) });
+    if (!o || !r || occupied.has(r.id) || r.job !== Number(k) || s.buildings[Number(k)]?.state !== "active") continue;
+    occupied.add(r.id);
+    out.push({ id:r.id, x:o.x, y:o.y, hunter:true, hp:hpOf(s,r.id), ...(o.phase === "strike" && { prey:o.prey }) });
   }
-  if (!preds.length) return { targets: [...targets, ...position.values()], defenders };
-  const ambushed = new Set<number>();
-  const possible: CombatTarget[] = [];
-  for (const t of [...targets, ...position.values()]) {
-    for (const a of preds) {
-      if (s.combatAnimals?.[a.id]?.target === t.id || (d2(a,t) <= ANIMALS[a.kind].notice ** 2 && route(s,a,t))) ambushed.add(a.id);
-    }
+  // Alerted villagers already drawn in the world keep their actual fight
+  // position, not a scheduled doorway position. Ignore stale/dead beasts.
+  const beasts = new Set((s.wildlife ?? []).map(a => a.id));
+  for (const [k,d] of Object.entries(s.wildlifeDefense ?? {})) {
+    const id = Number(k);
+    if (!s.residents[id] || occupied.has(id) || !beasts.has(d.beast) ||
+        !["charge","attack"].includes(s.combatAnimals?.[d.beast]?.phase ?? "") || !isWildlifeGround(s,d.x,d.y)) continue;
+    occupied.add(id);
+    out.push({id,x:d.x,y:d.y,hunter:townHunter(s,id),hp:hpOf(s,id)});
   }
-  const playerId = targets[0]?.id;
-  for (const r of Object.values(s.residents)) {
-    if (r.id === playerId || position.has(r.id) || !isAdultAge(ageOf(r.born,s.gameMinutes))) continue;
-    const old = s.wildlifeDefense?.[r.id];
-    const p = old ?? residentBase(s, r.id, atWork);
-    for (const a of preds) {
-      if (d2(a,p) < (VILLAGER_REACH + 20) ** 2) {
-        possible.push({ id: r.id, x: p.x, y: p.y, hunter: townHunter(s, r.id), hp: hpOf(s, r.id) });
-        break;
-      }
-    }
+  const { life, walks } = planFor(s), minute = s.gameMinutes + START_MINUTE_OF_DAY;
+  for (const r of life.rests) {
+    if (!s.residents[r.who] || occupied.has(r.who)) continue;
+    const trips = walks.get(r.who) ?? [];
+    const active = trips.map(w => ({ w, pose:placeAt(w,minute) })).find(w => w.pose);
+    if (active?.w.kind === "boat") continue;
+    const stand = active?.pose ?? standAt(r,trips,minute);
+    if (!stand || ("boat" in stand && stand.boat)) continue;
+    const [x,y] = stand.at;
+    if (!isWildlifeGround(s,x,y)) continue;
+    out.push({ id:r.who, x, y, hunter:townHunter(s,r.who), hp:hpOf(s,r.who) });
   }
-  // An unprovoked charge near homes also calls the neighbours. A villager
-  // behind a wall or on the opposite bank is not a visible target.
-  for (const a of preds) {
-    if (ambushed.has(a.id) || ["charge","attack"].includes(s.combatAnimals?.[a.id]?.phase ?? "")) {
-      ambushed.add(a.id); continue;
-    }
-    const notice2 = ANIMALS[a.kind].notice ** 2;
-    if (possible.some(t => d2(a,t) <= notice2 && route(s,a,t))) ambushed.add(a.id);
-  }
-  for (const r of possible) {
-    const old = s.wildlifeDefense?.[r.id];
-    let best: WildAnimal | undefined;
-    let range = VILLAGER_REACH ** 2;
-    for (const a of preds) {
-      if (!ambushed.has(a.id)) continue;
-      const dd = d2(r,a);
-      if (dd <= range && route(s,r,a)) { range = dd; best = a; }
-    }
-    if (best) {
-      const home = old ? { x: old.homeX, y: old.homeY } : r;
-      const next = advanceDefender(s, r, best, Math.min(20, minutes * 1.7));
-      const heading = Math.atan2(best.y - next.y, best.x - next.x);
-      defenders[r.id] = { ...next, heading, homeX: home.x, homeY: home.y, beast: best.id, phase: "defend" };
-      targets.push({ ...r, ...next });
-    } else if (old) {
-      const home = { x: old.homeX, y: old.homeY };
-      const next = advanceDefender(s,r,home,Math.min(20, minutes * 1.5));
-      if (d2(next,home) > 10 && d2(r,next) > .0001) {
-        defenders[r.id] = { ...old, ...next, heading: Math.atan2(next.y-r.y,next.x-r.x), phase: "defend" };
-        targets.push({ ...r, ...next });
-      } else targets.push(r);
-    } else targets.push(r);
-  }
-  targets.push(...position.values());
-  return { targets, defenders };
+  return out;
 }
 
+function participants(s: SimState, animals: readonly WildAnimal[], minutes: number, outdoors: readonly CombatTarget[]): {
+  targets: CombatTarget[]; defenders: Record<number, WildlifeDefense>;
+} {
+  const preds = animals.filter(a => ANIMALS[a.kind].hostile && !["flee","cooldown"].includes(s.combatAnimals?.[a.id]?.phase ?? ""));
+  const active = new Set<number>();
+  for (const [k,p] of Object.entries(s.hunting ?? {})) {
+    const r = p.outing && s.residents[p.outing.hunter];
+    if (r && r.job === Number(k) && s.buildings[Number(k)]?.state === "active") active.add(r.id);
+  }
+  const targets = outdoors.filter(t => t.player || active.has(t.id));
+  const defenders: Record<number, WildlifeDefense> = {};
+  if (!preds.length) return { targets, defenders };
+  const possible = outdoors.filter(t => !t.player && !active.has(t.id) && isAdultAge(ageOf(s.residents[t.id].born,s.gameMinutes)));
+  const ambient = possible.filter(t => preds.some(a => d2(a,t) <= (VILLAGER_REACH+20)**2));
+  const all = [...targets,...ambient];
+  const ambushed = new Set(preds.filter(a => all.some(t =>
+    (s.combatAnimals?.[a.id]?.target === t.id || d2(a,t) <= ANIMALS[a.kind].notice**2) && route(s,a,t))).map(a=>a.id));
+  for (const r of ambient) {
+    const old = s.wildlifeDefense?.[r.id];
+    const at = old && isWildlifeGround(s,old.x,old.y) ? old : r;
+    let best: WildAnimal | undefined, range = VILLAGER_REACH**2;
+    for (const a of preds) {
+      if (!ambushed.has(a.id)) continue;
+      const dd = d2(at,a);
+      if (dd <= range && route(s,at,a)) { range=dd; best=a; }
+    }
+    if (best) {
+      const home = old ? { x:old.homeX,y:old.homeY } : r;
+      const next = advanceDefender(s,at,best,Math.min(20,minutes*1.7));
+      defenders[r.id] = { ...next, heading:Math.atan2(best.y-next.y,best.x-next.x), homeX:home.x, homeY:home.y, beast:best.id, phase:"defend" };
+      targets.push({ ...r,...next });
+    } else targets.push(r);
+  }
+  return { targets, defenders };
+}
 export function droppedGame(a: WildAnimal, now: number): WildlifeLoot {
   return { id: a.id, kind: a.kind, x: a.x, y: a.y, heading: a.heading, kg: ANIMALS[a.kind].kg, until: now + LOOT_LIFE };
 }
 
-export function wildlifeFightStep(s: SimState, minutes: number): SimState {
+export function wildlifeFightStep(s: SimState, minutes: number, outdoors: readonly CombatTarget[] = wildlifeOutdoorTargets(s)): SimState {
   if (!s.wildlife && !s.wildlifeLoot && !s.wildlifeHealth) return s;
   const animals = s.wildlife ?? [];
-  const { targets, defenders } = participants(s, animals, minutes);
+  const { targets, defenders } = participants(s, animals, minutes, outdoors);
   const result = combatStep(s, animals, targets, s.combatAnimals ?? {}, minutes);
   let next = s;
   const health = { ...s.wildlifeHealth };

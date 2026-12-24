@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { animalHealth, combatStep, type CombatTarget } from "./wildlifeCombat";
+import { ANIMALS, type AnimalKind } from "../world/wildlifeCatalog";
 import type { WildAnimal } from "./wildlife";
 import { makeWildland, WILD_SIDE } from "./wildland";
 
@@ -83,5 +84,33 @@ describe("wildlife combat", () => {
       [wolf.id]: { hp: 10, phase: "cooldown", cooldown: 5 },
     }, 10);
     expect(after.encounters[wolf.id].hp).toBe(animalHealth(wolf.kind));
+  });
+
+  it("keeps peaceful species non-aggressive and each catalog predator capable of a real attack", () => {
+    for (const kind of Object.keys(ANIMALS) as AnimalKind[]) {
+      const a = { ...wolf, kind };
+      const player = target(9, .8, 0, { player:true, respond:false });
+      const r = combatStep(ground,[a],[player],{},10);
+      if (ANIMALS[kind].hostile) {
+        expect(r.attacks.some(h => h.kind === "animal"),kind).toBe(true);
+        expect(r.encounters[a.id]?.phase,kind).toBe("attack");
+        expect(combatStep(ground,r.animals,[player],r.encounters,1).attacks,kind).toEqual([]);
+      } else {
+        expect(r.attacks,kind).toEqual([]);
+        expect(r.encounters[a.id],kind).toBeUndefined();
+      }
+    }
+  });
+
+  it("disengages a predator immediately after the target disappears or dies", () => {
+    const charging = { ...wolf, state:"charge" as const };
+    const old = { [wolf.id]:{ hp:66, target:9, phase:"attack" as const, cooldown:0 } };
+    const gone = combatStep(ground,[charging],[],old,10);
+    expect(gone.animals[0].state).toBe("idle");
+    expect(gone.encounters[wolf.id]).toBeUndefined();
+    const killed = combatStep(ground,[charging],[target(9,1,0,{hp:10})],old,10);
+    expect(killed.animals[0].state).toBe("idle");
+    expect(killed.encounters[wolf.id]).toMatchObject({phase:"cooldown"});
+    expect(killed.encounters[wolf.id].target).toBeUndefined();
   });
 });

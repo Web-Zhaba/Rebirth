@@ -1,6 +1,6 @@
 import { ANIMALS, type AnimalKind } from "../world/wildlifeCatalog";
 import type { SimState } from "./types";
-import { isWildlifeGround, type WildAnimal } from "./wildlife";
+import { isWildlifeGround, wildlifeLineClear, type WildAnimal } from "./wildlife";
 
 type Point = { x: number; y: number };
 type CombatGround = Pick<SimState, "wildland" | "buildings">;
@@ -57,16 +57,11 @@ export function animalHealth(kind: AnimalKind): number {
 }
 
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-function openLine(s: CombatGround, a: Point, b: Point): boolean {
-  const count = Math.max(1, Math.ceil(dist(a, b) / 0.75));
-  for (let j = 1; j <= count; j++) {
-    if (!isWildlifeGround(s, a.x + (b.x - a.x) * j / count, a.y + (b.y - a.y) * j / count)) return false;
-  }
-  return true;
-}
+const disengage = (a: WildAnimal): WildAnimal => a.state === "charge" || a.state === "flee" ? { ...a, state:"idle" } : a;
+const openLine = wildlifeLineClear;
 
 function move(s: CombatGround, a: WildAnimal, heading: number, step: number, leash: number, state: "charge" | "flee"): WildAnimal {
-  if (step < .1) return { ...a, heading, state };
+  if (step < .1) return { ...a, heading, state: "idle" };
   const away = Math.hypot(a.x - a.homeX, a.y - a.homeY);
   for (const fraction of [1, .45]) for (const turn of [0, .48, -.48, .95, -.95, 1.4, -1.4]) {
     const h = heading + turn, length = step * fraction;
@@ -150,7 +145,7 @@ export function combatStep(
     if (old?.phase === "cooldown" && cooldown > 0) {
       const remaining = shootPrey(a, health);
       if (remaining <= 0) { fall(a); continue; }
-      result.animals.push(a);
+      result.animals.push(disengage(a));
       result.encounters[a.id] = { hp: remaining, phase: "cooldown", cooldown: remaining < health ? HOME_RECOVERY : cooldown };
       continue;
     }
@@ -184,7 +179,7 @@ export function combatStep(
 
     if (!target) {
       // A disengaged predator recovers in one bounded cooldown; untouched animals allocate no state.
-      result.animals.push(a);
+      result.animals.push(disengage(a));
       if (old && old.phase !== "cooldown" && health < p.hp)
         result.encounters[a.id] = { hp: health, phase: "cooldown", cooldown: HOME_RECOVERY };
       continue;
@@ -223,8 +218,15 @@ export function combatStep(
     if (remainingHealth <= 0) {
       fall(at);
     } else {
-      result.animals.push({ ...at, state: "charge", ...(contact && { heading: Math.atan2(target.y - at.y, target.x - at.x) }) });
-      result.encounters[a.id] = { hp: remainingHealth, target: target.id, phase: contact ? "attack" : "charge", cooldown: nextAttack };
+      if ((hp.get(target.id) ?? 0) <= 0) {
+        // Do not keep a corpse targeted (or an attack pose) until the next worker tick.
+        result.animals.push(disengage(at));
+        result.encounters[a.id] = { hp: remainingHealth, phase:"cooldown", cooldown:Math.max(nextAttack, 1) };
+      } else {
+        const moving = at.x !== a.x || at.y !== a.y;
+        result.animals.push({ ...at, state:contact || moving ? "charge" : "idle", ...(contact && { heading: Math.atan2(target.y - at.y, target.x - at.x) }) });
+        result.encounters[a.id] = { hp: remainingHealth, target: target.id, phase: contact ? "attack" : "charge", cooldown: nextAttack };
+      }
     }
   }
   return result;

@@ -2,6 +2,7 @@ import { ANIMALS, type AnimalKind } from "../world/wildlifeCatalog";
 import { BUILDINGS, recipeOf } from "./buildings";
 import { lotFront, ageOf } from "./people";
 import { advanceWildlife, isWildlifeGround, type WildAnimal } from "./wildlife";
+import { wildlifeOutdoorTargets } from "./wildlifeFight";
 import type { Building, SimState } from "./types";
 import { workHours } from "./levers";
 import { calendar } from "./time";
@@ -196,10 +197,16 @@ export function huntStep(
   return next({ ...moved, phase: close ? "strike" : "stalk" });
 }
 
-export function wildlifeStep(s: SimState): SimState {
+export function wildlifeStep(s: SimState, outdoors?: readonly { id: number; x: number; y: number }[]): SimState {
   if (!s.wildland || !s.weather.site?.biome) return s;
-  const chasers = hunterViews(s).filter(a => a.phase === "search" || a.phase === "stalk" || a.phase === "strike");
-  const wildlife = advanceWildlife(s, s.fp?.active ? [...chasers, s.fp] : chasers);
+  // Combat and fleeing share one outdoor sample per tick. Ignore residents
+  // killed in that combat, and account for a defender's just-updated position.
+  const people = (outdoors ?? (s.wildlife?.length ? wildlifeOutdoorTargets(s) : [])).flatMap<{x: number; y: number}>(t => {
+    if (!s.residents[t.id]) return [];
+    if (s.fp?.active && s.fp.residentId === t.id) return s.fp.interior ? [] : [s.fp];
+    return [s.wildlifeDefense?.[t.id] ?? t];
+  });
+  const wildlife = advanceWildlife(s, people);
   let wildlifeTaken = s.wildlifeTaken;
   for (const [k, until] of Object.entries(s.wildlifeTaken ?? {})) {
     if (until > s.gameMinutes) continue;

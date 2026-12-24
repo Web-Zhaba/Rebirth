@@ -11,7 +11,7 @@ import type { SimState } from "./types";
 import { ANIMALS } from "../world/wildlifeCatalog";
 import { makeWildland, WILD_SIDE } from "./wildland";
 import type { WildAnimal } from "./wildlife";
-import { wildlifeFightStep } from "./wildlifeFight";
+import { wildlifeFightStep, wildlifeOutdoorTargets } from "./wildlifeFight";
 import { emptyZones } from "./zones";
 
 const NOW = 1800000000000;
@@ -79,5 +79,32 @@ describe("wildlife combat in the town simulation", () => {
     if (!got.ok) throw new Error(got.reason);
     expect(got.sim.stock.food).toBe(s.stock.food+ANIMALS.wolf.kg);
     expect(applyCmd(got.sim,{type:"fpWildlife", animalId:1, action:"collect"},undefined, true).ok).toBe(false);
+  });
+
+  it("uses outdoor resident positions, omits sheltered residents at night and never duplicates an indoor player", () => {
+    const initial = game();
+    const daytime = wildlifeOutdoorTargets(initial);
+    expect(daytime.length).toBeGreaterThan(0);
+    const hh = Object.values(initial.households)[0];
+    const sheltered = { ...initial, gameMinutes:18*60, households:{ ...initial.households,
+      [hh.id]:{ ...hh,shelter:{ x:25,y:25,angle:0,kind:"tent" as const } } } };
+    const atNight = wildlifeOutdoorTargets(sheltered);
+    expect(atNight.some(t=>hh.members.includes(t.id))).toBe(false);
+    const outside = player(initial,120,120), id=outside.fp!.residentId;
+    expect(wildlifeOutdoorTargets(outside).filter(t=>t.id===id)).toEqual([
+      expect.objectContaining({id,x:120,y:120,player:true,respond:false})
+    ]);
+    const indoor = { ...outside,fp:{...outside.fp!,interior:{id:99,outside:[120,120] as [number,number],outward:90}} };
+    expect(wildlifeOutdoorTargets(indoor).some(t=>t.id===id)).toBe(false);
+    expect(wildlifeFightStep(indoor,10).wildlifeHealth?.[id]).toBeUndefined();
+  });
+
+  it("attacks an outdoor villager without requiring first-person mode", () => {
+    const initial=game();
+    const target=wildlifeOutdoorTargets(initial).find(t=>initial.residents[t.id]);
+    if (!target) throw new Error("camp should have residents in daytime");
+    const animal={ ...wolf,x:target.x+.7,y:target.y,homeX:target.x+.7,homeY:target.y };
+    const fought=wildlifeFightStep({...initial,wildlife:[animal]},10);
+    expect(Object.values(fought.wildlifeHealth ?? {}).some(hp=>hp<100)).toBe(true);
   });
 });

@@ -1,7 +1,7 @@
 import { ANIMALS, BIOME_ANIMALS, type AnimalKind } from "../world/wildlifeCatalog";
 import type { SimState } from "./types";
 import { isWildBarren, isWildForest, isWildOpen, WILD_RADIUS, WILD_STEP } from "./wildland";
-import { pointInPolygon } from "./zones";
+import { pointInPolygon, segmentsIntersect } from "./zones";
 
 const SECTOR = 192;
 const ACROSS = 8;
@@ -83,7 +83,7 @@ function spawn(s: GroundWorld, seed: number, id: number, kind: AnimalKind): Wild
   const left = (cell % ACROSS - ACROSS / 2) * SECTOR;
   const bottom = (Math.floor(cell / ACROSS) - ACROSS / 2) * SECTOR;
   const start = hash(seed ^ Math.imul(id, 3919)) % (SAMPLES * SAMPLES);
-  // 43 is coprime to this 24×24 grid. A fixed traversal makes animal IDs stable.
+  // 43 is coprime to this 24?24 grid. A fixed traversal makes animal IDs stable.
   let fallback: WildAnimal | undefined;
   for (let j = 0; j < 72; j++) {
     const index = (start + j * 43) % (SAMPLES * SAMPLES);
@@ -97,30 +97,92 @@ function spawn(s: GroundWorld, seed: number, id: number, kind: AnimalKind): Wild
   return fallback;
 }
 
+// Check the full traversed segment, not just its end. Footprint edges also
+// block very narrow buildings that could fall between ground samples.
+export function wildlifeLineClear(s: GroundWorld, from: Point, to: Point, spacing = 0.75): boolean {
+  const count = Math.max(1, Math.ceil(Math.hypot(to.x-from.x,to.y-from.y) / spacing));
+  for (let j=1; j<=count; j++) {
+    const t=j/count;
+    if (!dry(s,from.x+(to.x-from.x)*t,from.y+(to.y-from.y)*t)) return false;
+  }
+  const byCell=obstacles(s.buildings), seen=new Set<Structure>();
+  const a: [number,number]=[from.x,from.y], b: [number,number]=[to.x,to.y];
+  for(let y=Math.max(-MAX_CELL,cell(Math.min(from.y,to.y))); y<=Math.min(MAX_CELL,cell(Math.max(from.y,to.y))); y++){
+    for(let x=Math.max(-MAX_CELL,cell(Math.min(from.x,to.x))); x<=Math.min(MAX_CELL,cell(Math.max(from.x,to.x))); x++){
+      for(const structure of byCell.get(bucket(x,y)) ?? []) {
+        if(seen.has(structure)) continue;
+        seen.add(structure);
+        const ring=structure.footprint;
+        if(pointInPolygon(to.x,to.y,ring)) return false;
+        for(let i=0,j=ring.length-1;i<ring.length;j=i++)
+          if(segmentsIntersect(a,b,ring[j],ring[i])) return false;
+      }
+    }
+  }
+  return true;
+}
+
+const homeDistance = (a: WildAnimal, p: Point = a) => Math.hypot(p.x-a.homeX,p.y-a.homeY);
+const distanceSquared = (a: Point, b: Point) => (a.x-b.x)**2 + (a.y-b.y)**2;
 function move(s: GroundWorld, a: WildAnimal, heading: number, step: number, state: AnimalState): WildAnimal {
+  // A frightened animal may already be outside its ordinary home range. It
+  // can still take inward steps and gradually return after the threat leaves.
+  const limit = Math.max(61,homeDistance(a));
   for (const turn of [0, 0.62, -0.62, 1.24, -1.24]) {
     const h = heading + turn;
     const x = a.x + Math.cos(h) * step;
     const y = a.y + Math.sin(h) * step;
-    if (Math.hypot(x - a.homeX, y - a.homeY) > 61) continue;
-    const steps = Math.ceil(step / 3);
-    let passable = true;
-    for (let j = 1; j <= steps; j++) {
-      if (!isWildlifeGround(s, a.x + (x - a.x) * j / steps, a.y + (y - a.y) * j / steps)) {
-        passable = false;
-        break;
-      }
-    }
-    if (passable) return { ...a, x, y, heading: h, state };
+    if (homeDistance(a,{x,y}) > limit) continue;
+    if (wildlifeLineClear(s,a,{x,y},3)) return { ...a, x, y, heading: h, state };
   }
   return { ...a, heading, state: "idle" };
 }
 
-export function advanceWildlife(s: WildlifeWorld, hunters: readonly Point[] = []): WildAnimal[] {
+function flee(s: GroundWorld,a: WildAnimal, threat: Point): WildAnimal {
+  const spec = ANIMALS[a.kind], heading=Math.atan2(a.y-threat.y,a.x-threat.x);
+  const oldDistance = distanceSquared(a,threat);
+  const extended = Math.max(61+spec.notice*2,homeDistance(a));
+  // Prefer escape routes within the extended home range, but never let an
+  // invisible leash freeze prey facing a pursuing resident. If no such
+  // route is safe, escape farther only over surveyed dry terrain.
+  const find = (limit: number) => {
+    for(const fraction of [1,.5,.25]) for(const turn of [0,.62,-.62,1.24,-1.24,Math.PI/2,-Math.PI/2]){
+      const h=heading+turn, step=spec.speed*fraction;
+      const x=a.x+Math.cos(h)*step, y=a.y+Math.sin(h)*step;
+      if(homeDistance(a,{x,y})>limit || distanceSquared({x,y},threat)<=oldDistance+1e-6) continue;
+      if(wildlifeLineClear(s,a,{x,y})) return {...a,x,y,heading:h,state:"flee" as const};
+    }
+  };
+  return find(extended) ?? find(Infinity) ?? {...a,heading,state:"idle"};
+}
+
+function nearbyPeople(points: readonly Point[]): Map<string,Point[]> {
+  const index=new Map<string,Point[]>();
+  for(const p of points){
+    if(!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    const k=cell(p.x)+":"+cell(p.y), list=index.get(k);
+    if(list) list.push(p); else index.set(k,[p]);
+  }
+  return index;
+}
+
+function nearestPerson(index: Map<string,Point[]>,a: WildAnimal,range: number): Point | undefined {
+  let nearest: Point | undefined, best=range*range;
+  for(let y=cell(a.y-range);y<=cell(a.y+range);y++) for(let x=cell(a.x-range);x<=cell(a.x+range);x++){
+    for(const p of index.get(x+":"+y) ?? []){
+      const d=distanceSquared(a,p);
+      if(d<best){nearest=p;best=d;}
+    }
+  }
+  return nearest;
+}
+
+export function advanceWildlife(s: WildlifeWorld, people: readonly Point[] = []): WildAnimal[] {
   const site = s.weather.site;
   if (!s.wildland || !site?.biome) return [];
   const pair = BIOME_ANIMALS[site.biome];
   const old = new Map(s.wildlife?.map(a => [a.id, a]));
+  const peopleByCell=nearbyPeople(people);
   const tick = Math.floor(s.gameMinutes / 10);
   const out: WildAnimal[] = [];
   for (let id = 1; id <= SLOT_COUNT; id++) {
@@ -137,15 +199,9 @@ export function advanceWildlife(s: WildlifeWorld, hunters: readonly Point[] = []
     }
     if (ANIMALS[kind].hostile && s.combatAnimals?.[id]) { out.push(a); continue; }
     const spec = ANIMALS[kind];
-    let intruder: Point | undefined;
-    let distance: number = spec.notice;
-    for (const h of hunters) {
-      const d = Math.hypot(a.x - h.x, a.y - h.y);
-      if (d < distance) { intruder = h; distance = d; }
-    }
-    if (intruder && !spec.hostile) {
-      const toward = Math.atan2(intruder.y - a.y, intruder.x - a.x);
-      out.push(move(s, a, toward + Math.PI, spec.speed, "flee"));
+    const intruder = spec.hostile ? undefined : nearestPerson(peopleByCell,a,spec.notice);
+    if (intruder) {
+      out.push(flee(s,a,intruder));
     } else {
       const n = hash(site.seed ^ Math.imul(id, 4597) ^ tick);
       const idleChance = kind === "crocodile" || kind === "hare" ? 7 : kind === "lion" ? 6 : 4;
