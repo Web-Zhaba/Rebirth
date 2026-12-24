@@ -189,16 +189,28 @@ export function resourceTownRead(r:ResourceRuntime):TownRead {
     treasuryMinor:r.world.money.balances[tradeAccount(r.player.settlementId)]??0,foodDays:needs?food/needs:null,
     incoming:firmInbound(r.world,r.player.settlementId),era:r.home.progress.era,supply,stockDetails,household,work:[`${pct}% рабочей готовности`,`${pct}% work readiness`]};
 }
-/** Legacy-shaped object is a transient renderer/rule view, never a storage backend. */
-export function resourceGameView(r:ResourceRuntime):SaveV4 {
+interface QuietRegion {settlements:ResourceRuntime["world"]["settlements"];playerId:string;lng:number;lat:number;view:Region}
+const quietRegions=new WeakMap<object,QuietRegion>();
+function rendererRegion(r:ResourceRuntime):Region {
+  // With no local details or active freight the projection is purely a function
+  // of immutable canonical rows and the surveyed geometry. A fresh object on every
+  // tick would resend the same full regional geometry in snapshotDelta.
+  const freightActive=Object.keys(r.world.shipments).length!==0,quiet=!freightActive&&Object.keys(r.details).length===0;
+  const key=r.region??r.city,prior=quiet?quietRegions.get(key):undefined;
+  if(prior&&prior.settlements===r.world.settlements&&prior.playerId===r.world.playerSettlementId&&
+    prior.lng===r.city.lng&&prior.lat===r.city.lat)return prior.view;
   const canon=canonicalRegion(r.world,r.city),source=r.region??canon;
   const neighbors=canon.neighbors.map(n=>{
     const w=r.world.settlements[n.id],local=w.mode==="localRef"?r.details[w.localRef]:undefined;
     return local?{...n,local:local.town}:n;
   });
-  const freight=Object.keys(r.world.shipments).length?resourceCaravanView(r):NO_FREIGHT;
-  const region:Region={...source,neighbors,resourceCaravans:freight};
-  return {version:4,city:r.city,sim:{...r.home,region,stock:displayStock(r.player,r.home),stores:{},inventory:undefined},roadHouses:r.roadHouses};
+  const value:Region={...source,neighbors,resourceCaravans:freightActive?resourceCaravanView(r):NO_FREIGHT};
+  if(quiet)quietRegions.set(key,{settlements:r.world.settlements,playerId:r.world.playerSettlementId,lng:r.city.lng,lat:r.city.lat,view:value});
+  return value;
+}
+/** Legacy-shaped object is a transient renderer/rule view, never a storage backend. */
+export function resourceGameView(r:ResourceRuntime):SaveV4 {
+  return {version:4,city:r.city,sim:{...r.home,region:rendererRegion(r),stock:displayStock(r.player,r.home),stores:{},inventory:undefined},roadHouses:r.roadHouses};
 }
 /** Geometry enrichments and wall-clock changes retain the single authoritative local resource object. */
 export function rebaseResourceView(r:ResourceRuntime,view:SaveV4):ResourceRuntime {
@@ -216,14 +228,15 @@ export function syncLocalWorld(r:ResourceRuntime):ResourceRuntime {
 }
 /** Clock authority: each existing local exactly 10 minutes, then D moves previous shipments and settles the calendar. */
 export function advanceResourceStep(r:ResourceRuntime,realDelta:number,sleeping=false):ResourceRuntime {
-  const player=forkResourceTown(r.player),details:Record<string,DetailRuntime>={};
+  const player=forkResourceTown(r.player);let details=r.details;
   const home={...step(r.home,sleeping,player,r.world.settlements[player.settlementId]),realTime:r.home.realTime+realDelta};
   for(const [ref,d] of Object.entries(r.details)){
     const resource=forkResourceTown(d.resource),town={...step(d.town,false,resource,r.world.settlements[resource.settlementId]),realTime:home.realTime};
+    if(details===r.details)details={...r.details};
     details[ref]={town,resource};
   }
-  const next=syncLocalWorld({...r,home,player,details});
-  return {...next,...advanceMarketTick(next,BASE_TICK)};
+  const next=syncLocalWorld({...r,home,player,details}),market=advanceMarketTick(next,BASE_TICK);
+  return market===next?next:{...next,...market};
 }
 export function advanceResourceTo(r:ResourceRuntime,now:number,pace:Pace):ResourceRuntime {
   let cur=r;const first=capGap(r.home,now);

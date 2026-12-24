@@ -1,11 +1,13 @@
 import {describe,it,expect} from "vitest";
-import {advanceResourceTo,createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceSavePolicy,resourceTownRead} from "./resourceRuntime";
+import {advanceResourceTo,createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceSavePolicy,resourceTownRead,resourceGameView} from "./resourceRuntime";
 import {parseSaveV5} from "./saveV5";
 import {factionForNumber} from "./worldCanon";
 import {foundingPreview} from "./worldSeed";
 import {CANON_VERSION} from "./worldTypes";
 import {tradeAccount,moneySupply} from "./marketDomain";
 import {step} from "./clock";
+import {toSnapshot} from "./snapshot";
+import {snapshotDelta} from "./delta";
 import type {FoundRequest} from "./worldTypes";
 const now=1800000000000;
 const point=[6.7,51.15] as const;
@@ -13,6 +15,24 @@ const faction=Array.from({length:19},(_,i)=>factionForNumber(i+1)!).find(id=>fou
 const request:FoundRequest={canonVersion:CANON_VERSION,name:"QA charter",lngLat:point,factionId:faction,clientNonce:"qa.founding"};
 const dry={lngLat:point,dry:true,buildable:true};
 describe("Resource V5 actual town + canonical domain",()=>{
+ it("keeps unchanged quiet region geometry out of every snapshot, but observes new canonical rows or survey geometry",()=>{
+   const p=[31.2456,-20.41190784910674] as const;
+   const founder=createResourceGame({...request,factionId:"faction.hills",lngLat:p},now,{lngLat:p,dry:true,buildable:true});
+   if(!founder.ok)throw Error(founder.reason);
+   const r=founder.runtime,first=resourceGameView(r),next=resourceGameView({...r,home:{...r.home,realTime:now+10}});
+   expect(first.sim.region).toBe(next.sim.region);
+   expect(first.sim.region?.neighbors.length).toBeGreaterThan(0);
+   const posted={snap:toSnapshot(first.sim),text:{}};
+   expect(snapshotDelta(posted,toSnapshot(next.sim))).not.toHaveProperty("region");
+   const id=first.sim.region!.neighbors[0].id,old=r.world.settlements[id],pop=old.population+1;
+   const changed=resourceGameView({...r,world:{...r.world,settlements:{...r.world.settlements,[id]:{...old,population:pop}}}});
+   expect(changed.sim.region).not.toBe(first.sim.region);
+   expect(changed.sim.region!.neighbors.find(n=>n.id===id)?.population).toBe(pop);
+   const survey=resourceGameView({...r,region:{...r.region!,networkVersion:2}});
+   expect(survey.sim.region!.networkVersion).toBe(2);
+   expect(first.sim.region!.networkVersion).not.toBe(2);
+ });
+
  it("validates the name and worker coordinate evidence before the sponsor purse changes",()=>{
    const base=initialResourceWorld();
    assertAllowed();
