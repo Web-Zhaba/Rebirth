@@ -52,6 +52,15 @@ export function Workshop({port,id}:{port:ResourcePort;id:number}){
 }
 export function ResourceEra({port}:{port:ResourcePort}){
  const d=useRead("eras",()=>port.technology!(),port.revision.value),a=useAction(),v=d.value,[selected,select]=useState(0);
- if(!v)return <ReadNote error={d.failed} retry={d.reload}/>;const e=v.eras.find(e=>e.id===(selected||v.current))??v.eras[0];
- return <section class="rv-book"><div class="rv-controls">{v.eras.map(x=><Button key={x.id} aria-pressed={x.id===e?.id} onClick={()=>select(x.id)}>{roman(x.id)} · {tr(x.name)}</Button>)}</div>{e&&<><h3>{roman(e.id)} · {tr(e.name)}</h3>{e.gate&&<p>{tr(e.gate)}</p>}<ul>{e.knowledge.map(k=><li key={k.id}><b>{tr(k.name)}</b> · {tr(k.status)} {k.canStart&&port.research&&<Button disabled={a.busy} onClick={()=>void a.run(()=>port.research!(k.id),d.reload)}>{L("Исследовать","Research")}</Button>}</li>)}</ul></>}{a.message&&<p role="alert">{a.message}</p>}</section>
+ if(!v)return <ReadNote error={d.failed} retry={d.reload}/>;
+ const e=v.eras.find(e=>e.id===(selected||v.current))??v.eras[0];
+ const status=(id:number)=>id===v.current?L("Текущая эпоха","Current era"):id>v.current?L("Закрыта","Locked"):L("Пройдена","Reached");
+ // entryGate is the worker's entry requirement. gate on the current era describes the NEXT transition and real streak.
+ const entry=e&&(e as typeof e&{entryGate?:readonly [string,string]}).entryGate;
+ return <section class="rv-book"><div class="rv-controls">{v.eras.map(x=><Button key={x.id} aria-pressed={x.id===e?.id} aria-current={x.id===v.current?"step":undefined} onClick={()=>select(x.id)}>{roman(x.id)} · {tr(x.name)} <small>· {status(x.id)}</small></Button>)}</div>
+ {e&&<><h3>{roman(e.id)} · {tr(e.name)}</h3><p><b>{status(e.id)}</b>{e.id>v.current&&" · "+L("Сначала завершите предыдущие эпохи.","Complete earlier eras first.")}</p>
+ {entry&&<p><b>{e.id>v.current?L("Условия перехода в эту эпоху","Entry requirements"):L("Условия, выполненные при переходе","Requirements met at entry")}</b>: {tr(entry)}</p>}
+ {e.gate&&e.id===v.current&&<p><b>{L("Переход к следующей эпохе","Next era requirements")}</b>: {tr(e.gate)}</p>}
+ {e.knowledge.length?<ul>{e.knowledge.map(k=><li key={k.id}><b>{tr(k.name)}</b> · {tr(k.status)} {e.id<=v.current&&k.canStart&&port.research&&<Button disabled={a.busy} onClick={()=>void a.run(()=>port.research!(k.id),d.reload)}>{L("Исследовать","Research")}</Button>}</li>)}</ul>:<p>{e.id>v.current?L("Отдельных исследований здесь нет. Доступ определяется условиями перехода.","There is no separate research here. Access depends on the entry requirements."):L("Дополнительных исследований в этой эпохе нет.","There is no additional research in this era.")}</p>}</>}
+ {a.message&&<p role="alert">{a.message}</p>}</section>
 }
