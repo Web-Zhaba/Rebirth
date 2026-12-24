@@ -105,6 +105,16 @@ describe("request scheduler", () => {
 
   // A flight over the world asks for thousands of tiles, none of which is worth remembering for the session: the
   // answers are capped and the oldest forgotten first, so a tile far behind the camera is simply asked again.
+  it("does not start a job when decoded pages have filled the upload budget", () => {
+    const {s}=setup({maxInFlight:8});
+    s.beginFrame();
+    for(let k=1;k<=8;k++)s.want(k,k);
+    s.pump(0);
+    expect(s.inFlight).toBe(0);
+    s.pump(2);
+    expect(s.inFlight).toBe(2);
+  });
+
   it("forgets the oldest missing answers instead of keeping every tile of a long flight", () => {
     const { s, frame, idOf } = setup({ maxInFlight: 1, cancelAfterFrames: 0, rememberedCap: 8 });
     for (let k = 1; k <= 20; k++) {

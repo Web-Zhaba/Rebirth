@@ -85,6 +85,12 @@ export class RequestScheduler {
     return this.missing.has(key) || this.gaveUp.has(key);
   }
 
+  // Connectivity returned. Retain known "no such tile" answers, not failures from the outage.
+  retryTransient(): void {
+    this.failures.clear();
+    this.gaveUp.clear();
+  }
+
   want(key: number, priority: number): void {
     const id = this.runningKeys.get(key);
     if (id !== undefined) {
@@ -99,7 +105,7 @@ export class RequestScheduler {
   }
 
   // Cancel stale requests, then start the most urgent wanted keys into the free slots.
-  pump(): void {
+  pump(startBudget = Infinity): void {
     for (const [id, r] of this.running)
       if (this.frame - r.lastWanted > this.opt.cancelAfterFrames) {
         this.running.delete(id);
@@ -107,7 +113,7 @@ export class RequestScheduler {
         this.cancelled++;
         this.io.cancel(id);
       }
-    let free = this.opt.maxInFlight - this.running.size;
+    let free = Math.min(startBudget, this.opt.maxInFlight - this.running.size);
     // Repeated minimum instead of a sort: free is small (<= maxInFlight), wanted can be hundreds.
     while (free > 0 && this.wanted.size) {
       let best = -1;

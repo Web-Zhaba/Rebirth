@@ -8,7 +8,7 @@ import { RequestScheduler } from "./scheduler";
 // Bake workers speak one protocol: {type: "load", id, z, x, y} / {type: "cancel", id}, answered by {id, ok: true, ...}
 // or {id, ok: false, status} (status -1: our own cancel).
 
-export type BakeResponse = { id: number; ok: true; ms: number } | { id: number; ok: false; status: number; error: string };
+export type BakeResponse = { id: number; ok: true; ms: number; cached?: boolean } | { id: number; ok: false; status: number; error: string };
 
 export interface DemPage {
   key: number;
@@ -26,7 +26,10 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
   private ready: P[] = [];
   private readyKeys = new Set<number>();
   private prefillBelow = 0;
+  private offline = false;
+  demandRevision = 0;
   fetched = 0;
+  reused = 0; // completed worker jobs restored from the bounded bake cache
   failures = 0;
   bakeMs = 0;
 
@@ -53,12 +56,17 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
     );
   }
 
-  beginFrame(): void {
+  beginFrame(online = typeof navigator === "undefined" || navigator.onLine !== false): void {
+    if (this.offline !== !online) {
+      this.offline = !online;
+      this.demandRevision++;
+      if (online) this.sched.retryTransient();
+    }
     this.sched.beginFrame();
   }
 
   want(key: number, priority: number): void {
-    if (key < this.prefillBelow || this.readyKeys.has(key)) return;
+    if (this.offline || key < this.prefillBelow || this.readyKeys.has(key)) return;
     this.sched.want(key, priority);
   }
 
@@ -74,7 +82,9 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
   }
 
   pump(): void {
-    this.sched.pump();
+    // A fully protected atlas may defer uploads for several frames. Reserve room for
+    // running responses too; otherwise decoded pages can be dropped and fetched again.
+    this.sched.pump(Math.max(0, MAX_READY - this.ready.length - this.sched.inFlight));
   }
 
   // Up to `n` decoded pages for upload, oldest first (the per-frame upload budget lives with the caller).
@@ -126,6 +136,7 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
       const key = this.sched.succeeded(r.id);
       if (key === undefined) return; // cancelled meanwhile
       this.fetched++;
+      if (r.cached) this.reused++;
       this.bakeMs += r.ms;
       this.ready.push(this.toPage(key, r as Extract<R, { ok: true }>));
       this.readyKeys.add(key);
@@ -133,6 +144,7 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
     }
     if (r.status === -1) return; // our own cancel
     const state = this.sched.failed(r.id, r.status);
+    if (state === "missing" || state === "failed") this.demandRevision++;
     if (state === undefined || state === "missing") return;
     this.failures++;
     if (state === "failed") console.warn(`[engine] ${this.label} tile given up after retries`, r.status, r.error);

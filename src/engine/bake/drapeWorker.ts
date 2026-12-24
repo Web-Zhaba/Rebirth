@@ -1,3 +1,4 @@
+import { DrapeBakeCache } from "./drapeBakeCache";
 import { VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
 import { loadBiomeMap, type BiomeMap } from "../../world/biomes";
@@ -12,7 +13,7 @@ import { buildShoreDistance, SHORE_SIZE } from "./shoreDistance";
 export type DrapeRequest = { type: "load"; id: number; z: number; x: number; y: number } | { type: "cancel"; id: number };
 
 export type DrapeResponse =
-  | { id: number; ok: true; rgba: Uint8Array<ArrayBuffer>; cover: Uint8Array<ArrayBuffer>; shore?: Uint8Array<ArrayBuffer>; blocks: Float32Array<ArrayBuffer>; ms: number }
+  | { id: number; ok: true; rgba: Uint8Array<ArrayBuffer>; cover: Uint8Array<ArrayBuffer>; shore?: Uint8Array<ArrayBuffer>; blocks: Float32Array<ArrayBuffer>; cached?: boolean; ms: number }
   | { id: number; ok: false; status: number; error: string };
 
 const scope = self as unknown as {
@@ -28,6 +29,7 @@ class HttpError extends Error {
 
 const SOURCES = 48;
 const sources = new Map<string, Promise<DrapeSource>>(); // insertion order = LRU order
+const baked = new DrapeBakeCache();
 const jobs = new Map<number, AbortController>();
 const colour = new OffscreenCanvas(DRAPE_SIZE, DRAPE_SIZE).getContext("2d", { willReadFrequently: true })!;
 const water = new OffscreenCanvas(DRAPE_SIZE, DRAPE_SIZE).getContext("2d", { willReadFrequently: true })!;
@@ -76,6 +78,15 @@ async function load(id: number, z: number, x: number, y: number): Promise<void> 
   const abort = new AbortController();
   jobs.set(id, abort);
   try {
+    const key = `${z}/${x}/${y}`;
+    const hit = await baked.get(key);
+    if (abort.signal.aborted) throw new DOMException("aborted", "AbortError");
+    if (hit) {
+      // The shore and RGBA views in a cache hit share one transient backing store.
+      scope.postMessage({ id, ok: true, ...hit, ms: performance.now() - t0, cached: true },
+        [hit.rgba.buffer, hit.cover.buffer, hit.blocks.buffer]);
+      return;
+    }
     const s = sourceOf(z, x, y);
     const [src, map] = await Promise.all([source(s.z, s.x, s.y), biomes]);
     if (abort.signal.aborted) throw new DOMException("aborted", "AbortError");
@@ -89,7 +100,9 @@ async function load(id: number, z: number, x: number, y: number): Promise<void> 
     const shore = bakeShore ? buildShoreDistance(paddedWater.getImageData(0, 0, SHORE_SIZE, SHORE_SIZE).data, x, y, 2 ** s.dz) : undefined;
     const transfer = [rgba.buffer, cover.buffer, blocks.buffer];
     if (shore) transfer.push(shore.buffer);
-    scope.postMessage({ id, ok: true, rgba, cover, shore, blocks, ms: performance.now() - t0 }, transfer);
+    const result = { id, ok: true as const, rgba, cover, shore, blocks, ms: performance.now() - t0 };
+    void baked.put(key, result);
+    scope.postMessage(result, transfer);
   } catch (err) {
     const status = abort.signal.aborted ? -1 : err instanceof HttpError ? err.status : 0;
     scope.postMessage({ id, ok: false, status, error: String(err) } satisfies DrapeResponse);

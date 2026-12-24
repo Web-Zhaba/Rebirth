@@ -43,3 +43,14 @@ describe("overview prefill", () => {
     expect(sent).toEqual([expect.objectContaining({ type: "load", z: 0, x: 0, y: 0 })]);
   });
 });
+
+describe("network transitions", () => {
+  it("sends no new jobs offline and resumes visible demand immediately", () => {
+    const {stream,sent}=setup();
+    const key=tileKey(8,50,45);
+    for(let i=0;i<100;i++){stream.beginFrame(false);stream.want(key,0);stream.pump();}
+    expect(sent).toHaveLength(0);
+    stream.beginFrame(true);stream.want(key,0);stream.pump();
+    expect(sent).toHaveLength(1);
+  });
+});
