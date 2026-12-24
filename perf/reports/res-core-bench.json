@@ -1,0 +1,128 @@
+{
+  "node": "v24.24.0",
+  "logicalResidents": 1000000,
+  "queries": 100000,
+  "trials": 3,
+  "rows": [
+    {
+      "mode": "v1",
+      "n": 1000,
+      "trial": 0,
+      "heapBytes": 390208,
+      "queryMs": 9.692800000000005,
+      "checksum": 50000,
+      "jsonBytes": 76953,
+      "gzipBytes": 2220
+    },
+    {
+      "mode": "v2",
+      "n": 1000,
+      "trial": 0,
+      "heapBytes": 2130432,
+      "queryMs": 11.08789999999999,
+      "checksum": 50000,
+      "jsonBytes": 70314,
+      "gzipBytes": 5265
+    },
+    {
+      "mode": "v1",
+      "n": 50000,
+      "trial": 0,
+      "heapBytes": 4154736,
+      "queryMs": 12.231799999999993,
+      "checksum": 50000,
+      "jsonBytes": 326043,
+      "gzipBytes": 5662
+    },
+    {
+      "mode": "v2",
+      "n": 50000,
+      "trial": 0,
+      "heapBytes": 25049952,
+      "queryMs": 24.910799999999995,
+      "checksum": 50000,
+      "jsonBytes": 3112583,
+      "gzipBytes": 78529
+    },
+    {
+      "mode": "v2",
+      "n": 1000,
+      "trial": 1,
+      "heapBytes": 2130160,
+      "queryMs": 11.531999999999996,
+      "checksum": 50000,
+      "jsonBytes": 70314,
+      "gzipBytes": 5265
+    },
+    {
+      "mode": "v1",
+      "n": 1000,
+      "trial": 1,
+      "heapBytes": 390208,
+      "queryMs": 10.22569999999999,
+      "checksum": 50000,
+      "jsonBytes": 76953,
+      "gzipBytes": 2220
+    },
+    {
+      "mode": "v2",
+      "n": 50000,
+      "trial": 1,
+      "heapBytes": 25050120,
+      "queryMs": 22.602800000000002,
+      "checksum": 50000,
+      "jsonBytes": 3112583,
+      "gzipBytes": 78529
+    },
+    {
+      "mode": "v1",
+      "n": 50000,
+      "trial": 1,
+      "heapBytes": 4154544,
+      "queryMs": 13.203099999999992,
+      "checksum": 50000,
+      "jsonBytes": 326043,
+      "gzipBytes": 5662
+    },
+    {
+      "mode": "v1",
+      "n": 1000,
+      "trial": 2,
+      "heapBytes": 391152,
+      "queryMs": 9.653599999999997,
+      "checksum": 50000,
+      "jsonBytes": 76953,
+      "gzipBytes": 2220
+    },
+    {
+      "mode": "v2",
+      "n": 1000,
+      "trial": 2,
+      "heapBytes": 2130624,
+      "queryMs": 11.814699999999988,
+      "checksum": 50000,
+      "jsonBytes": 70314,
+      "gzipBytes": 5265
+    },
+    {
+      "mode": "v1",
+      "n": 50000,
+      "trial": 2,
+      "heapBytes": 4154864,
+      "queryMs": 13.676400000000001,
+      "checksum": 50000,
+      "jsonBytes": 326043,
+      "gzipBytes": 5662
+    },
+    {
+      "mode": "v2",
+      "n": 50000,
+      "trial": 2,
+      "heapBytes": 25050440,
+      "queryMs": 25.4486,
+      "checksum": 50000,
+      "jsonBytes": 3112583,
+      "gzipBytes": 78529
+    }
+  ]
+}
