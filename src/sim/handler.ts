@@ -374,6 +374,7 @@ export class Handler {
           this.tickNow(msg.now); // up to now at the old speed; a pause then owes nothing, an unpause starts from now
           this.changeSpeed(msg.speed, msg.now);
           this.postSnapshot(); // carries the new wall-time anchor
+          if(this.resourceController&&msg.speed===0&&this.save)await this.persist(this.save,true);
           return;
         case "visibility":
           if (typeof msg.hidden !== "boolean" || !finite(msg.now)) return;
@@ -913,7 +914,7 @@ export class Handler {
           this.surveyResourceCorridor();
           if(dayOf(sim.gameMinutes)-this.lastResourceRegionDay>=7)this.surveyResourceRegion();
         }
-        if(now-this.persistedAt>=PERSIST_MS){this.persistedAt=now;void this.persist(this.save,true);}
+        if(resource.consumeCheckpoint()||now-this.persistedAt>=PERSIST_MS){this.persistedAt=now;void this.persist(this.save,true);}
       }catch(e){this.post({t:"error",message:errorText(e)});this.post({t:"saveStatus",failed:true});this.speed=0;}
       return;
     }

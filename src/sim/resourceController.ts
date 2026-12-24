@@ -31,11 +31,13 @@ export class ResourceController {
   private legacy=false;
   private revision=0;
   private atlasRevision=0;
+  private checkpoint=false;
   constructor(private readonly session:ResourceSession,
     private readonly surveySite:typeof surveyFoundSite=surveyFoundSite,
     private readonly surveyRegion:typeof surveyCanonicalRegion=surveyCanonicalRegion,
     private readonly surveyAggregate:typeof surveyAggregateCorridor=surveyAggregateCorridor) {}
   revisions(){return {revision:this.revision,atlasRevision:this.atlasRevision};}
+  consumeCheckpoint():boolean {const due=this.checkpoint;this.checkpoint=false;return due;}
   private initial(){return this.virgin??=initialResourceWorld();}
   private update(next:ResourceRuntime,changed=true){
     if(this.game?.world.territory!==next.world.territory)this.atlasRevision++;
@@ -47,7 +49,7 @@ export class ResourceController {
     return rebaseResourceView(this.game,view);
   }
   async load(now:number):Promise<ResourceLoader>{
-    this.game=null;const loaded=await this.session.load();
+    this.game=null;this.checkpoint=false;const loaded=await this.session.load();
     if(loaded.kind==="missing"||loaded.kind==="legacy"){this.legacy=loaded.kind==="legacy";return {kind:loaded.kind,legacy:this.legacy};}
     if(loaded.kind!=="loaded")return {kind:loaded.kind,raw:loaded.raw};
     const r=restoreResourceGame(loaded.save,now);
@@ -84,6 +86,9 @@ export class ResourceController {
   }
   advance(view:SaveV4,now:number,pace:Pace):SaveV4{
     const base=this.rebase(view),next=advanceResourceTo(base,now,pace);
+    const before=base.world.shipments,after=next.world.shipments;
+    if(base.world.money!==next.world.money||base.world.day!==next.world.day||Object.keys(before).length!==Object.keys(after).length||
+      Object.values(before).some(j=>!after[j.id]||after[j.id].status!==j.status||after[j.id].recalling!==j.recalling))this.checkpoint=true;
     return this.update(next,next.home.gameMinutes!==base.home.gameMinutes);
   }
   survey(view:SaveV4):Promise<Region>{

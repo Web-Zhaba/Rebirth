@@ -45,7 +45,7 @@ describe("V5 Handler authority and recovery",()=>{
      expect(m.at(-1)).toEqual({t:"resourceResult",id:4,ok:true,data:{ok:false,reason:"already-founded"}});
      await h.handle({t:"cmd",id:5,cmd:{type:"addRoad",kind:"path",pts:[[0,0],[20,0]],snapTol:1,labor:[4]}});
      expect(m.find(x=>x.t==="cmdResult"&&x.id===5)).toMatchObject({ok:true});
-     h.tick(now+10000);await h.handle({t:"flush"});
+     h.tick(now+10000);await h.handle({t:"speed",speed:0,now:now+10000});
      const changed=await storage.get();expect(changed!.sim.gameMinutes).toBeGreaterThan(0);
      expect(moneySupply(changed!.world.money)).toBe(moneySupply(save!.world.money));
    });
