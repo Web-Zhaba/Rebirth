@@ -1,6 +1,7 @@
 import { ITEM_REGISTRY, fullService } from "./goods";
-import type { Batch, ItemLedgerState, InventoryV2, SlotEntry, SlotId, MaterialRequest } from "./itemTypes";
+import type { Batch, ItemLedgerState, InventoryV2, SlotId, MaterialRequest } from "./itemTypes";
 import { createItemLedger,sameBatch,uint } from "./itemLedger";
+import { drawWornServiceV2 as drawSlot } from "./inventoryV2";
 import type { WeatherState } from "./weather";
 import { spoilage } from "./weatherEffects";
 import { FOOD } from "./people";
@@ -45,15 +46,6 @@ function toolRate(id:string,p:ToolPurpose){
   const d=ITEM_REGISTRY[id];if(d?.slot!=="tool")return 0;
   const target=d.tags?.[0];const generation=id.endsWith(".precise")?1.45:d.era>=4?1.30:d.era>=2?1.15:1;
   return (p===target?1:.8)*generation;
-}
-function drawSlot(inv:InventoryV2,id:number,slot:SlotId,amount:number,accept:(g:SlotEntry)=>number){
-  const page=inv.pages[Math.floor(id/256)],off=id%256,bag=page?.[off],gear=bag?.worn?.[slot];if(!gear||!bag)return {taken:0,weighted:0};
-  const rate=accept(gear);if(rate<=0)return {taken:0,weighted:0};const n=Math.min(gear.serviceRemaining,amount);
-  const remaining=gear.serviceRemaining-n,worn={...bag.worn};
-  if(remaining)worn[slot]={...gear,serviceRemaining:remaining,state:"used"};else delete worn[slot];
-  const any=Object.keys(worn).length>0;
-  if(!bag.entries.length&&!any){delete page[off];if(!Object.keys(page).length)delete inv.pages[Math.floor(id/256)];}
-  else page[off]={version:2,entries:bag.entries,...(any&&{worn})};return {taken:n,weighted:n*rate};
 }
 function drawPool(state:ItemLedgerState,owners:readonly string[],slot:SlotId,amount:number,score:(id:string)=>number){
   let left=amount,weighted=0;

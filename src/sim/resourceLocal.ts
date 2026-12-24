@@ -1,5 +1,5 @@
 import { createItemLedger } from "./itemLedger";
-import { inheritBagV2,readBagV2 } from "./inventoryV2";
+import { discardBagV2,hasBagV2,inheritBagV2,readBagV2 } from "./inventoryV2";
 import { ITEM_REGISTRY, needsAt, NEED_PER_PERSON } from "./goods";
 import { BUILDINGS, type Materials } from "./buildings";
 import { batchOf,creditAvailable,projectedStock,townAccess,takeAvailable,applyResourceEvent } from "./resourceEvents";
@@ -83,7 +83,7 @@ export function townPhysicalPorts(v:ResourceTown,s:SimState){
   const toQ=(n:number)=>Math.max(0,Math.round(n*1000));
   return {
     estate:(resident:number,heir:number|null,reason:"death"|"departure")=>{
-      const inv=v.inventory,p=Math.floor(resident/256),off=resident%256,bag=inv.pages[p]?.[off];if(!bag)return;
+      const inv=v.inventory;if(!hasBagV2(inv,resident))return;
       if(heir!==null&&inheritBagV2(inv,resident,heir))return;
       if(reason==="death"){
         // Unclaimed property remains a physical estate, never minted into spendable stock.
@@ -92,7 +92,7 @@ export function townPhysicalPorts(v:ResourceTown,s:SimState){
         v.ledger.owners[owner]=tmp.owners[owner];
       }
       // A departing family physically leaves the economy with its own possessions.
-      delete inv.pages[p][off];if(!Object.keys(inv.pages[p]).length)delete inv.pages[p];
+      discardBagV2(inv,resident);
     },
     chargeStone:(e:SimState["roads"]["edges"][number],t:number)=>{
       const p=s.roads.nodes[e.a],z=s.roads.nodes[e.b];if(!p||!z)return false;

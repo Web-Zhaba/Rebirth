@@ -1,4 +1,4 @@
-import type { Bag, Batch, BatchKey, InventoryV2, ItemLedger, ItemRegistry, SlotId, StackRef } from "./itemTypes";
+import type { Bag, Batch, BatchKey, InventoryV2, ItemLedger, ItemRegistry, SlotEntry, SlotId, StackRef } from "./itemTypes";
 import { cleanId, creditBatch, rec, takeBatch, uint, validBatch } from "./itemLedger";
 
 const PAGE=256, MAX_ID=0xffffffff;
@@ -7,6 +7,25 @@ const fresh=():Bag=>({version:2,entries:[]});
 const slots=["clothing","armor","tool","weapon"] as const;
 export const emptyInventoryV2=(): InventoryV2=>({version:2,pages:{}});
 const at=(s:InventoryV2,id:number)=>s.pages[Math.floor(id/PAGE)]?.[id%PAGE];
+// Directory/pages remain the serialized V2 schema. Fork metadata is per live handle
+// and is neither sent to the client nor serialized. Both branches detach before writing.
+const forks=new WeakMap<InventoryV2,{directoryOwned:boolean;ownedPages:Set<number>}>();
+const shared=()=>({directoryOwned:false,ownedPages:new Set<number>()});
+export function forkInventoryV2(inv:InventoryV2):InventoryV2 {
+  const draft:InventoryV2={version:2,pages:inv.pages};forks.set(inv,shared());forks.set(draft,shared());return draft;
+}
+function writePage(inv:InventoryV2,p:number):Record<string,Bag> {
+  const meta=forks.get(inv);
+  if(meta){
+    if(!meta.directoryOwned){inv.pages={...inv.pages};meta.directoryOwned=true;}
+    if(!meta.ownedPages.has(p)){
+      if(inv.pages[p])inv.pages[p]={...inv.pages[p]};
+      meta.ownedPages.add(p);
+    }
+  }
+  return inv.pages[p]??(inv.pages[p]={});
+}
+export function hasBagV2(inv:InventoryV2,id:number):boolean {return validId(id)&&!!at(inv,id);}
 export function readBagV2(inv:InventoryV2,id:number):Bag {
   const b=validId(id)?at(inv,id):undefined;if(!b)return fresh();
   const view:Bag={version:2,entries:b.entries.map(x=>({...x}))};
@@ -15,8 +34,22 @@ export function readBagV2(inv:InventoryV2,id:number):Bag {
 }
 function write(s:InventoryV2,id:number,b:Bag) {
   const page=Math.floor(id/PAGE), off=id%PAGE;
-  if(b.entries.length||Object.keys(b.worn??{}).length){(s.pages[page]??={})[off]=b;return;}
-  if(s.pages[page]){delete s.pages[page][off];if(!Object.keys(s.pages[page]).length)delete s.pages[page];}
+  if(b.entries.length||Object.keys(b.worn??{}).length){writePage(s,page)[off]=b;return;}
+  if(s.pages[page]?.[off]){const rows=writePage(s,page);delete rows[off];if(!Object.keys(rows).length)delete s.pages[page];}
+}
+export function discardBagV2(inv:InventoryV2,id:number):boolean {
+  if(!hasBagV2(inv,id))return false;
+  write(inv,id,fresh());return true;
+}
+// Durable wear replaces the slot and the bag record, never mutates shared entries in place.
+export function drawWornServiceV2(inv:InventoryV2,id:number,slot:SlotId,amount:number,accept:(g:Readonly<SlotEntry>)=>number) {
+  if(!uint(amount)||!amount||!slots.includes(slot))return {taken:0,weighted:0};
+  const bag=validId(id)?at(inv,id):undefined,gear=bag?.worn?.[slot];if(!gear||!bag)return {taken:0,weighted:0};
+  const rate=accept(gear);if(!Number.isFinite(rate)||rate<=0)return {taken:0,weighted:0};
+  const n=Math.min(gear.serviceRemaining,amount),remaining=gear.serviceRemaining-n,worn={...bag.worn};
+  if(remaining)worn[slot]={...gear,serviceRemaining:remaining,state:"used"};else delete worn[slot];
+  const any=Object.keys(worn).length>0;
+  write(inv,id,{version:2,entries:bag.entries,...(any&&{worn})});return {taken:n,weighted:n*rate};
 }
 export function issueBatchV2(inv:InventoryV2,id:number,ledger:ItemLedger,source:StackRef,q:number,maxPocketRows=256):boolean {
   if(!validId(id))return false;
@@ -69,7 +102,7 @@ export function promoteBagsV2(source:InventoryV2,dest:InventoryV2,idFor:(ordinal
     const id=idFor(Number(p)*PAGE+Number(o));if(id===undefined||!validId(id)||at(dest,id)||staged.has(id))return false;
     staged.set(id,bag);
   }
-  for(const [id,b] of staged)write(dest,id,b);source.pages={};return true;
+  for(const [id,b] of staged)write(dest,id,b);source.pages={};forks.delete(source);return true;
 }
 export function validRowsV2(v:unknown,registry:ItemRegistry,max=256):v is Batch[] {
   if(!Array.isArray(v)||v.length>max)return false;
