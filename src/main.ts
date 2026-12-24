@@ -18,14 +18,12 @@ import type { View } from "./view/view";
 import { TOWN_START_MPP } from "./view/scale";
 import { displayedRests } from "./view/workSpots";
 import { attachArticleMarkers } from "./view/layers/articleMarkers";
-import { attachNeighborMarkers } from "./view/layers/neighborMarkers";
 import { attachBadges } from "./view/layers/badges";
 import { attachBuildingPick } from "./view/layers/buildings";
 import { attachServiceReach } from "./view/layers/reach";
 import { attachSitePick } from "./view/layers/ruins";
 import { attachClearingPick } from "./view/layers/land";
 import { App } from "./ui/App";
-import { flyToTownLocation, openTownPlaces } from "./ui/TownPanel";
 import { followResidentById } from "./ui/follow";
 import { lang } from "./i18n";
 import { LANDMARK_LABELS } from "./ui/semanticModel";
@@ -102,10 +100,6 @@ function start(view: View): void {
   attachBuildingPick(view);
   attachBadges(view); // HTML badges above the buildings that need a look
   attachArticleMarkers(view); // the notebook's Wikipedia entries where they belong
-  attachNeighborMarkers(view, (neighbor) => {
-    flyToTownLocation(view, neighbor.lng, neighbor.lat);
-    openTownPlaces();
-  });
   attachServiceReach(); // what a service reaches, and its coverage overlay while one is selected
   attachRoadTool(view);
   attachLandTool(view);

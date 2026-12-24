@@ -7,7 +7,10 @@ import { LABEL_PX, labelTileZoom, pickLabels, placeLabelVisible, type LabelBox }
 import { labelSight } from "./labelSight";
 import type { Place } from "./placeTile";
 import type { FromPlaceWorker, ToPlaceWorker } from "./placeWorker";
-import { lang } from "../../i18n";
+import { L, lang } from "../../i18n";
+import { computed } from "@preact/signals";
+import { state } from "../../simClient";
+import { TOWN_START_MPP } from "../scale";
 
 // Place and landmark names from tiles around the camera target. The worker reads the vector data; each frame
 // labels are projected and placed in priority order so settlement names stay legible among natural landmarks.
@@ -137,6 +140,14 @@ export function attachPlaceLabels(engine: Engine, container: HTMLElement): void 
     return n;
   };
 
+  // Living settlements are map text even when the optional historical names are off.
+  // Place them in the very same collision pass; never overlay an interactive marker.
+  const region = computed(() => state.value?.region);
+  const neighbors = computed<Place[]>(() => (region.value?.neighbors ?? []).map(n => ({
+    key: ["neighbor", n.id, n.lng, n.lat, L(...n.name)].join("|"), name: L(...n.name),
+    cls: "village", priority: -1, lng: n.lng, lat: n.lat,
+  })));
+
   const hidden = labelSight(engine);
   engine.onFrame(() => {
     if (!engine.view) return;
@@ -152,11 +163,9 @@ export function attachPlaceLabels(engine: Engine, container: HTMLElement): void 
     const boxes: LabelBox[] = [];
     const seen = new Set<string>();
     const diagonal = Math.hypot(w, h) || 1;
-    for (const k of shown) {
-      const list = tiles.get(k);
-      if (!Array.isArray(list)) continue;
+    const visit = (list: readonly Place[], living = false) => {
       for (const p of list) {
-        if (!placeLabelVisible(p.cls, distance, showSettlements)) continue;
+        if (!living && !placeLabelVisible(p.cls, distance, showSettlements)) continue;
         if (seen.has(p.key)) continue;
         seen.add(p.key);
         const g = engine.groundAt(p.lat, p.lng) ?? 0;
@@ -169,6 +178,12 @@ export function attachPlaceLabels(engine: Engine, container: HTMLElement): void 
         const offset = p.group ? Math.hypot(s[0] - w / 2, s[1] - h / 2) / diagonal : 0;
         boxes.push({ x: s[0], y: s[1], w: width(p), h: LABEL_PX[p.cls] * 1.3, priority: p.priority + offset, group: p.group });
       }
+    };
+    const mpp = engine.metersPerPixel();
+    if (mpp >= TOWN_START_MPP / 2 && mpp <= 350) visit(neighbors.peek(), true);
+    for (const k of shown) {
+      const list = tiles.get(k);
+      if (Array.isArray(list)) visit(list);
     }
     const now = performance.now();
     for (const i of pickLabels(boxes)) {
