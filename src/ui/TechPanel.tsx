@@ -197,10 +197,16 @@ function Leaf({ n }: { n: TechNode }) {
 
 // Science as a full screen: era rail on the left, the era's register in the middle, the chosen tech on the right,
 // the queue along the foot. The tree is the register's order, not a diagram to pan around.
+import {ResourceEra} from "./ResourceInspectors";
+import {resourcePort} from "./resourcePort";
 export function TechPanel() {
   const [filter, setFilter] = useState<Filter>("all");
   const [era, setEra] = useState<number | null>(null);
   const v = techView.value;
+  if(rightPanel.value==="tech" && resourcePort.value){
+    const p=resourcePort.value;
+    return <div class="tech-screen" role="dialog" aria-label={L("Наука","Research")}><div class="tech-sheet"><header class="tech-head"><h2 class="tech-title">{L("Наука","Research")}</h2><IconButton icon="close" label={L("Закрыть","Close")} onClick={closePanel}/></header>{p.technology?<ResourceEra port={p}/>:<p>{L("Данные об исследованиях недоступны.","Research data is unavailable.")}</p>}</div></div>
+  }
   if (rightPanel.value !== "tech" || !v) return null;
   const sel = selectedTech.value ? v.nodes.get(selectedTech.value) : undefined;
 

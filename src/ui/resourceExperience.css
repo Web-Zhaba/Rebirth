@@ -1,0 +1,21 @@
+.rv-picker-trigger,.rv-atlas-inline,.rv-summary,.rv-controls{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2,8px)}
+.rv-picker-trigger{position:absolute;right:16px;bottom:40px;z-index:5;padding:6px 10px;background:var(--paper);color:var(--ink);pointer-events:auto}
+.rv-picker-trigger label,.rv-atlas-inline label{display:flex;align-items:center;gap:.3em;font-size:.78rem}
+.rv-atlas-dialog{max-width:min(860px,95vw);max-height:85dvh;overflow:auto}
+.rv-atlas-grid{display:grid;grid-template-columns:minmax(160px,.9fr) minmax(210px,1.3fr);gap:1.25rem}
+.rv-atlas-grid label,.rv-book label{display:grid;gap:.25rem;font-size:.85rem}
+.rv-atlas-grid input,.rv-book :is(select,input){box-sizing:border-box;min-width:0;width:100%;padding:.4rem;border:1px solid var(--pencil);background:var(--paper-raised);color:var(--ink);font:inherit}
+.rv-realm-list{max-height:46dvh;overflow:auto;margin-top:.5rem}.rv-realm-list button{display:flex;gap:.4rem;align-items:center;text-align:left;background:none;border:0;border-bottom:1px dashed var(--pencil);padding:.5rem;color:var(--ink);width:100%;font:inherit}
+.rv-realm-list button[aria-pressed=true]{background:var(--paper-sunk);font-weight:700}
+.rv-realm-list span{width:2em;border-left:5px solid var(--realm);font-variant-numeric:tabular-nums;text-align:center}
+.rv-card h3,.rv-book h3{margin:.45rem 0}.rv-card p,.rv-book p{margin:.4rem 0}.rv-card dl{display:grid;grid-template-columns:auto 1fr;gap:.2rem .7rem}.rv-card dd{margin:0}
+.rv-card li,.rv-book li{padding:.15em 0}.rv-legend,.rv-hint{color:var(--pencil);font-size:.8rem}
+.political-drape{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.polity-marker{pointer-events:auto;border:1px solid var(--ink);border-left:4px solid var(--realm);padding:2px 4px;font:700 11px/1.2 sans-serif;color:var(--ink);background:var(--paper-raised)}
+.rv-book{padding:var(--sp-3,12px);color:var(--ink);background:var(--paper);overflow:auto;min-width:0}
+.rv-book details{margin:.4rem 0}.rv-book summary{cursor:pointer}.rv-book fieldset,.rv-book details[open]{border:1px dashed var(--pencil);padding:.5rem}.rv-book .rv-controls>*{flex:1 1 7rem}
+.rv-book ul{padding-inline-start:1.3em}.rv-summary{background:var(--paper);color:var(--ink);padding:.25rem .5rem;pointer-events:auto;position:relative}
+.rv-summary>summary{cursor:pointer;font-size:.85rem}.rv-summary>.rv-book{position:absolute;top:100%;left:0;max-height:65dvh;width:min(350px,88vw);z-index:12;border:1px solid var(--pencil)}
+.rv-sheet{max-height:90dvh;display:flex;flex-direction:column;min-height:0}.rv-sheet>.rv-book{min-height:0}
+.rv-charter .rv-picker-trigger{position:static;padding:0;z-index:auto}
+@media(max-width:650px){.rv-atlas-grid{grid-template-columns:minmax(0,1fr);gap:.4rem}.rv-realm-list{max-height:17dvh}.rv-card ul{margin:.3rem 0}.rv-picker-trigger{left:12px;right:auto;bottom:16px}.rv-atlas-dialog{max-height:90dvh}.rv-summary>.rv-book{position:fixed;left:8px;top:82px}}

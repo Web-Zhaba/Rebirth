@@ -339,6 +339,8 @@ function PersonRow({ view, id, name, age, needs, problems, children }: { view?: 
 }
 
 // Inspector of the selected building (right slot).
+import {Workshop} from "./ResourceInspectors";
+import {resourcePort} from "./resourcePort";
 export function BuildingPanel({ view }: { view?: View }) {
   const [confirming, setConfirming] = useState(false);
   const id = selectedBuilding.value;
@@ -397,6 +399,7 @@ export function BuildingPanel({ view }: { view?: View }) {
   return (
     <aside class="rs-panel inspector panel" aria-labelledby={SEMANTIC_IDS.buildingInspectorTitle}>
       <InspectorHead icon={templateIcon(b.template)} title={(snap && realName(snap, b)) ?? (b.asItWas && site ? siteTitle(site) : t.name)} chip={chip} sub={`${size}${level}`} onClose={closePanel} headingId={SEMANTIC_IDS.buildingInspectorTitle} />
+      {resourcePort.value&&<Workshop port={resourcePort.value} id={b.id}/>}
       {!t.workSite && (b.state === "active" || repairing) && (
         <Section>
           <Line label={L("Материал", "Material")}>{MATERIAL_NAMES[fireMaterial(b)]}</Line>

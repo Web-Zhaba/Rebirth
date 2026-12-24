@@ -1,3 +1,5 @@
+import {ResourceStats} from "./ResourceInspectors";
+import {resourcePort} from "./resourcePort";
 import { GOODS as GOOD_LIST, GOOD_NAMES, goodsTotal } from "../sim/goods";
 import type { View } from "../view/view";
 import { TOWN_VIEW_MPP } from "../view/scale";
@@ -177,7 +179,7 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
           <NightBoost />
         </div>
       </div>
-      {p && st && eco && (
+      {resourcePort.value ? <ResourceStats port={resourcePort.value}/> : p && st && eco && (
         <section class="stats" aria-label={L("Состояние поселения", "Settlement status")}>
           {wx && (
             <BarStat

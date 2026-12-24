@@ -1,3 +1,7 @@
+import {Diplomacy} from "./ResourceInspectors";
+import {RealmPicker} from "./RealmPicker";
+import {resourcePort} from "./resourcePort";
+import {useState} from "preact/hooks";
 import { NeighborBarter } from "./NeighborBarter";
 import { techOf } from "../sim/tech";
 import { signal } from "@preact/signals";
@@ -384,6 +388,8 @@ function EventsTab({ view }: { view: View }) {
 
 // Town panel (right slot): people, work and demand, services, events, places; «Приказы» opens the town hall.
 export function TownPanel({ city, view }: { city: City; view: View }) {
+  const [realm,setRealm]=useState("");
+  const port=resourcePort.value;
   if (rightPanel.value !== "town") return null;
   return (
     <aside class="rs-panel town-panel panel" id={SEMANTIC_IDS.townPanel} aria-label={L("Город", "Town")}>
@@ -409,7 +415,7 @@ export function TownPanel({ city, view }: { city: City; view: View }) {
         {tab.value === "work" && <WorkTab city={city} view={view} />}
         {tab.value === "services" && <ServicesTab />}
         {tab.value === "events" && <EventsTab view={view} />}
-        {tab.value === "places" && <><Neighbors city={city} view={view} /><PlacesTab /></>}
+        {tab.value === "places" && <>{port?<><RealmPicker port={port} view={view} value={realm} choose={setRealm} post/><Diplomacy port={port}/></>:<Neighbors city={city} view={view} />}<PlacesTab /></>}
       </div>
     </aside>
   );

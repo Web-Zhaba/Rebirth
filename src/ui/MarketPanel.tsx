@@ -448,7 +448,11 @@ function Shut({ s }: { s: Stall }) {
   );
 }
 
+import {ResourceMarket} from "./ResourceMarket";
+import {resourcePort} from "./resourcePort";
 export function MarketPanel() {
+  const port=resourcePort.value;
+  if(port && rightPanel.value==="market")return port.market?<ResourceMarket port={port}/>:<div class="mk-screen" role="dialog" aria-label={L("Рынок","Market")}><div class="mk-sheet rv-book"><p>{L("Этот рынок ещё не доступен.","This market is not available yet.")}</p><Button onClick={closePanel}>{L("Закрыть","Close")}</Button></div></div>;
   const st = state.value;
   if (rightPanel.value !== "market" || !st) return null;
   const orders = st.levers.trade;

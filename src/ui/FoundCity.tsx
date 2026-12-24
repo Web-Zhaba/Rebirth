@@ -13,6 +13,11 @@ import { canFoundOn, siteNotes, suggestNames } from "./foundModel";
 import { FoundingOnboarding } from "./OnboardingGuide";
 import { PlaceSearch } from "./PlaceSearch";
 import "./journal.css";
+import {resourcePort} from "./resourcePort";
+import {useRead,useAction} from "./resourceRead";
+import {reason,money,unavailable} from "./resourceText";
+import {CANON_VERSION,STARTING_FUND_MINOR} from "../sim/worldTypes";
+import {RealmPicker} from "./RealmPicker";
 import { SEMANTIC_IDS } from "./semanticIds";
 import { L } from "../i18n";
 
@@ -70,6 +75,10 @@ export function FoundCity({ view }: { view: View }) {
   const [point, setPoint] = useState<Point | null>(null);
   const [surveyed, setSurveyed] = useState<{ point: Point; info: Info | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const port=resourcePort.value,[sponsor,setSponsor]=useState("");
+  const choice=port?.roster.find(r=>r.id===sponsor);
+  const pre=useRead(port&&sponsor&&point?JSON.stringify([sponsor,point.lng,point.lat]):"",()=>port!.preview(sponsor,[point!.lng,point!.lat]));
+  const charter=useAction(),nonce=useRef({key:"",value:""}),foundLock=useRef(false);
   const [name, setName] = useState("");
   const [msg, setMsg] = useState("");
   const marker = useRef<ViewMarker | null>(null);
@@ -77,8 +86,8 @@ export function FoundCity({ view }: { view: View }) {
 
   useEffect(() => {
     const onClick = (e: ViewPointer) => {
-      if (foundPending.peek()) return;
-      if (view.isWaterAt(e.point)) {
+      if (foundPending.peek() || foundLock.current) return;
+      if (view.isWaterAt(e.point) && !resourcePort.peek()) {
         setPoint(null);
         marker.current?.remove();
         marker.current = null;
@@ -121,13 +130,21 @@ export function FoundCity({ view }: { view: View }) {
   const trimmed = name.trim();
   const result = surveyed?.point === point ? surveyed : null;
   const info = result?.info ?? null;
-  const pending = foundPending.value;
+  const pending = foundPending.value || charter.busy;
   const valid = canFoundOn(trimmed, info?.land ?? null);
   const names = point ? suggestNames(point.lat, point.lng) : [];
   const notes = info ? siteNotes(info.site, info.slope, info.river) : [];
 
   const found = () => {
     if (!point || !info || !valid || pending) return;
+    if(port){
+      if(!pre.value?.allowed || !choice || foundLock.current)return;
+      const key=JSON.stringify([sponsor,point.lng,point.lat,trimmed]);
+      if(nonce.current.key!==key)nonce.current={key,value:crypto.randomUUID()};
+      foundLock.current=true;
+      void charter.run(()=>port.found({name:trimmed,factionId:sponsor,canonVersion:CANON_VERSION,lngLat:[point.lng,point.lat],clientNonce:nonce.current.value})).finally(()=>{foundLock.current=false});
+      return;
+    }
     foundCity({ name: trimmed, lat: point.lat, lng: point.lng, foundedAt: Date.now() }, info.elevation ?? 0);
   };
 
@@ -139,6 +156,7 @@ export function FoundCity({ view }: { view: View }) {
       <div class="found-task" role="status" aria-live="polite">
         {msg || L("Выберите место для нового поселения", "Choose a site for the new settlement")}
       </div>
+      {port&&!point&&<RealmPicker port={port} view={view} value={sponsor} choose={setSponsor}/>}
       <FoundingOnboarding hasPoint={hasPoint} />
       {point && (
         <section class="found" aria-labelledby={SEMANTIC_IDS.foundCityTitle}>
@@ -159,6 +177,15 @@ export function FoundCity({ view }: { view: View }) {
               </div>
               <div class="found-rule" aria-hidden="true" />
               <div class="found-land" aria-live="polite">
+                {port&&<div class="rv-charter">
+                  <RealmPicker port={port} view={view} value={sponsor} choose={setSponsor}/>
+                  {choice&&<p>{L("Хартия","Charter")}: {L(...choice.name)} · {money(STARTING_FUND_MINOR)}. {L("Припасы отдельно. Самоуправление сохраняется; условия взносов задаются договорами.","Supplies are separate. Local government is retained; treaties set any future contributions.")}</p>}
+                  {choice&&!pre.value&&!pre.failed&&<p>{L("Проверяем участок…","Checking the site…")}</p>}
+                  {pre.failed&&<p>{unavailable()} <Button onClick={pre.reload}>{L("Повторить","Retry")}</Button></p>}
+                  {pre.value&&!pre.value.allowed&&<p role="status">{reason(pre.value.reason)}</p>}
+                  {pre.value?.allowed&&<p>{pre.value.styleName&&L(...pre.value.styleName)} {pre.value.accessibility==="remote"?L("Удалённый участок: торговый путь не гарантирован.","Remote site: a trade route is not guaranteed."):L("Соседнее поселение в пределах досягаемости. Дорогу проверит рынок.","A settlement is within reach. The market will check the road.")}</p>}
+                  {port.legacyArchive&&<p>{L("Старое поселение останется в прежнем слоте.","Your old settlement stays in its original slot.")} <Button onClick={()=>void port.legacyArchive!().catch(()=>setMsg(unavailable()))}>{L("Скачать старое сохранение","Download old save")}</Button></p>}
+                </div>}
                 {result && !info && (
                   <div class="found-note">
                     <p>{L("Не удалось осмотреть землю.", "Could not survey the land.")}</p>
@@ -224,8 +251,9 @@ export function FoundCity({ view }: { view: View }) {
                 value={name}
                 onInput={(e) => setName((e.target as HTMLInputElement).value)}
               />
+              {charter.message && <p role="alert">{charter.message}</p>}
               {foundFailed.value && <p role="alert">{L("Не удалось основать поселение. Повторите попытку.", "Could not found the settlement. Try again.")}</p>}
-              <Button type="submit" variant="primary" disabled={!valid || pending}>
+              <Button type="submit" variant="primary" disabled={!valid || pending || (!!port&&!pre.value?.allowed)}>
                 {pending ? L("Основываем…", "Founding…") : L("Основать", "Found")}
               </Button>
             </form>
