@@ -134,6 +134,19 @@ fn shadeWater(rel: vec3f, up: vec3f, view: vec3f, foot: f32, light: f32, shadow:
     colour += vec3f(0.46, 0.64, 0.96) * reflectedKey(n, view, frame.moon.xyz, moon * 0.13, roughness * 1.18);
   }
   if (coast > 0.0 && foot < 4.0) {
+    // Incoming wavelets bunch up in the shallows; the metres-to-shore field makes them turn with the bank.
+    // Reuse the existing wave packets to split each crest into short, uneven runs, not a row of parallel white lines.
+    if (light > 0.0 && shoreM < 23.0 && foot < 1.5) {
+      let phase = shoreM * 0.15 + t * 0.22 + 0.65 * (broad.a - 0.5) + 0.38 * (swell.a - 0.5);
+      let front = 1.0 - abs(fract(phase) * 2.0 - 1.0);
+      let packetHeight = 0.58 * swell.a + 0.42 * broad.a;
+      let reach = smoothstep(0.7, 3.2, shoreM) * (1.0 - smoothstep(7.0, 23.0, shoreM));
+      let strength = reach * coast * light * (1.0 - smoothstep(0.25, 1.5, foot)) * smoothstep(0.34, 0.65, packetHeight);
+      let flecks = smoothstep(0.27, 0.72, chop.a);
+      let crown = smoothstep(0.65, 0.95, front) * (0.11 + 0.29 * flecks);
+      colour *= 1.0 - 0.15 * strength * smoothstep(0.22, 0.70, front);
+      colour = mix(colour, vec3f(0.46, 0.58, 0.55) * mix(0.56, 1.0, shadow), crown * strength);
+    }
     // Broken swash, displaced by the long waves; no continuous outline around the shore.
     let surge = max(0.0, shoreM + (swell.a - 0.5) * 3.5);
     let broken = smoothstep(0.44, 0.68, swell.a * 0.70 + chop.a * 0.30 + roughWater * 0.09);
