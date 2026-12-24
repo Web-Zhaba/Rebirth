@@ -1,0 +1,445 @@
+{
+  "scope": "same real developed 41 residents/23 buildings test-only body; one day warmup+10 days; V4 full step+snapshot delta, V5 direct step or V5 rebase+step+view+snapshot delta; real 57 canonical aggregate set, real 76 including fixed independents and verified Lakes certificate, or synthetic 100/300 rows for scaling; no fictional roads. Region bytes serialized separately outside timed sample. Compare matched variants. No network/GPU.",
+  "results": [
+    {
+      "type": "legacy",
+      "round": 0,
+      "tick": {
+        "n": 1430,
+        "median": 0.45240000000012515,
+        "p95": 11.038300000000163,
+        "max": 24.268999999999323,
+        "mean": 1.5876874825174738
+      },
+      "midnight": {
+        "n": 10,
+        "median": 19.91570000000047,
+        "p95": 23.80250000000069,
+        "max": 23.80250000000069,
+        "mean": 16.88592000000026
+      },
+      "regionCount": 0,
+      "bytes": 0,
+      "hash": "e7dab9577ac6372ac653c9b5aea76108a69f1a8d0bc807675cfee20e7388eafb",
+      "top": []
+    },
+    {
+      "type": "world76-official-render",
+      "round": 0,
+      "tick": {
+        "n": 1430,
+        "median": 0.45389999999861175,
+        "p95": 9.248499999999694,
+        "max": 34.97270000000026,
+        "mean": 1.4786957342656977
+      },
+      "midnight": {
+        "n": 10,
+        "median": 62.41530000000057,
+        "p95": 73.32540000000154,
+        "max": 73.32540000000154,
+        "mean": 55.64307000000008
+      },
+      "regionCount": 11,
+      "bytes": 3850,
+      "hash": "862186d00b3cc2a2bd890d2b2af8dbd88a70bb3660f370ffcfb276662ace93e8",
+      "top": []
+    },
+    {
+      "type": "world76-official-render",
+      "round": 1,
+      "tick": {
+        "n": 1430,
+        "median": 0.41669999999976426,
+        "p95": 5.857100000001083,
+        "max": 22.275300000001153,
+        "mean": 1.185625594405614
+      },
+      "midnight": {
+        "n": 10,
+        "median": 41.12880000000041,
+        "p95": 142.30289999999877,
+        "max": 142.30289999999877,
+        "mean": 48.604029999999696
+      },
+      "regionCount": 11,
+      "bytes": 3850,
+      "hash": "862186d00b3cc2a2bd890d2b2af8dbd88a70bb3660f370ffcfb276662ace93e8",
+      "top": []
+    },
+    {
+      "type": "legacy",
+      "round": 1,
+      "tick": {
+        "n": 1430,
+        "median": 0.37440000000060536,
+        "p95": 7.498599999998987,
+        "max": 40.931900000001406,
+        "mean": 1.3309878321678292
+      },
+      "midnight": {
+        "n": 10,
+        "median": 9.1882999999998,
+        "p95": 20.13010000000031,
+        "max": 20.13010000000031,
+        "mean": 9.620959999999831
+      },
+      "regionCount": 0,
+      "bytes": 0,
+      "hash": "e7dab9577ac6372ac653c9b5aea76108a69f1a8d0bc807675cfee20e7388eafb",
+      "top": []
+    },
+    {
+      "type": "legacy",
+      "round": 2,
+      "tick": {
+        "n": 1430,
+        "median": 0.39680000000043947,
+        "p95": 10.282499999999345,
+        "max": 83.13739999999962,
+        "mean": 1.6690104895104891
+      },
+      "midnight": {
+        "n": 10,
+        "median": 2.506200000003446,
+        "p95": 42.53560000000107,
+        "max": 42.53560000000107,
+        "mean": 10.000830000000496
+      },
+      "regionCount": 0,
+      "bytes": 0,
+      "hash": "e7dab9577ac6372ac653c9b5aea76108a69f1a8d0bc807675cfee20e7388eafb",
+      "top": []
+    },
+    {
+      "type": "world76-official-render",
+      "round": 2,
+      "tick": {
+        "n": 1430,
+        "median": 0.35389999999824795,
+        "p95": 4.506100000002334,
+        "max": 16.42580000000089,
+        "mean": 0.9339283216782415
+      },
+      "midnight": {
+        "n": 10,
+        "median": 39.5470000000023,
+        "p95": 57.64990000000034,
+        "max": 57.64990000000034,
+        "mean": 36.40938000000024
+      },
+      "regionCount": 11,
+      "bytes": 3850,
+      "hash": "862186d00b3cc2a2bd890d2b2af8dbd88a70bb3660f370ffcfb276662ace93e8",
+      "top": []
+    },
+    {
+      "type": "world76-official-render",
+      "round": 3,
+      "tick": {
+        "n": 1430,
+        "median": 0.33369999999922584,
+        "p95": 4.175900000002002,
+        "max": 15.833600000001752,
+        "mean": 0.9443020279719807
+      },
+      "midnight": {
+        "n": 10,
+        "median": 36.84810000000289,
+        "p95": 42.442699999999604,
+        "max": 42.442699999999604,
+        "mean": 33.28055000000022
+      },
+      "regionCount": 11,
+      "bytes": 3850,
+      "hash": "862186d00b3cc2a2bd890d2b2af8dbd88a70bb3660f370ffcfb276662ace93e8",
+      "top": []
+    },
+    {
+      "type": "legacy",
+      "round": 3,
+      "tick": {
+        "n": 1430,
+        "median": 0.28659999999945285,
+        "p95": 3.6406999999999243,
+        "max": 15.760299999998097,
+        "mean": 0.779365314685253
+      },
+      "midnight": {
+        "n": 10,
+        "median": 12.730200000001787,
+        "p95": 17.755599999996775,
+        "max": 17.755599999996775,
+        "mean": 9.524459999999817
+      },
+      "regionCount": 0,
+      "bytes": 0,
+      "hash": "e7dab9577ac6372ac653c9b5aea76108a69f1a8d0bc807675cfee20e7388eafb",
+      "top": []
+    },
+    {
+      "type": "legacy",
+      "round": 4,
+      "tick": {
+        "n": 1430,
+        "median": 0.2688000000016473,
+        "p95": 3.510600000001432,
+        "max": 14.108700000000681,
+        "mean": 0.756051818181874
+      },
+      "midnight": {
+        "n": 10,
+        "median": 6.521700000001147,
+        "p95": 14.0041999999994,
+        "max": 14.0041999999994,
+        "mean": 6.822009999999864
+      },
+      "regionCount": 0,
+      "bytes": 0,
+      "hash": "e7dab9577ac6372ac653c9b5aea76108a69f1a8d0bc807675cfee20e7388eafb",
+      "top": []
+    },
+    {
+      "type": "world76-official-render",
+      "round": 4,
+      "tick": {
+        "n": 1430,
+        "median": 0.33399999999892316,
+        "p95": 4.589599999999336,
+        "max": 14.011399999999412,
+        "mean": 0.9156227972029012
+      },
+      "midnight": {
+        "n": 10,
+        "median": 27.49779999999737,
+        "p95": 53.30450000000201,
+        "max": 53.30450000000201,
+        "mean": 29.843889999999373
+      },
+      "regionCount": 11,
+      "bytes": 3850,
+      "hash": "862186d00b3cc2a2bd890d2b2af8dbd88a70bb3660f370ffcfb276662ace93e8",
+      "top": []
+    },
+    {
+      "type": "world76-official-render",
+      "round": 5,
+      "tick": {
+        "n": 1430,
+        "median": 0.3000000000029104,
+        "p95": 3.655399999999645,
+        "max": 12.42870000000039,
+        "mean": 0.7592430769230641
+      },
+      "midnight": {
+        "n": 10,
+        "median": 33.15220000000045,
+        "p95": 37.32890000000043,
+        "max": 37.32890000000043,
+        "mean": 29.98304999999964
+      },
+      "regionCount": 11,
+      "bytes": 3850,
+      "hash": "862186d00b3cc2a2bd890d2b2af8dbd88a70bb3660f370ffcfb276662ace93e8",
+      "top": []
+    },
+    {
+      "type": "legacy",
+      "round": 5,
+      "tick": {
+        "n": 1430,
+        "median": 0.27549999999973807,
+        "p95": 3.7888999999995576,
+        "max": 16.556799999998475,
+        "mean": 0.7597290909090271
+      },
+      "midnight": {
+        "n": 10,
+        "median": 2.23070000000007,
+        "p95": 14.842499999998836,
+        "max": 14.842499999998836,
+        "mean": 4.853249999999752
+      },
+      "regionCount": 0,
+      "bytes": 0,
+      "hash": "e7dab9577ac6372ac653c9b5aea76108a69f1a8d0bc807675cfee20e7388eafb",
+      "top": []
+    },
+    {
+      "type": "legacy",
+      "round": 6,
+      "tick": {
+        "n": 1430,
+        "median": 0.2805999999982305,
+        "p95": 3.5328000000008615,
+        "max": 13.295200000000477,
+        "mean": 0.751737552447548
+      },
+      "midnight": {
+        "n": 10,
+        "median": 1.551000000003114,
+        "p95": 14.94720000000234,
+        "max": 14.94720000000234,
+        "mean": 3.8506600000004254
+      },
+      "regionCount": 0,
+      "bytes": 0,
+      "hash": "e7dab9577ac6372ac653c9b5aea76108a69f1a8d0bc807675cfee20e7388eafb",
+      "top": []
+    },
+    {
+      "type": "world76-official-render",
+      "round": 6,
+      "tick": {
+        "n": 1430,
+        "median": 0.3101999999998952,
+        "p95": 4.053399999997055,
+        "max": 13.675500000001193,
+        "mean": 0.8553404195804426
+      },
+      "midnight": {
+        "n": 10,
+        "median": 30.265699999999924,
+        "p95": 47.49380000000019,
+        "max": 47.49380000000019,
+        "mean": 30.38564000000006
+      },
+      "regionCount": 11,
+      "bytes": 3850,
+      "hash": "862186d00b3cc2a2bd890d2b2af8dbd88a70bb3660f370ffcfb276662ace93e8",
+      "top": []
+    },
+    {
+      "type": "world76-official-render",
+      "round": 7,
+      "tick": {
+        "n": 1430,
+        "median": 0.3025000000016007,
+        "p95": 4.190500000000611,
+        "max": 13.798600000001898,
+        "mean": 0.8464492307692711
+      },
+      "midnight": {
+        "n": 10,
+        "median": 34.114699999998265,
+        "p95": 38.85940000000119,
+        "max": 38.85940000000119,
+        "mean": 30.76970000000074
+      },
+      "regionCount": 11,
+      "bytes": 3850,
+      "hash": "862186d00b3cc2a2bd890d2b2af8dbd88a70bb3660f370ffcfb276662ace93e8",
+      "top": []
+    },
+    {
+      "type": "legacy",
+      "round": 7,
+      "tick": {
+        "n": 1430,
+        "median": 0.28390000000217697,
+        "p95": 3.4354999999995925,
+        "max": 12.952600000004168,
+        "mean": 0.7557808391609377
+      },
+      "midnight": {
+        "n": 10,
+        "median": 2.2525000000023283,
+        "p95": 18.37120000000141,
+        "max": 18.37120000000141,
+        "mean": 3.897630000000208
+      },
+      "regionCount": 0,
+      "bytes": 0,
+      "hash": "e7dab9577ac6372ac653c9b5aea76108a69f1a8d0bc807675cfee20e7388eafb",
+      "top": []
+    },
+    {
+      "type": "legacy",
+      "round": 8,
+      "tick": {
+        "n": 1430,
+        "median": 0.28100000000267755,
+        "p95": 3.418999999994412,
+        "max": 19.896099999998114,
+        "mean": 0.7624188111888524
+      },
+      "midnight": {
+        "n": 10,
+        "median": 5.391999999999825,
+        "p95": 17.43970000000263,
+        "max": 17.43970000000263,
+        "mean": 7.906810000000405
+      },
+      "regionCount": 0,
+      "bytes": 0,
+      "hash": "e7dab9577ac6372ac653c9b5aea76108a69f1a8d0bc807675cfee20e7388eafb",
+      "top": []
+    },
+    {
+      "type": "world76-official-render",
+      "round": 8,
+      "tick": {
+        "n": 1430,
+        "median": 0.31999999999970896,
+        "p95": 4.307800000002317,
+        "max": 20.042099999998754,
+        "mean": 0.9220144055945193
+      },
+      "midnight": {
+        "n": 10,
+        "median": 37.651700000002165,
+        "p95": 40.80569999999716,
+        "max": 40.80569999999716,
+        "mean": 33.14801000000152
+      },
+      "regionCount": 11,
+      "bytes": 3850,
+      "hash": "862186d00b3cc2a2bd890d2b2af8dbd88a70bb3660f370ffcfb276662ace93e8",
+      "top": []
+    },
+    {
+      "type": "world76-official-render",
+      "round": 9,
+      "tick": {
+        "n": 1430,
+        "median": 0.31739999999990687,
+        "p95": 4.639000000002852,
+        "max": 14.880299999997078,
+        "mean": 0.8769990909091244
+      },
+      "midnight": {
+        "n": 10,
+        "median": 36.744400000003225,
+        "p95": 54.57760000000417,
+        "max": 54.57760000000417,
+        "mean": 36.903059999999826
+      },
+      "regionCount": 11,
+      "bytes": 3850,
+      "hash": "862186d00b3cc2a2bd890d2b2af8dbd88a70bb3660f370ffcfb276662ace93e8",
+      "top": []
+    },
+    {
+      "type": "legacy",
+      "round": 9,
+      "tick": {
+        "n": 1430,
+        "median": 0.31309999999939464,
+        "p95": 4.657500000001164,
+        "max": 20.75050000000192,
+        "mean": 0.9959158741259836
+      },
+      "midnight": {
+        "n": 10,
+        "median": 8.20049999999901,
+        "p95": 19.46600000000035,
+        "max": 19.46600000000035,
+        "mean": 9.21997999999876
+      },
+      "regionCount": 0,
+      "bytes": 0,
+      "hash": "e7dab9577ac6372ac653c9b5aea76108a69f1a8d0bc807675cfee20e7388eafb",
+      "top": []
+    }
+  ]
+}

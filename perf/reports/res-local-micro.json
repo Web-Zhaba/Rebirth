@@ -1,0 +1,117 @@
+{
+  "base": "c059581caa9a2d323d50129b49f7f8d8281b0207",
+  "node": "v24.24.0",
+  "scope": "8000 active tool work + 800 garments + 1200 forecast/commit mixed recipe contexts per variant, real B functions, identical raw item/state outputs",
+  "samples": [
+    {
+      "pair": 0,
+      "before": {
+        "ms": 62.8587,
+        "digest": "0c6bddf6f15a9f374b4b50c9af8fd5c46bdc7c3551b9b9a09a66005e42e6a942"
+      },
+      "after": {
+        "ms": 45.994500000000016,
+        "digest": "0c6bddf6f15a9f374b4b50c9af8fd5c46bdc7c3551b9b9a09a66005e42e6a942"
+      }
+    },
+    {
+      "pair": 1,
+      "after": {
+        "ms": 37.67020000000002,
+        "digest": "6afaa39823ac0a1dd1a16a78b1221192c96a9fe3138e54ad140a2956d3a2c596"
+      },
+      "before": {
+        "ms": 70.3438000000001,
+        "digest": "6afaa39823ac0a1dd1a16a78b1221192c96a9fe3138e54ad140a2956d3a2c596"
+      }
+    },
+    {
+      "pair": 2,
+      "before": {
+        "ms": 51.90300000000002,
+        "digest": "ff301adf937ddd2c82c564a2795435367b8678bdb8cf36b7ef9ea461d4e162c9"
+      },
+      "after": {
+        "ms": 41.3374,
+        "digest": "ff301adf937ddd2c82c564a2795435367b8678bdb8cf36b7ef9ea461d4e162c9"
+      }
+    },
+    {
+      "pair": 3,
+      "after": {
+        "ms": 46.15610000000004,
+        "digest": "c9857bbfc0147519eec16c20f3f7637586cf0f6b160ec691be9a0437a74b8819"
+      },
+      "before": {
+        "ms": 51.24969999999985,
+        "digest": "c9857bbfc0147519eec16c20f3f7637586cf0f6b160ec691be9a0437a74b8819"
+      }
+    },
+    {
+      "pair": 4,
+      "before": {
+        "ms": 52.4045000000001,
+        "digest": "dfd62707321d25e6cffd5589bb2b96295a01182f184afc7f4cbdf64fb4b0c624"
+      },
+      "after": {
+        "ms": 41.23910000000001,
+        "digest": "dfd62707321d25e6cffd5589bb2b96295a01182f184afc7f4cbdf64fb4b0c624"
+      }
+    },
+    {
+      "pair": 5,
+      "after": {
+        "ms": 41.209299999999985,
+        "digest": "02d1936fde68f7950bcc360de6944b877cbe9795c16037ebd96e01b0c361cc13"
+      },
+      "before": {
+        "ms": 54.031999999999925,
+        "digest": "02d1936fde68f7950bcc360de6944b877cbe9795c16037ebd96e01b0c361cc13"
+      }
+    },
+    {
+      "pair": 6,
+      "before": {
+        "ms": 57.1561999999999,
+        "digest": "709bce070ed3c62ab868866879d79a61543e134e639a699dad4ebfa09e21f3ae"
+      },
+      "after": {
+        "ms": 41.334699999999884,
+        "digest": "709bce070ed3c62ab868866879d79a61543e134e639a699dad4ebfa09e21f3ae"
+      }
+    },
+    {
+      "pair": 7,
+      "after": {
+        "ms": 34.530300000000125,
+        "digest": "ffb9f16dc83c7380a0f06671730de825f09d3902ea3463e0fa2ebc6072e10a27"
+      },
+      "before": {
+        "ms": 52.70920000000001,
+        "digest": "ffb9f16dc83c7380a0f06671730de825f09d3902ea3463e0fa2ebc6072e10a27"
+      }
+    },
+    {
+      "pair": 8,
+      "before": {
+        "ms": 55.37540000000013,
+        "digest": "70b98c6819a2763fd2bbc8bfeeeff4609e973101e418f1988ab1b1230e79c010"
+      },
+      "after": {
+        "ms": 37.61700000000019,
+        "digest": "70b98c6819a2763fd2bbc8bfeeeff4609e973101e418f1988ab1b1230e79c010"
+      }
+    },
+    {
+      "pair": 9,
+      "after": {
+        "ms": 48.774700000000166,
+        "digest": "d98c2ed37c7b72d50bea4075f2705afa8ac9a6aed99a3b5cc33e05417ecebaf3"
+      },
+      "before": {
+        "ms": 45.55559999999991,
+        "digest": "d98c2ed37c7b72d50bea4075f2705afa8ac9a6aed99a3b5cc33e05417ecebaf3"
+      }
+    }
+  ]
+}
