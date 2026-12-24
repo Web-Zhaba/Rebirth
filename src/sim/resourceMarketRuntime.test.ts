@@ -69,7 +69,11 @@ describe("runtime markets against actual local markets and Canadian archive",()=
   expect(done.player.ledger.owners[P+"/store/0"].find(b=>sameBatch(b,buy().offer))?.q).toBe(26000);
   expect(done.player.economy.activity.deliveries).toBe(1);expect(moneySupply(done.world.money)).toBe(moneySupply(r.world.money));
   expect(advanceMarketTick(done,0).player.economy.activity.deliveries).toBe(1);
-  console.info("MARKET_ACTUAL_RUNTIME",JSON.stringify({distance:q.metres,path:j.route.kind==="road"?j.route.path.length:0,duration:q.duration,paid:q.quoteMinor,from:q.goodsMinor,fee:q.feeMinor}));
+  const route=j.route.kind==="road"?j.route.path:[];
+  console.info("MARKET_ACTUAL_RUNTIME",JSON.stringify({distance:q.metres,path:route.length,duration:q.duration,paid:q.quoteMinor,from:q.goodsMinor,fee:q.feeMinor,samples:route,
+   before:[r.world.money.balances[tradeAccount(P)],r.world.money.balances[tradeAccount(peer)],r.world.money.balances[F+"/treasury"]],
+   transit:[first.world.money.balances[tradeAccount(P)],first.world.money.balances[tradeAccount(peer)],first.world.money.balances[F+"/treasury"]],
+   after:[done.world.money.balances[tradeAccount(P)],done.world.money.balances[tradeAccount(peer)],done.world.money.balances[F+"/treasury"]]}));
  });
  it("blocks when a real feeder/road breaks, does not teleport, resumes or refunds on physical arrival",()=>{
   const r=fixture,x=order(r),mid=step(x.runtime,10),job=mid.world.shipments[x.id],loaded=snap(mid) as ResourceMarketRuntime;
@@ -80,6 +84,15 @@ describe("runtime markets against actual local markets and Canadian archive",()=
   const parked=step(recalled.runtime,20);expect(parked.world.shipments[x.id]).toMatchObject({status:"blocked",recalling:true,travelled:10});
   const resumed=step({...parked,home:{...parked.home,roads:r.home.roads},region:r.region},10);
   expect(resumed.world.shipments).toEqual({});expect(resumed.world.money).toEqual(r.world.money);expect(total(resumed,"food.grain")).toBe(total(r,"food.grain"));expect(resumed.player.economy.activity.deliveries).toBe(0);
+ });
+ it("measures one ten-minute worker market step repeatedly against unchanged surveyed topology",()=>{
+  const active=order(fixture).runtime,now={...active,home:{...active.home,gameMinutes:10}};
+  const times:number[]=[];for(let i=0;i<130;i++){
+   const t=performance.now(),next=advanceMarketTick(now,10);const time=performance.now()-t;
+   if(i>=30)times.push(time);expect(Object.values(next.world.shipments)[0].travelled).toBe(10);
+   expect(Object.values(active.world.shipments)[0].travelled).toBe(0);
+  }
+  times.sort((a,b)=>a-b);console.info("MARKET_LOCAL_TICK",JSON.stringify({steps:100,localCities:1+Object.keys(active.details).length,activeCaravans:1,meanMs:times.reduce((a,b)=>a+b)/times.length,p95Ms:times[95],maxMs:times.at(-1)}));
  });
  it("refuses phantom region, unstaffed endpoints, V4-only town, cross-peer spoof and stale location",()=>{
   const r=fixture,noOps={...r,region:undefined};expect(quoteResourceOrder(noOps,buy()).ok).toBe(false);
