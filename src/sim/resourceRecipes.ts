@@ -16,6 +16,8 @@ const fresh="food.fish|food.meat|food.produce";
 // not contents of a second stock. A hunting/harvest delivery grants only its measured source cycles.
 const recipes:RecipeDef[]=[
   r("grain",1,"harvest",1/1.6,[],[o("food.grain",1000)],{site:"harvest"}),
+  r("forage",1,"gather",1/.13,[],[o("food.produce",1000)],{site:"plants",unlock:"foraging",seasonal:[.3,1,1.4,0]}),
+  r("orchard",1,"gather",1/.8,[],[o("food.produce",1000)],{site:"fruit",unlock:"orchards",seasonal:[0,0,1,0]}),
   r("garden",1,"gather",5,[],[o("food.produce",1000)],{site:"plants",seasonal:[1,1,1,0]}),
   r("catch",1,"fish",1/.6,[],[o("food.fish",1000)],{site:"water",unlock:"fishing",seasonal:[1,1,1,.5]}),
   r("hunt",1,"hunt",1/.15,[],[o("food.meat",1000),o("raw.hides",100)],{site:"game",unlock:"foraging"}),

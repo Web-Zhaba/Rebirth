@@ -38,9 +38,10 @@ export const eveningRate = (s: Pick<SimState, "residents" | "households" | "buil
 };
 
 // One tick of `dt` hours of вечерние ремёсла. Call in evening hours only. The clothing counts toward the day's output under key 0.
-export function eveningStep(s: SimState, dt: number): SimState {
+export function eveningStep(s: SimState, dt: number,resourceWork?:(progressPieces:number)=>SimState): SimState {
   const q = eveningRate(s) * dt;
   if (!(q > 0)) return s;
+  if(resourceWork)return resourceWork(q);
   return { ...s, stock: { ...s.stock, clothes: s.stock.clothes + q }, prod: { ...s.prod, today: { ...s.prod.today, 0: (s.prod.today[0] ?? 0) + q } } };
 }
 

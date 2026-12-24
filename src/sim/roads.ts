@@ -692,7 +692,7 @@ export const roadCrew = (e: Pick<RoadEdge, "length">): number => Math.min(ROAD_C
 // work in this tick; no limit by default); the hands left go on to the next edge.
 // An edge takes the stone it owes from `stock` when work on it starts; edges short of stone wait and the hands go on to the next.
 // Returns the graph, the stock and the person-hours no edge could use.
-export function spendOnRoads(g: RoadGraph, personHours: number, stock?: Stock, handHours = Infinity): { roads: RoadGraph; left: number; stock?: Stock } {
+export function spendOnRoads(g: RoadGraph, personHours: number, stock?: Stock, handHours = Infinity, chargeStone?:(edge:RoadEdge,tonnes:number)=>boolean): { roads: RoadGraph; left: number; stock?: Stock } {
   if (personHours <= EPS) return { roads: g, left: personHours, stock };
   let edges = g.edges;
   let copied = false;
@@ -706,6 +706,7 @@ export function spendOnRoads(g: RoadGraph, personHours: number, stock?: Stock, h
     const id = waiting.ids[cursor++];
     if (id === undefined) break;
     if (lacksStone(edges[id], st) || room(edges[id]) <= EPS) continue;
+    const cost=stoneOwed(edges[id]);if(chargeStone&&cost>0&&!chargeStone(edges[id],cost))continue;
     if (!copied) {
       edges = { ...edges };
       copied = true;

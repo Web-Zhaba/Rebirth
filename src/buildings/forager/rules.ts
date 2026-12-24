@@ -8,7 +8,7 @@ const W = { rain: 0.5, storm: 0.3 };
 // Alternative food: picking berries, mushrooms and nuts in the forest.
 export const forager: BuildingRules = {
   id: "forager",
-  resourceRecipes: ["garden","fibre"],
+  resourceRecipes: ["forage","fibre"],
   name: L("Сбор в лесу", "Forager"),
   zone: "placed",
   group: "food",

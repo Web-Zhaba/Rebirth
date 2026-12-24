@@ -443,7 +443,7 @@ export function reportBuilt(before: Record<number, Building>, after: Record<numb
 
 // Credits the logs of the work each clearing received (a share of its total, by labor done). A clearing that
 // finishes turns the forest in its sampled terrain into meadow and regenerates the cells; each one is an event.
-export function advanceClearings(s: SimState, use: Map<number, number>): SimState {
+export function advanceClearings(s: SimState, use: Map<number, number>,creditWood?:(at:[number,number],m3:number)=>void): SimState {
   if (use.size === 0) return s;
   let logs = 0;
   const finished: Clearing[] = [];
@@ -451,7 +451,8 @@ export function advanceClearings(s: SimState, use: Map<number, number>): SimStat
     const h = use.get(c.id);
     if (!h) return c;
     const done = h >= c.labor - c.done - EPS ? c.labor : c.done + h;
-    logs += (clearingLogs(c.area, c.forest) * (done - c.done)) / c.labor;
+    const gained=(clearingLogs(c.area, c.forest)*(done-c.done))/c.labor;
+    if(creditWood)creditWood(fieldCentroid(c),gained);else logs+=gained;
     const next = { ...c, done };
     if (done >= c.labor) finished.push(next);
     return next;
@@ -461,7 +462,7 @@ export function advanceClearings(s: SimState, use: Map<number, number>): SimStat
     events = say(events, s.gameMinutes, "clearing", L(`Вырубка закончена: ${decimal((c.area / 10_000).toFixed(2))} га, брёвен +${Math.round(clearingLogs(c.area, c.forest))} м³`, `Clearing finished: ${decimal((c.area / 10_000).toFixed(2))} ha, logs +${Math.round(clearingLogs(c.area, c.forest))} m³`), fieldCentroid(c));
   }
   const zones = finished.length > 0 ? clearTerrain(s.zones, s.roads, finished) : s.zones;
-  return { ...s, clearings, events, zones, stock: { ...s.stock, logs: s.stock.logs + logs } };
+  return { ...s, clearings, events, zones, ...(creditWood?{}:{stock: { ...s.stock, logs: s.stock.logs + logs }}) };
 }
 
 // Sampled forest inside the polygons becomes meadow; the cells are regenerated (rev bumped) when anything changed.

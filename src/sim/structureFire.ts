@@ -74,7 +74,7 @@ function damagedSites(buildings: SimState["buildings"]) {
 
 // Spare building labor goes to the weakest occupied structures first. The
 // cost scales with damage, reaching the critical rebuild cost at total loss.
-export function repairBuildings(s: SimState, hours: number): SimState {
+export function repairBuildings(s: SimState, hours: number, physical?:(b:Building,m:NonNullable<ReturnType<typeof maintenanceCost>>)=>number): SimState {
   if (hours <= 0 || !Number.isFinite(hours)) return s;
   const fire = s.weather.fire;
   let buildings = s.buildings;
@@ -86,7 +86,7 @@ export function repairBuildings(s: SimState, hours: number): SimState {
     const goal = Math.min(missing, hours * rate);
     const materials = maintenanceCost(b, goal);
     let scale = 1;
-    if (materials) {
+    if(materials&&physical){scale=physical(b,materials);}else if (materials) {
       ledger ??= new Ledger(s);
       for (const g of REPAIR_GOODS) if (materials[g] > 0) scale = Math.min(scale, ledger.stock[g] / materials[g]);
     }

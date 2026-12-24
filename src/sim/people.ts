@@ -674,7 +674,7 @@ export function resettleShelterJobs(s: SimState): SimState {
   return settled === s ? s : rebalanceJobs(settled);
 }
 
-export function dailyStep(s: SimState, opts: RuleOpts = {}): SimState {
+export function dailyStep(s: SimState, opts: RuleOpts = {}, provisions?:(kind:"leave"|"arrive",kg:number,at:[number,number])=>Readonly<Stock>): SimState {
   s = settleShelters(s);
   const w = cloneW(s, s.gameMinutes);
   const { buildings } = s;
@@ -791,7 +791,7 @@ export function dailyStep(s: SimState, opts: RuleOpts = {}): SimState {
       if (!(h.mood < MOOD_LEAVE) || !(rand() < RATES.moodLeaveDay * leaveRisk(sat))) continue;
       const n = h.members.length;
       const pop = Object.keys(w.residents).length;
-      stock = { ...stock, food: stock.food * (1 - n / pop) };
+      stock = provisions?provisions("leave",stock.food*n/pop,lotFront(buildings[h.home])):{ ...stock, food: stock.food * (1 - n / pop) };
       for (const m of h.members) { w.inventory = discardOwner(w.inventory,m); delete w.residents[m]; }
       delete w.households[h.id];
       say(w, "departure", L(`Семья ${familyGenitive(h.last)} (${n} чел.) покинула поселение`, `The ${h.last} family (${n} ${n === 1 ? "person" : "people"}) left the settlement`), homePos(buildings[h.home]));
@@ -852,7 +852,7 @@ export function dailyStep(s: SimState, opts: RuleOpts = {}): SimState {
 const ARRIVE_MIN = 6 * 60;
 const ARRIVE_SPAN = 6 * 60;
 
-export function immigrationStep(s: SimState, dt: number): SimState {
+export function immigrationStep(s: SimState, dt: number,provisions?:(kind:"leave"|"arrive",kg:number,at:[number,number])=>Readonly<Stock>): SimState {
   const now = s.gameMinutes;
   let rng = s.rng;
   const rand: Rand = () => {
@@ -875,7 +875,7 @@ export function immigrationStep(s: SimState, dt: number): SimState {
       say(wk, "arrival", L(`Семья ${familyGenitive(h.last)} (${h.members.length} чел.) приехала в поселение`, `The ${h.last} family (${h.members.length} ${h.members.length === 1 ? "person" : "people"}) arrived in the settlement`), house === null ? undefined : homePos(s.buildings[house]));
       let eat = 0;
       for (const m of h.members) eat += ageOf(wk.residents[m].born, now) < ADULT_MIN ? FOOD.child : FOOD.adult;
-      stock = { ...stock, food: Math.min(foodCapacity(s.buildings), stock.food + eat * FOOD.immigrantDays) };
+      stock = provisions?provisions("arrive",eat*FOOD.immigrantDays,house===null?[0,0]:lotFront(s.buildings[house])):{ ...stock, food: Math.min(foodCapacity(s.buildings), stock.food + eat * FOOD.immigrantDays) };
     }
     incoming = incoming.filter((f) => f.arrive > now);
   }

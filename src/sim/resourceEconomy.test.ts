@@ -32,7 +32,7 @@ describe("canonical five-era resources",()=>{
     for(const r of RECIPE_CATALOG){expect(r.laborHours).toBeGreaterThan(0);expect(r.inputs.length>0||!!r.site).toBe(true);for(const d of [...r.outputs.map(x=>x.itemId),...r.inputs.flatMap(x=>x.ids)])expect(ITEM_REGISTRY[d],d).toBeTruthy();}
     expect(RECIPE_CATALOG.some(x=>x.outputs.some(o=>ITEM_REGISTRY[o.itemId].tags?.includes("issue")))).toBe(false);
   });
-  it("mixed catch/produce 10 → 8, preserves capacity freed by inputs; unmet input/labour/reservations never mint product",()=>{
+  it("mixed catch/produce 10 to 8, preserves capacity freed by inputs; unmet input/labour/reservations never mint product",()=>{
     const c=base(),l=createItemLedger(c.state,ITEM_REGISTRY);put(c,"food.fish",6000);put(c,"food.produce",4000);
     c.capacity=()=>10;expect(l.reserve("trade",{owner,itemId:"food.fish",state:"fresh"},1)).toBe(true);
     const before=JSON.stringify(c.state);expect(runRecipe(c,recipe("dry")).missing?.code).toBe("input");expect(JSON.stringify(c.state)).toBe(before);
@@ -103,3 +103,40 @@ describe("canonical five-era resources",()=>{
     const riverside=winter(true),inland=winter(false);console.info("B_WINTER "+JSON.stringify({riverside,inland}));expect(inland.servedKg).toBe(67.2);expect(riverside.servedKg).toBe(67.2);
   });
 });
+
+import { produceStep,dailyEconomy } from "./production";
+import { emptyGrowth } from "./growth";
+import { emptyZones } from "./zones";
+import { zeroStock } from "./goods";
+import { YEAR_MIN } from "./time";
+import type { SimState } from "./types";
+import { displayStock,townPhysicalPorts } from "./resourceLocal";
+function scenario():SimState {
+  const b={...building(1,"fisher"),site:{water:1,rock:0,forest:0}};
+  const s:SimState={realTime:0,gameMinutes:24*1440,roads:emptyRoads(),zones:emptyZones(),...emptyGrowth(17,0),buildings:{1:b},
+    stock:{...zeroStock(),food:100},weather:emptyWeather()};
+  s.progress={...s.progress,era:1,techs:["fishing","storage","crafts"]};s.residents={};s.households={};
+  for(let id=1;id<=12;id++){s.residents[id]={id,first:"A",last:"B",sex:"m",born:-30*YEAR_MIN,household:id,spouse:null,job:1,commute:1,idleDays:0,literate:false,school:0,needs:fullNeeds()};
+    s.households[id]={id,last:"B",home:null,members:[id],arrived:0,founder:true,mood:60};}
+  return s;
+}
+it("runs the same inherited game work and midnight entrypoints without a writable V4 ledger; 8 winter days",()=>{
+  function run(kind:"legacy"|"fresh"|"preserved"){
+    let s=scenario();let local=foundResourceEconomy("s",s);
+    const ac=townAccess("s",local.ledger,s);takeAvailable(ac,["food.grain","food.preserved"],3000000);creditAvailable(ac,batchOf("food.fish",100000));
+    if(kind==="preserved"){const c={...base(),state:local.ledger,hours:25,role:"preserve"};expect(runRecipe(c,recipe("dry")).cycles).toBe(5);}
+    if(kind!=="legacy")s={...s,stock:displayStock(local,s)};
+    const series=[s.stock.food];let duration=0;
+    for(let i=0;i<8;i++){if(i===4)local=JSON.parse(JSON.stringify(local));
+      s={...s,gameMinutes:(24+i)*1440};const t=performance.now();s=dailyEconomy(s,kind==="legacy"?undefined:local);duration+=performance.now()-t;series.push(s.stock.food);
+      expect(s.residents[1].needs!.food).toBe(100);if(kind!=="legacy"){expect(s.stores).toBeUndefined();expect(s.stock).toEqual(displayStock(local,s));}
+    }return {series,ms:duration};
+  }
+  const numbers={legacy:run("legacy"),fresh:run("fresh"),preserved:run("preserved")};
+  console.info("B_WORKER_WINTER "+JSON.stringify(numbers));expect(numbers.legacy.series.at(-1)).toBeCloseTo(32.8,4);
+  let s=scenario();const v=foundResourceEconomy("s",s),a=townAccess("s",v.ledger,s);
+  takeAvailable(a,["food.grain","food.preserved"],3000000);s={...s,stock:displayStock(v,s)};s=produceStep(s,2,1,v);
+  expect(v.ledger.owners[owner].some(b=>b.itemId==="food.fish"&&b.q>0)).toBe(true);expect(s.stock.food).toBe(displayStock(v,s).food);
+  const old=displayStock(v,s).stone;const ops=townPhysicalPorts(v,s);expect(ops.repair(s.buildings[1],{stone:.1,logs:0,planks:0})).toBe(1);expect(displayStock(v,s).stone).toBeCloseTo(old-.1);
+});
+
