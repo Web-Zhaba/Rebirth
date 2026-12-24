@@ -3,14 +3,7 @@ import { neighborTick } from "./neighborEconomy";
 import type { ResourceTown } from "./resourceTown";
 import { displayStock, eveningResourceWork, siteAccess, townPhysicalPorts } from "./resourceLocal";
 import { batchOf, creditAvailable } from "./resourceEvents";
-import { cultureRole } from "../buildings/cultureRole";
-import { planLocalStyle, stampPaidStyle } from "./cultureStamp";
-import { freeQ } from "./resourceNeeds";
-import { qkey } from "./zones";
-import { isEraId } from "./epochDefs";
-import type { WorldSettlement } from "./worldTypes";
-import type { StyleVariant } from "./cultureCatalog";
-import type { Building } from "./types";
+import { physicalStyle, resourceShelters, type LocalCulture } from "./resourceStyle";
 import { tickResourceKnowledge } from "./resourceCampaign";
 import { recordChronicle, withChronicle } from "./chronicle";
 import { govStep, recordDay, seatActive } from "./government";
@@ -36,7 +29,7 @@ import { finishedRoadsChanged, spendOnRoads } from "./roads";
 import { Ledger, settleStores } from "./storage";
 import { adminFactor } from "./governance";
 import { calendar, dayOf, START_MINUTE_OF_DAY } from "./time";
-import type { SimState } from "./types";
+import type { SimState, Building } from "./types";
 import { weatherStep } from "./weather";
 import { wildlifeStep } from "./hunting";
 import { wildlifeFightStep, wildlifeOutdoorTargets } from "./wildlifeFight";
@@ -117,7 +110,7 @@ function retireDigs(s: SimState): SimState {
   return refreshServices(syncPeople({ ...s, buildings, finds, events }));
 }
 
-export function step(s: SimState, sleeping = false, resource?: ResourceTown, culture?: Pick<WorldSettlement,"cultureId"|"eraId"|"lngLat">): SimState {
+export function step(s: SimState, sleeping = false, resource?: ResourceTown, culture?: LocalCulture): SimState {
   // V5 uses the common town rules but owns only integer batches. These scalar
   // values are transient read projections; no old ledger or store sync runs.
   const region = resource ? s.region : undefined;
@@ -166,23 +159,7 @@ export function step(s: SimState, sleeping = false, resource?: ResourceTown, cul
     const first = clearingsFirst(roadStock);
     const ledger = resource?undefined:new Ledger({ ...s, stock: roadStock });
     const town={...s,roads,buildings};
-    const plans=new Map<number,StyleVariant|null>();
-    const planFor=(b:Building)=>{
-      if(plans.has(b.id))return plans.get(b.id)!;
-      const role=cultureRole(b.template),biomeKey=s.weather.site?.biome;
-      if(!resource||!culture||!biomeKey||!role||!isEraId(s.progress.era)||b.styleId||b.foundationId){plans.set(b.id,null);return null;}
-      const access=siteAccess(resource,town,[b.lot.cx,b.lot.cy]);
-      const available=[...new Set(access.stores.flatMap(({owner})=>(resource.ledger.owners[owner]??[]).filter(x=>freeQ(resource.ledger,owner,x)>0).map(x=>x.itemId)))];
-      // Only a measured earth-bearing site can substitute local earth.
-      const cells=[[b.lot.cx,b.lot.cy],...b.footprint];
-      const localEarth=cells.every(([x,y])=>{const t=s.zones.terrain[qkey(x,y)];return !!t&&Number.isFinite(t.slope)&&t.slope>=0&&t.slope<=10&&(t.land==="meadow"||t.land==="forest");});
-      const plan=planLocalStyle({...culture,eraId:s.progress.era},role,{biomeKey,localEarth,available,elevationM:s.weather.site?.elev});
-      plans.set(b.id,plan);return plan;
-    };
-    const physicalBill=resource?{resources:resource,town,...(culture&&s.weather.site?.biome?{
-      materialFor:(b:Building)=>planFor(b)?.materials??null,
-      stamp:(b:Building,paidItem:string|null)=>{const plan=planFor(b);return plan?{...b,...stampPaidStyle(plan,paidItem)}:b;}
-    }:{})}:undefined;
+    const physicalBill=resource?{resources:resource,town,...(culture&&s.weather.site?.biome?physicalStyle(resource,town,culture):{})}:undefined;
     const paid = payMaterials(buildings, roadStock, r.left, crew, s.clearings, first, lever, ledger,physicalBill);
     const paidLever=resource?{...lever,canWork:(b:Building)=>b.state==="active"?!!b.upgrade?.paid:b.paid}:lever;
     clearUse = allocateClearings(paid.buildings, s.clearings, r.left, crew, first, paidLever);
@@ -224,7 +201,7 @@ export function step(s: SimState, sleeping = false, resource?: ResourceTown, cul
     }
     next=tickResourceKnowledge(resource,next,BASE_TICK);
   }else next=researchStep(next,BASE_TICK);
-  if (!resource && import.meta.env.DEV && next.fp?.active) next = stepFirstPerson(next, BASE_TICK, sleeping);
+  if (import.meta.env.DEV && next.fp?.active) next = stepFirstPerson(next, BASE_TICK, sleeping);
   // New roads and workplaces open jobs immediately, including existing workplaces reached for the first time.
   if (finishedRoadsChanged(s.roads, cur.roads) || (cur.buildings !== s.buildings && Object.values(cur.buildings).some((b) => b.state === "active" && s.buildings[b.id]?.state !== "active" && isWorkplace(b)))) {
     next = refreshServices(rebalanceJobs(next));
@@ -246,7 +223,8 @@ export function step(s: SimState, sleeping = false, resource?: ResourceTown, cul
   // whatever moved on the stock alone this tick (roads, trade, arrivals, gifts) is taken into the stores
   if(resource){
     const physical=townPhysicalPorts(resource,next);
-    const result=settleLevers(immigrationStep(next,BASE_TICK,physical.provisions));
+    let result=settleLevers(immigrationStep(next,BASE_TICK,physical.provisions));
+    if(culture)result=resourceShelters(resource,s,result,culture);
     resource.gameMinutes=result.gameMinutes;
     return recordChronicle(s,{...result,stock:displayStock(resource,result),stores:{},inventory:undefined,region});
   }

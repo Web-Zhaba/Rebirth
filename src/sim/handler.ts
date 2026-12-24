@@ -38,6 +38,8 @@ import { buildDialogue } from "./dialogue";
 import { makeFrame, type Frame } from "../world/frame";
 import type { BiomeKey } from "../world/biomeCatalog";
 import { L } from "../i18n";
+import type { ResourceController } from "./resourceController";
+import type { ResourceRequest } from "./resourceProtocol";
 
 export { toSnapshot };
 
@@ -144,6 +146,7 @@ export class Handler {
     private woodland?: WoodlandSampler,
     private regionSurvey?: RegionSurvey,
     private upgradeRegion = false,
+    private resourceController?:ResourceController,
   ) {}
 
   // The weather of a town: its site (elevation sampled once; 0 m when that fails) and the spin-up before `t`.
@@ -167,6 +170,7 @@ export class Handler {
   }
 
   private surveyRegion(restored?:SurveyInput[]): void {
+    if(this.resourceController){this.surveyResourceRegion();return;}
     const city = this.save?.city;
     const survey = this.regionSurvey;
     const existing = this.save?.sim.region;
@@ -221,6 +225,52 @@ export class Handler {
   }
 
   // Resolves when no terrain enrichment is running (for tests).
+  private publishResourceRevision():void{
+    if(this.resourceController)this.post({t:"resourceRevision",...this.resourceController.revisions()});
+  }
+
+  private surveyResourceRegion():void{
+    const c=this.resourceController,view=this.save;
+    if(!c||!view||this.regionTask)return;
+    const session=this.posted;let skipped=false;
+    const original=view.sim;
+    this.post({t:"regionSurvey",pending:true});
+    const skip=new Promise<undefined>(resolve=>{this.skipSurvey=()=>{skipped=true;resolve(undefined);};});
+    const task=Promise.race([c.survey(view).catch(()=>undefined),skip]).then(async result=>{
+      if(!result||skipped)return;
+      while(this.busy&&this.posted===session)await new Promise(r=>setTimeout(r,20));
+      const current=this.save;if(!current||this.posted!==session)return;
+      // Do not install a corridor surveyed through geometry which the player
+      // changed in the meantime. Retry on reload or a later completed road.
+      if(current.sim.roads!==original.roads||current.sim.buildings!==original.buildings||current.sim.zones.fields!==original.zones.fields)return;
+      this.busy=true;
+      try{
+        this.save=await c.acceptSurvey(current,result);
+        this.postSnapshot();this.postLife();this.publishResourceRevision();
+      }catch{this.post({t:"saveStatus",failed:true});}
+      finally{await this.release();}
+    }).finally(()=>{if(this.regionTask===task){this.regionTask=null;this.skipSurvey=null;this.post({t:"regionSurvey",pending:false});}});
+    this.regionTask=task;
+  }
+
+  private async resourceRequest(id:number,request:ResourceRequest):Promise<void>{
+    const c=this.resourceController;
+    if(!c){this.post({t:"resourceResult",id,ok:false,reason:"V5 unavailable"});return;}
+    this.busy=true;
+    try{
+      if(request?.kind==="found"){
+        if(this.save||!this.allowFound){this.post({t:"resourceResult",id,ok:true,data:{ok:false,reason:"already-founded"}});return;}
+        const r=await c.found(request,city=>this.weatherFor(city,0));
+        if(r.view){this.setSave(r.view);this.allowFound=false;this.postLoaded(r.view,false);this.postLife();this.publishResourceRevision();this.surveyRegion();}
+        this.post({t:"resourceResult",id,ok:true,data:r.reply});return;
+      }
+      const before=this.save?.sim,result=await c.request(request,this.save);
+      if(result.view){this.save=result.view;this.postSnapshot();if(before)this.refreshLife(before,result.view.sim);this.publishResourceRevision();}
+      this.post({t:"resourceResult",id,ok:true,data:result.data});
+    }catch(e){this.post({t:"resourceResult",id,ok:false,reason:errorText(e)});}
+    finally{await this.release();}
+  }
+
   async idle(): Promise<void> {
     while(this.regionTask)await this.regionTask;
     while (this.enriching || this.survey) await Promise.all([this.enriching, this.survey]);
@@ -249,6 +299,8 @@ export class Handler {
     }
     try {
       switch (msg.t) {
+        case "resource":return await this.resourceRequest(msg.id,msg.request);
+        case "skipRegionSurvey":this.skipSurvey?.();return;
         case "load":
           this.busy = true;
           try {
@@ -259,7 +311,7 @@ export class Handler {
           return;
         case "found": {
           const city = parseCity(msg.city);
-          if (this.save || !this.allowFound || !city || !finite(msg.now) || msg.now <= 0) {
+          if (this.resourceController || this.save || !this.allowFound || !city || !finite(msg.now) || msg.now <= 0) {
             this.post({ t: "foundFailed" });
             return;
           }
@@ -320,7 +372,8 @@ export class Handler {
           this.regionTask = null; // a survey that finishes while storage is clearing must not recreate the town
           try {
             await this.writes.idle();
-            await this.storage.clear();
+            if(this.resourceController)await this.resourceController.reset(msg.confirmed===true);
+            else await this.storage.clear();
             this.setSave(null);
             this.allowFound = false; // reset reloads the page before a new town is founded
             this.post({ t: "resetDone" });
@@ -351,6 +404,20 @@ export class Handler {
   }
 
   private async load(legacy: string | null, now: number): Promise<void> {
+    if(this.resourceController){
+      this.allowFound=false;
+      const loaded=await this.resourceController.load(now);
+      switch(loaded.kind){
+        case "missing":case "legacy":
+          this.allowFound=true;this.post({t:"resourceLegacy",present:loaded.legacy});this.post({t:"loaded",save:null,migrated:false});return;
+        case "invalid":case "future":this.post({t:"loadFailed",reason:"invalid",raw:loaded.raw});return;
+        case "loaded":{
+          const save={...loaded.view,sim:this.settle(loaded.view.sim)};
+          this.setSave(save);this.layRoadHouses();this.postLoaded(this.save!,false);this.postLife();this.publishResourceRevision();
+          this.surveyRegion();this.enrich();return;
+        }
+      }
+    }
     this.allowFound = false;
     this.skipSurvey?.(); this.skipSurvey=null; this.regionCheckpoint=null;
     this.regionInputs = null;
@@ -427,6 +494,7 @@ export class Handler {
     if (!this.save || this.posted !== session) return;
     const prev = this.save.sim;
     this.save = { ...this.save, sim: rebalanceJobs(wildlifeStep({ ...prev, wildland, wildlife: undefined })) };
+    if(this.resourceController)this.save=this.resourceController.geometry(this.save);
     this.postSnapshot();
     this.postLife();
     await this.persist(this.save);
@@ -564,6 +632,7 @@ export class Handler {
             this.save = { ...cur, sim: { ...cur.sim, zones } };
             this.layRoadHouses();
             this.save = { ...this.save, sim: resettleShelterJobs(this.save.sim) };
+            if(this.resourceController)this.save=this.resourceController.geometry(this.save);
             changed = true;
             pending += count;
           }
@@ -622,6 +691,19 @@ export class Handler {
     try {
       if (!this.save) return reject(L("Нет поселения", "No settlement"));
       const sim = this.save.sim;
+      if(this.resourceController){
+        this.busy=true;
+        try{
+          const previous=this.save,stage=await this.resourceController.legacyCommand(previous,cmd);
+          if(!stage.ok)return reject(stage.reason);
+          this.save=stage.view;if(stage.view.city!==previous.city)this.post({t:"cityChanged",city:stage.view.city});
+          if(stage.result.roads)this.layRoadHouses();
+          this.postSnapshot();this.refreshLife(sim,this.save.sim);this.publishResourceRevision();
+          if(this.save!==stage.view)await this.persist(this.save,true);
+          this.post({t:"cmdResult",id,ok:true,...(stage.result.ids&&{ids:stage.result.ids}),...(stage.result.detail&&{detail:stage.result.detail})});
+          this.enrich();return;
+        }finally{await this.release();}
+      }
       if (cmd.type === "setCityIdentity") {
         if (!seatActive(sim.buildings)) return reject(L("Сначала постройте ратушу", "Build a town hall first"));
         if (cmd.flag !== undefined && !isFlagDesign(cmd.flag)) return reject(L("Некорректный флаг", "Invalid flag"));
@@ -719,6 +801,10 @@ export class Handler {
   }
 
   private persist(save: SaveV4, barrier = false): Promise<void> {
+    if(this.resourceController){
+      this.persistedAt=Math.max(this.persistedAt,save.sim.realTime);
+      return this.resourceController.persist(save).then(()=>this.post({t:"saveStatus",failed:false}),()=>this.post({t:"saveStatus",failed:true}));
+    }
     const inputs = this.regionInputs;
     const checkpoint = this.regionCheckpoint;
     if (checkpoint && inputs) {
@@ -782,6 +868,18 @@ export class Handler {
     // a device that slept owes nothing: the wall time of the gap is dropped
     const cur = now - this.save.sim.realTime > MAX_GAP_MS ? { ...this.save.sim, realTime: now } : this.save.sim;
     const prev = cur.gameMinutes;
+    const resource=this.resourceController;
+    if(resource){
+      try{
+        const view=resource.advance({...this.save,sim:cur},now,pace);
+        const sim=kindsChanged(cur.roads,view.sim.roads)?this.settle(view.sim):view.sim;
+        this.save={...view,sim};
+        if(sim.gameMinutes===prev)return;
+        this.postSnapshot();this.refreshLife(cur,sim);this.publishResourceRevision();
+        if(now-this.persistedAt>=PERSIST_MS){this.persistedAt=now;void this.persist(this.save,true);}
+      }catch(e){this.post({t:"error",message:errorText(e)});this.post({t:"saveStatus",failed:true});this.speed=0;}
+      return;
+    }
     const advanced = advanceTo(cur, now, pace);
     let sim = this.free ? finishAll(advanced) : advanced;
     // a road rebuilt as a wider kind moves the lots beside it

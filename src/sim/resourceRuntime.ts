@@ -1,5 +1,5 @@
 import { CANON_NODES, INDEPENDENT_NODES, INITIAL_RELATIONS } from "./worldCanon";
-import { applyFoundingGeography, canonIdentity, canonRoster, canonicalRegion, makeWorld, validWorldIdentities, worldSummary, type WorkerSiteSurvey } from "./worldSeed";
+import { applyFoundingGeography, canonIdentity, canonRoster, canonicalRegion, makeWorld, includeIndependentCommunities, validWorldIdentities, worldSummary, type WorkerSiteSurvey } from "./worldSeed";
 import { commitCharter, prepareMarketWorld, tradeAccount, type MarketWorld } from "./marketDomain";
 import { equipInitialMarkets } from "./worldEconomy";
 import { validateMarketWorld } from "./worldMarketValidation";
@@ -8,9 +8,9 @@ import type { FoundRequest, LocalResourceState, SaveV5 } from "./worldTypes";
 import { parseCity, isNum } from "./saveChecks";
 import { parseRoads, parseZones, parseBuildings, parsePeople } from "./save";
 import { savedRegion } from "./saveMigrations";
-import { rec, createItemLedger, uint } from "./itemLedger";
+import { rec, createItemLedger, emptyItemLedger, uint } from "./itemLedger";
 import { ITEM_REGISTRY } from "./goods";
-import { foundResourceEconomy, type ResourceTown } from "./resourceTown";
+import { foundResourceEconomy, emptyResourceEconomy, type ResourceTown } from "./resourceTown";
 import { validResourceEconomy } from "./resourceValidation";
 import { validResourceProgress } from "./resourceProgress";
 import { isStyleStamp } from "./cultureStamp";
@@ -25,8 +25,15 @@ import type { WeatherState } from "./weather";
 import type { TownRead } from "./resourceRead";
 import { consumptionPlan } from "./resourceNeeds";
 import { dayOf } from "./time";
+import { advanceMarketTick, resourceCaravanView, type ResourceCaravan } from "./resourceMarketRuntime";
+import { promoteMarketTown, type DetailedMarket } from "./marketMaterialization";
+import { applyResourceEvent } from "./resourceEvents";
+import { step, tickMs, capGap, type Pace, BASE_TICK } from "./clock";
+import { isEraId } from "./epochDefs";
+import type { SaveV4 } from "./types";
 
 export type TownBody = Omit<SimState, "inventory" | "stock" | "stores" | "region" | "gameMinutes">;
+const NO_FREIGHT:readonly ResourceCaravan[]=Object.freeze([]);
 export type ResourceTownSave = ResourceTown & {body:TownBody};
 export interface ResourceTownDetail extends ResourceTownSave {revision:number}
 export interface ResourceGameSave extends SaveV5 {
@@ -45,7 +52,7 @@ export interface ResourceRuntime {
 }
 const roles=Object.fromEntries([...CANON_NODES,...INDEPENDENT_NODES].map(n=>[n.id,n.role]));
 export function initialResourceWorld():MarketWorld {
-  return equipInitialMarkets(prepareMarketWorld(makeWorld(),INITIAL_RELATIONS),id=>roles[id]??"independent");
+  return equipInitialMarkets(prepareMarketWorld(includeIndependentCommunities(makeWorld()),INITIAL_RELATIONS),id=>roles[id]??"independent");
 }
 const zeroStock=():Stock=>({food:0,logs:0,planks:0,stone:0,dishes:0,furniture:0,clothes:0,tools:0});
 function body(s:SimState):TownBody {
@@ -112,7 +119,7 @@ export const resourceSavePolicy:SaveV5Policy={
     if(kind==="store")return storePoints(b.buildings as SimState["buildings"]).some(p=>String(p.id)===n);
     return kind==="installed"&&Object.hasOwn(b.buildings,n);
   },
-  worldExtension:(w)=>validateMarketWorld(w as Record<string,unknown>)&&validWorldIdentities(w as unknown as MarketWorld),
+  worldExtension:(w,s)=>validateMarketWorld(w as Record<string,unknown>)&&validWorldIdentities(w as unknown as MarketWorld)&&(!rec(s.details)||Object.values(s.details).every(d=>rec(d)&&d.gameMinutes===s.gameMinutes)),
   localExtension:validLocal,
 };
 function payload(t:SimState,v:ResourceTown):ResourceTownSave {
@@ -158,3 +165,73 @@ export function resourceTownRead(r:ResourceRuntime):TownRead {
     foodDays:needs?food/needs:null,incoming:Object.values(r.world.shipments).filter(j=>j.to===r.player.settlementId).flatMap(j=>j.cargo),era:r.home.progress.era};
 }
 
+
+/** Legacy-shaped object is a transient renderer/rule view, never a storage backend. */
+export function resourceGameView(r:ResourceRuntime):SaveV4 {
+  const canon=canonicalRegion(r.world,r.city),source=r.region??canon;
+  const neighbors=canon.neighbors.map(n=>{
+    const w=r.world.settlements[n.id],local=w.mode==="localRef"?r.details[w.localRef]:undefined;
+    return local?{...n,local:local.town}:n;
+  });
+  const freight=Object.keys(r.world.shipments).length?resourceCaravanView(r):NO_FREIGHT;
+  const region:Region={...source,neighbors,resourceCaravans:freight};
+  return {version:4,city:r.city,sim:{...r.home,region,stock:displayStock(r.player,r.home),stores:{},inventory:undefined},roadHouses:r.roadHouses};
+}
+/** Geometry enrichments and wall-clock changes retain the single authoritative local resource object. */
+export function rebaseResourceView(r:ResourceRuntime,view:SaveV4):ResourceRuntime {
+  return {...r,city:view.city,home:{...view.sim,stock:displayStock(r.player,view.sim),stores:{},inventory:undefined},roadHouses:view.roadHouses};
+}
+export function syncLocalWorld(r:ResourceRuntime):ResourceRuntime {
+  let world=r.world;
+  const all=[{town:r.home,resource:r.player},...Object.values(r.details)];
+  for(const d of all){
+    const n=world.settlements[d.resource.settlementId];if(!n||n.mode!=="localRef"||!isEraId(d.town.progress.era))throw Error("Invalid local world reference");
+    const population=Object.keys(d.town.residents).length,eraId=d.town.progress.era;
+    if(n.population!==population||n.eraId!==eraId)world={...world,settlements:{...world.settlements,[n.id]:{...n,population,eraId,revision:n.revision+1}}};
+  }
+  return world===r.world?r:{...r,world};
+}
+/** Clock authority: each existing local exactly 10 minutes, then D moves previous shipments and settles the calendar. */
+export function advanceResourceStep(r:ResourceRuntime,realDelta:number,sleeping=false):ResourceRuntime {
+  const player=structuredClone(r.player),details:Record<string,DetailRuntime>={};
+  const home={...step(r.home,sleeping,player,r.world.settlements[player.settlementId]),realTime:r.home.realTime+realDelta};
+  for(const [ref,d] of Object.entries(r.details)){
+    const resource=structuredClone(d.resource),town={...step(d.town,false,resource,r.world.settlements[resource.settlementId]),realTime:home.realTime};
+    details[ref]={town,resource};
+  }
+  const next=syncLocalWorld({...r,home,player,details});
+  return {...next,...advanceMarketTick(next,BASE_TICK)};
+}
+export function advanceResourceTo(r:ResourceRuntime,now:number,pace:Pace):ResourceRuntime {
+  let cur=r;const first=capGap(r.home,now);
+  if(first!==r.home)cur={...r,home:first};
+  if(pace.speed===0)return cur.home.realTime<now?{...cur,home:{...cur.home,realTime:now}}:cur;
+  for(let ms=tickMs(cur.home.gameMinutes,pace);cur.home.realTime+ms<=now;ms=tickMs(cur.home.gameMinutes,pace))cur=advanceResourceStep(cur,ms);
+  return cur;
+}
+/** Survey results provide geometry/roster only. Promotion transfers existing aggregate batches and bags,
+ * never creating a second initial stock. If real capacity or a complete roster is absent stay aggregate. */
+export function acceptResourceSurvey(r:ResourceRuntime,survey:Region):ResourceRuntime {
+  let out={...r,region:{...survey,neighbors:survey.neighbors.map(({local:_l,economy:_e,ordinalInventory:_i,...n})=>n)}};
+  for(const n of survey.neighbors){
+    const w=out.world.settlements[n.id],town=n.local;
+    if(!w||w.mode!=="aggregate"||Object.values(out.world.shipments).some(j=>j.route.kind==="network"&&(j.from===n.id||j.to===n.id))||!town||Object.keys(out.details).length>=8||Object.keys(town.residents).length!==w.population||town.progress.era!==w.eraId)continue;
+    const locals:Record<string,DetailedMarket>={};
+    for(const [ref,d] of Object.entries(out.details)){
+      const wn=out.world.settlements[d.resource.settlementId];if(wn.mode==="localRef")locals[ref]={...d.resource,revision:wn.revision};
+    }
+    const roster=Object.keys(town.residents).map(Number).sort((a,b)=>a-b);
+    const stage=promoteMarketTown({world:out.world,locals},w.id,w.id,()=>true,ordinal=>roster[ordinal-1]);
+    if(!stage)continue;
+    const promoted=stage.locals[w.id];
+    const v:ResourceTown={settlementId:w.id,gameMinutes:out.home.gameMinutes,ledger:emptyItemLedger(),inventory:promoted.inventory,economy:emptyResourceEconomy()};
+    v.economy.lastDay=out.world.day;v.economy.eraStreak.lastDay=out.world.day;
+    const t={...town,realTime:out.home.realTime,gameMinutes:out.home.gameMinutes,stock:zeroStock(),stores:{},inventory:undefined,region:undefined};
+    const all=Object.values(promoted.ledger.owners).flat(),access=siteAccess(v,t);
+    if(!applyResourceEvent(access,all.map(batch=>({kind:"credit",batch}))).ok)continue;
+    // Keep detail geometry at its exact survey anchor; no V4 local stock or region.
+    const d:DetailRuntime={town:{...t,stock:displayStock(v,t)},resource:v};
+    out={...out,world:stage.world,details:{...out.details,[w.id]:d}};
+  }
+  return out;
+}

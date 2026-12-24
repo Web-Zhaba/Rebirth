@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceSavePolicy,resourceTownRead} from "./resourceRuntime";
+import {advanceResourceTo,createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceSavePolicy,resourceTownRead} from "./resourceRuntime";
 import {parseSaveV5} from "./saveV5";
 import {factionForNumber} from "./worldCanon";
 import {foundingPreview} from "./worldSeed";
@@ -26,7 +26,7 @@ describe("Resource V5 actual town + canonical domain",()=>{
    if(!founded.ok)throw Error(founded.reason);
    const v=founded.runtime,id=v.world.playerSettlementId,save=packResourceGame(v);
    expect(Object.keys(v.world.factions)).toHaveLength(19);
-   expect(Object.keys(v.world.settlements)).toHaveLength(58);
+   expect(Object.keys(v.world.settlements)).toHaveLength(77);
    expect(v.world.money.balances[tradeAccount(id)]).toBe(10000);
    expect(v.world.money.balances[v.world.factions[faction].treasuryAccountId]).toBe(0);
    expect(moneySupply(v.world.money)).toBe(moneySupply(base.money));
@@ -48,6 +48,10 @@ describe("Resource V5 actual town + canonical domain",()=>{
    // Town rules consume and advance the actual physical local clock, not a v4 shadow.
    v.home=step(v.home,false,v.player,v.world.settlements[id]);
    expect(v.player.gameMinutes).toBe(10);expect(v.home.gameMinutes).toBe(10);
+   let after=advanceResourceTo(v,v.home.realTime+24*60*1000,{speed:1,offline:true});
+   expect(after.world.day).toBe(1);expect(after.world.market.lastDay).toBe(1);
+   expect(moneySupply(after.world.money)).toBe(moneySupply(v.world.money));
+   expect(parseSaveV5(packResourceGame(after),resourceSavePolicy)).not.toBeNull();
  });
 });
 function assertAllowed(){expect(faction).toBeTruthy();expect(foundingPreview(initialResourceWorld(),faction,point).allowed).toBe(true);}

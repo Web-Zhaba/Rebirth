@@ -57,6 +57,7 @@ export interface RegionalBarter {
 }
 
 export interface Region {
+  resourceCaravans?:readonly import("./resourceMarketRuntime").ResourceCaravan[]; // V5 transient view only
   caravans?:Caravan[];
   caravanLog?:CaravanEvent[];
   received?:import('./trade').TradeSwap[]; // pending player delivery totals for the next daily market report

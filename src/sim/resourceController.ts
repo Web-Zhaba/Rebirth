@@ -1,0 +1,143 @@
+import type {SaveV4,City} from "./types";
+import type {WeatherState} from "./weather";
+import type {ResourceSession} from "./saveNamespace";
+import type {ResourceRequest} from "./resourceProtocol";
+import type {Cmd} from "./protocol";
+import type {CmdOutcome} from "./commands";
+import {applyCmd} from "./commands";
+import {parseCity} from "./saveChecks";
+import {seatActive} from "./government";
+import {isFlagDesign} from "./heraldry";
+import {surveyFoundSite,surveyCanonicalRegion} from "./canonRegionSurvey";
+import {foundingPreview} from "./worldSeed";
+import {cellsInBounds} from "./worldTerritory";
+import {createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceGameView,rebaseResourceView,syncLocalWorld,resourceTownRead,advanceResourceTo,acceptResourceSurvey,type ResourceRuntime} from "./resourceRuntime";
+import {resourceMarketRead,quoteResourceOrder,dispatchResourceOrder,recallResourceOrder,resourceDiplomacyRead,offerResourceTreaty,decideResourceTreaty,type ResourceMarketRuntime} from "./resourceMarketRuntime";
+import type {Region} from "./region";
+import type {Pace} from "./clock";
+import {resettleShelterJobs} from "./people";
+import {rec} from "./itemLedger";
+import {resourceShelters} from "./resourceStyle";
+
+type Reply={ok:true}|{ok:false;reason:string};
+type LegacyStage={ok:true;view:SaveV4;result:Extract<CmdOutcome,{ok:true}>}|{ok:false;reason:string};
+export type ResourceLoader={kind:"missing"|"legacy";legacy:boolean}|{kind:"invalid"|"future";raw:unknown}|{kind:"loaded";view:SaveV4};
+const failed=(reason:string)=>({ok:false,reason} as const);
+// Until B's full port arrives, never call a V4 resource-writing command.
+// The audited geometric operations below only place plans or alter priorities.
+const currentPure=new Set<Cmd["type"]>(["addRoad","removeRoad","upgradeRoad","addField","removeField","addClearing","removeClearing","placeBuilding","placeOnFoundation","placeStroke","cancelStroke","digFoundation","digStreet","setExhibition","arrangeExhibitions","setPriority","callToloka","setSchedule","setFireResponse","setFireDepotRadius","setFirePriority","setRations","setAdultSchool","chooseHead","setGovForm","setTerm","nameStall","setJobPriority","setStaff","addArticles","recordFinds"]);
+export class ResourceController {
+  private game:ResourceRuntime|null=null;
+  private virgin:ResourceRuntime["world"]|null=null;
+  private legacy=false;
+  private revision=0;
+  private atlasRevision=0;
+  constructor(private readonly session:ResourceSession,
+    private readonly surveySite:typeof surveyFoundSite=surveyFoundSite,
+    private readonly surveyRegion:typeof surveyCanonicalRegion=surveyCanonicalRegion) {}
+  revisions(){return {revision:this.revision,atlasRevision:this.atlasRevision};}
+  private initial(){return this.virgin??=initialResourceWorld();}
+  private update(next:ResourceRuntime,changed=true){
+    if(this.game?.world.territory!==next.world.territory)this.atlasRevision++;
+    if(changed)this.revision++;
+    this.game=next;return resourceGameView(next);
+  }
+  rebase(view:SaveV4){
+    if(!this.game)throw Error("No settlement");
+    return rebaseResourceView(this.game,view);
+  }
+  async load(now:number):Promise<ResourceLoader>{
+    this.game=null;const loaded=await this.session.load();
+    if(loaded.kind==="missing"||loaded.kind==="legacy"){this.legacy=loaded.kind==="legacy";return {kind:loaded.kind,legacy:this.legacy};}
+    if(loaded.kind!=="loaded")return {kind:loaded.kind,raw:loaded.raw};
+    const r=restoreResourceGame(loaded.save,now);
+    if(!r)return {kind:"invalid",raw:loaded.save};
+    return {kind:"loaded",view:this.update(r)};
+  }
+  async found(req:Extract<ResourceRequest,{kind:"found"}>,weather:(city:City)=>Promise<WeatherState>):Promise<{reply:Reply;view?:SaveV4}>{
+    if(this.game||req.confirmed!==true)return {reply:failed("already-founded")};
+    const city=parseCity({name:req.request?.name,lng:req.request?.lngLat?.[0],lat:req.request?.lngLat?.[1],foundedAt:req.now});
+    if(!city)return {reply:failed("bad-request")};
+    const p=foundingPreview(this.initial(),req.request.factionId,[city.lng,city.lat]);
+    if(!p.allowed)return {reply:failed(p.reason)};
+    // Independently verify the exact location; never trust a site's frontend projection.
+    const survey=await this.surveySite([city.lng,city.lat]);
+    if(!survey||!survey.dry||survey.buildable===false)return {reply:failed(survey?.dry===false?"water":"unverified-site")};
+    const created=createResourceGame(req.request,req.now,survey,await weather(city));
+    if(!created.ok)return {reply:created};
+    try{await this.session.start(packResourceGame(created.runtime),req.confirmed);}
+    catch{return {reply:failed("save-failed")};}
+    return {reply:{ok:true},view:this.update(created.runtime)};
+  }
+  async reset(confirmed:boolean){await this.session.reset(confirmed);this.game=null;this.virgin=null;}
+  geometry(view:SaveV4):SaveV4 {
+    const current=this.game!,base=this.rebase(view);
+    if(base.home.households===current.home.households)return view;
+    const player=structuredClone(base.player),home=resourceShelters(player,current.home,base.home,base.world.settlements[player.settlementId]);
+    const next=syncLocalWorld({...base,home,player});return this.update(next);
+  }
+  async persist(view:SaveV4):Promise<void>{
+    // Passive geometry enrichments and periodic checkpoints use the same V5
+    // slot; pack a candidate synchronously before the ordered storage write.
+    const candidate=syncLocalWorld(this.rebase(view));this.game=candidate;
+    await this.session.put(packResourceGame(candidate));
+  }
+  advance(view:SaveV4,now:number,pace:Pace):SaveV4{
+    const base=this.rebase(view),next=advanceResourceTo(base,now,pace);
+    return this.update(next,next.home.gameMinutes!==base.home.gameMinutes);
+  }
+  survey(view:SaveV4):Promise<Region>{
+    const r=this.rebase(view);return this.surveyRegion(r.world,r.city,r.home,r.region);
+  }
+  async acceptSurvey(view:SaveV4,result:Region):Promise<SaveV4>{
+    const candidate=acceptResourceSurvey(this.rebase(view),result);
+    await this.session.put(packResourceGame(candidate));return this.update(candidate);
+  }
+  async legacyCommand(view:SaveV4,cmd:Cmd):Promise<LegacyStage>{
+    const base=this.rebase(view);
+    if(!rec(cmd)||typeof cmd.type!=="string")return failed("bad-request");
+    if(cmd.type==="setCityIdentity"){
+      if(!seatActive(base.home.buildings)||cmd.flag!==undefined&&!isFlagDesign(cmd.flag))return failed("unavailable");
+      const city=parseCity({...base.city,name:cmd.name,...(cmd.flag!==undefined&&{flag:cmd.flag})});
+      if(!city)return failed("bad-request");
+      const next={...base,city};
+      try{await this.session.put(packResourceGame(next));}catch{return failed("save-failed");}
+      return {ok:true,view:this.update(next),result:{ok:true,sim:next.home}};
+    }
+    if(!currentPure.has(cmd.type))return failed("unsupported-resource-command");
+    const result=applyCmd(base.home,cmd,base.roadHouses,false);
+    if(!result.ok)return result;
+    // The audited rule set above may only change geometry/jobs/research metadata,
+    // never mutate a shadow scalar stock into an apparent paid material event.
+    if(JSON.stringify(result.sim.stock)!==JSON.stringify(base.home.stock)||result.sim.inventory!==undefined||Object.keys(result.sim.stores).length)return failed("legacy-resource-write");
+    const player=structuredClone(base.player);
+    const home=resourceShelters(player,base.home,resettleShelterJobs(result.sim),base.world.settlements[player.settlementId]);
+    const changed=syncLocalWorld({...base,home,player,...(result.roads&&{roadHouses:result.roadHouses})});
+    try{await this.session.put(packResourceGame(changed));}catch{return failed("save-failed");}
+    return {ok:true,view:this.update(changed),result};
+  }
+  async request(req:ResourceRequest,view:SaveV4|null):Promise<{data:unknown;view?:SaveV4}>{
+    if(!rec(req)||typeof req.kind!=="string")throw Error("Invalid resource request");
+    if(req.kind==="preview")return {data:foundingPreview(this.game?.world??this.initial(),req.factionId,req.lngLat)};
+    if(req.kind==="atlas")return {data:cellsInBounds(req.bounds,req.lod,this.game?.world??this.initial())};
+    if(req.kind==="legacyArchive")return {data:await this.session.exportLegacy()};
+    if(!this.game||!view)return {data:failed("no-settlement")};
+    const r=this.rebase(view);
+    if(req.kind==="town")return {data:resourceTownRead(r)};
+    if(req.kind==="market")return {data:resourceMarketRead(r,req.partnerId)};
+    if(req.kind==="quote")return {data:quoteResourceOrder(r,req.order)};
+    if(req.kind==="diplomacy")return {data:resourceDiplomacyRead(r)};
+    let market:ReturnType<typeof dispatchResourceOrder>|undefined;
+    if(req.kind==="dispatch")market=dispatchResourceOrder(r,req.order);
+    else if(req.kind==="recall")market=recallResourceOrder(r,req.id);
+    else if(req.kind==="offer")market=offerResourceTreaty(r,req.offer);
+    else if(req.kind==="decide")market=decideResourceTreaty(r,req.id,req.accept);
+    if(market){
+      if(!market.ok)return {data:market};
+      const next={...r,...market.runtime} satisfies ResourceRuntime;
+      try{await this.session.put(packResourceGame(next));}catch{return {data:failed("save-failed")};}
+      return {data:{ok:true},view:this.update(next)};
+    }
+    return {data:failed("unsupported-resource-command")};
+  }
+}
