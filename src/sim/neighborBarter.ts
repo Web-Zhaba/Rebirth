@@ -8,6 +8,8 @@ import { neighborReach } from "./tradeRoutes";
 import type { SimState } from "./types";
 import type { Reach } from "./regionalHaul";
 
+type Booking={busy:(a:string,b:string)=>boolean;incoming:(id:string,g:TradeGood)=>number;
+  dispatch:(r:BarterReceipt,marketA:number,marketB:number)=>boolean};
 type Town = Neighbor & {local:SimState; economy:NonNullable<Neighbor["economy"]>};
 type Gate = ReturnType<typeof availablePartnerMarkets>[number];
 const cmp = (a:string,b:string) => a < b ? -1 : a > b ? 1 : 0;
@@ -19,7 +21,7 @@ function update(n:Town, ledger:Ledger):Town {
 
 // Stage both withdrawals and deposits in private ledgers. Commit the two towns together,
 // only after both warehouses confirmed the quantities. The region has no inventory of its own.
-function exchange(a:Town,b:Town,ga:Gate,gb:Gate,road:Reach) {
+function exchange(a:Town,b:Town,ga:Gate,gb:Gate,road:Reach,booking?:Booking) {
   const A=new Ledger(a.local), B=new Ledger(b.local);
   const x=offers(a,{...a.economy,stock:A.stock}), y=offers(b,{...b.economy,stock:B.stock});
   const factor=1+(ga.metres+road.haulMetres+gb.metres)/10_000;
@@ -29,7 +31,7 @@ function exchange(a:Town,b:Town,ga:Gate,gb:Gate,road:Reach) {
     for (const get of STOCK_KEYS) {
       if (give===get || y.sells[get]<=TRADE_EPS || x.buys[get]<=TRADE_EPS) continue;
       const rate=tradeRate({give,get}), perA=TRADE.value[give]*factor, perB=rate*TRADE.value[get]*factor;
-      const gave=Math.min(x.sells[give],y.buys[give],y.sells[get]/rate,x.buys[get]/rate,
+      const gave=Math.min(x.sells[give],y.buys[give]-(booking?.incoming(b.id,give)??0),y.sells[get]/rate,(x.buys[get]-(booking?.incoming(a.id,get)??0))/rate,
         B.roomFor(give),A.roomFor(get)/rate,ga.points/perA,gb.points/perB);
       const got=gave*rate, costA=gave*perA, costB=gave*perB;
       if (gave>TRADE_EPS && got>TRADE_EPS && (!best || costA>best.costA+TRADE_EPS)) best={give,get,gave,got,costA,costB};
@@ -39,15 +41,16 @@ function exchange(a:Town,b:Town,ga:Gate,gb:Gate,road:Reach) {
   const {give,get,gave,got,costA,costB}=best;
   const pa=lotFront(a.local.buildings[ga.market]), pb=lotFront(b.local.buildings[gb.market]);
   if (A.take(give,gave,pa).taken+TRADE_EPS<gave || B.take(get,got,pb).taken+TRADE_EPS<got ||
-      A.put(get,got,pa).stored+TRADE_EPS<got || B.put(give,gave,pb).stored+TRADE_EPS<gave) return;
-  ga.points=Math.max(0,ga.points-costA); gb.points=Math.max(0,gb.points-costB);
+      !booking && (A.put(get,got,pa).stored+TRADE_EPS<got || B.put(give,gave,pb).stored+TRADE_EPS<gave)) return;
   const receipt:BarterReceipt={from:a.id,to:b.id,give,get,gave,got,metres:ga.metres+road.metres+gb.metres};
+  if(booking && !booking.dispatch(receipt,ga.market,gb.market))return;
+  ga.points=Math.max(0,ga.points-costA); gb.points=Math.max(0,gb.points-costB);
   return {a:update(a,A),b:update(b,B),receipt};
 }
 
-// One bounded clearing at midnight, not imaginary carts on the map. Shorter routes get the
+// One bounded quote pass at midnight; only the booking path commits real in-transit cargo. Shorter routes get the
 // first bid; alternating the offer side avoids granting the same town the margin every day.
-export function clearNeighborBarter(region:Region,day:number,player:readonly TradeSwap[]=[]):Region {
+export function clearNeighborBarter(region:Region,day:number,player:readonly TradeSwap[]=[],booking?:Booking):Region {
   if (region.barter?.day===day) return region;
   const noMarket = () => region.barter ? {...region,barter:{day,receipts:[]}} : region;
   if (!region.origin || !region.links?.length) return noMarket();
@@ -73,11 +76,11 @@ export function clearNeighborBarter(region:Region,day:number,player:readonly Tra
   for(const {a,b,road} of pairs){
     const [from,to]=day%2?[a,b]:[b,a];
     const ga=gates.get(from)!.find(g=>g.points>TRADE_EPS),gb=gates.get(to)!.find(g=>g.points>TRADE_EPS);
-    if (!ga || !gb) continue;
-    const swap=exchange(towns.get(from)!,towns.get(to)!,ga,gb,road);
+    if (!ga || !gb || booking?.busy(from,to)) continue;
+    const swap=exchange(towns.get(from)!,towns.get(to)!,ga,gb,road,booking);
     if (!swap) continue;
     towns.set(from,swap.a);towns.set(to,swap.b);receipts.push(swap.receipt);
     if (receipts.length===MAX_BARTERS) break;
   }
-  return {...region,neighbors:receipts.length ? region.neighbors.map(n=>towns.get(n.id)??n) : region.neighbors,barter:{day,receipts}};
+  return {...region,neighbors:receipts.length ? region.neighbors.map(n=>towns.get(n.id)??n) : region.neighbors,barter:{day,receipts:booking?[]:receipts}};
 }

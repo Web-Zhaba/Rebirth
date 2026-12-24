@@ -13,7 +13,10 @@ export function regionView(region:Region,minutes:number):Region {
   const hour=Math.floor(minutes/60), key=region.origin??region;
   const ids=region.neighbors.map(n=>n.id+(n.local?"+":"-")).join("/");
   const previous=cache.get(key);
-  if(previous && previous.hour===hour && previous.links===region.links && previous.ids===ids) return previous.value;
+  if(previous && previous.hour===hour && previous.links===region.links && previous.ids===ids){
+    if(previous.value.caravans!==region.caravans||previous.value.caravanLog!==region.caravanLog) previous.value={...previous.value,caravans:region.caravans,caravanLog:region.caravanLog};
+    return previous.value;
+  }
   const neighbors=region.neighbors.map(({local,ordinalInventory:_inv,expansion:_plan,...n})=>local ? {...n,scene:{marketApproach:availablePartnerMarkets(local)[0]?.metres??null,buildings:local.buildings,roads:local.roads,techs:local.progress.techs,activeTech:local.progress.research.active?.techId??null}} : n);
   const value={...region,neighbors};cache.set(key,{hour,links:region.links,ids,value});return value;
 }

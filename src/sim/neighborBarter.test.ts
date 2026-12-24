@@ -107,8 +107,9 @@ describe("physical daily barter between neighbours",()=>{
  });
  it("is booked by the existing daily economy and reloads without replay; old saves have no invented receipts",()=>{
    const home=region.neighbors[0].local!, s=dailyEconomy({...home,gameMinutes:1080,region});
-   const seen=s.region!.barter!;expect(seen.receipts.length).toBeGreaterThan(0);
-   const restored=savedRegion(JSON.parse(JSON.stringify(s.region)))!;expect(restored.barter).toEqual(seen);
+   const seen=s.region!.barter!;expect(seen.receipts).toHaveLength(0);
+   expect(s.region!.caravans?.length).toBeGreaterThan(0);
+   const restored=savedRegion(JSON.parse(JSON.stringify(s.region)))!;expect(restored.barter).toEqual(seen);expect(restored.caravans).toEqual(s.region!.caravans);
    expect(restored.neighbors.map(n=>n.local!.stores)).toEqual(s.region!.neighbors.map(n=>n.local!.stores));
    expect(clearNeighborBarter(restored,seen.day)).toBe(restored);
    expect(savedRegion(region)?.barter).toBeUndefined();

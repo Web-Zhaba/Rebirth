@@ -1,3 +1,4 @@
+import {recallCaravan} from "./caravans";
 import { applyInventory } from "./inventoryActions";
 import { foreignPolygon, foreignRoads, FOREIGN_BLOCK } from './neighborCollision';
 import { refreshServices } from "./coverage";
@@ -51,6 +52,9 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
   let next: RoadGraph = roads;
   let prod = sim.prod;
   let zones: ZoneState;
+  if(cmd.type==="recallCaravan"){
+    const state=recallCaravan(sim,cmd.id);return state?{ok:true,sim:state}:{ok:false,reason:L("Этот караван нельзя отозвать","This caravan cannot be recalled")};
+  }
   if (cmd.type === "addRoad") {
     const bad = validateAddRoad(cmd);
     if (bad) return { ok: false, reason: bad };

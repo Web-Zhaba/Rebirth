@@ -1,3 +1,4 @@
+import type {Caravan,CaravanEvent} from "./caravanTypes";
 import type { Form } from "./government";
 import { nextRandom } from "./rng";
 import { SPECIALTIES, startNeighborEconomy, type NeighborEconomy } from "./neighborEconomy";
@@ -56,6 +57,9 @@ export interface RegionalBarter {
 }
 
 export interface Region {
+  caravans?:Caravan[];
+  caravanLog?:CaravanEvent[];
+  received?:import('./trade').TradeSwap[]; // pending player delivery totals for the next daily market report
   barter?: RegionalBarter; // most recent daily clearing; older saves start without a report
   neighbors: Neighbor[];
   links?: RegionalLink[]; // existing intersettlement routes; finished local feeder roads can join them

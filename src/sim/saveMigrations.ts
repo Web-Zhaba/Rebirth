@@ -1,3 +1,4 @@
+import {readCaravans,readCaravanLog} from "./caravanTypes";
 import { parseSave } from "./save";
 import { emptyGrowth, seedOf } from "./growth";
 import { MIN_DURABILITY } from "./buildings";
@@ -123,7 +124,13 @@ export function savedRegion(raw: unknown, city?: RegionOrigin, onBadInventory?:(
   const origin: Region["origin"] = city ? [city.lng, city.lat] : isPoint(raw.origin) && Math.abs(raw.origin[0]) <= 180 && Math.abs(raw.origin[1]) <= 90 ? raw.origin : undefined;
   const links = savedRegionalLinks(raw.links, ids);
   const barter = savedBarter(raw.barter,ids);
-  return { neighbors, ...(barter && {barter}), ...(raw.networkVersion===2 && {networkVersion:2}), ...(neighbors.length && origin && { origin }), ...(links && { links }) };
+  const caravans=readCaravans(raw.caravans),caravanLog=readCaravanLog(raw.caravanLog);
+  const received=Array.isArray(raw.received) ? raw.received.slice(0,128).flatMap(v=>{
+    if(!isRecord(v)||typeof v.partnerId!=='string'||!ids.has(v.partnerId))return [];
+    const give=STOCK_KEYS.find(k=>k===v.give),get=STOCK_KEYS.find(k=>k===v.get);
+    return give&&get&&give!==get&&isNum(v.gave)&&v.gave>0&&v.gave<=1e9&&isNum(v.got)&&v.got>0&&v.got<=1e9?[{partnerId:v.partnerId,give,get,gave:v.gave,got:v.got}]:[];
+  }):undefined;
+  return { neighbors, ...(received?.length&&{received}), ...(caravans&&{caravans}), ...(caravanLog&&{caravanLog}), ...(barter && {barter}), ...(raw.networkVersion===2 && {networkVersion:2}), ...(neighbors.length && origin && { origin }), ...(links && { links }) };
 }
 
 // Receipts describe an already completed swap. Loading validates the display record but never reapplies it.

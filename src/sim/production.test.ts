@@ -1,3 +1,4 @@
+import {advanceCaravans} from "./caravans";
 import { needsAt, TOOL_WEAR, TOOLLESS } from "./goods";
 import { makeFrame } from "../world/frame";
 import type { Neighbor } from "./region";
@@ -651,13 +652,16 @@ describe("mood", () => {
     expect(setTrade(shared, [{ partnerId: "farm", give: "logs", get: "tools" }]).ok).toBe(false);
     const control = dailyEconomy(shared);
     const day = dailyEconomy(configured.sim);
-    const transfer = day.prod.trade?.[0];
-    expect(transfer?.partnerId).toBe("farm");
+    const transfer = day.region?.caravans?.[0];
+    expect(transfer?.to).toBe("farm");
     expect(transfer!.gave).toBeGreaterThan(0);
     expect(day.stock.logs - control.stock.logs).toBeCloseTo(-transfer!.gave);
-    expect(day.stock.food - control.stock.food).toBeCloseTo(transfer!.got);
+    expect(day.stock.food).toBeCloseTo(control.stock.food);
+    const landed=advanceCaravans({...day,gameMinutes:day.gameMinutes+20},day.gameMinutes);
+    expect(landed.stock.food-control.stock.food).toBeCloseTo(transfer!.got);
     expect(day.region!.neighbors[0].economy!.stock.food - control.region!.neighbors[0].economy!.stock.food).toBeCloseTo(-transfer!.got);
-    expect(day.region!.neighbors[0].economy!.stock.logs - control.region!.neighbors[0].economy!.stock.logs).toBeCloseTo(transfer!.gave);
+    expect(day.region!.neighbors[0].economy!.stock.logs).toBeCloseTo(control.region!.neighbors[0].economy!.stock.logs);
+    expect(landed.region!.neighbors[0].economy!.stock.logs - control.region!.neighbors[0].economy!.stock.logs).toBeCloseTo(transfer!.gave);
     const durable = parseSave({ version: 4, city, sim: day } satisfies SaveV4, NOW + 100);
     expect(durable?.sim.levers.trade).toEqual(day.levers.trade);
     expect(durable?.sim.prod.trade).toEqual(day.prod.trade);

@@ -16,6 +16,7 @@ import { firstStall, generatedStallName, marketView, stallName, type MarketView,
 import { closePanel, openPanel, rightPanel } from "./panels";
 import { selectedTech } from "./techState";
 import { L } from "../i18n";
+import { CaravanLedger } from "./CaravanLedger";
 import "./market.css";
 
 // The market window. The market is drawn as its row of stalls, each one trade order and each built its own way (a
@@ -25,9 +26,11 @@ import "./market.css";
 // rate, the reserve and the cap. The ledger keeps one shape whatever is chosen, so the window never jumps.
 
 const selStall = signal(0);
+const marketTab = signal<"stalls"|"caravans">("stalls");
 
 // Opens the market window on its first free stall.
 export function openMarket(): void {
+  marketTab.value="stalls";
   const st = state.peek();
   selStall.value = st ? firstStall(marketView(st.progress, st.levers.trade, st.economy.trade, st.economy.traders)) : 0;
   openPanel("market");
@@ -461,9 +464,12 @@ export function MarketPanel() {
             <h2 class="mk-title">{L("Рынок", "Market")}</h2>
             <span class="mk-sub">{L(`рынков ${markets} · торговцев ${num(workers)} · прилавков ${v.slots} из ${v.stalls.length}`, `${markets} markets · ${num(workers)} traders · ${v.slots} of ${v.stalls.length} stalls`)}</span>
           </div>
+          <div class="cv-tabs"><Segmented label={L("Раздел рынка","Market section")} value={marketTab.value}
+            options={[{id:"stalls" as const,label:L("Прилавки","Stalls"),title:L("Прилавки","Stalls")},{id:"caravans" as const,label:L("Караваны","Caravans")+(st.region?.caravans?.length?` · ${st.region.caravans.length}`:""),title:L("Караваны","Caravans")}]}
+            onChange={v=>marketTab.value=v}/></div>
           <IconButton icon="close" size={18} label={L("Закрыть", "Close")} onClick={closePanel} />
         </header>
-        <div class="mk-body">
+        {marketTab.value==="caravans"?<CaravanLedger region={st.region}/>:<div class="mk-body">
           <div class="mk-square">
             <header class="mk-row-head">
               <h3 class="mk-section-title">{L("Торговый ряд", "Market row")}</h3>
@@ -485,12 +491,13 @@ export function MarketPanel() {
             </div>
           </section>
         </div>
-        <footer class="mk-foot">
+        }
+        {marketTab.value==="caravans"?<footer class="cv-scroll-note">{L("Грузы переходят на склад при доставке.","Goods enter storage on delivery.")}</footer>:<footer class="mk-foot">
           <span class="mk-cap">{L("Объём вчера", "Volume yesterday")}</span>
           <ProgressBar value={v.used} label={L(`Вчера занято ${pct(v.used)} объёма рынка`, `Yesterday ${pct(v.used)} of the market volume was used`)} />
           <b>{pct(v.used)}</b>
           <span class="mk-foot-note">{L("Прилавки делят объём по порядку; обмен общий для всех рынков города.", "The stalls share the volume in order; the trade is shared by all the town's markets.")}</span>
-        </footer>
+        </footer>}
       </div>
     </div>
   );

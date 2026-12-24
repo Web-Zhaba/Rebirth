@@ -46,8 +46,8 @@ describe("regional survey replay with real market commands",()=>{
    await h.handle({t:"speed",speed:4,now});
    h.tick(now+250);
    await h.handle({t:"cmd",id:1,cmd:{type:"setTrade",orders:[{partnerId:"hill",give:"logs",get:"dishes"}]}});
-   for(let ms=500;ms<=4500;ms+=250)h.tick(now+ms);
-   await h.handle({t:"speed",speed:0,now:now+4750});
+   for(let ms=500;ms<=8500;ms+=250)h.tick(now+ms);
+   await h.handle({t:"speed",speed:0,now:now+8750});
    await h.handle({t:"flush"});
    if(delayed){expect(messages.some(m=>m.t==="cmdResult")).toBe(false);finish(structuredClone(surveyRegion));}
    await h.idle();await h.handle({t:"flush"});await h.idle();
@@ -55,7 +55,7 @@ describe("regional survey replay with real market commands",()=>{
    const result=messages.find(m=>m.t==="cmdResult"&&m.id===1);
    expect(result?.t==="cmdResult"&&result.ok).toBe(true);
    expect(stored.sim.gameMinutes).toBeGreaterThanOrEqual(1080);
-   const receipt=stored.sim.prod.trade?.find(r=>r.partnerId==="hill");
+   const receipt=stored.sim.region?.caravanLog?.find(r=>r.from==="$home"&&r.to==="hill"&&!r.returned);
    expect(receipt?.gave).toBeGreaterThan(0);expect(receipt?.got).toBeGreaterThan(0);
    expect(stored.sim.region?.neighbors.every(n=>n.local)).toBe(true);
    expect(marketTraders(stored.sim)).toBeGreaterThan(0);

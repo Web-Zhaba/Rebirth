@@ -5,7 +5,8 @@ import { MinHeap, type Net, type Tree } from "./walkNet";
 type XY = [number, number];
 type Line = { a: XY; b: XY; u: number; v: number; len: number; factor: number };
 type Box = { x: number; y: number; X: number; Y: number; lines?: Line[]; children?: Box[] };
-export type Reach = { metres: number; haulMetres: number };
+export type Reach = { metres: number; haulMetres: number; path?: XY[] };
+type Trace = { target:string; prefix:(node:number)=>XY[]; permit?:(a:XY,b:XY,full?:boolean)=>boolean };
 type Access = { node: number; off: number; at: number; line: Line };
 type Edge = { to: number; len: number; work: number };
 const d = (a: XY,b: XY) => Math.hypot(a[0]-b[0],a[1]-b[1]);
@@ -27,13 +28,14 @@ export function regionalHaul(links: RegionalLink[], neighbors: Neighbor[], frame
   const pos=new Map(neighbors.map(n=>[n.id,frame.toLocal(n.lng,n.lat)]));
   const adjacency:Edge[][]=[], lines:Line[]=[];
   const coordinates=new Map<string,number>(), terminals=new Map<string,number>();
-  const append=()=>{adjacency.push([]);return adjacency.length-1;};
+  const positions:XY[]=[];
+  const append=(p:XY)=>{adjacency.push([]);positions.push(p);return adjacency.length-1;};
   const node=(p:XY)=>{
     // Coordinates of a surveyed node are serialized from the same point.
     // Millimetre quantization removes projection noise, not nearby roads.
     const key=p.map(v=>Math.round(v*1000)).join(",");
     let id=coordinates.get(key);
-    if(id===undefined){id=append();coordinates.set(key,id);}
+    if(id===undefined){id=append(p);coordinates.set(key,id);}
     return id;
   };
   const connect=(u:number,v:number,len:number,factor:number)=>{
@@ -41,7 +43,7 @@ export function regionalHaul(links: RegionalLink[], neighbors: Neighbor[], frame
     const work=len*factor;
     adjacency[u].push({to:v,len,work});adjacency[v].push({to:u,len,work});
   };
-  for(const id of pos.keys())terminals.set(id,append());
+  for(const id of pos.keys())terminals.set(id,append(pos.get(id)!));
   for(const link of links){
     const from=pos.get(link.from),to=pos.get(link.to);
     if(!from||!to||!link.sections.length)continue;
@@ -70,7 +72,7 @@ export function regionalHaul(links: RegionalLink[], neighbors: Neighbor[], frame
       const ids=points.map((p,i)=>{
         if(i===0&&lastVertex!==undefined)return lastVertex;
         // Don't expose the seam when a long bridge was divided into sections.
-        if(section.bridge&&(i>0&&i<points.length-1||i===0&&previousBridge||i===points.length-1&&nextBridge))return append();
+        if(section.bridge&&(i>0&&i<points.length-1||i===0&&previousBridge||i===points.length-1&&nextBridge))return append(p);
         return node(p);
       });
       if(s===0)connect(terminals.get(start)!,ids[0],d(points[0],pos.get(start)!),1);
@@ -103,27 +105,38 @@ export function regionalHaul(links: RegionalLink[], neighbors: Neighbor[], frame
     };
     for(const e of net.edges){gather(e.a,e.ax,e.ay);gather(e.b,e.bx,e.by);}
   }
-  return (tree:Tree,startOff:number,direct:Map<string,Reach>)=>{
+  return (tree:Tree,startOff:number,direct:Map<string,Reach>,trace?:Trace)=>{
     const distance=new Float64Array(adjacency.length).fill(Infinity);
     const physical=new Float64Array(adjacency.length);
     const heap=new MinHeap();
-    const relax=(id:number,m:number,h:number)=>{
+    const prev=trace ? new Int32Array(adjacency.length).fill(-1) : null;
+    const seeds=new Map<number,()=>XY[]>();
+    const relax=(id:number,m:number,h:number,parent=-1,prefix?:()=>XY[])=>{
       if(h>=distance[id]-1e-7)return;
       distance[id]=h;physical[id]=m;heap.push(h,id);
+      if(prev){prev[id]=parent;if(prefix)seeds.set(id,prefix);}
     };
-    for(const [id,r] of direct){const node=terminals.get(id);if(node!==undefined)relax(node,r.metres,r.haulMetres);}
+    for(const [id,r] of direct){const node=terminals.get(id);if(node!==undefined)relax(node,r.metres,r.haulMetres,-1,trace?()=>r.path??[positions[node]]:undefined);}
     for(const a of access){
       const road=tree.dist.get(a.node);if(road===undefined)continue;
       const base=road+startOff+a.off,{u,v,len,factor}=a.line;
-      relax(u,base+a.at,base+a.at*factor);
-      const rem=len-a.at;relax(v,base+rem,base+rem*factor);
+      const foot=():XY=>[a.line.a[0]+(a.line.b[0]-a.line.a[0])*a.at/len,a.line.a[1]+(a.line.b[1]-a.line.a[1])*a.at/len];
+      const prefix=trace ? ()=>[...trace.prefix(a.node),foot()] : undefined;
+      if(!trace?.permit || trace.permit(foot(),positions[u],true))relax(u,base+a.at,base+a.at*factor,-1,prefix);
+      const rem=len-a.at;if(!trace?.permit || trace.permit(foot(),positions[v],true))relax(v,base+rem,base+rem*factor,-1,prefix);
     }
     while(heap.size){
       const [work,id]=heap.pop();if(work>distance[id])continue;
-      for(const e of adjacency[id])relax(e.to,physical[id]+e.len,work+e.work);
+      for(const e of adjacency[id])if(!trace?.permit || trace.permit(positions[id],positions[e.to],true))relax(e.to,physical[id]+e.len,work+e.work,id);
     }
     const best=new Map(direct);
     for(const [id,node] of terminals)if(Number.isFinite(distance[node]))best.set(id,{metres:physical[node],haulMetres:distance[node]});
+    const target=trace && terminals.get(trace.target);
+    if(prev && trace && target!==undefined && best.has(trace.target)){
+      const tail:XY[]=[];let n=target;
+      while(prev[n]>=0){tail.push(positions[n]);n=prev[n];}
+      best.set(trace.target,{...best.get(trace.target)!,path:[...(seeds.get(n)?.()??[]),positions[n],...tail.reverse()]});
+    }
     return best;
   };
 }

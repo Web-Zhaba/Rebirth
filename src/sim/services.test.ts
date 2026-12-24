@@ -1,3 +1,4 @@
+import {advanceCaravans} from "./caravans";
 import { allUnlocked, MAX_TRADE_SLOTS, tradeSlots } from "./tech";
 import { describe, expect, it } from "vitest";
 import { advanceTo } from "./clock";
@@ -237,14 +238,14 @@ describe("market hand-out", () => {
 
 describe("market trade", () => {
   const partner = (specialty: Specialty): Neighbor => {
-    const n: Neighbor = { id: specialty, name: [specialty, specialty], lng: 36, lat: 55, population: 400, form: "republic" };
+    const n: Neighbor = { id: specialty, name: [specialty, specialty], lng: 36 + (specialty==='crafts'?2:1)*0.000001, lat: 55, population: 400, form: "republic" };
     return { ...n, economy: startNeighborEconomy(n, specialty) };
   };
   const addressed = (orders: TradeOrder[]) => orders.map((o) => ({ partnerId: o.get === "tools" ? "crafts" : "farm", ...o }));
   const set = (s: SimState, orders: TradeOrder[]) => setTrade(s, addressed(orders));
   const mk = (orders: TradeOrder[], stock: Partial<SimState["stock"]> = {}, techs: string[] = []) => {
     const houses = Array.from({ length: 3 }, (_, i) => bld(10 + i, "izba", 100 + 10 * i));
-    // Put both partner gates at the market door to isolate the stall rules from route distance.
+    // Distinct gates less than 20 cm along the door's road isolate the stall budget without a zero-length route.
     const building = { ...bld(1, "market", 0), door: [0, 0] as [number, number] };
     const s = busy(folk(town([building, ...houses]), [{ home: 10, adults: 2, job: 1 }, { home: 11, adults: 2 }, { home: 12, adults: 2 }]));
     const p = s.progress;
@@ -256,8 +257,11 @@ describe("market trade", () => {
     const d = dailyEconomy({ ...s, gameMinutes: at(13) });
     // 150 points / 6 per tonne = 25 t go; each tonne is worth 6 x 0.75 / 20 pieces of clothing; the market hands nothing out
     expect(d.stock.stone).toBeCloseTo(175);
-    expect(d.stock.clothes).toBeCloseTo(100 + 25 * ((6 * 0.75) / 20));
-    expect(d.prod.trade).toMatchObject([{ give: "stone", get: "clothes", gave: 25 }]);
+    expect(d.stock.clothes).toBeCloseTo(100);
+    expect(d.region!.caravans).toMatchObject([{ give: "stone", get: "clothes" }]);
+    const received=advanceCaravans({...d,gameMinutes:d.gameMinutes+10},d.gameMinutes);
+    expect(received.stock.clothes).toBeCloseTo(100 + 25 * ((6 * 0.75) / 20));
+    expect(received.region?.received?.[0].gave).toBeCloseTo(25);
     expect(economyStats(d).trade).toEqual(d.prod.trade);
   });
   it("gives nothing below the reserve and does not fill the barns past their capacity", () => {
@@ -266,7 +270,7 @@ describe("market trade", () => {
     expect(poor.prod.trade).toBeUndefined();
     const full = dailyEconomy({ ...mk([{ give: "stone", get: "food" }], { stone: 500, food: 2990 }), gameMinutes: at(13) });
     expect(full.stock.food).toBeLessThanOrEqual(3000);
-    expect(full.prod.trade?.[0].got).toBeGreaterThan(0);
+    expect(full.region?.caravans?.[0].got).toBeGreaterThan(0);
   });
   it("an order's own reserve and cap bound the swap", () => {
     // keep 190 t: only 10 t go
@@ -284,7 +288,16 @@ describe("market trade", () => {
     const d = dailyEconomy({ ...s, gameMinutes: at(13) });
     expect(d.stock.stone).toBeCloseTo(190);
     expect(d.stock.planks).toBeCloseTo(91);
-    expect(d.prod.trade?.map((w) => w.give)).toEqual(["stone", "planks"]);
+    expect(d.region?.caravans?.map((w) => w.give)).toEqual(["stone", "planks"]);
+  });
+  it("can reserve distinct stall orders at the same partner without selling either incoming load",()=>{
+    const s=mk([{give:"stone",get:"clothes",keep:190},{give:"planks",get:"food",keep:80}],{stone:200,planks:100},["stockkeeping","fairs"]);
+    const d=dailyEconomy({...s,gameMinutes:at(13)});
+    const jobs=d.region?.caravans??[];
+    expect(jobs.map(j=>[j.to,j.give])).toEqual([["farm","stone"],["farm","planks"]]);
+    expect(new Set(jobs.map(j=>j.id)).size).toBe(2);
+    expect(d.stock.stone).toBeCloseTo(190);expect(d.stock.planks).toBeCloseTo(91);
+    expect(d.stock.clothes).toBe(100);
   });
   it("an unstaffed market, or no order, swaps nothing", () => {
     const s = mk([{ give: "stone", get: "clothes" }], { stone: 200 });

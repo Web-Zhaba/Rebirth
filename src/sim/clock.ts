@@ -1,3 +1,4 @@
+import {advanceCaravans} from "./caravans";
 import { neighborTick } from "./neighborEconomy";
 import { recordChronicle, withChronicle } from "./chronicle";
 import { govStep, recordDay, seatActive } from "./government";
@@ -183,6 +184,7 @@ export function step(s: SimState, sleeping = false): SimState {
   if (calendar(next.gameMinutes).hour === EVENING.to && hour !== EVENING.to) next = { ...next, summary: daySummary(next) }; // a tick crossed 22:00
   // Spread regional work over the same deterministic in-game ticks before trade.
   if(next.region)next={...next,region:neighborTick(next.region,next)};
+  if(next.region?.caravans?.length)next=advanceCaravans(next,s.gameMinutes);
   const midnight = dayOf(next.gameMinutes) !== dayOf(s.gameMinutes);
   if (!midnight && next.households !== s.households) next = resettleShelterJobs(next);
   if (midnight) {

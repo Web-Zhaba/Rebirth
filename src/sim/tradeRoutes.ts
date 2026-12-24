@@ -5,7 +5,7 @@ import { lotFront } from "./people";
 import type { SimState } from "./types";
 import { regionalHaul, type Reach } from "./regionalHaul";
 import type { Region } from "./region";
-import { buildNet, snapToRoad, spotTree, walkMetres } from "./walkNet";
+import { buildNet, nodePath, snapToRoad, spotTree, walkMetres, walkTo } from "./walkNet";
 
 export interface LandTradeRoute {
   mode: "land";
@@ -90,4 +90,60 @@ export function landTradeRoutes(s: Pick<SimState, "region" | "roads" | "building
   }
   for (const routes of out.values()) routes.sort((a, b) => (a.haulMetres ?? a.metres) - (b.haulMetres ?? b.metres) || a.market - b.market);
   return out;
+}
+
+type XY=[number,number];
+// Trace only the selected shipment. Prices continue to request distances only, with no route arrays per pair.
+export function shipmentPath(region:Region, from:string,to:string, home:Pick<SimState,"roads"|"buildings">|undefined,
+    fromMarket:number,toMarket:number,oldPath?:XY[],permit?:(a:XY,b:XY,full?:boolean)=>boolean):XY[]|undefined {
+  if(!region.origin)return;
+  const frame=makeFrame(region.origin[1],region.origin[0]), town=(id:string)=>region.neighbors.find(n=>n.id===id);
+  const tracedNet=(roads:SimState["roads"],project:(p:XY)=>XY)=>{
+    if(!permit)return netOf(roads);
+    const edges:typeof roads.edges={};
+    for(const e of Object.values(roads.edges)){
+      const a=roads.nodes[e.a],b=roads.nodes[e.b];
+      if(e.done>=e.labor&&permit(project([a.x,a.y]),project([b.x,b.y])))edges[e.id]=e;
+    }
+    return buildNet({...roads,edges});
+  };
+  const target=town(to); if(!target)return;
+  const feeder=(n:NonNullable<typeof target>,market:number)=>{
+    const gate=frame.toLocal(n.lng,n.lat);
+    if(!n.local) return market===0?[gate]:undefined;
+    const b=n.local.buildings[market],f=makeFrame(n.lat,n.lng);
+    const end=oldPath && (n.id===from?oldPath[0]:oldPath.at(-1)!);
+    const door=b?lotFront(b):end?f.toLocal(...frame.toLngLat(...end)):undefined; if(!door)return;
+    const net=tracedNet(n.local.roads,p=>frame.toLocal(...f.toLngLat(...p))), a=snapToRoad(net,...door),z=snapToRoad(net,0,0);
+    if(!a||!z||a.off>MARKET_REACH||z.off>GATE_REACH)return;
+    const walk=walkTo(spotTree(net,a,Infinity),a,z,Infinity);if(!walk)return;
+    const nodes=n.local.roads.nodes;
+    return [door,a.at,...walk.nodes.map(id=>[nodes[id].x,nodes[id].y] as XY),z.at,[0,0] as XY].map(p=>frame.toLocal(...f.toLngLat(...p)));
+  };
+  const last=feeder(target,toMarket); if(!last)return;
+  let points:XY[]|undefined;
+  if(from==="$home" && home){
+    const b=home.buildings[fromMarket],door=b?lotFront(b):oldPath?.[0];if(!door)return;
+    const net=tracedNet(home.roads,p=>p),a=snapToRoad(net,...door);
+    if(!a||a.off>MARKET_REACH)return;
+    const tree=spotTree(net,a,Infinity),nodeXY=(i:number):XY=>[home.roads.nodes[i].x,home.roads.nodes[i].y];
+    const direct=new Map<string,Reach>();
+    for(const n of region.neighbors){
+      const xy=frame.toLocal(n.lng,n.lat), q=snapToRoad(net,...xy);if(!q||q.off>GATE_REACH)continue;
+      const w=walkTo(tree,a,q,Infinity);if(w)direct.set(n.id,{metres:w.metres,haulMetres:w.metres,path:[door,a.at,...w.nodes.map(nodeXY),q.at,xy]});
+    }
+    const result=haul(region,frame,net)?.(tree,a.off,direct,{target:to,permit,prefix:id=>[door,a.at,...(nodePath(tree,id)??[]).map(nodeXY)]})??direct;
+    points=result.get(to)?.path;
+  } else {
+    const source=town(from);if(!source)return;
+    const first=feeder(source,fromMarket);if(!first)return;
+    const route=haul(region,frame,emptyNet)?.(noLocalRoads,0,new Map([[from,zeroReach]]),{target:to,permit,prefix:()=>[]}).get(to)?.path;
+    if(route)points=[...first,...route];
+  }
+  if(!points)return;
+  const out:XY[]=[];
+  for(const p of [...points,...last.reverse()]){
+    const prev=out.at(-1);if(!prev||Math.hypot(p[0]-prev[0],p[1]-prev[1])>1e-5)out.push(p);
+  }
+  return out.length>=2 && out.length<=16384 ? out : undefined;
 }

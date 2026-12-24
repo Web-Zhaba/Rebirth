@@ -18,6 +18,7 @@ import { createFirstPerson, type FirstPersonDeps } from "./firstPerson";
 import { createResidentCamera } from "./residentCamera";
 import { buildings, gameNow, state } from "../../simClient";
 import { attachLife, type LifeOptions } from "./life";
+import { attachCaravans } from "./caravans";
 import { attachModels } from "./models";
 import { attachPlaceLabels } from "./placeLabels";
 import { attachStatsHud } from "./statsHud";
@@ -107,6 +108,7 @@ export async function mountEngineView(o: EngineMountOptions): Promise<EngineMoun
   const view = createEngineView(engine, camera, container, () => firstPerson, (id) => lifeRef?.activeWalk(id) ?? null);
   if (import.meta.env.DEV) keepCameraInHash(engine, view, camera);
   const town = attachModels(engine, { light: o.light, debug: o.debug3dModels });
+  if (!o.debug3dModels) attachCaravans(engine, town);
   const wonders = (Object.keys(WONDERS) as WonderId[]).map((id) => ({ ...WONDERS[id], mesh: wonderModel(id) }));
   engine.drawables.push(createGeoModels(engine, wonders));
   const life = o.life && attachLife(engine, view, town, { buildings, ...o.life, hunters: () => { const s = state.peek(); return { poses: s?.hunters, tick: s?.gameMinutes, clock: gameNow() }; } }, o.weather);

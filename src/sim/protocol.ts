@@ -55,6 +55,7 @@ export type Cmd =
   | { type: "setCityIdentity"; name: string; flag?: FlagDesign } // the flag arrives only when the editor changed it: a rename alone keeps the old, or still absent, design
   | { type: "setTerm"; term: Term } // seasons of a republican term
   | { type: "grantSupplies" } // the reward for a watched ad
+  | { type: "recallCaravan"; id:string }
   | { type: "setTrade"; orders: TradeOrder[] } // what the markets swap every day, in order; empty stops the trade
   | { type: "nameStall"; index: number; name: string } // the player's name for a market stall; "" gives the generated one back
   // Jobs: hiring priority of a job group (or of construction), and the staff limit of a workplace.

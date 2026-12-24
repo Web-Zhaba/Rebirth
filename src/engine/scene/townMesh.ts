@@ -1,6 +1,6 @@
 import type { CameraView } from "../camera/camera";
 import type { Engine, Drawable } from "../engine";
-import { dot, enuAt, geodeticToEcef, type Vec3 } from "../geo/ellipsoid";
+import { dot, enuAt, geodeticToEcef, sub, type Vec3 } from "../geo/ellipsoid";
 import type { RenderTarget } from "../gpu/device";
 import { createShader } from "../gpu/wgsl";
 import { SHADOW_DEPTH } from "../shadow/shadowMap";
@@ -50,6 +50,8 @@ export class TownMesh implements Drawable {
   private buildings: Mesh | null = null;
   private ruins: Mesh | null = null;
   private figures: { buffer: GPUBuffer | null; capacity: number; vertices: number } = { buffer: null, capacity: 0, vertices: 0 };
+  // Caravans share the residents' pipeline, not the residents' dynamic vertex buffer.
+  private caravanFigures: TownMesh["figures"] = { buffer: null, capacity: 0, vertices: 0 };
   private feet: { buffer: GPUBuffer | null; capacity: number; vertices: number } = { buffer: null, capacity: 0, vertices: 0 };
   ruinsShown = false; // the old city's broken walls (setRuins), drawn with the buildings' pipeline while shown
   private meshVersion = 0;
@@ -215,6 +217,11 @@ export class TownMesh implements Drawable {
     this.fill(this.figures, "town figures", FIGURE_VERTEX_FLOATS, data, vertices);
   }
 
+  setCaravanFigures(data: Float32Array<ArrayBuffer>, vertices: number): void {
+    if (vertices || this.caravanFigures.vertices) this.figureVersion++;
+    this.fill(this.caravanFigures, "caravan figures", FIGURE_VERTEX_FLOATS, data, vertices);
+  }
+
   // The figures' contact shadows, six vertices each.
   setFootShadows(data: Float32Array<ArrayBuffer>, vertices: number): void {
     this.fill(this.feet, "town foot shadows", FOOT_VERTEX_FLOATS, data, vertices);
@@ -258,7 +265,7 @@ export class TownMesh implements Drawable {
     run(this.buildingPipe, this.buildings);
     if (this.ruinsShown) run(this.buildingPipe, this.ruins);
     if (Math.max(...this.look.lamps) >= 0.01) run(this.lampPipe, this.buildings);
-    for (const [pipe, g] of [[this.footPipe, this.feet], [this.figurePipe, this.figures]] as const) {
+    for (const [pipe, g] of [[this.footPipe, this.feet], [this.figurePipe, this.figures], [this.figurePipe, this.caravanFigures]] as const) {
       if (!g.buffer || !g.vertices) continue;
       pass.setPipeline(pipe);
       pass.setVertexBuffer(0, g.buffer);
@@ -277,6 +284,10 @@ export class TownMesh implements Drawable {
       pass.setIndexBuffer(m.indices, "uint32");
       pass.drawIndexed(m.count);
     }
+  }
+
+  geoPoint(lat: number, lng: number, height: number): Vec3 | null {
+    return this.origin ? this.toLocal(sub(geodeticToEcef(lat, lng, height), this.origin)) : null;
   }
 
   // Sun direction (ECEF) in the origin's east/north/up frame.

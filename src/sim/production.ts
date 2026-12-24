@@ -19,10 +19,8 @@ import { massText } from "./units";
 import { EVENING, eveningRate, gatherHouses } from "./evening";
 import { dwelling, SERVICE, serviceMood } from "./services";
 import { nearbyShelterMood, shelterDoor, temporaryShelters } from "./shelters";
-import { tradeDay } from "./trade";
-import { clearNeighborBarter } from "./neighborBarter";
+import { dispatchDay } from "./caravans";
 import { neighborDay } from "./neighborEconomy";
-import { landTradeRoutes } from "./tradeRoutes";
 import { finishedMonuments, monumentMoodAt } from "./monuments";
 import { districtMood } from "./recognition";
 import { calendar, DAY_MIN, DAYS_PER_SEASON, dayOf, YEAR_DAYS, YEAR_MIN } from "./time";
@@ -559,16 +557,7 @@ export function dailyEconomy(s: SimState): SimState {
   }
   // Settlements first work and consume locally; then staffed markets settle both ends of each exchange.
   const region = s.region && neighborDay(s.region);
-  const swap = region && s.levers.trade.some((o) => o.partnerId) && tradeDay(
-    stock, region, s.levers.trade, landTradeRoutes(s), marketStrength(s),
-    { food: ledger.roomFor("food"), wood: ledger.roomFor("logs"), stone: ledger.roomFor("stone"), goods: ledger.roomFor("tools") },
-  );
-  const tradedRegion = region && clearNeighborBarter(swap ? swap.region : region, dayOf(now), swap ? swap.swaps : []);
-  if (swap) swap.swaps.forEach((tx, i) => {
-    const at = lotFront(s.buildings[swap.markets[i]]);
-    ledger.take(tx.give, tx.gave, at);
-    ledger.put(tx.get, tx.got, at);
-  });
+  const tradedRegion = region && dispatchDay(s,region,ledger);
   const ids = Object.keys(s.households).map(Number).sort((p, q) => p - q);
   const served = new Map<number, number>(); // household -> share of its need supplied
   // a household needs the goods of its house's level (a tent counts as level 1)
@@ -692,7 +681,7 @@ export function dailyEconomy(s: SimState): SimState {
   fields = pruneFieldWork(s.zones.fields, fields, cal.year);
   const fieldPatches = dailyFieldWork(s);
 
-  return { ...s, ...(tradedRegion && { region: tradedRegion }), stock: { ...ledger.stock }, stores: ledger.stores, events, buildings, residents, households, fieldPatches, weather: frost.weather, prod: { fields, flags, today: {}, yesterday: s.prod.today, orchard, ...(s.prod.haul ? { haul: s.prod.haul } : {}), ...(s.prod.fieldWork ? { fieldWork: s.prod.fieldWork } : {}), ...(swap ? { trade: swap.swaps } : {}) } };
+  return { ...s, ...(tradedRegion && { region: tradedRegion }), stock: { ...ledger.stock }, stores: ledger.stores, events, buildings, residents, households, fieldPatches, weather: frost.weather, prod: { fields, flags, today: {}, yesterday: s.prod.today, orchard, ...(s.prod.haul ? { haul: s.prod.haul } : {}), ...(s.prod.fieldWork ? { fieldWork: s.prod.fieldWork } : {}), ...(region?.received?.length ? {trade:region.received} : {})} };
 }
 
 // m3 of brushwood the idle adults gather in a day: only when a household is cold or the stock is below the day's

@@ -109,6 +109,6 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
         population:Object.keys(local.residents).length,economy:{specialty:n.economy!.specialty,stock:local.stock}};
     } catch { /* Preserve the live town and any earlier roads. Retry on the next load. */ }
   }
-  return {neighbors,...(existing?.barter && {barter:existing.barter}),...(neighbors.length && {origin:[origin.lng,origin.lat]}),
+  return {neighbors,...(existing?.received&&{received:existing.received}),...(existing?.caravans && {caravans:existing.caravans}),...(existing?.caravanLog && {caravanLog:existing.caravanLog}),...(existing?.barter && {barter:existing.barter}),...(neighbors.length && {origin:[origin.lng,origin.lat]}),
     ...(links && {links}),...((replace||existing?.networkVersion===2) && {networkVersion:2})};
 };

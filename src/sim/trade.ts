@@ -88,7 +88,9 @@ export function throughPartnerGate(route:LandTradeRoute,metres:number):LandTrade
 }
 
 // One day of balanced exchange. Every settlement, market, and shared storage group has its own budget.
-export function tradeDay(stock: Stock, region: Region, orders: readonly TradeOrder[], routes: ReadonlyMap<string, LandTradeRoute[]>, workers: ReadonlyMap<number, number>, freeRoom: Record<StoreGroup, number>): { region: Region; swaps: TradeSwap[]; markets: number[] } | null {
+type Booking = { reserved:(id:string,give:TradeGood,get:TradeGood)=>boolean; incoming:(id:string,g:TradeGood)=>number;
+  dispatch:(tx:TradeSwap,market:number,dest:number)=>boolean };
+export function tradeDay(stock: Stock, region: Region, orders: readonly TradeOrder[], routes: ReadonlyMap<string, LandTradeRoute[]>, workers: ReadonlyMap<number, number>, freeRoom: Record<StoreGroup, number>, booking?:Booking): { region: Region; swaps: TradeSwap[]; markets: number[] } | null {
   if (!orders.length || !routes.size || !workers.size) return null;
   const points = new Map([...workers].map(([market, strength]) => [market, TRADE.perWorker * strength]));
   const room = { ...freeRoom };
@@ -98,7 +100,7 @@ export function tradeDay(stock: Stock, region: Region, orders: readonly TradeOrd
   const markets: number[] = [];
   const partnerSpent=new Map<string,number>();
   for (const o of orders) {
-    if (!o.partnerId) continue;
+    if (!o.partnerId || booking?.reserved(o.partnerId,o.give,o.get)) continue;
     const i = neighbors.findIndex((n) => n.id === o.partnerId);
     const n = neighbors[i];
     if (!n?.economy) continue;
@@ -113,8 +115,8 @@ export function tradeDay(stock: Stock, region: Region, orders: readonly TradeOrd
       const route=dest ? throughPartnerGate(gate,dest.metres) : gate;
       const capacity = points.get(route.market) ?? 0;
       const price = TRADE.value[o.give] * routeWork(route);
-      let gave = Math.min(out[o.give] - orderKeep(o), capacity / price, buys[o.give], sells[o.get] / rate);
-      if (o.until !== undefined) gave = Math.min(gave, (o.until - out[o.get]) / rate);
+      let gave = Math.min(out[o.give] - orderKeep(o), capacity / price, buys[o.give]-(booking?.incoming(n.id,o.give)??0), sells[o.get] / rate);
+      if (o.until !== undefined) gave = Math.min(gave, (o.until - out[o.get]-(booking?.incoming('$home',o.get)??0)) / rate);
       // Conservatively require room before each shipment, even for an exchange within one storage group.
       gave = Math.min(gave, room[getGroup] / rate);
       const ledger=n.local ? new Ledger(n.local) : null;
@@ -122,10 +124,11 @@ export function tradeDay(stock: Stock, region: Region, orders: readonly TradeOrd
       if(ledger) gave=Math.min(gave,ledger.roomFor(o.give),ledger.stock[o.get]/rate,available/TRADE.value[o.give]);
       const got = gave * rate;
       if (gave <= TRADE_EPS || got <= TRADE_EPS) continue;
-      if(ledger && (ledger.take(o.get,got,at).taken+TRADE_EPS<got || ledger.put(o.give,gave,at).stored+TRADE_EPS<gave)) continue;
+      if(ledger && (ledger.take(o.get,got,at).taken+TRADE_EPS<got || (!booking && ledger.put(o.give,gave,at).stored+TRADE_EPS<gave))) continue;
+      if(booking && !booking.dispatch({partnerId:n.id,give:o.give,get:o.get,gave,got,points:gave*price},route.market,dest?.market??0))continue;
       out[o.give] -= gave;
-      out[o.get] += got;
-      const held = { ...n.economy.stock, [o.give]: n.economy.stock[o.give] + gave, [o.get]: n.economy.stock[o.get] - got };
+      if(!booking)out[o.get] += got;
+      const held = { ...n.economy.stock, [o.give]: n.economy.stock[o.give] + (booking?0:gave), [o.get]: n.economy.stock[o.get] - got };
       neighbors[i] = { ...n, ...(n.local && ledger && {local:{...n.local,stock:ledger.stock,stores:ledger.stores}}), economy: { ...n.economy, stock: ledger?.stock ?? held } };
       if(dest) partnerSpent.set(n.id,used+gave*TRADE.value[o.give]);
       points.set(route.market, Math.max(0, capacity - gave * price));
