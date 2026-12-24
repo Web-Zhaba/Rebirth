@@ -43,6 +43,7 @@ export interface BuildingRules {
   evenings?: boolean; // the homes around send a guest each evening (sim/evening.ts, sim/life.ts walks and lights)
   seats?: number; // pupils it teaches at once (sim/school.ts); its workers are the teachers
   trades?: boolean; // its workers swap goods with the neighbours (sim/trade.ts)
+  fireDepot?: true; // trained emergency brigade with its own water reserve
   water?: boolean; // a source of water: a lost bucket goes back to one (sim/items.ts)
   openGround?: boolean; // open ground or bound to its surroundings (a garden, a pier, a log yard): never on an old foundation
   outdoors?: boolean; // worked in the open: the workers show on the plot (sim/life.ts), the rest work indoors

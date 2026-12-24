@@ -27,7 +27,7 @@ describe("tech graph", () => {
   it("is a sound tree", () => {
     expect(validateTechs()).toEqual([]);
     expect(TECHS.filter((t) => t.era === 1)).toHaveLength(18);
-    expect(TECHS.filter((t) => t.era === 2).map((t) => t.id)).toEqual(["paving", "stonebridge", "trusses", "cellars", "beekeeping", "traderoutes", "districts", "letters"]);
+    expect(TECHS.filter((t) => t.era === 2).map((t) => t.id)).toEqual(["paving", "stonebridge", "trusses", "cellars", "beekeeping", "traderoutes", "districts", "fireBrigade", "letters"]);
   });
   it("catches a cycle, a missing prerequisite, a lower era and a doubled key", () => {
     const t = (id: string, requires: string[], era: 1 | 2 = 1, unlocks: string[] = []) => ({ ...TECHS[0], id, requires, era, unlocks });
@@ -57,6 +57,9 @@ describe("unlocks", () => {
     expect(lockReason({ progress: { ...p, era: 2 } }, "stonebridge")).toBe("Технология: Каменные мосты");
     expect(lockReason({ progress: p }, "well")).toBeNull();
     expect(lockReason({ progress: allResearched() }, "school")).toBeNull();
+    expect(lockReason({ progress: p }, "fireDepot")).toBe("Эпоха II");
+    expect(lockReason({ progress: { ...p, era: 2 } }, "fireDepot")).not.toBeNull();
+    expect(lockReason({ progress: allResearched() }, "fireDepot")).toBeNull();
   });
 });
 

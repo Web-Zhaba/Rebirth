@@ -79,6 +79,7 @@ export const TECHS: TechDef[] = [
   { id: "beekeeping", era: 2, domain: "farm", name: L("Пчеловодство", "Beekeeping"), days: 18, requires: ["orchards"], unlocks: ["apiary"], description: L("Мёд и воск: пасека.", "Honey and wax: apiary.") },
   { id: "traderoutes", era: 2, domain: "trade", name: L("Торговые пути", "Trade routes"), days: 30, requires: ["fairs", "paving"], unlocks: [], modifiers: { tradeOrders: 1 }, description: L("Мощёные дороги ведут к дальним соседям: ещё один обмен на рынке.", "Paved roads reach distant neighbours: one more trade order at the market.") },
   { id: "districts", era: 2, domain: "learn", name: L("Районное управление", "District offices"), days: 24, requires: ["governance"], unlocks: ["office"], description: L("Районные управы берут на себя дела частей города.", "District offices take over the affairs of parts of the town.") },
+  { id: "fireBrigade", era: 2, domain: "care", name: L("Пожарное дело", "Fire brigades"), days: 18, requires: ["governance", "stonework"], unlocks: ["fireDepot"], description: L("Обученная команда с запасом воды: пожарное депо.", "A trained brigade with a water reserve: fire station.") },
   { id: "letters", era: 2, domain: "learn", name: L("Грамота", "Literacy"), days: 24, requires: ["faith"], unlocks: ["school"], description: L("Учить детей чтению и счёту: школа.", "Teach children to read and count: school.") },
 ];
 
@@ -116,6 +117,7 @@ export const UNLOCK_NAME: Record<string, string> = {
   market: L("рынок", "market"),
   chapel: L("храм", "temple"),
   school: L("школа", "school"),
+  fireDepot: L("пожарное депо", "fire station"),
   healer: L("лечебница", "infirmary"),
   townhall: L("ратуша", "town hall"),
   office: L("районная управа", "district office"),

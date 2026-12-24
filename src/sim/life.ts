@@ -744,7 +744,7 @@ function restsOf(
     const house = homeId == null ? undefined : s.buildings[homeId];
     const rest: Rest = { who: r.id, sex: r.sex, age, home,
       ...(isFinishedHouse(house) ? { homeDoor: lotFront(house) } : door ? { homeDoor: door } : {}),
-      ...(isWorkplace(job) ? { workDoor: lotFront(job) } : {}),
+      ...(isWorkplace(job) ? { workDoor: lotFront(job), ...(BUILDINGS[job.template].fireDepot ? { firefighter: true as const } : {}) } : {}),
       ...(isFinishedHouse(house) || door ? { sleep: { from: 22 * 60 + unit(r.id, 55) * 30, to: 5 * 60 + unit(r.id, 56) * 40 } } : {}),
     };
     if (spot !== null) {

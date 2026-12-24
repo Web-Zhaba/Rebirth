@@ -55,6 +55,19 @@ describe("villagerLook", () => {
     }
   });
 
+  it("gives firefighters a distinctive helmet and uniform without changing the resident", () => {
+    for (const sex of ["m", "f"] as const) {
+      const villager = villagerLook(7, 30, sex);
+      const uniform = villagerLook(7, 30, sex, true);
+      expect(uniform.hat).toBe("helmet");
+      expect(uniform.skirt).toBeNull();
+      expect(uniform.skin).toEqual(villager.skin);
+      expect(uniform.stature).toBe(villager.stature);
+      expect(buildRig(uniform).top).toBeGreaterThan(1.7);
+      expect(uniform.shirt).toEqual(villagerLook(17, 30, sex, true).shirt);
+    }
+  });
+
   it("varies across seeds", () => {
     const hairs = new Set(Array.from({ length: 50 }, (_, s) => villagerLook(s, 30).hairStyle));
     expect(hairs.size).toBeGreaterThan(1);

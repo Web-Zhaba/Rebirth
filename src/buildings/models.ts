@@ -19,6 +19,7 @@ import { marketModel } from "./market/model";
 import { chapelModel } from "./chapel/model";
 import { schoolModel } from "./school/model";
 import { healerModel } from "./healer/model";
+import { fireDepotModel } from "./fireDepot/model";
 import { gardenModel } from "./garden/model";
 import { hunterModel } from "./hunter/model";
 import { foragerModel } from "./forager/model";
@@ -55,6 +56,7 @@ export const MODELS: Record<TemplateId, TownModel | null> = {
   chapel: chapelModel,
   school: schoolModel,
   healer: healerModel,
+  fireDepot: fireDepotModel,
   garden: gardenModel,
   hunter: hunterModel,
   forager: foragerModel,

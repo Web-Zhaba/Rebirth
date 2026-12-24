@@ -21,6 +21,7 @@ import GrainBundle from "~icons/game-icons/grain-bundle";
 import HammerNails from "~icons/game-icons/hammer-nails";
 import HandSaw from "~icons/game-icons/hand-saw";
 import HerbsBundle from "~icons/game-icons/herbs-bundle";
+import FireShield from "~icons/game-icons/fire-shield";
 import House from "~icons/game-icons/house";
 import MagnifyingGlass from "~icons/game-icons/magnifying-glass";
 import PathTile from "~icons/game-icons/path-tile";
@@ -196,6 +197,7 @@ export const ICONS = {
   chapel: Church,
   school: Abacus,
   healer: HerbsBundle,
+  fireDepot: FireShield,
   dig: DigHole,
   monument: Obelisk,
   museum: GreekTemple,

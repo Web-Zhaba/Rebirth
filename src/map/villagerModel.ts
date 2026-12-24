@@ -12,7 +12,7 @@ export type Action = "idle" | "walk" | "work" | "carry" | "sleep" | "row" | "pul
 export const ACTIONS: readonly Action[] = ["idle", "walk", "work", "carry", "sleep", "row", "pull"];
 export type Sex = "m" | "f";
 export type HairStyle = "bald" | "cap" | "long" | "bun";
-export type Hat = "none" | "brim" | "cloth" | "scarf"; // a brimmed straw hat, a cloth cap, a headscarf
+export type Hat = "none" | "brim" | "cloth" | "scarf" | "helmet"; // a brimmed straw hat, a cloth cap, a headscarf
 
 export interface Look {
   sex: Sex;
@@ -83,7 +83,7 @@ const FEMALE_HAIR: HairStyle[] = ["long", "bun", "cap"];
 
 // The look of the resident with this seed at this age (and sex, when it is known: the preview draws one at random).
 // Every draw happens in the same order whatever the age, so a growing child keeps their colours and hair.
-export function villagerLook(seed: number, age: number, known?: Sex): Look {
+export function villagerLook(seed: number, age: number, known?: Sex, firefighter = false): Look {
   const rand = rng(seed);
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)];
   const drawn: Sex = rand() < 0.5 ? "m" : "f";
@@ -127,6 +127,10 @@ export function villagerLook(seed: number, age: number, known?: Sex): Look {
     hat,
     hatColour: hat === "brim" ? straw : cloth,
     belt,
+    ...(firefighter ? {
+      shirt: rgb("#9d3e2e"), trousers: rgb("#3b3834"), skirt: null, shoes: rgb("#322820"),
+      hat: "helmet" as const, hatColour: rgb("#b69354"), belt: rgb("#d1a96b"),
+    } : {}),
   };
 }
 
@@ -287,6 +291,14 @@ export function buildRig(look: Look, detail: Detail = 1): Rig {
     headParts.push(ellipsoid([0, y + 0.01, 0], [0.135 * head, 0.11 * head, 0.135 * head], look.hatColour, q, true));
   }
 
+  if (look.hat === "helmet") {
+    // A brass-coloured early fire helmet, broad brim and low ridge.
+    const y = HEAD_Y + .06 * head;
+    headParts.push(peg(0, 0, y, .185 * head, y + .026, .18 * head, look.hatColour, q));
+    headParts.push(ellipsoid([0, y + .01, 0], [.142 * head, .135 * head, .152 * head], look.hatColour, q, true));
+    headParts.push(ellipsoid([0, y + .11 * head, 0], [.036 * head, .055 * head, .132 * head], rgb("#58412b"), q, true));
+  }
+
   // The body: closed under the hips, widest at the shoulders, drawn in to a neck. It is cut at the waist into two
   // pieces that share the ring there, so the belt line is straight: trousers below, shirt above.
   const hips = body * (woman ? 0.95 : 0.86);
@@ -305,7 +317,7 @@ export function buildRig(look: Look, detail: Detail = 1): Rig {
   const [shirt, neck] = cutAt(upper, SHOULDER_Y + 0.14);
   const torso: Piece[] = [solidOfRevolution(pelvis, look.trousers, q), solidOfRevolution(shirt, look.shirt, q), solidOfRevolution(neck, skin, q)];
   if (look.skirt) torso.push(piece(lathe([[body * 1.3, 0.3], [body * 1.08, 0.56], [waist * 1.04, WAIST + 0.02]], q.seg), [0, 0.5, 0], look.skirt));
-  else if (detail) torso.push(piece(scaled(lathe([[waist * 1.05, WAIST - 0.035], [waist * 1.05, WAIST + 0.035]], q.seg), [1, 1, BODY_DEPTH], [0, 0, 0]), [0, WAIST, 0], look.belt));
+  else if (detail || look.hat === "helmet") torso.push(piece(scaled(lathe([[waist * 1.05, WAIST - 0.035], [waist * 1.05, WAIST + 0.035]], q.seg), [1, 1, BODY_DEPTH], [0, 0, 0]), [0, WAIST, 0], look.belt));
 
   // Sleeves from the shoulder down to a ball hand; legs from the hip down into the shoes.
   const hand = SHOULDER_Y - ARM_LEN * limb;

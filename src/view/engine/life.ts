@@ -146,12 +146,12 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
   const carryRigs = new Map<string, CarryRig>();
   const boatRig = buildBoatRig();
   // The look of a resident follows them as they grow: their id is the seed, their age rounds down to a year.
-  const rigOf = (who: number, sex: "m" | "f", age: number, detail: Detail): Rig => {
-    const key = `${who}:${sex}:${Math.floor(age)}:${detail}`;
+  const rigOf = (who: number, sex: "m" | "f", age: number, detail: Detail, firefighter = false): Rig => {
+    const key = `${who}:${sex}:${Math.floor(age)}:${detail}:${firefighter}`;
     let rig = rigs.get(key);
     if (!rig) {
       if (rigs.size >= RIGS_KEPT) rigs.clear();
-      rigs.set(key, (rig = buildRig(villagerLook(who, Math.floor(age), sex), detail)));
+      rigs.set(key, (rig = buildRig(villagerLook(who, Math.floor(age), sex, firefighter), detail)));
     }
     return rig;
   };
@@ -451,7 +451,7 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
       }
     };
     if (playerAvatar) {
-      const rig = rigOf(playerAvatar.residentId, playerAvatar.sex, playerAvatar.age, 1);
+      const rig = rigOf(playerAvatar.residentId, playerAvatar.sex, playerAvatar.age, 1, restOf(playerAvatar.residentId)?.firefighter);
       if ((nv + rig.vertices) * FIGURE_VERTEX_FLOATS > figures.length) {
         const bigger = new Float32Array(2 * Math.max(figures.length, (nv + rig.vertices) * FIGURE_VERTEX_FLOATS));
         bigger.set(figures);
@@ -520,7 +520,7 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
         continue;
       }
       const detail: Detail = m.d * FIGURE_FINE_PX < figureReach * FIGURE_MIN_PX ? 1 : 0;
-      const rig = rigOf(m.who, m.sex, m.age, detail);
+      const rig = rigOf(m.who, m.sex, m.age, detail, restOf(m.who)?.firefighter || !!buckets.active.get(m.who)?.assignment.depotId);
       const timeArg = seconds + m.who * 0.37;
       let animAction: Action = m.action;
       let animTime = timeArg;

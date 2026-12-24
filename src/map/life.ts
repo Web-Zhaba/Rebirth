@@ -27,6 +27,7 @@ export interface Rest {
   who: number;
   sex: "m" | "f";
   age: number; // years, the day it was planned
+  firefighter?: true; // assigned to a trained brigade
   home: [number, number] | null; // local m: a spot in the camp; null in their house
   homeDoor?: [number, number];
   workDoor?: [number, number];

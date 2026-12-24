@@ -18,6 +18,7 @@ import { market } from "./market/rules";
 import { chapel } from "./chapel/rules";
 import { school } from "./school/rules";
 import { healer } from "./healer/rules";
+import { fireDepot } from "./fireDepot/rules";
 import { garden } from "./garden/rules";
 import { hunter } from "./hunter/rules";
 import { forager } from "./forager/rules";
@@ -56,6 +57,7 @@ export const RULES = {
   chapel,
   school,
   healer,
+  fireDepot,
   garden,
   hunter,
   forager,

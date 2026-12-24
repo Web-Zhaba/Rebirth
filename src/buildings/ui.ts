@@ -19,6 +19,7 @@ import { marketUi } from "./market/ui";
 import { chapelUi } from "./chapel/ui";
 import { schoolUi } from "./school/ui";
 import { healerUi } from "./healer/ui";
+import { fireDepotUi } from "./fireDepot/ui";
 import { gardenUi } from "./garden/ui";
 import { hunterUi } from "./hunter/ui";
 import { foragerUi } from "./forager/ui";
@@ -57,6 +58,7 @@ export const UI: Record<TemplateId, BuildingUi> = {
   chapel: chapelUi,
   school: schoolUi,
   healer: healerUi,
+  fireDepot: fireDepotUi,
   garden: gardenUi,
   hunter: hunterUi,
   forager: foragerUi,

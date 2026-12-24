@@ -23,7 +23,7 @@ export const CATEGORIES: Category[] = [
   { id: "town", label: L("Город", "Town"), tools: ["house", "workshop", "tavern", "barn", "cellar"] },
   { id: "food", label: L("Еда", "Food"), tools: ["field", "gumno", "garden", "hunter", "fisher", "forager", "orchard", "apiary"] },
   { id: "farm", label: L("Ресурсы", "Resources"), tools: ["clearing", "woodcutter", "sawpit", "quarry", "market"] },
-  { id: "services", label: L("Службы", "Services"), tools: ["well", "shop", "chapel", "school", "healer", "townhall"] },
+  { id: "services", label: L("Службы", "Services"), tools: ["well", "shop", "chapel", "school", "healer", "townhall", "fireDepot"] },
   { id: "past", label: L("Прошлое", "Past"), tools: ["dig", "restored", "museum"] },
 ];
 
