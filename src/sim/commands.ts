@@ -62,8 +62,10 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
     if (locked) return { ok: false, reason: locked };
     const tooLong = cmd.span === undefined ? null : spanReason(cmd.kind, cmd.span, effectiveSpans(sim.progress));
     if (tooLong) return { ok: false, reason: tooLong };
-    const r = addRoad(roads, cmd.pts, cmd.kind, cmd.snapTol, cmd.labor);
+    const r = addRoad(roads, cmd.pts, cmd.kind, cmd.snapTol, cmd.labor, cmd.shape);
     if (!r.ok) return { ok: false, reason: r.reason };
+    if (cmd.shape && (!cmd.verified || cmd.verified.length !== r.path.length || r.path.some((p,i)=>Math.hypot(p[0]-cmd.verified![i][0],p[1]-cmd.verified![i][1])>1e-5)))
+      return {ok:false,reason:L("Дороги изменились, повторите построение", "Roads changed; please draw again")};
     if (foreignRoads(sim.region,r.graph,r.added)) return {ok:false,reason:FOREIGN_BLOCK()};
     next = r.graph;
     zones = rezone(z, next, z.fields);
@@ -335,7 +337,9 @@ function validateUpgradeRoad(cmd: Extract<Cmd, { type: "upgradeRoad" }>): string
 
 // The message crossed a thread boundary, so check the shape at runtime.
 function validateAddRoad(cmd: Extract<Cmd, { type: "addRoad" }>): string | null {
-  const { pts, labor, kind, snapTol, span } = cmd;
+  const { pts, labor, kind, snapTol, span, shape, verified } = cmd;
+  if (shape !== undefined && shape !== "line" && shape !== "arc") return L("Некорректная кривая", "Invalid curve");
+  if (shape && (!Array.isArray(verified) || verified.length<2 || verified.length>8192 || !verified.every(p=>Array.isArray(p)&&p.length===2&&finite(p[0])&&finite(p[1])))) return L("Некорректный проверенный маршрут", "Invalid surveyed route");
   if (span !== undefined && (!finite(span) || span < 0)) return L("Некорректный пролёт", "Invalid span");
   if (typeof kind !== "string" || !Object.hasOwn(ROAD_KINDS, kind)) return L("Неизвестный вид дороги", "Unknown road type");
   if (!finite(snapTol) || snapTol <= 0 || snapTol > 1000) return L("Некорректный допуск", "Invalid tolerance");

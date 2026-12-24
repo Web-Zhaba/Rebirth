@@ -1,6 +1,13 @@
 import { isBridge } from "../sim/roads";
 import type { RoadEdge, RoadGraph, RoadKind } from "../sim/types";
 
+// A cap is only a real dead end, regardless of pavement changes or a bridge's ramp.
+export function connectedRoadNodes(g:RoadGraph,built:(e:RoadEdge)=>boolean):Set<number>{
+  const counts=new Map<number,number>();
+  for(const e of Object.values(g.edges))if(built(e))for(const n of [e.a,e.b])counts.set(n,(counts.get(n)??0)+1);
+  return new Set([...counts].filter(([,n])=>n>1).map(([id])=>id));
+}
+
 export type RoadState = "built" | "active" | "waiting" | "cut";
 
 export interface RoadChain {

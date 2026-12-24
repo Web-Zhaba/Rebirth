@@ -14,7 +14,7 @@ export async function sampleProfile(frame: Frame, a: [number, number], b: [numbe
 }
 
 // Samples a polyline (a curved road) in equal pieces of about PROFILE_STEP along its arc length.
-export async function samplePathProfile(frame: Frame, pts: readonly [number, number][], clearings: readonly Clearing[] = []): Promise<TerrainProfile> {
+export async function samplePathProfile(frame: Frame, pts: readonly [number, number][], clearings: readonly Clearing[] = [], strict = false): Promise<TerrainProfile> {
   const clean: [number, number][] = [];
   for (const p of pts) {
     const last = clean[clean.length - 1];
@@ -25,7 +25,8 @@ export async function samplePathProfile(frame: Frame, pts: readonly [number, num
   for (let i = 1; i < clean.length; i++) cum.push(cum[i - 1] + Math.hypot(clean[i][0] - clean[i - 1][0], clean[i][1] - clean[i - 1][1]));
   const length = cum[cum.length - 1];
   if (length < 1e-6) return { length: 0, land: [], elev: [] };
-  const pieces = Math.max(1, Math.round(length / PROFILE_STEP));
+  const pieces = Math.max(1, strict ? Math.ceil(length / 2) : Math.round(length / PROFILE_STEP));
+  if (strict && pieces > 8192) throw new Error("Road survey too large");
   let seg = 1;
   const local = (d: number): [number, number] => {
     while (seg < cum.length - 1 && cum[seg] < d) seg++;
@@ -39,16 +40,19 @@ export async function samplePathProfile(frame: Frame, pts: readonly [number, num
   const lands: ReturnType<typeof landAt>[] = [];
   for (let i = 0; i <= pieces; i++) {
     const [lng, lat] = frame.toLngLat(...local((length * i) / pieces));
-    elevs.push(terrainAt(lng, lat).then((t) => t.elevation));
+    elevs.push(terrainAt(lng, lat).then((t) => {
+      if (strict && t.incomplete) throw new Error("Incomplete terrain survey");
+      return t.elevation;
+    }));
   }
   seg = 1;
   for (let i = 0; i < pieces; i++) {
     const [x, y] = local((length * (i + 0.5)) / pieces);
     const [lng, lat] = frame.toLngLat(x, y);
-    lands.push(landAt(lng, lat).then((l) => landOver(l, x, y, clearings))); // cleared forest is meadow
+    lands.push(landAt(lng, lat, strict).then((l) => landOver(l, x, y, clearings))); // cleared forest is meadow
   }
   // the land right under both ends: a bridge has to stand on the banks (sim/roads.ts segmentCost)
-  const endLand = (q: [number, number]) => landAt(...frame.toLngLat(q[0], q[1])).then((l) => landOver(l, q[0], q[1], clearings));
+  const endLand = (q: [number, number]) => landAt(...frame.toLngLat(q[0], q[1]), strict).then((l) => landOver(l, q[0], q[1], clearings));
   const ends = Promise.all([endLand(clean[0]), endLand(clean[clean.length - 1])]);
   const [elev, land, endLands] = await Promise.all([Promise.all(elevs), Promise.all(lands), ends]);
   return { length, land, elev, ends: endLands };

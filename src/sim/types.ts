@@ -66,6 +66,7 @@ export interface RoadEdge {
   done: number; // person-hours spent; built when done >= labor
   stone?: number; // t of stone still owed to the stock; taken when work starts, then gone
   upgrade?: RoadUpgrade; // a built edge being rebuilt as a better kind; it serves as it is until that is done
+  curve?: number; // group of real short graph edges belonging to one new curved drawing
 }
 
 // The rebuilding of a built edge as `kind` (sim/roads.ts upgradeRoads): its own person-hours and stone.

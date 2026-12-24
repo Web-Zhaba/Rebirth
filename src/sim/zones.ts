@@ -133,8 +133,50 @@ export function segmentsDistance(p1: P, p2: P, p3: P, p4: P): number {
 
 const sortedEdgeIds = (g: RoadGraph) => Object.keys(g.edges).map(Number).sort((p, q) => p - q);
 
+// The new arc has real short edges so travel and intersections follow its curve.
+// Lay zoning stations at the normal cell spacing along each connected arc run,
+// and attach each column to the real edge that carries it. Old straight edges
+// and previously built roads keep their original keys and spacing.
+function curveColumns(g: RoadGraph): Map<number, number[]> {
+  const groups = new Map<number, RoadEdge[]>(), out = new Map<number, number[]>();
+  for (const e of Object.values(g.edges)) if (e.curve !== undefined) {
+    const row = groups.get(e.curve);
+    if (row) row.push(e); else groups.set(e.curve,[e]);
+  }
+  for (const edges of groups.values()) {
+    const adj = new Map<number,RoadEdge[]>(), seen = new Set<number>();
+    for (const e of edges) for (const n of [e.a,e.b]) {
+      const row = adj.get(n); if(row)row.push(e);else adj.set(n,[e]);
+    }
+    const walk = (first:RoadEdge,start:number) => {
+      const run:{e:RoadEdge;forward:boolean;from:number;len:number}[]=[];
+      let e:RoadEdge|undefined=first,n=start,total=0;
+      while(e && !seen.has(e.id)) {
+        seen.add(e.id);
+        const forward=e.a===n, nn=forward?e.b:e.a,a=g.nodes[n],b=g.nodes[nn];
+        if(!a||!b)break;
+        const len=Math.hypot(a.x-b.x,a.y-b.y);
+        if(len>EPS)run.push({e,forward,from:total,len});
+        total+=len;n=nn;
+        const row=adj.get(n);
+        e=row?.length===2?row.find(o=>!seen.has(o.id)):undefined;
+      }
+      const count=Math.floor(total/CELL_SIZE), margin=(total-count*CELL_SIZE)/2;
+      for(let i=0,k=0;i<count;i++){
+        const d=margin+(i+.5)*CELL_SIZE;
+        while(k+1<run.length&&d>run[k].from+run[k].len)k++;
+        const r=run[k],along=Math.max(0,Math.min(r.len,d-r.from)),at=r.forward?along:r.len-along;
+        const row=out.get(r.e.id);if(row)row.push(at);else out.set(r.e.id,[at]);
+      }
+    };
+    for(const [n,row] of adj)if(row.length!==2)for(const e of row)if(!seen.has(e.id))walk(e,n);
+    for(const e of edges)if(!seen.has(e.id))walk(e,e.a);
+  }
+  return out;
+}
+
 function rawCells(g: RoadGraph): LotCell[] {
-  const out: LotCell[] = [];
+  const out: LotCell[] = [], columns = curveColumns(g);
   for (const id of sortedEdgeIds(g)) {
     const e = g.edges[id];
     const a = g.nodes[e.a];
@@ -142,15 +184,15 @@ function rawCells(g: RoadGraph): LotCell[] {
     if (!a || !b) continue;
     const L = Math.hypot(b.x - a.x, b.y - a.y);
     const k = Math.floor(L / CELL_SIZE);
-    if (k < 1) continue;
+    const offsets = e.curve !== undefined ? (columns.get(id) ?? []).sort((a,b)=>a-b) : Array.from({length:k},(_,i)=>(L-CELL_SIZE*k)/2+CELL_SIZE*i+HALF);
+    if (!offsets.length) continue;
     const ux = (b.x - a.x) / L;
     const uy = (b.y - a.y) / L;
     const angle = Math.atan2(uy, ux);
-    const margin = (L - CELL_SIZE * k) / 2;
     const h = halfWidth(e);
     for (const side of [1, -1] as const) {
-      for (let i = 0; i < k; i++) {
-        const along = margin + CELL_SIZE * i + HALF;
+      for (let i = 0; i < offsets.length; i++) {
+        const along = offsets[i];
         for (let depth = 0; depth < MAX_DEPTH; depth++) {
           const across = (h + CELL_SIZE * depth + HALF) * side;
           out.push({

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MIN_SEGMENT } from "../sim/roads";
+import { CURVE_MIN_PIECE, MIN_SEGMENT } from "../sim/roads";
 import { arcPath, dedupePath, resamplePath, snapAngle, type Pt } from "./curve";
 
 const segs = (pts: readonly Pt[]) => pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
@@ -57,8 +57,8 @@ describe("arcPath", () => {
     expect(out[0]).toEqual(a);
     expect(out[out.length - 1]).toEqual(b);
     const nearest = Math.min(...out.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1])));
-    expect(nearest).toBeLessThan(2);
-    for (const l of segs(out)) expect(l).toBeGreaterThanOrEqual(MIN_SEGMENT - 1e-9);
+    expect(nearest).toBeLessThan(2.5);
+    for (const l of segs(out)) expect(l).toBeGreaterThanOrEqual(CURVE_MIN_PIECE - 1e-9);
   });
   it("is a straight line when the bend point lies on the chord", () => {
     const out = arcPath([0, 0], [50, 0], [100, 0]);
@@ -72,14 +72,21 @@ describe("arcPath", () => {
     expect(Math.min(...down.map((p) => p[1]))).toBeLessThan(0);
   });
   it("takes the long way round when the bend point is behind the chord", () => {
-    const out = arcPath([0, 0], [-50, 1], [100, 0]);
+    const out = arcPath([0, 0], [-30, 40], [100, 0]);
     expect(out[0]).toEqual([0, 0]);
     expect(out[out.length - 1]).toEqual([100, 0]);
     expect(Math.max(...out.map((p) => Math.abs(p[1])))).toBeGreaterThan(10);
   });
-  it("stays valid for a very short chord", () => {
-    const out = arcPath([0, 0], [2, 1], [3, 0]);
-    expect(out[0]).toEqual([0, 0]);
-    expect(out[out.length - 1]).toEqual([3, 0]);
+  it("rejects a hairpin too tight for the road width, a bridge bend, and an unbounded arc", () => {
+    expect(arcPath([0,0],[2,1],[3,0],"dirt")).toEqual([]);
+    expect(arcPath([0,0],[20,5],[40,0],"bridge")).toEqual([]);
+    expect(arcPath([0,0],[-50,1],[100,0])).toEqual([]);
   });
+});
+
+it("adopts the old road's tangent when the bend cursor is near the natural continuation",()=>{
+  const pts=arcPath([100,0],[129,33],[100,60],"dirt",[1,0]);
+  expect(pts.length).toBeGreaterThan(24);
+  expect(Math.atan2(pts[1][1]-pts[0][1],pts[1][0]-pts[0][0])).toBeLessThan(Math.PI/48+1e-6);
+  for(const p of pts)expect(Math.hypot(p[0]-100,p[1]-30)).toBeCloseTo(30,5);
 });

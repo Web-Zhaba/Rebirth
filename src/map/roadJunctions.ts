@@ -68,7 +68,7 @@ export function roadJunctions(g: RoadGraph, built: (e: RoadEdge) => boolean): Ro
     const a = g.nodes[e.a], b = g.nodes[e.b];
     if (!a || !b) continue;
     const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (!(len > 0.5)) continue; // a degenerate edge has no direction
+    if (!(len > 1e-4)) continue; // a degenerate edge has no direction
     const hw = ROAD_KINDS[e.kind].width / 2;
     push(a.id, { edge: e.id, dir: [(b.x - a.x) / len, (b.y - a.y) / len], hw, kind: e.kind, len });
     push(b.id, { edge: e.id, dir: [(a.x - b.x) / len, (a.y - b.y) / len], hw, kind: e.kind, len });

@@ -7,6 +7,8 @@ import { coverOf, seatedModelOf, type ModelItem } from "../../map/modelItems";
 import type { Model } from "../../map/modelGeometry";
 import type { Neighbor } from "../../sim/region";
 import { GroundSeat } from "./groundSeat";
+import { connectedRoadNodes, roadChains } from "../../map/roadChains";
+import { roadJunctions } from "../../map/roadJunctions";
 
 // One nearby town, in its own local metric frame; never force home and all
 // remote geometry into one huge DEM rectangle. No edits or simulation here.
@@ -16,11 +18,13 @@ export function neighborItems(scene:NonNullable<Neighbor["scene"]>):ModelItem[]{
     if(b.state==="planned")continue;
     out.push({id:b.id,kind:b.template,style:"town",ring:b.footprint,front:facadeDirection(b),height:b.height,level:b.level,progress:b.state==="active"?1:Math.min(.99,b.done/Math.max(1,b.labor))});
   }
-  for(const e of Object.values(scene.roads.edges)){
-    const a=scene.roads.nodes[e.a],b=scene.roads.nodes[e.b];
-    if(!a||!b||e.done<e.labor)continue;
-    out.push({id:"r"+e.id,kind:e.kind,style:"road",ring:[[a.x,a.y],[b.x,b.y]],height:0,progress:1});
+  const g=scene.roads, built=(e:typeof g.edges[number])=>e.done>=e.labor;
+  const joined=connectedRoadNodes(g,built);
+  for(const ch of roadChains(g,e=>built(e)?"built":"waiting"))if(ch.state==="built"){
+    const ring=ch.nodes.map(id=>[g.nodes[id].x,g.nodes[id].y] as [number,number]);
+    out.push({id:"r"+ch.id,kind:ch.kind,style:"road",ring,height:0,progress:1,ends:[joined.has(ch.nodes[0]),joined.has(ch.nodes.at(-1)!)]});
   }
+  for(const j of roadJunctions(g,built))out.push({id:"j"+j.node,kind:j.arms[0].kind,style:"junction",ring:[j.p],junction:j,height:0,progress:1});
   return out;
 }
 export function attachNeighborTowns<P>(engine:Engine, town:TownMesh, projector:(frame:Frame)=>(model:Model,lamp:number)=>P,merge:(list:P[])=>TownMeshData):void{
@@ -51,7 +55,7 @@ export function attachNeighborTowns<P>(engine:Engine, town:TownMesh, projector:(
     mesh.setOrigin(n.lat,n.lng);
     const ground=(x:number,y:number)=>{const [lng,lat]=tf.toLngLat(x,y);return engine.groundAt(lat,lng)??0;};
     const proj=projector(tf),houses:P[]=[],roads:P[]=[];
-    for(const i of items)(i.style==="road"?roads:houses).push(proj(seatedModelOf(i,ground),0));
+    for(const i of items)(i.style==="road"||i.style==="junction"?roads:houses).push(proj(seatedModelOf(i,ground),0));
     mesh.setBuildings(merge(houses));mesh.setRoads(merge(roads));seat.seated();last=geom;
   });
 }

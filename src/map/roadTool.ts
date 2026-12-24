@@ -3,7 +3,7 @@ import type { View, ViewPointer } from "../view/view";
 import { effect, signal } from "@preact/signals";
 import { queuedLabel } from "../sim/clock";
 import { lockReason } from "../sim/tech";
-import { addRoad, cutOffEdges, distToEdge, effectiveSpans, fitBridgeKind, isBridge, longestSpan, MIN_SEGMENT, oldStreetKind, ROAD_KINDS, segmentCost, segmentKind, snapPoint, stoneOwed, upgradeReason, upgradeWork, workShare, type Snap, type TerrainProfile } from "../sim/roads";
+import { addRoad, cutOffEdges, distToEdge, effectiveSpans, fitBridgeKind, isBridge, longestSpan, MIN_SEGMENT, oldStreetKind, ROAD_KINDS, segmentCost, segmentKind, snapRoadEnd, stoneOwed, upgradeReason, upgradeWork, workShare, type Snap, type TerrainProfile, type RoadShape } from "../sim/roads";
 import type { RoadGraph, RoadKind } from "../sim/types";
 import { roadChains } from "./roadChains";
 import { frame, gameClock, roads, sendCmd, state } from "../simClient";
@@ -16,7 +16,7 @@ import { needsRoadDemolishConfirm } from "../ui/actionModel";
 import { makeRegionalJunctions } from "./regionalJunction";
 import type { RegionalLink } from "../sim/region";
 import type { Frame } from "../world/frame";
-import { arcPath, snapAngle, type Pt } from "./curve";
+import { arcPath, snapAngle, tangentAtRoadEnd, type Pt } from "./curve";
 import { restoreMissingPieces } from "./roadRestoreModel";
 import { flash, isRoadTool, roadHousesCmd, roadKindOf, ROAD_MAX_MPP, roadMode, setSpacePan, syncPan, tool, type RoadTool } from "./tools";
 import { decimal, L } from "../i18n";
@@ -162,7 +162,7 @@ export function attachRoadTool(view: View): void {
   let hoverEdge: number | null = null;
   let seq = 0; // bumped to drop stale async preview results
   let timer = 0;
-  let pendingCost: { pts: Pt[]; along: OldRef | null } | null = null;
+  let pendingCost: { pts: Pt[]; along: OldRef | null; input: Pt[]; shape: RoadShape } | null = null;
   let verdict: { ok: boolean; text: string } | null = null;
   let lastEvent: ViewPointer | null = null;
   let streetHint = ""; // " · по старой улице X" while the snap is on a named old street
@@ -248,7 +248,8 @@ export function attachRoadTool(view: View): void {
     return {snap:{x:hit.x,y:hit.y,kind:"free" as const},guide:true,old:null,regional:L(` · Подъезд к региону: ${count} торговых партнёров в сети`, ` · Regional feeder: ${count} partners on network`)};
   };
   const resolve = (g: NonNullable<typeof roads.value>, p: { x: number; y: number }, tol: number): { snap: Snap; guide: boolean; name?: string; regional?: string; old: OldRef | null } => {
-    const snap = snapPoint(g, p, tol);
+    const k = drawT();
+    const snap = k ? snapRoadEnd(g, p, k, tol) : { ...p, kind: "free" as const };
     if (snap.kind !== "free") return { snap, guide: true, old: null };
     const junction=regional(p,tol);
     if(junction)return junction;
@@ -278,8 +279,8 @@ export function attachRoadTool(view: View): void {
   };
 
   // Terrain sampling is throttled; results of superseded requests are dropped.
-  const requestCost = (pts: Pt[], along: OldRef | null) => {
-    pendingCost = { pts, along };
+  const requestCost = (pts: Pt[], along: OldRef | null, input: Pt[], shape: RoadShape) => {
+    pendingCost = { pts, along, input, shape };
     if (timer) return;
     timer = window.setTimeout(() => {
       timer = 0;
@@ -288,10 +289,17 @@ export function attachRoadTool(view: View): void {
       const t = drawT();
       if (!req || !f || !t) return;
       const mine = ++seq;
-      samplePathProfile(f, req.pts, state.value?.clearings)
+      samplePathProfile(f, req.pts, state.value?.clearings, true)
         .then((p) => {
           if (mine !== seq) return;
-          const c = segmentCost(p, kindFor(t, req.along, p), spans());
+          const kind = kindFor(t, req.along, p), g=roads.peek();
+          if(!g)return;
+          const local=addRoad(g,req.input,kind,CURVE_SNAP_M,laborByLength(req.input,1),req.shape);
+          if(!local.ok || local.path.length!==req.pts.length || local.path.some((q,i)=>Math.hypot(q[0]-req.pts[i][0],q[1]-req.pts[i][1])>1e-5)){
+            verdict={ok:false,text:local.ok?L("Уточните соединение дороги","Refine the road connection"):local.reason};
+            drawPreview(req.pts);setLabel(verdict.text);return;
+          }
+          const c = segmentCost(p, kind, spans());
           const queued = queuedLabel(gameClock.peek(), state.peek()?.levers);
           verdict = c.ok ? { ok: true, text: costText(p.length, c.labor, c.stone) + (queued ? ` · ${queued}` : "") } : { ok: false, text: c.reason ?? L("Нельзя", "Not allowed") };
           drawPreview(req.pts);
@@ -336,17 +344,24 @@ export function attachRoadTool(view: View): void {
     const r = resolve(ctx.g, { x: ctx.x, y: ctx.y }, ctx.tol);
     if (!anchor || !shiftOn(e)) return { snap: r.snap, old: r.old, guide: r.guide, name: r.name, regional: r.regional, deg: null };
     const a = snapAngle([anchor.x, anchor.y], [ctx.x, ctx.y], ANGLE_STEP_DEG);
-    return { snap: { x: a.x, y: a.y, kind: "free" }, old: null, guide: false, deg: a.deg };
+    const k = drawT();
+    const snap = k ? snapRoadEnd(ctx.g, a, k, 0) : { x: a.x, y: a.y, kind: "free" as const };
+    return { snap, old: null, guide: snap.kind !== "free", deg: a.deg };
   };
 
   // The last path validated on a given road graph: a drag that stayed within a metre asks for the very same answer,
   // and every road moved under it is a new graph, so a built or demolished road is validated again.
-  let validated: { pts: readonly Pt[]; graph: RoadGraph } | null = null;
+  let validated: { pts: readonly Pt[]; graph: RoadGraph; shape: RoadShape } | null = null;
   const samePath = (a: readonly Pt[], b: readonly Pt[]): boolean =>
-    a.length === b.length && a.every((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1]) < 1);
+    a.length === b.length && a.every((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1]) < .12);
 
   // Preview of the segment being drawn: validation, then the terrain cost.
-  const showPath = (pts: Pt[], along: OldRef | null) => {
+  const arcBetween = (a:Snap,c:Pt,b:Snap):Pt[] => {
+    const g=roads.peek(),k=drawT();if(!g||!k)return [];
+    const entry=tangentAtRoadEnd(g,a),back=tangentAtRoadEnd(g,b);
+    return arcPath([a.x,a.y],c,[b.x,b.y],k,entry,back&&[-back[0],-back[1]]);
+  };
+  const showPath = (pts: Pt[], along: OldRef | null, shape: RoadShape = "line") => {
     const g = roads.value;
     const t = drawT();
     if (!g || !t) return;
@@ -362,15 +377,15 @@ export function attachRoadTool(view: View): void {
     if (pts.length < 2) {
       seq++;
       pendingCost = null;
-      verdict = { ok: false, text: L("Слишком коротко", "Too short") };
+      verdict = { ok: false, text: shape === "arc" ? L("Слишком тесный или длинный поворот. Увеличьте радиус или разделите дугу", "Turn too tight or too long. Increase the radius or divide the curve.") : L("Слишком коротко", "Too short") };
       drawPreview(pts);
       setLabel(verdict.text);
       return;
     }
-    if (validated && validated.graph === g && samePath(pts, validated.pts)) return; // the same segment on the same roads: the verdict and the preview stand
-    validated = { pts, graph: g };
+    if (validated && validated.graph === g && validated.shape === shape && samePath(pts, validated.pts)) return; // the same segment on the same roads: the verdict and the preview stand
+    validated = { pts, graph: g, shape };
     drawPreview(pts);
-    const local = addRoad(g, pts, t, CURVE_SNAP_M, laborByLength(pts, 1));
+    const local = addRoad(g, pts, t, CURVE_SNAP_M, laborByLength(pts, 1), shape);
     if (!local.ok) {
       seq++; // drop any in-flight sampling for an older path
       pendingCost = null;
@@ -379,14 +394,17 @@ export function attachRoadTool(view: View): void {
       setLabel(local.reason);
       return;
     }
-    setLabel(verdict ? verdict.text : "…");
-    requestCost(pts, along);
+    seq++;
+    verdict=null;
+    setLabel("…");
+    drawPreview(local.path);
+    requestCost(local.path, along, pts, shape);
   };
 
   // Sends the segment and, when it is built, continues the chain from its end.
   // A finger has no hover preview and no right button or Esc to end a chain, so on touch each road stands alone:
   // a stray tap must not lay another road from the last end.
-  const commitPath = (pts: Pt[], target: Snap, old: OldRef | null) => {
+  const commitPath = (pts: Pt[], target: Snap, old: OldRef | null, shape: RoadShape = "line") => {
     const chain = !touchInput;
     const f = frame.value;
     const g = roads.value;
@@ -398,10 +416,10 @@ export function attachRoadTool(view: View): void {
       return;
     }
     if (pts.length < 2) {
-      flash(L("Слишком коротко", "Too short"));
+      flash(shape === "arc" ? L("Слишком тесный или длинный поворот", "Turn too tight or too long") : L("Слишком коротко", "Too short"));
       return;
     }
-    const local = addRoad(g, pts, t, CURVE_SNAP_M, laborByLength(pts, 1));
+    const local = addRoad(g, pts, t, CURVE_SNAP_M, laborByLength(pts, 1), shape);
     if (!local.ok) {
       flash(local.reason);
       return;
@@ -409,7 +427,7 @@ export function attachRoadTool(view: View): void {
     const along = sameOldStreet(startOld, old);
     const mine = gen;
     busy = true;
-    samplePathProfile(f, pts, state.value?.clearings)
+    samplePathProfile(f, local.path, state.value?.clearings, true)
       .then((p) => {
         const kind = kindFor(t, along, p);
         const c = segmentCost(p, kind, spans());
@@ -417,10 +435,16 @@ export function attachRoadTool(view: View): void {
           flash(c.reason ?? L("Нельзя", "Not allowed"));
           return false;
         }
+        const canonical = addRoad(roads.peek() ?? g, pts, kind, CURVE_SNAP_M, laborByLength(pts, 1), shape);
+        if (!canonical.ok || canonical.path.length !== local.path.length || !canonical.path.every((p,i)=>Math.hypot(p[0]-local.path[i][0],p[1]-local.path[i][1])<=1e-5)) {
+          flash(canonical.ok ? L("Дороги изменились, повторите построение","Roads changed; please draw again") : canonical.reason);
+          return false;
+        }
         return sendCmd({
           type: "addRoad",
           kind,
           pts,
+          shape, verified: local.path,
           snapTol: CURVE_SNAP_M,
           labor: laborByLength(pts, c.labor),
           span: c.span,
@@ -759,7 +783,7 @@ export function attachRoadTool(view: View): void {
       angleHint = "";
       streetHint = "";
       setSnap(null);
-      showPath(arcPath([start.x, start.y], [x, y], [arcEnd.x, arcEnd.y]), sameOldStreet(startOld, arcOld));
+      showPath(arcBetween(start,[x,y],arcEnd), sameOldStreet(startOld, arcOld), "arc");
       return;
     }
     if (pressing && pressScreen) {
@@ -883,7 +907,7 @@ export function attachRoadTool(view: View): void {
     const endOld = arcOld;
     arcEnd = null;
     arcOld = null;
-    commitPath(arcPath([from.x, from.y], [x, y], [end.x, end.y]), end, endOld);
+    commitPath(arcBetween(from,[x,y],end), end, endOld, "arc");
   };
 
   const dragPx = (e: ViewPointer) => (e.pointerType === "touch" ? TOUCH_DRAG_PX : DRAG_PX);

@@ -107,6 +107,7 @@ function parseRoads(v: unknown): RoadGraph | null {
       done: raw.done,
       ...(raw.stone !== undefined ? { stone: raw.stone } : {}),
       ...(upgrade ? { upgrade } : {}),
+      ...(Number.isInteger(raw.curve) && (raw.curve as number)>0 && (raw.curve as number)<nextId && {curve:raw.curve as number}),
     };
   }
   return { nodes, edges, nextId };

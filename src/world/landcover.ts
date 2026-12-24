@@ -33,9 +33,10 @@ export function distToSegment(px: number, py: number, ax: number, ay: number, bx
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
-export async function landAt(lng: number, lat: number): Promise<Land> {
+export async function landAt(lng: number, lat: number, strict = false): Promise<Land> {
   const t = locate(lng, lat, NATURE_MAXZOOM);
   const tile = await getLandTile(t.x, t.y);
+  if (strict && !tile.known) throw new Error("Missing land survey");
   const x = t.u * tile.extent;
   const y = t.v * tile.extent;
   const hit = (p: { bbox: number[]; rings: number[][] }) =>

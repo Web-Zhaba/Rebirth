@@ -4,7 +4,7 @@ import { cutOffEdges, ROAD_KINDS, stoneOwed, workableEdges } from "../../sim/roa
 import type { RoadEdge, RoadGraph, Stock } from "../../sim/types";
 import { frame, roads, stock } from "../../simClient";
 import type { ModelItem } from "../../map/modelItems";
-import { roadChains, type RoadChain, type RoadState } from "../../map/roadChains";
+import { connectedRoadNodes, roadChains, type RoadChain, type RoadState } from "../../map/roadChains";
 import { roadJunctions } from "../../map/roadJunctions";
 import { approaches } from "./approaches";
 
@@ -55,7 +55,7 @@ export const roadItems: ReadonlySignal<ModelItem[]> = computed(() => {
   if (!list || !g || !state) { lastSig = ""; return (lastItems = []); }
   const built = list.filter((ch) => ch.state === "built");
   const junctions = roadJunctions(g, (e) => state.of(e) === "built");
-  const nodes = new Set(junctions.map((j) => j.node));
+  const nodes = connectedRoadNodes(g,(e)=>state.of(e)==="built");
   const out: ModelItem[] = built.map((ch) => ({
     id: `road${ch.id}`,
     ring: ch.nodes.map((id): [number, number] => [g.nodes[id].x, g.nodes[id].y]),

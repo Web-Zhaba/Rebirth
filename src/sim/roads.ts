@@ -46,7 +46,8 @@ export function spanReason(kind: RoadKind, span: number, spans: Spans = BASE_SPA
 export const isRoadKind = (t: string): t is RoadKind => Object.hasOwn(ROAD_KINDS, t);
 export const isBridge = (k: RoadKind): boolean => ROAD_KINDS[k].crossesWater;
 
-export const MIN_SEGMENT = 8; // m
+export const MIN_SEGMENT = 8; // m, minimum length of a new drawing order
+export const CURVE_MIN_PIECE = 0.6; // a curve is a bounded series of real graph edges
 export const WORKERS = 10;
 export const WORK_START = 7; // hour of day
 export const WORK_END = 19;
@@ -85,7 +86,7 @@ export function distToEdge(g: RoadGraph, e: RoadEdge, x: number, y: number): num
 const snapNode = (g: RoadGraph, node: number): Snap => ({ x: g.nodes[node].x, y: g.nodes[node].y, kind: "node", node });
 
 // Nearest existing node within tol, else nearest point on an existing edge within tol.
-export function snapPoint(g: RoadGraph, p: { x: number; y: number }, tol: number): Snap {
+export function snapPoint(g: RoadGraph, p: { x: number; y: number }, tol: number, endEps = NODE_EPS): Snap {
   let node: number | null = null;
   let best = tol;
   for (const n of Object.values(g.nodes)) {
@@ -113,11 +114,50 @@ export function snapPoint(g: RoadGraph, p: { x: number; y: number }, tol: number
   if (edge) {
     const len = dist(g.nodes[edge.a].x, g.nodes[edge.a].y, g.nodes[edge.b].x, g.nodes[edge.b].y);
     // Too close to an end: use that node instead of making a sliver edge.
-    if (proj.t * len < NODE_EPS) return snapNode(g, edge.a);
-    if ((1 - proj.t) * len < NODE_EPS) return snapNode(g, edge.b);
+    if (proj.t * len < endEps) return snapNode(g, edge.a);
+    if ((1 - proj.t) * len < endEps) return snapNode(g, edge.b);
     return { x: proj.x, y: proj.y, kind: "edge", edge: edge.id, t: proj.t };
   }
   return { x: p.x, y: p.y, kind: "free" };
+}
+
+// A bridge chain has a bank only at a true outer end, not at each of its
+// sampled intermediate nodes. Respect old explicit ground-road connections.
+function bridgeBanks(g:RoadGraph): Set<number> {
+  const counts=new Map<number,number>(),ground=new Set<number>();
+  for(const e of Object.values(g.edges))for(const n of [e.a,e.b]) {
+    if(isBridge(e.kind))counts.set(n,(counts.get(n)??0)+1);else ground.add(n);
+  }
+  return new Set([...counts].filter(([n,k])=>k===1||ground.has(n)).map(([n])=>n));
+}
+
+// A road end should not look connected yet be a metre away from its real centre line.
+// The capture radius is at least the sum of the half widths (the ribbons/caps
+// touch there), even at street-level zoom. Prefer a nearby projection over a
+// more distant node; a narrow sliver beside the projection is snapped to its end.
+export function snapRoadEnd(g: RoadGraph, p: { x: number; y: number }, kind: RoadKind, pixelTol: number): Snap {
+  let best: Snap = { ...p, kind: "free" }, distance = Infinity;
+  const banks=bridgeBanks(g);
+  for (const e of Object.values(g.edges)) {
+    const a = g.nodes[e.a], b = g.nodes[e.b];
+    if (!a || !b) continue;
+    const L = dist(a.x,a.y,b.x,b.y);
+    if (!L) continue;
+    const reach = Math.max(pixelTol, (ROAD_KINDS[kind].width + ROAD_KINDS[e.kind].width) * 0.5);
+    const q = project(p.x,p.y,a.x,a.y,b.x,b.y);
+    let node = q.t*L <= NODE_EPS ? a : (1-q.t)*L <= NODE_EPS ? b : null;
+    // A ground road or a new bridge may meet a bridge at its bank, never its span.
+    if(isBridge(e.kind)){
+      const choices=[a,b].filter(n=>banks.has(n.id)&&dist(p.x,p.y,n.x,n.y)<=reach);
+      node=choices.sort((a,b)=>dist(p.x,p.y,a.x,a.y)-dist(p.x,p.y,b.x,b.y))[0]??null;
+      if(!node)continue;
+    }
+    const hit = node ?? q, d = dist(p.x,p.y,hit.x,hit.y);
+    if (d > reach || d >= distance) continue;
+    distance = d;
+    best = node ? snapNode(g,node.id) : {x:q.x,y:q.y,kind:"edge",edge:e.id,t:q.t};
+  }
+  return best;
 }
 
 // ---------- graph editing (all on a private working copy) ----------
@@ -139,7 +179,7 @@ function splitEdge(g: RoadGraph, id: number, x: number, y: number, onSplit: (id:
   const done1 = e.done * f;
   const labor2 = e.labor - labor1;
   g.edges[id] = { ...e, b: node, length: l1, labor: labor1, done: done1 };
-  g.edges[edge] = { id: edge, a: node, b: e.b, kind: e.kind, length: l2, labor: labor2, done: Math.min(labor2, e.done - done1) };
+  g.edges[edge] = { id: edge, a: node, b: e.b, kind: e.kind, length: l2, labor: labor2, done: Math.min(labor2, e.done - done1), ...(e.curve !== undefined && { curve: e.curve }) };
   if (e.stone !== undefined) {
     // the stone still owed is shared by length
     const owed1 = e.stone * f;
@@ -156,12 +196,12 @@ function splitEdge(g: RoadGraph, id: number, x: number, y: number, onSplit: (id:
   return node;
 }
 
-function nodeAt(g: RoadGraph, p: [number, number], tol: number, onSplit: (id: number, second: number) => void): number {
-  const s = snapPoint(g, { x: p[0], y: p[1] }, tol);
+function nodeAt(g: RoadGraph, p: [number, number], tol: number, onSplit: (id: number, second: number) => void, endEps = NODE_EPS, search=g): number {
+  const s = snapPoint(search, { x: p[0], y: p[1] }, tol, endEps);
   if (s.kind === "node") return s.node;
   if (s.kind === "edge") return splitEdge(g, s.edge, s.x, s.y, onSplit);
   const id = g.nextId++;
-  g.nodes[id] = { id, x: s.x, y: s.y };
+  search.nodes[id] = g.nodes[id] = { id, x: s.x, y: s.y };
   return id;
 }
 
@@ -200,7 +240,8 @@ function overlapLength(ax: number, ay: number, bx: number, by: number, e: RoadEd
 }
 
 type RoadResult = { ok: true; graph: RoadGraph } | { ok: false; reason: string };
-type AddResult = { ok: true; graph: RoadGraph; added: number[]; splits: Map<number, number[]> } | { ok: false; reason: string };
+export type RoadShape = "arc" | "line";
+type AddResult = { ok: true; graph: RoadGraph; added: number[]; splits: Map<number, number[]>; path: [number, number][] } | { ok: false; reason: string };
 
 const fail = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
 const OVERLAP_REASON = tr("Здесь уже есть дорога", "There is already a road here");
@@ -212,13 +253,52 @@ export function addRoad(
   kind: RoadKind,
   snapTol: number,
   laborPerSegment: number[],
+  shape?: RoadShape,
 ): AddResult {
   if (pts.length < 2 || laborPerSegment.length !== pts.length - 1) return fail(tr("Некорректная линия", "Invalid line"));
+  const curve = shape === "arc";
+  // Re-resolve the physical contact in the authoritative graph as well.
+  // The client's verified path must then match, or the worker refuses the stale preview.
+  if(shape){
+    const a=snapRoadEnd(graph,{x:pts[0][0],y:pts[0][1]},kind,0),b=snapRoadEnd(graph,{x:pts.at(-1)![0],y:pts.at(-1)![1]},kind,0);
+    pts=pts.slice();pts[0]=[a.x,a.y];pts[pts.length-1]=[b.x,b.y];
+  }
+  if (curve && isBridge(kind)) return fail(tr("Мост должен быть прямым", "A bridge must be straight"));
+  if (shape==="line" && pts.length!==2 || curve&&pts.length>401) return fail(tr("Некорректная кривая","Invalid curve"));
+  if (curve) for(let i=1;i<pts.length-1;i++){
+    const a=pts[i-1],b=pts[i],c=pts[i+1],ux=b[0]-a[0],uy=b[1]-a[1],vx=c[0]-b[0],vy=c[1]-b[1];
+    const l=Math.hypot(ux,uy),r=Math.hypot(vx,vy),cross=Math.abs(ux*vy-uy*vx);
+    const radius=cross>1e-8? l*r*Math.hypot(c[0]-a[0],c[1]-a[1])/(2*cross):Infinity;
+    if(!(l>0&&r>0)|| (ux*vx+uy*vy)/(l*r)<Math.cos(Math.PI/23) || radius<Math.max(5,ROAD_KINDS[kind].width*1.6)-1e-3)
+      return fail(tr("Слишком тесный поворот", "Turn too tight"));
+  }
+  const banks=shape?bridgeBanks(graph):null;
+  const epsi = shape ? 1e-5 : NODE_EPS;
+  const tol = shape ? epsi : snapTol; // manual ends were already resolved in the same graph as the preview
+  const path: [number,number][] = [];
+  if (shape && pts.slice(1).reduce((sum,p,i)=>sum+dist(...pts[i],...p),0) < MIN_SEGMENT) return fail(tr("Слишком коротко", "Too short"));
+  let curveOverlap = 0;
+  const curveGroup = graph.nextId;
   const g = cloneGraph(graph);
+  // Manual draws already have exact resolved ends. Only edges in the draw's
+  // bounding box can intersect, overlap or snap to a chord. Keep the candidate
+  // view current as the same transaction splits and adds edges.
+  const search=shape?emptyRoads():g;
+  if(shape){
+    const x0=Math.min(...pts.map(p=>p[0]))-8,x1=Math.max(...pts.map(p=>p[0]))+8,y0=Math.min(...pts.map(p=>p[1]))-8,y1=Math.max(...pts.map(p=>p[1]))+8;
+    for(const e of Object.values(graph.edges)){
+      const a=graph.nodes[e.a],b=graph.nodes[e.b];
+      if(Math.max(a.x,b.x)<x0||Math.min(a.x,b.x)>x1||Math.max(a.y,b.y)<y0||Math.min(a.y,b.y)>y1)continue;
+      search.edges[e.id]=e;search.nodes[a.id]=a;search.nodes[b.id]=b;
+    }
+  }
+  const originalBridges=shape?Object.values(search.edges).filter(e=>isBridge(e.kind)):[];
   const added = new Set<number>();
   const splits = new Map<number, number[]>();
   const origins = new Map<number, number>();
   const onSplit = (id: number, second: number) => {
+    search.edges[id]=g.edges[id];search.edges[second]=g.edges[second];
+    const node=g.edges[id].b;search.nodes[node]=g.nodes[node];
     if (added.has(id)) {
       added.add(second);
       return;
@@ -231,26 +311,41 @@ export function addRoad(
   };
   let prev: number | null = null;
   for (let i = 0; i + 1 < pts.length; i++) {
-    const a: number = prev ?? nodeAt(g, pts[i], snapTol, onSplit);
-    const b = nodeAt(g, pts[i + 1], snapTol, onSplit);
+    // Do not turn a dry bank approach into a junction in the middle of a bridge.
+    if (shape) for (const p of [pts[i], pts[i+1]]) for (const e of originalBridges) {
+      const c = graph.nodes[e.a], d = graph.nodes[e.b], q = project(p[0],p[1],c.x,c.y,d.x,d.y);
+      const bank=[c,d].some(n=>banks!.has(n.id)&&dist(p[0],p[1],n.x,n.y)<=epsi);
+      if (!bank && dist(p[0],p[1],q.x,q.y) <= (ROAD_KINDS[kind].width+ROAD_KINDS[e.kind].width)*.5)
+        return fail(tr("Соединяйте дорогу с берегом, не с пролётом моста", "Connect to the bank, not the bridge span"));
+    }
+    const a: number = prev ?? nodeAt(g, pts[i], tol, onSplit, epsi,search);
+    const b = nodeAt(g, pts[i + 1], tol, onSplit, epsi,search);
     prev = b;
     const A = g.nodes[a];
     const B = g.nodes[b];
     const L = dist(A.x, A.y, B.x, B.y);
-    if (a === b || L < MIN_SEGMENT) return fail(tr("Слишком коротко", "Too short"));
+    if (a === b || L < (curve ? CURVE_MIN_PIECE : MIN_SEGMENT)) return fail(tr("Слишком коротко", "Too short"));
 
     let overlap = 0;
-    for (const e of Object.values(g.edges)) {
+    for (const e of Object.values(search.edges)) {
       if ((e.a === a && e.b === b) || (e.a === b && e.b === a)) return fail(OVERLAP_REASON);
-      overlap += overlapLength(A.x, A.y, B.x, B.y, e, g, overlapBand(kind, e.kind));
+      const l = overlapLength(A.x, A.y, B.x, B.y, e, g, overlapBand(kind, e.kind));
+      if (!curve) overlap += l;
+      else if (!added.has(e.id)) {
+        const c = g.nodes[e.a], d = g.nodes[e.b];
+        const el = dist(c.x,c.y,d.x,d.y) || 1;
+        const align = Math.abs((B.x-A.x)*(d.x-c.x)+(B.y-A.y)*(d.y-c.y))/(L*el);
+        if (align > .88) overlap = Math.max(overlap,l);
+      }
     }
-    if (overlap > MIN_SEGMENT) return fail(OVERLAP_REASON);
+    if (curve) curveOverlap += overlap;
+    if ((curve ? curveOverlap : overlap) > MIN_SEGMENT) return fail(OVERLAP_REASON);
 
     // Crossings with existing edges (endpoints are already nodes, so only interior ones count).
     const rx = B.x - A.x;
     const ry = B.y - A.y;
     const hits: { t: number; node: number }[] = [];
-    for (const id of Object.keys(g.edges).map(Number)) {
+    for (const id of Object.keys(search.edges).map(Number)) {
       const e = g.edges[id];
       if (e.a === a || e.a === b || e.b === a || e.b === b) continue;
       const C = g.nodes[e.a];
@@ -264,10 +359,12 @@ export function addRoad(
       const t = (cx * sy - cy * sx) / denom;
       const u = (cx * ry - cy * rx) / denom;
       const elen = Math.hypot(sx, sy);
-      if (t * L <= NODE_EPS || t * L >= L - NODE_EPS || u * elen < -0.01 || u * elen > elen + 0.01) continue;
+      if (t * L <= epsi || t * L >= L - epsi || u * elen < -(shape ? epsi : 0.01) || u * elen > elen + (shape ? epsi : 0.01)) continue;
+      if (shape && (isBridge(kind) || isBridge(e.kind))) return fail(tr("Соединение с мостом возможно на берегу", "A bridge can join roads only at the banks"));
+      if (curve && added.has(id)) return fail(OVERLAP_REASON);
       let node: number;
-      if (u * elen < NODE_EPS) node = e.a;
-      else if (u * elen > elen - NODE_EPS) node = e.b;
+      if (u * elen < epsi) node = e.a;
+      else if (u * elen > elen - epsi) node = e.b;
       else node = splitEdge(g, id, A.x + t * rx, A.y + t * ry, onSplit);
       if (node !== a && node !== b) hits.push({ t, node });
     }
@@ -275,6 +372,7 @@ export function addRoad(
     const chain = [a];
     for (const h of hits) if (chain[chain.length - 1] !== h.node) chain.push(h.node);
     if (chain[chain.length - 1] !== b) chain.push(b);
+    for (const n of chain.slice(path.length ? 1 : 0)) path.push([g.nodes[n].x,g.nodes[n].y]);
 
     let total = 0;
     const lens: number[] = [];
@@ -286,17 +384,17 @@ export function addRoad(
     }
     for (let k = 0; k + 1 < chain.length; k++) {
       const [p, q] = [chain[k], chain[k + 1]];
-      for (const e of Object.values(g.edges)) {
+      for (const e of Object.values(search.edges)) {
         if ((e.a === p && e.b === q) || (e.a === q && e.b === p)) return fail(OVERLAP_REASON);
       }
       const id = g.nextId++;
       added.add(id);
-      g.edges[id] = { id, a: p, b: q, kind, length: lens[k], labor: (laborPerSegment[i] * lens[k]) / total, done: 0 };
+      search.edges[id] = g.edges[id] = { id, a: p, b: q, kind, length: lens[k], labor: (laborPerSegment[i] * lens[k]) / total, done: 0, ...(curve && {curve:curveGroup}) };
       const perM = ROAD_KINDS[kind].stone;
       if (perM) g.edges[id].stone = perM * lens[k];
     }
   }
-  return { ok: true, graph: g, added: [...added], splits };
+  return { ok: true, graph: g, added: [...added], splits, path };
 }
 
 // Removes the edge and any node left without edges.
@@ -475,7 +573,7 @@ export function segmentCost(p: TerrainProfile, kind: RoadKind, spans?: Spans): S
   }
   const stone = (spec.stone ?? 0) * p.length;
   const span = longestSpan(p);
-  if (water && !spec.crossesWater) return { ok: false, reason: tr("Через воду нужен мост", "Crossing water needs a bridge"), labor, maxGrade, stone, span };
+  if ((water || p.ends?.includes("water")) && !spec.crossesWater) return { ok: false, reason: tr("Через воду нужен мост", "Crossing water needs a bridge"), labor, maxGrade, stone, span };
   // A bridge stands on both banks: its span is measured bank to bank, so it cannot end in the water and be carried on
   // by another one. Its deck runs straight between its ends (map/groundSeat.ts): that slope is its grade, not the banks'.
   if (spec.crossesWater && p.ends?.includes("water")) return { ok: false, reason: tr("Мост должен опираться на берега", "A bridge must rest on both banks"), labor, maxGrade, stone, span };
