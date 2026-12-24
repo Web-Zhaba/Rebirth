@@ -41,6 +41,11 @@ export function AboutDialog() {
       <p class="about-lead">{L("Rebirth — градостроительная игра на настоящей карте: основываешь поселение, ведёшь раскопки и смотришь, как оно растёт.", "Rebirth is a city-building game on the real map: you found a settlement, run digs and watch it grow.")}</p>
       <h3 class="about-sub">{L("Благодарности и лицензии", "Credits and licenses")}</h3>
       <ul class="about-list">
+        <li>
+          {L("Дальние маршруты: © участники OpenStreetMap (ODbL 1.0); федеральные данные NBI/USGS.", "Long-distance routes: © OpenStreetMap contributors (ODbL 1.0); NBI/USGS federal data.")}
+          {" "}<a href="./data/official-corridors/lakes.v1.json" download>{L("Данные маршрута", "Route data")}</a>
+          {" · "}<a href="./data/official-corridors/NOTICE.md" download>{L("Лицензия и источники", "License and sources")}</a>
+        </li>
         {LINKS.map((l) => (
           <li key={l.name}>
             {externalLinksAllowed ? <a href={l.href} target="_blank" rel="noopener">{l.name}</a> : l.name}

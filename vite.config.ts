@@ -19,6 +19,20 @@ function portalSdkTag(mode: string): Plugin {
   };
 }
 
+// The licensed geographic database is distributed separately, in its exact audited bytes.
+function officialCorridorData(): Plugin {
+  return {
+    name: "official-corridor-data",
+    apply: "build",
+    generateBundle() {
+      for (const name of ["lakes.v1.json", "NOTICE.md"]) {
+        const fileName = "data/official-corridors/" + name;
+        this.emitFile({ type: "asset", fileName, source: readFileSync(new URL("./" + fileName, import.meta.url)) });
+      }
+    },
+  };
+}
+
 // `~icons/<set>/<name>` imports compile to Preact components at build time (only used icons ship). Those virtual
 // .jsx modules are outside tsconfig, so esbuild needs the Preact JSX runtime spelled out here.
 export default defineConfig(({ mode }) => ({
@@ -31,7 +45,7 @@ export default defineConfig(({ mode }) => ({
   envDir: "env",
   // One release number on every portal; release-please bumps it in package.json.
   define: { __APP_VERSION__: JSON.stringify(version), ...(mode === "swiss-pilot" ? { "import.meta.env.VITE_PLATFORM": JSON.stringify("standalone") } : {}) },
-  plugins: [Icons({ compiler: "jsx", jsx: "preact" }), portalSdkTag(mode === "crazygames-full" ? "crazygames" : mode)],
+  plugins: [Icons({ compiler: "jsx", jsx: "preact" }), portalSdkTag(mode === "crazygames-full" ? "crazygames" : mode), officialCorridorData()],
   esbuild: { jsx: "automatic", jsxImportSource: "preact" },
   // Agent worktrees under .claude/ hold other copies of src/; perf/bench/ measures instead of asserting and runs on its
   // own (`npx vitest run --config vitest.perf.config.ts`), so it stays out of the suite.

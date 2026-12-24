@@ -57,6 +57,13 @@ const errors = [];
 const rel = (p) => relative(dir, p).replaceAll("\\", "/");
 
 if (!files.some((p) => rel(p) === "index.html")) errors.push("index.html is not at the archive root");
+for (const name of ["lakes.v1.json", "NOTICE.md"]) {
+  const file = "data/official-corridors/" + name;
+  const path = files.find(p => rel(p) === file);
+  if (!path || !readFileSync(path).equals(readFileSync(new URL("../" + file, import.meta.url)))) {
+    errors.push("Missing or altered licensed data: " + file);
+  }
+}
 
 const total = files.reduce((n, p) => n + statSync(p).size, 0);
 if (rules.maxBytes && total > rules.maxBytes) errors.push(`unpacked size ${(total / MB).toFixed(1)} MB is over ${rules.maxBytes / MB} MB`);
