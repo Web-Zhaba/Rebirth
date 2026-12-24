@@ -302,7 +302,7 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     if (starVisibility > 0.001 && celestial.settings.y > 0.0) {
       let extinction = mix(t * t, mix(t, vec3f(t.r), 0.7), low);
       let lunarBloom = 1.0 - 0.65 * celestial.moonSun.w * moonVisible / (1.0 + 95.0 * moonDist * moonDist);
-      c += starField(d, pixel) * extinction * (starVisibility * lunarBloom * (1.0 + 0.52 * localNight));
+      c += starField(d, pixel, localNight) * extinction * (starVisibility * lunarBloom * (1.0 + 0.52 * localNight));
     }
     if (celestial.meteorHead.w > 0.0 && dark > 0.12 && low > 0.0) {
       let clearNight = clear * clear * (1.0 - clamp(max(weather.front.w, weather.shadow.w), 0.0, 1.0));

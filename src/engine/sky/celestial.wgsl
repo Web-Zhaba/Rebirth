@@ -42,7 +42,7 @@ fn celestialBin(d: vec3f) -> u32 {
   return (face * STAR_GRID + cell.y) * STAR_GRID + cell.x;
 }
 
-fn starField(d: vec3f, pixel: f32) -> vec3f {
+fn starField(d: vec3f, pixel: f32, groundNight: f32) -> vec3f {
   let j = vec3f(dot(d, celestial.eqX.xyz), dot(d, celestial.eqY.xyz), dot(d, celestial.eqZ.xyz));
   let i = celestialBin(j);
   let stop = starBins[i + 1u];
@@ -56,9 +56,12 @@ fn starField(d: vec3f, pixel: f32) -> vec3f {
       let bv = f32(star.photometry & 1023u) * 0.005 - 0.5;
       let size = clamp((4.5 - mag) / 5.0, 0.0, 1.0);
       let sigma = clamp(pixel * (0.56 + size * 0.50), 0.00016, 0.0038);
-      let relative = r2 / (sigma * sigma);
-      let core = exp(-0.75 * relative);
-      let halo = 0.09 * size * size * exp(-0.11 * relative);
+      // Under a bright local sky, resolve the brightest catalogue points a little wider.
+      // Fainter than magnitude 3.8, the original point spread and energy stay unchanged.
+      let resolved = (1.0 - smoothstep(1.25, 3.8, mag)) * groundNight;
+      let relative = r2 / (sigma * sigma * (1.0 + 1.15 * resolved));
+      let core = (1.0 + 0.30 * resolved) * exp(-0.75 * relative);
+      let halo = (0.09 * size * size + 0.065 * resolved) * exp(-0.11 * relative);
       let cool = mix(vec3f(0.51, 0.70, 1.0), vec3f(1.0), smoothstep(-0.32, 0.30, bv));
       let colour = mix(cool, vec3f(1.0, 0.60, 0.34), smoothstep(0.45, 1.95, bv));
       light += colour * (core + halo) * 1.60 * exp2(-0.74 * (mag + 0.5));
