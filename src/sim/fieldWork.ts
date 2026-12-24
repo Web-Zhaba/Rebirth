@@ -1,3 +1,4 @@
+import { isCleared } from "./clearing";
 import { BUILDINGS } from "./buildings";
 import {
   FIELD_WORK_PROFILES,
@@ -100,6 +101,38 @@ export function pendingFieldWorkKeys(sim: Pick<SimState, "buildings" | "zones">)
   return [...keys];
 }
 
+type SpotState = Pick<SimState, "roads" | "buildings" | "zones" | "clearings">;
+type SpotEntry = { template: string; cx: number; cy: number; points: [number, number][] };
+type SpotLayout = { signature: string; byLot: WeakMap<Building["lot"], SpotEntry> };
+// A weak owner only scopes storage: equality of the geometry, not object identity,
+// decides reuse. Neither old worlds nor demolished workplaces are retained.
+const spotLayouts = new WeakMap<SimState["zones"]["fields"], SpotLayout>();
+
+function clearCandidates(sim: SpotState, b: Pick<Building, "lot" | "template">, profile: FieldWorkProfile): [number, number][] {
+  // The exact inputs of isSpotClearOfTown. Do not rely on zones.rev: it does not
+  // cover buildings or every road edit. Keep terrain, site caps and live patches out.
+  const signature = JSON.stringify([
+    Object.values(sim.roads.edges).map(e => {
+      const a = sim.roads.nodes[e.a], z = sim.roads.nodes[e.b];
+      return [e.kind, a.x, a.y, z.x, z.y];
+    }),
+    Object.values(sim.buildings).map(({ lot }) => [lot.cx, lot.cy, lot.angle, lot.w, lot.d]),
+    sim.zones.fields.map(f => f.pts), sim.clearings.filter(isCleared).map(c => c.pts),
+  ]);
+  let layout = spotLayouts.get(sim.zones.fields);
+  if (!layout || layout.signature !== signature) {
+    layout = { signature, byLot: new WeakMap() };
+    spotLayouts.set(sim.zones.fields, layout);
+  }
+  const { cx, cy } = b.lot;
+  const entry = layout.byLot.get(b.lot);
+  if (entry && entry.template === b.template && entry.cx === cx && entry.cy === cy) return entry.points;
+  const points = fieldWorkCandidates(b).filter(([x, y]) => profile.isClearSpot(sim, x, y));
+  layout.byLot.set(b.lot, { template: b.template, cx, cy, points });
+  return points;
+}
+
+
 /** Candidate spots around `b` that pass town-clearance and terrain checks (when sampled). */
 export function validFieldSpots(
   sim: Pick<SimState, "roads" | "buildings" | "zones" | "clearings">,
@@ -107,12 +140,11 @@ export function validFieldSpots(
 ): [number, number][] {
   const profile = fieldWorkProfileOf(b);
   if (!profile) return [];
-  const clear = fieldWorkCandidates(b).filter(([x, y]) => profile.isClearSpot(sim, x, y));
+  const clear = clearCandidates(sim, b, profile);
   const hasTerrain = clear.some(([x, y]) => Boolean(sim.zones.terrain[qkey(x, y)]));
-  if (hasTerrain) {
-    return clear.filter(([x, y]) => profile.isTerrainSpot(sim, x, y));
-  }
-  return clear.slice(0, profile.fallbackSpotCap(b));
+  const spots = hasTerrain ? clear.filter(([x, y]) => profile.isTerrainSpot(sim, x, y)) : clear.slice(0, profile.fallbackSpotCap(b));
+  // Public callers receive independent coordinates, not writable aliases into the cache.
+  return spots.map(([x, y]) => [x, y]);
 }
 
 /** Live field-work stats and yield factor for a field-work building. */

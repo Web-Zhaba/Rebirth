@@ -504,3 +504,54 @@ describe("fieldWork simulation (fishing & boats)", () => {
     expect(winter.trips.some((t) => t.kind === "walk" && t.midday)).toBe(true);
   });
 });
+
+// A live oracle: the pre-cache computation, using the current rules for both trades.
+function uncachedSpots(s: SimState, b: Building): [number, number][] {
+  const p = b.template === "fisher" ? FIELD_WORK_PROFILES.fishing : FIELD_WORK_PROFILES.forestry;
+  const clear = fieldWorkCandidates(b).filter(([x, y]) => p.isClearSpot(s, x, y));
+  return clear.some(([x, y]) => s.zones.terrain[qkey(x, y)])
+    ? clear.filter(([x, y]) => p.isTerrainSpot(s, x, y)) : clear.slice(0, p.fallbackSpotCap(b));
+}
+
+describe("candidate geometry, independent of production and save state", () => {
+  it("observes construction, demolition, rotation, road width and moved road endpoints, even in place", () => {
+    const s = makeSim(), b = s.buildings[1];
+    const check = () => { const pts = validFieldSpots(s, b); expect(pts).toEqual(uncachedSpots(s,b)); return pts; };
+    const [x,y] = check()[0], target = [x,y];
+    const blocker = makeBuilding("izba", 2, x, y);
+    s.buildings[2] = blocker; expect(check()).not.toContainEqual(target);
+    blocker.lot.angle = .75; blocker.lot.w += 2; blocker.lot.cx += 7; check();
+    delete s.buildings[2]; expect(check()).toContainEqual(target);
+    const road = addRoad(s.roads, [[x-12,y],[x+12,y]], "dirt", 1, [0]);
+    if (!road.ok) throw Error(road.reason);
+    s.roads = road.graph; expect(check()).not.toContainEqual(target);
+    const e = s.roads.edges[road.added[0]]; e.kind = "stone"; check();
+    s.roads.nodes[e.a].y += 52; s.roads.nodes[e.b].y += 52; expect(check()).toContainEqual(target);
+    delete s.roads.edges[e.id]; check();
+  });
+
+  it("tracks fields and completed clearings, but never caches the terrain verdict or a site fallback", () => {
+    const s=makeSim(), b=s.buildings[1], f=makeBuilding("fisher", 3, 100,20,{forest:0,water:.7,rock:0});
+    const check=()=>{ for(const z of [b,f]) expect(validFieldSpots(s,z)).toEqual(uncachedSpots(s,z)); };
+    const [x,y]=validFieldSpots(s,b)[0];
+    const pts: [number,number][]=[[x-5,y-5],[x+5,y-5],[x+5,y+5],[x-5,y+5]];
+    s.zones.fields.push({id:83,pts,area:100}); check();
+    pts[0][0]-=20; check(); s.zones.fields.pop(); check();
+    const c={id:803,pts,area:100,forest:1,done:0,labor:10};
+    s.clearings.push(c);check(); c.done=10; check(); s.clearings.pop();check();
+    s.zones.terrain[qkey(x,y)]={land:"forest",slope:0};check();
+    s.zones.terrain[qkey(x,y)].land="water";check();s.zones.terrain={};
+    b.site={forest:.15,water:0,rock:0};check();
+  });
+
+  it("does not share mutable output, confuse cities, or store cache data in saves", () => {
+    const s=makeSim(), other=makeSim(), b=s.buildings[1];
+    other.zones.fields=s.zones.fields; other.buildings[2]=makeBuilding("izba",2,120,40);
+    const untouched=JSON.stringify(s),expected=uncachedSpots(s,b);
+    validFieldSpots(s,b)[0][0]+=999;
+    expect(validFieldSpots(other,other.buildings[1])).toEqual(uncachedSpots(other,other.buildings[1]));
+    expect(validFieldSpots(s,b)).toEqual(expected); expect(JSON.stringify(s)).toBe(untouched);
+    const restored=parseSave(JSON.parse(JSON.stringify({version:4,city,sim:s})),NOW)!.sim;
+    expect(validFieldSpots(restored,restored.buildings[1])).toEqual(uncachedSpots(restored,restored.buildings[1]));
+  });
+});
