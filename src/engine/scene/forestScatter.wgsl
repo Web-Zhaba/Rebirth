@@ -45,6 +45,7 @@ struct Scatter {
   viewProj: mat4x4f,       // the frame's, eye-relative
   occl: vec4f,             // x near plane (m), y tan half fov x, z tan half fov y, w Hi-Z levels (0: no occlusion test)
   hizSize: vec4f,          // xy Hi-Z level 0 size (texels)
+  jobShift: vec4f,         // original job eye minus current eye, in metres
 };
 
 @group(0) @binding(0) var<uniform> sc: Scatter;
@@ -345,7 +346,7 @@ fn candidate(idx: u32) -> u32 {
   }
   // the tile's own up (east x south points down): the target's leans by the distance to it, metres at mountain heights
   let up = normalize(cross(job.south, job.east));
-  var p = job.corner + job.east * uv.x + job.south * uv.y + up * (ground - select(sc.near.z, 0.0, cliff));
+  var p = job.corner + sc.jobShift.xyz + job.east * uv.x + job.south * uv.y + up * (ground - select(sc.near.z, 0.0, cliff));
   let d = length(p);
   let far = select(sc.far[g], job.misc.y, cliff);
   if (d > far) {

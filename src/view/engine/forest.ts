@@ -69,6 +69,7 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
   // The mask: rebuilt (on the next frame) when anything that shapes it changes.
   const ruins = computed(() => (ruinsShown.value ? (oldWorld.value?.foundations ?? null) : null));
   let dirty = true;
+  let maskReady=false;
   effect(() => {
     void frame.value;
     void buildingSet.value; // lots never move: only a building that appears or goes changes the mask
@@ -95,7 +96,12 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
       dirty = false;
       const tf = frame.peek();
       const mask = tf ? buildMask(tf, ruins.peek(), pins) : null;
-      meadow.setMask(engine.device, forest.setMask(mask), mask?.box ?? null);
+      const version=forest.maskVersion;
+      const texture=forest.setMask(mask);
+      if(version!==forest.maskVersion || !maskReady) {
+        meadow.setMask(engine.device,texture,mask?.box??null);
+        maskReady=true;
+      }
     }
     const s = engine.state;
     const zoom = Math.log2(mppAtZoom(0, s.lat) / engine.metersPerPixel());

@@ -12,7 +12,8 @@ import { createShader } from "../gpu/wgsl";
 import { SHADOW_DEPTH, type ShadowMap } from "../shadow/shadowMap";
 import { COVER_BLOCKS, COVER_CHANNELS, DRAPE_SIZE } from "../bake/drape";
 import { samplePage } from "../bake/terrarium";
-import type { Resident } from "../terrain/drapePages";
+import type { Page } from "../terrain/heightPages";
+import { habitatReach, type HabitatResident as Resident } from "../terrain/habitatPages";
 import { EXAGGERATION, NO_PAGE, type Terrain } from "../terrain/terrain";
 import { COVER_TABLE, DETAIL_KINDS, DETAIL_SIZE, DETAIL_SPACING, RUIN_ADD, TREE_SPACING } from "../../world/forestMix";
 import { SPECIES, TREE_KINDS } from "../../world/trees";
@@ -103,7 +104,7 @@ const SINK = 0.3; // m below the ground, so a slope does not show a floating roo
 const TILE_SLACK = 150; // m added to a tile's bounding sphere for its trees
 const JOB_WORDS = 44;
 const COVER_IDS = COVER_TABLE.length + 1;
-const UNIFORM_FLOATS = 5 * 4 + 4 + 4 + 4 + 4 + 4 + SLOTS * 4 + COVER_IDS * 4 + gpuProfiles.length * 4 + 4 + 3 * 4 + 16 + 4 + 4;
+const UNIFORM_FLOATS = 5 * 4 + 4 + 4 + 4 + 4 + 4 + SLOTS * 4 + COVER_IDS * 4 + gpuProfiles.length * 4 + 4 + 3 * 4 + 16 + 4 + 4 + 4;
 const COUNTERS = SLOTS + 2; // draw counts, then frustum-culled and occluded candidates
 const STATS_MS = 250;
 const LOOK_FLOATS = 8 * 4 + FOREST_KINDS * 4 * 4 + 4;
@@ -155,7 +156,7 @@ export interface ForestCulling {
 
 interface TileInfo extends TileFrame {
   forest?: ReturnType<typeof tileForest>;
-  coverVersion?: number;
+  coverKey?: number;
   shares?: number[];
   seed: number;
   lo: number; // drawn height range over the tile (0..0 until a page covers it)
@@ -188,7 +189,7 @@ export interface JobsKey {
   maskEpoch: number;
   maskBox: number[] | null; // 4, the game mask's box
   heights: number; // terrain.ranges.version(): which height pages the tiles read
-  drapeVersion: number; // changes on upload, even when replacing a layer in a full pool
+  habitatVersion: number; // changes when a stable habitat page arrives or replaces another
 }
 
 export function emptyJobsKey(): JobsKey {
@@ -206,7 +207,7 @@ export function emptyJobsKey(): JobsKey {
     maskEpoch: -1,
     maskBox: null,
     heights: -1,
-    drapeVersion: -1,
+    habitatVersion: -1,
   };
 }
 
@@ -224,7 +225,7 @@ export function sameJobsKey(a: JobsKey, b: JobsKey): boolean {
     a.occlusion !== b.occlusion ||
     a.maskEpoch !== b.maskEpoch ||
     a.heights !== b.heights ||
-    a.drapeVersion !== b.drapeVersion
+    a.habitatVersion !== b.habitatVersion
   )
     return false;
   for (let i = 0; i < 3; i++) if (a.eye[i] !== b.eye[i]) return false;
@@ -234,6 +235,31 @@ export function sameJobsKey(a: JobsKey, b: JobsKey): boolean {
   if (!m !== !n) return false;
   if (m && n) for (let i = 0; i < 4; i++) if (m[i] !== n[i]) return false;
   return true;
+}
+
+// Keep jobs in world space for tiny camera moves. Culling still runs with current
+// view uniforms; a guard in prepare covers the small accumulated translation/rotation.
+export function reusableJobsKey(a: JobsKey, b: JobsKey): boolean {
+  if (a.tanHalfY!==b.tanHalfY || a.aspect!==b.aspect || a.viewportH!==b.viewportH ||
+      a.growOn!==b.growOn || a.hasLook!==b.hasLook || a.occlusion!==b.occlusion ||
+      a.maskEpoch!==b.maskEpoch || a.heights!==b.heights || a.habitatVersion!==b.habitatVersion) return false;
+  if (!a.maskBox!==!b.maskBox || (a.maskBox && b.maskBox && a.maskBox.some((v,i)=>v!==b.maskBox![i]))) return false;
+  if (Math.abs(a.eyeAboveGround-b.eyeAboveGround)>4 || Math.abs(a.near-b.near)>1 ||
+      Math.hypot(a.eye[0]-b.eye[0],a.eye[1]-b.eye[1],a.eye[2]-b.eye[2])>4) return false;
+  // Rotation-only view-projection. Compare its basis vectors in unit lengths, not
+  // the near/depth coefficients, which move continuously in a zoom.
+  for (const row of [0,1,3]) {
+    const n=Math.hypot(b.viewProj[row],b.viewProj[row+4],b.viewProj[row+8]) || 1;
+    const d=Math.hypot(a.viewProj[row]-b.viewProj[row],a.viewProj[row+4]-b.viewProj[row+4],a.viewProj[row+8]-b.viewProj[row+8])/n;
+    if(d>0.009) return false; // about half a degree; 108 m at 12 km
+  }
+  return true;
+}
+
+export function sameForestMask(a: ForestMask|null,b: ForestMask|null): boolean {
+  return a===b || (!!a && !!b && a.width===b.width && a.height===b.height &&
+    a.box.every((v,i)=>v===b.box[i]) && a.rgba.length===b.rgba.length &&
+    a.rgba.every((v,i)=>v===b.rgba[i]));
 }
 
 // Snapshot a probe into the key the buffer was built from (both are preallocated: a frame allocates nothing).
@@ -251,7 +277,7 @@ export function copyJobsKey(into: JobsKey, from: JobsKey): void {
   into.maskEpoch = from.maskEpoch;
   into.maskBox = from.maskBox ? [...from.maskBox] : null;
   into.heights = from.heights;
-  into.drapeVersion = from.drapeVersion;
+  into.habitatVersion = from.habitatVersion;
 }
 
 // FNV-1 over the job table's words, for the caster version: only run when the table was rebuilt.
@@ -340,6 +366,7 @@ export class Forest implements Drawable {
   private jobsDirty = true; // the table's words changed: hash them again (noteCasters)
   private keyValid = false;
   private readonly key: JobsKey = emptyJobsKey(); // what the job table in the buffer was built from
+  private readonly previousView: JobsKey = emptyJobsKey();
   private readonly probe: JobsKey = emptyJobsKey(); // what this frame would build it from
   private treeFar = 0;
   private readonly grassCoverage: GrassScatterTile[] = [];
@@ -464,14 +491,22 @@ export class Forest implements Drawable {
 
   // The game's mask, or null where there is no town.
   setMask(mask: ForestMask | null): GPUTexture {
-    this.maskTexture.destroy();
-    this.maskTexture = this.createMask(mask);
+    if (sameForestMask(this.maskCpu,mask)) return this.maskTexture;
+    const width=mask?.width??1, height=mask?.height??1;
+    if(this.maskTexture.width===width && this.maskTexture.height===height) {
+      this.device.queue.writeTexture({texture:this.maskTexture},mask?.rgba??new Uint8Array(4),{bytesPerRow:width*4},[width,height]);
+    } else {
+      this.maskTexture.destroy();
+      this.maskTexture=this.createMask(mask);
+      this.scatterGroup=null;
+    }
     this.maskCpu = mask;
     this.maskBox = mask?.box ?? null;
     this.maskEpoch++;
-    this.scatterGroup = null;
     return this.maskTexture;
   }
+
+  get maskVersion(): number { return this.maskEpoch; }
 
   // Evaluate the same near-field scatter as the GPU. Collision only needs tree centres;
   // for picking, also reconstruct the instance transform of the actual rendered mesh.
@@ -501,7 +536,7 @@ export class Forest implements Drawable {
         if (dx === 1 && (1 - u0) * baseTile.width >= edgeMargin) continue;
         const tx = (((baseTx + dx) % n) + n) % n;
         const t = dx === 0 && dy === 0 ? baseTile : this.tile(tx, ty);
-        const coverPage = this.terrain.drape.best(z, tx, ty);
+        const coverPage = this.terrain.habitat.best(z, tx, ty);
         if (!coverPage) continue;
         const grid = Math.max(8, Math.round(t.width / TREE_SPACING));
         const localU = f.x - (baseTx + dx);
@@ -516,7 +551,8 @@ export class Forest implements Drawable {
         const cOffX = (tx - coverPage.x * kScale) / kScale;
         const cOffY = (ty - coverPage.y * kScale) / kScale;
         const cScale = 1 / kScale;
-        const heightPage = withMesh ? this.terrain.pages.best(z, tx, ty) : null;
+        const heightPage = this.terrain.pages.best(z, tx, ty);
+        if (!heightPage || heightPage.z < 8) continue;
 
         for (let cj = cj0; cj <= cj1; cj++) {
           for (let ci = ci0; ci <= ci1; ci++) {
@@ -636,10 +672,15 @@ export class Forest implements Drawable {
 
   update(view: CameraView, engine: Engine): void {
     this.eye = view.eye;
+    const geo = ecefToGeodetic(view.eye);
+    const active=this.grow>0 && !!this.look && view.eyeAboveGround<TREE_FAR_CAP;
+    this.terrain.habitat.update(geo.lat,geo.lng,view.eyeAboveGround,active);
     this.noteKey(view);
     // A camera standing still over settled pages would build the same job table as last frame: skip the tile walk, the
     // thinning and the caster hash (0.25-0.3 ms a frame, perf/reports/gfx.md 1.1) and keep the table and its counts.
-    const jobsChanged = !this.keyValid || !sameJobsKey(this.probe, this.key);
+    const viewChanged = !sameJobsKey(this.probe,this.previousView);
+    if(viewChanged)copyJobsKey(this.previousView,this.probe);
+    const jobsChanged = !this.keyValid || !reusableJobsKey(this.probe, this.key);
     if (jobsChanged) {
       this.keyValid = true;
       copyJobsKey(this.key, this.probe);
@@ -653,7 +694,7 @@ export class Forest implements Drawable {
     }
     const axes = enuAt(engine.state.lat, engine.state.lng);
     const reach = shadowReach(engine, axes.up);
-    const dirty = this.visibility.changed(jobsChanged, this.grow, reach, this.hiz.version,
+    const dirty = this.visibility.changed(jobsChanged || viewChanged, this.grow, reach, this.hiz.version,
       this.occlusion ? this.terrain.depthVersion : 0, this.occlusion ? engine.drawables : []);
     if (dirty) {
       this.scatterDirty = true;
@@ -684,7 +725,7 @@ export class Forest implements Drawable {
     else if (k.maskBox) for (let i = 0; i < 4; i++) k.maskBox[i] = m[i];
     else k.maskBox = [m[0], m[1], m[2], m[3]];
     k.heights = this.terrain.ranges.version?.() ?? 0;
-    k.drapeVersion = this.terrain.drape.version;
+    k.habitatVersion = this.terrain.habitat.version;
   }
 
   // The shadow pass draws the instances last frame's scatter made, so a change of them reaches it one frame later: the
@@ -715,7 +756,7 @@ export class Forest implements Drawable {
     this.grassCoverageVersion++;
     if (this.grow <= 0 || !this.look) return;
     const eyeGeo = ecefToGeodetic(view.eye);
-    const treeFar = vegetationReach(view, Math.max(...SPECIES.map((_, i) => this.kinds[i].tall)), TREE_FAR_CAP);
+    const treeFar = vegetationReach(view, Math.max(...SPECIES.map((_, i) => this.kinds[i].tall)), habitatReach(eyeGeo.lat,TREE_FAR_CAP));
     const detailFar = DETAIL_KINDS.map((_, i) => vegetationReach(view, this.kinds[SPECIES.length + i].tall, DETAIL_FAR_CAP));
     const cliffFar = vegetationReach(view, 1.5, CLIFF_ROCK_CAP);
     const maxFar = Math.max(treeFar, cliffFar, ...detailFar);
@@ -729,7 +770,7 @@ export class Forest implements Drawable {
     const at = lngLatToTile(eyeGeo.lng, eyeGeo.lat, z);
     const width = (2 * Math.PI * 6378137 * Math.cos((eyeGeo.lat * Math.PI) / 180)) / n;
     const span = Math.ceil(maxFar / width) + 1;
-    type Want = { tile: TileInfo; cover: Resident; keep: number; x: number; y: number; group: number; grid: number; d: number; dMin: number; n: number; cliffFar?: number };
+    type Want = { tile: TileInfo; cover: Resident; height: Page; keep: number; x: number; y: number; group: number; grid: number; d: number; dMin: number; n: number; cliffFar?: number };
     const trees: Want[] = [];
     const details: Want[] = [];
     const mask = this.maskBox;
@@ -757,16 +798,20 @@ export class Forest implements Drawable {
         const c: Vec3 = [t.centre[0] + t.up[0] * h - view.eye[0], t.centre[1] + t.up[1] * h - view.eye[1], t.centre[2] + t.up[2] * h - view.eye[2]];
         const d = Math.sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
         const dMin = Math.max(1, d - radius);
-        if (dMin > maxFar) continue;
+        if (dMin > maxFar + 5) continue;
+        // Build the table against a conservative guard for the half-degree / four-metre
+        // motion permitted by reusableJobsKey. The GPU still culls at the exact current view.
         const margin = tileMargin(planes, c, radius);
-        if (!margin) continue;
-        const cover = this.terrain.drape.best(z, tx, ty);
+        if (!margin && !tileMargin(planes,c,radius+120)) continue;
+        const cover = this.terrain.habitat.best(z, tx, ty);
         if (!cover) continue;
+        const height=this.terrain.pages.best(z,tx,ty);
+        if(!height || height.z<8) continue; // never scatter floating trees on a continent-level DEM
         const forest = (t.forest ??= tileForest(this.biomeMap, tx, ty));
         const ruins = mask !== null && tx0 / n < mask[2] && (tx0 + 1) / n > mask[0] && ty / n < mask[3] && (ty + 1) / n > mask[1];
-        if (t.coverVersion !== this.probe.drapeVersion) {
+        if (t.coverKey !== cover.key) {
           t.shares = blockShares(cover, tx, ty);
-          t.coverVersion = this.probe.drapeVersion;
+          t.coverKey = cover.key;
         }
         const coverMix = t.shares!;
         if (coverMix[4] > 0 && dMin < treeFar) {
@@ -776,7 +821,7 @@ export class Forest implements Drawable {
         if (tree > 0 && dMin < treeFar) {
           const grid = Math.max(8, Math.round(t.width / TREE_SPACING));
           const weight = budgetWeight(margin, radius, treeFar, d);
-          trees.push({ tile: t, cover, x: tx0, y: ty, group: 0, grid, d, dMin, n: grid * grid * tree * weight, keep: 1 });
+          trees.push({ tile: t, cover, height, x: tx0, y: ty, group: 0, grid, d, dMin, n: grid * grid * tree * weight, keep: 1 });
         }
         DETAIL_KINDS.forEach((kind, i) => {
           const add = ruins ? RUIN_ADD[kind] : 0;
@@ -784,13 +829,13 @@ export class Forest implements Drawable {
           const grid = Math.max(8, Math.round(t.width / DETAIL_SPACING[kind]));
           const weight = budgetWeight(margin, radius, detailFar[i], d);
           const share = Math.max(coverMix[i + 1], add * 0.05);
-          details.push({ tile: t, cover, x: tx0, y: ty, group: 1 + i, grid, d, dMin, n: grid * grid * share * weight, keep: 1 });
+          details.push({ tile: t, cover, height, x: tx0, y: ty, group: 1 + i, grid, d, dMin, n: grid * grid * share * weight, keep: 1 });
         });
         if (dMin < cliffFar && cliffRockTile(t.lo, t.hi, EXAGGERATION)) {
           const grid = Math.max(8, Math.round(t.width / CLIFF_ROCK_SPACING));
           const weight = budgetWeight(margin, radius, cliffFar, d);
           // Even a fully exposed tile keeps at most 72% of its cells.
-          details.push({ tile: t, cover, x: tx0, y: ty, group: 3, grid, d, dMin, n: grid * grid * 0.72 * weight, keep: 1, cliffFar });
+          details.push({ tile: t, cover, height, x: tx0, y: ty, group: 3, grid, d, dMin, n: grid * grid * 0.72 * weight, keep: 1, cliffFar });
         }
       }
 
@@ -833,7 +878,7 @@ export class Forest implements Drawable {
       words[o + 12] = stride;
       words[o + 13] = w.group;
       words[o + 14] = w.cliffFar ? (t.seed ^ 0x9e3779b9) >>> 0 : t.seed;
-      const hp = this.terrain.pages.best(z, tx, w.y);
+      const hp = w.height;
       words[o + 15] = hp ? hp.layer : NO_PAGE;
       const cp = w.cover;
       words[o + 16] = cp.layer;
@@ -899,6 +944,7 @@ export class Forest implements Drawable {
     const hz = this.hiz.texture;
     put(view.near, view.tanHalfY * view.aspect, view.tanHalfY, this.occlusion && hz ? this.hiz.levels : 0);
     put(hz?.width ?? 1, hz?.height ?? 1, 0, 0);
+    put(this.key.eye[0]-view.eye[0],this.key.eye[1]-view.eye[1],this.key.eye[2]-view.eye[2],0);
     if (k !== UNIFORM_FLOATS) throw new Error(`forest uniform out of step with forestScatter.wgsl: ${k}`);
     this.device.queue.writeBuffer(this.uniform, 0, d);
   }
@@ -935,7 +981,7 @@ export class Forest implements Drawable {
         { binding: 2, resource: { buffer: this.instances } },
         { binding: 3, resource: { buffer: this.counts } },
         { binding: 5, resource: this.terrain.pages.texture.createView({ dimension: "2d-array" }) },
-        { binding: 6, resource: this.terrain.drape.cover.createView({ dimension: "2d-array" }) },
+        { binding: 6, resource: this.terrain.habitat.texture.createView({ dimension: "2d-array" }) },
         { binding: 7, resource: this.maskTexture.createView() },
         { binding: 8, resource: this.hiz.texture!.createView() },
         { binding: 9, resource: { buffer: this.choices } },

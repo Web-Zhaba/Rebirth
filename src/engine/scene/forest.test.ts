@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { coverIdOf } from "../../world/forestMix";
-import { CLIFF_COVER_MASK, CLIFF_ROCK_CAP, CLIFF_ROCK_MAX_SIZE, CLIFF_ROCK_MIN_SIZE, CLIFF_STONE_MASK, talusSnowline, cliffRockTile, copyJobsKey, dropOldest, emptyJobsKey, hashWords, sameJobsKey, type JobsKey } from "./forest";
+import { CLIFF_COVER_MASK, CLIFF_ROCK_CAP, CLIFF_ROCK_MAX_SIZE, CLIFF_ROCK_MIN_SIZE, CLIFF_STONE_MASK, talusSnowline, cliffRockTile, copyJobsKey, dropOldest, emptyJobsKey, hashWords, reusableJobsKey, sameForestMask, sameJobsKey, type JobsKey } from "./forest";
 
 // The gate that keeps the forest from rebuilding the same job table every frame (forest.ts update): its parts must see
 // every input, or a change under a standing camera would never reach the scatter.
@@ -20,7 +20,7 @@ const filled = (): JobsKey => {
   k.maskEpoch = 3;
   k.maskBox = [0.5, 0.4, 0.6, 0.5];
   k.heights = 4021;
-  k.drapeVersion = 900;
+  k.habitatVersion = 900;
   return k;
 };
 
@@ -83,7 +83,7 @@ describe("the forest's frame key", () => {
       "mask box": (k) => (k.maskBox![2] = 0.66),
       "mask dropped": (k) => (k.maskBox = null),
       heights: (k) => (k.heights += 1),
-      drapeVersion: (k) => (k.drapeVersion += 1),
+      habitatVersion: (k) => (k.habitatVersion += 1),
     };
     for (const [what, mutate] of Object.entries(change)) {
       const b = filled();
@@ -106,12 +106,12 @@ describe("the forest's frame key", () => {
     probe.eye[0] += 25;
     probe.viewProj[15] += 1e-4;
     probe.maskBox![0] = 0.9;
-    probe.drapeVersion = 7;
+    probe.habitatVersion = 7;
     expect(sameJobsKey(probe, key)).toBe(false);
     expect(key.eye[0]).toBe(4300000);
     expect(key.viewProj[15]).toBeCloseTo(15 * 0.0125 + 0.3, 12);
     expect(key.maskBox).toEqual([0.5, 0.4, 0.6, 0.5]);
-    expect(key.drapeVersion).toBe(900);
+    expect(key.habitatVersion).toBe(900);
   });
 });
 
@@ -158,5 +158,25 @@ describe("dropOldest", () => {
     dropOldest(m, 2);
     expect(m.has(0)).toBe(true); // used last, so it is not the one dropped
     expect(m.has(1)).toBe(false);
+  });
+});
+
+describe("anchored job reuse",()=>{
+  it("accepts a few metres of camera motion but not accumulated motion or changed habitat",()=>{
+    const a=filled(),b=filled();
+    b.eye[0]+=2;
+    expect(reusableJobsKey(a,b)).toBe(true);
+    expect(sameJobsKey(a,b)).toBe(false); // GPU culling still uses the new eye
+    b.eye[0]+=4;expect(reusableJobsKey(a,b)).toBe(false);
+    b.eye[0]=a.eye[0]; b.habitatVersion++;expect(reusableJobsKey(a,b)).toBe(false);
+    b.habitatVersion=a.habitatVersion;b.maskEpoch++;expect(reusableJobsKey(a,b)).toBe(false);
+  });
+  it("does not invalidate GPU resources for byte-identical masks",()=>{
+    const a={rgba:new Uint8Array([0,2,4,0]),width:1,height:1,box:[0,0,1,1] as [number,number,number,number]};
+    const b={...a,rgba:a.rgba.slice()};
+    expect(sameForestMask(a,b)).toBe(true);
+    b.rgba[0]=1;expect(sameForestMask(a,b)).toBe(false);
+    expect(sameForestMask(null,null)).toBe(true);
+    expect(sameForestMask(a,null)).toBe(false);
   });
 });
