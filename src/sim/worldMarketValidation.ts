@@ -2,7 +2,7 @@ import {cleanId,rec,uint} from "./itemLedger";
 import {validRowsV2} from "./inventoryV2";
 import {ITEM_REGISTRY} from "./goods";
 import {MAX_CARAVANS,MAX_ROUTE_POINTS} from "./caravanTypes";
-import {moneySupply,own,tradeAccount,type MarketWorld,type Route} from "./marketDomain";
+import {moneySupply,own,tradeAccount,householdAccount,type MarketWorld,type Route} from "./marketDomain";
 import {treatyKinds} from "./politics";
 import {validRoute} from "./shipmentLedger";
 const objectTable=(v:unknown,cap:number,check:(k:string,x:unknown)=>boolean)=>rec(v)&&Object.keys(v).length<=cap&&Object.entries(v).every(([k,x])=>check(k,x));
@@ -17,6 +17,7 @@ export function validateMarketWorld(raw:Record<string,unknown>):boolean{
  !keys(m,"version supply serial lastDay sequences ratios relations treaties disputes lastOffer funded endowed assets workCarry turnover")||m.version!==1||m.funded!==w.playerSettlementId||m.lastDay!==w.day||!uint(m.serial)||!uint(m.supply)||!(m.endowed===true||m.endowed===undefined))return false;
  try{if(moneySupply(w.money)!==m.supply)return false;}catch{return false;}
  const accounts=new Set([...Object.values(w.factions).map(f=>f.treasuryAccountId),...Object.keys(w.settlements).map(tradeAccount)]);
+ for(const town of Object.keys(w.settlements)){const households=householdAccount(town);if(own(w.money.balances,households)!==undefined)accounts.add(households);}
  if(accounts.size!==Object.keys(w.money.balances).length||[...accounts].some(k=>!uint(own(w.money.balances,k))))return false;
  if(!objectTable(m.assets,4096,(k,v)=>known(w.settlements,k)&&rec(v)&&keys(v,"plots fieldCrew joiners carts")&&[v.plots,v.fieldCrew,v.joiners,v.carts].every(n=>intRange(n,0,1000000000))))return false;
  const validPair=(k:string)=>{const a=k.split("|");return a.length===2&&a[0]<a[1]&&a.every(id=>known(w.factions,id)||known(w.settlements,id));};

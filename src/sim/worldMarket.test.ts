@@ -10,6 +10,7 @@ import {promoteMarketTown,demoteMarketTown} from "./marketMaterialization";
 import {validateMarketWorld} from "./worldMarketValidation";
 import type {Region} from "./region";
 import type {SimState} from "./types";
+import {accountView,payHouseholds} from "./marketAccounts";
 import {nextScarcity,quoteMinor} from "./marketQuotes";
 const A="settlement.a.01",B="settlement.b.01",P="settlement.player.01",F="faction.a",G="faction.b";
 function base():WorldState {
@@ -107,6 +108,22 @@ describe("consent and ownership",()=>{
   expect(collectContribution(next,P,1000,1)).toBe(next);const tax=collectContribution(next,P,1000,30);
   expect(tax.money.balances[G+"/treasury"]).toBe(next.money.balances[G+"/treasury"]+10);
   expect(collectContribution(tax,P,1000,30)).toBe(tax);
+ });
+ it("joins an independent council by consent; a signed shipment and payable remain with the named endpoints",()=>{
+  const baseWorld=base(),village="community.test.01",source=baseWorld.settlements[A];
+  baseWorld.settlements[village]={...source,id:village,ownerId:null};const w=prepareMarketWorld(baseWorld);
+  const c=ctx(commitCharter(w,charter(w))!),route=networkTradeRoute([{id:"link.test",a:A,b:village,open:true,metres:4800}]);
+  const shipped=book({...c,route},order({to:village})),moving=advanceShipments(shipped.ctx,10);
+  const submitted=offerTreaty(moving.world,{kind:"accession",from:G,to:village,town:village,autonomy:95,contributionBps:100},{shortageCovered:1,surplusSold:1})!;
+  const treaty=Object.values(submitted.market.treaties).at(-1)!,accepted=decideTreaty(submitted,treaty.id,village,true,update)!;
+  expect(accepted.settlements[village].ownerId).toBe(G);expect(accepted.settlements[village].cultureId).toBe(source.cultureId);
+  expect(accepted.shipments).toBe(moving.world.shipments);expect(accepted.money).toBe(moving.world.money);
+  const delivered=advanceShipments({...moving,world:accepted},90);expect(delivered.world.shipments).toEqual({});expect(delivered.world.money.balances[tradeAccount(A)]).toBe(8030);
+ });
+ it("keeps a single grouped household balance, rejects replay and never mints a wage",()=>{
+  const s=ready(),w=commitCharter(s,charter(s))!,paid=payHouseholds(w,P,270,1)!;
+  expect(moneySupply(paid.money)).toBe(moneySupply(w.money));expect(accountView(paid,P)).toContainEqual({id:P+"/households",owner:P,kind:"grouped_households",balanceMinor:270});
+  expect(payHouseholds(paid,P,270,1)).toBeNull();expect(payHouseholds(paid,P,10000,2)).toBeNull();expect(graphOnly(packed(paid))).toBe(true);
  });
  it("abstract dispute cannot eliminate a new/player city without consent; leader changes are deterministic",()=>{
   const w=ready(),n=commitCharter(w,charter(w))!,p={...n,market:{...n.market,relations:{[F+"|"+G]:-50}}};

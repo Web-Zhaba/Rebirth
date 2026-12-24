@@ -37,7 +37,8 @@ export function decideTreaty(w:MarketWorld,id:string,actor:string,accept:boolean
  if(t.town&&w.settlements[t.town]?.ownerId!==(t.to===t.town?null:t.to))return null;
  const key=relationKey(t.from,t.to),status=accept?"accepted":"refused";
  let next:MarketWorld={...w,market:{...w.market,treaties:{...w.market.treaties,[id]:{...t,status,reviewDay:w.day+(accept?365:30)}},relations:{...w.market.relations,[key]:bound(relation(w,t.from,t.to)+(accept?12:-2))}}};
- if(accept&&t.town)next=moveTown(next,t.town,t.kind==="secession"?null:t.from,update);
+ if(accept&&t.town){const treaties={...next.market.treaties};for(const old of Object.values(treaties))if(old.id!==id&&old.town===t.town&&old.status==="accepted"&&(old.kind==="accession"||old.kind==="secession"))treaties[old.id]={...old,status:"expired",reviewDay:w.day+30};
+  next=moveTown({...next,market:{...next.market,treaties}},t.town,t.kind==="secession"?null:t.from,update);}
  return next;
 }
 export function openDispute(w:MarketWorld,townId:string,claimant:string,support:number):MarketWorld|null{

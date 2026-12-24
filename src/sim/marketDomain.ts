@@ -3,6 +3,7 @@ import { cleanId, uint } from "./itemLedger";
 import { STARTING_FUND_MINOR, WORLD_CURRENCY, type WorldState, type Shipment, type MoneyLedger } from "./worldTypes";
 
 export const tradeAccount = (settlementId:string) => settlementId + "/trade";
+export const householdAccount=(id:string)=>id+"/households";
 export const marketStore = (settlementId:string) => settlementId + "/store/market";
 export type TreatyKind = "trade"|"transit"|"nonaggression"|"association"|"accession"|"secession";
 export interface TreatyTerms {kind:TreatyKind;from:string;to:string;town?:string;autonomy:number;contributionBps:number}
@@ -74,8 +75,8 @@ export function commitCharter(before:MarketWorld,geography:WorldState):MarketWor
  if(!uint(reserve)||reserve<STARTING_FUND_MINOR)return null;
  return {...geography,shipments:before.shipments,money:{...before.money,balances:{...before.money.balances,[acct]:reserve-STARTING_FUND_MINOR,[target]:STARTING_FUND_MINOR}},market:{...before.market,funded:id}};
 }
-export function transfer(w:MarketWorld,from:string,to:string,amount:number,reason:"contribution"|"service",seq:number):MarketWorld|null {
+export function transfer(w:MarketWorld,from:string,to:string,amount:number,reason:"contribution"|"service"|"wages",seq:number):MarketWorld|null {
  const a=own(w.money.balances,from),b=own(w.money.balances,to),key=from+"/"+reason;
- if(!uint(seq)||seq!==1+(own(w.market.sequences,key)??0)||!uint(amount)||!amount||from===to||!uint(a)||!uint(b)||a<amount||!uint(b+amount))return null;
+ if(!["contribution","service","wages"].includes(reason)||!uint(seq)||seq!==1+(own(w.market.sequences,key)??0)||!uint(amount)||!amount||from===to||!uint(a)||!uint(b)||a<amount||!uint(b+amount))return null;
  return {...w,money:{...w.money,balances:{...w.money.balances,[from]:a-amount,[to]:b+amount}},market:{...w.market,sequences:{...w.market.sequences,[key]:seq}}};
 }

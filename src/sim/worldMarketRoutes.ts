@@ -4,6 +4,7 @@ import {shipmentPath} from "./tradeRoutes";
 import type {Region} from "./region";
 import type {SimState} from "./types";
 import {own,type Route} from "./marketDomain";
+const pinnedChecks=new WeakMap<Route,{deps:unknown[];ok:boolean}>();
 export interface MarketTerminal {regionId:string;market:number}
 // A known settlement ID is not a road. Local terminals share the existing physical caravan router.
 export function localTradeRoute(region:Region,home:Pick<SimState,"roads"|"buildings">,terminals:Readonly<Record<string,MarketTerminal>>){
@@ -11,10 +12,14 @@ export function localTradeRoute(region:Region,home:Pick<SimState,"roads"|"buildi
   const a=own(terminals,from),b=own(terminals,to);if(!a||!b||a.regionId===b.regionId||previous&&previous.kind!=="road")return;
   const reverse=b.regionId===HOME,[first,last]=reverse?[b,a]:[a,b];
   const fm=previous?(reverse?previous.toMarket:previous.fromMarket):first.market,tm=previous?(reverse?previous.fromMarket:previous.toMarket):last.market;
+  const source=region.neighbors.find(n=>n.id===first.regionId),target=region.neighbors.find(n=>n.id===last.regionId);
+  const locA=first.regionId===HOME?home:source?.local,locB=target?.local;
+  const deps=[first.regionId,last.regionId,fm,tm,region.links,region.origin?.[0],region.origin?.[1],locA?.roads,locB?.roads,locA?.buildings[fm],locB?.buildings[tm],source?.lng,source?.lat,target?.lng,target?.lat,region.neighbors];
+  if(previous){const cache=pinnedChecks.get(previous);if(cache&&deps.every((v,i)=>v===cache.deps[i]))return cache.ok?previous:undefined;}
   const old=previous?(reverse?previous.path.slice().reverse():previous.path):undefined;
   let points=shipmentPath(region,first.regionId,last.regionId,home,fm,tm,old);
   if(old&&(!points||!sameAlignment(old,points)))points=shipmentPath(region,first.regionId,last.regionId,home,fm,tm,old,pinnedCorridor(old));
-  if(!points||old&&!sameAlignment(old,points))return;
+  const ok=!!points&&(!old||sameAlignment(old,points));if(previous)pinnedChecks.set(previous,{deps,ok});if(!points||!ok)return;
   return previous??{kind:"road",metres:pathLength(points),path:reverse?points.reverse():points,fromMarket:a.market,toMarket:b.market};
  };
 }

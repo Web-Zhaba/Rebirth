@@ -81,6 +81,13 @@ export function advanceWorldDay(ctx:MarketContext,o:DayOptions):MarketContext {
   const n=w.settlements[id],rows=available(next,id),ins=firmInbound(w,id),plan=consumptionPlan(n),target=plan.foodQ*[4,4,8,6][o.season];
   const sum=(v:Batch[])=>v.reduce((n,b)=>n+(plan.accepted.includes(b.itemId)?b.q:0),0),key=id+"/food";
   ratios[key]=nextScarcity(ratios[key]??10000,target,sum(rows),sum(ins));
+  const requested=new Map<string,number>();
+  for(const g of o.hubs[id]?.needs??[]){if(!uint(g.q)||!uint(g.alreadyQueued??0))continue;
+   const eligible=new Set(g.ids.filter(k=>own(ITEM_REGISTRY,k)&&ITEM_REGISTRY[k].category!=="food"));
+   const stock=(v:Batch[])=>v.reduce((n,b)=>n+(eligible.has(b.itemId)?b.q:0),0),q=Math.max(0,g.q-(g.alreadyQueued??0));
+   for(const item of eligible){const k=id+"/"+ITEM_REGISTRY[item].family;
+    requested.set(k,Math.max(requested.get(k)??0,nextScarcity(ratios[k]??10000,q,stock(rows),stock(ins))));}
+  }for(const [k,v] of requested)ratios[k]=v;
  }
  next={...next,world:{...w,market:{...w.market,ratios,lastDay:o.day}}};
  const pressure:Record<string,number>={};let scheduled=0;
