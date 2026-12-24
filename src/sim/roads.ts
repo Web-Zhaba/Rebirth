@@ -48,6 +48,7 @@ export const isBridge = (k: RoadKind): boolean => ROAD_KINDS[k].crossesWater;
 
 export const MIN_SEGMENT = 8; // m, minimum length of a new drawing order
 export const CURVE_MIN_PIECE = 0.6; // a curve is a bounded series of real graph edges
+export const HISTORIC_MIN_PIECE = 1e-4; // preserve real survey pins and small uncovered seams
 export const WORKERS = 10;
 export const WORK_START = 7; // hour of day
 export const WORK_END = 19;
@@ -240,7 +241,7 @@ function overlapLength(ax: number, ay: number, bx: number, by: number, e: RoadEd
 }
 
 type RoadResult = { ok: true; graph: RoadGraph } | { ok: false; reason: string };
-export type RoadShape = "arc" | "line";
+export type RoadShape = "arc" | "line" | "restore";
 type AddResult = { ok: true; graph: RoadGraph; added: number[]; splits: Map<number, number[]>; path: [number, number][] } | { ok: false; reason: string };
 
 const fail = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
@@ -256,16 +257,17 @@ export function addRoad(
   shape?: RoadShape,
 ): AddResult {
   if (pts.length < 2 || laborPerSegment.length !== pts.length - 1) return fail(tr("Некорректная линия", "Invalid line"));
-  const curve = shape === "arc";
+  const restored=shape==="restore";
+  const arc=shape==="arc",curve=arc||(restored&&!isBridge(kind));
   // Re-resolve the physical contact in the authoritative graph as well.
   // The client's verified path must then match, or the worker refuses the stale preview.
-  if(shape){
+  if(shape&&!restored){
     const a=snapRoadEnd(graph,{x:pts[0][0],y:pts[0][1]},kind,0),b=snapRoadEnd(graph,{x:pts.at(-1)![0],y:pts.at(-1)![1]},kind,0);
     pts=pts.slice();pts[0]=[a.x,a.y];pts[pts.length-1]=[b.x,b.y];
   }
-  if (curve && isBridge(kind)) return fail(tr("Мост должен быть прямым", "A bridge must be straight"));
-  if (shape==="line" && pts.length!==2 || curve&&pts.length>401) return fail(tr("Некорректная кривая","Invalid curve"));
-  if (curve) for(let i=1;i<pts.length-1;i++){
+  if (arc && isBridge(kind)) return fail(tr("Мост должен быть прямым", "A bridge must be straight"));
+  if (shape==="line" && pts.length!==2 || arc&&pts.length>401 || restored&&pts.length>512) return fail(tr("Некорректная кривая","Invalid curve"));
+  if (arc) for(let i=1;i<pts.length-1;i++){
     const a=pts[i-1],b=pts[i],c=pts[i+1],ux=b[0]-a[0],uy=b[1]-a[1],vx=c[0]-b[0],vy=c[1]-b[1];
     const l=Math.hypot(ux,uy),r=Math.hypot(vx,vy),cross=Math.abs(ux*vy-uy*vx);
     const radius=cross>1e-8? l*r*Math.hypot(c[0]-a[0],c[1]-a[1])/(2*cross):Infinity;
@@ -276,7 +278,7 @@ export function addRoad(
   const epsi = shape ? 1e-5 : NODE_EPS;
   const tol = shape ? epsi : snapTol; // manual ends were already resolved in the same graph as the preview
   const path: [number,number][] = [];
-  if (shape && pts.slice(1).reduce((sum,p,i)=>sum+dist(...pts[i],...p),0) < MIN_SEGMENT) return fail(tr("Слишком коротко", "Too short"));
+  if (shape && pts.slice(1).reduce((sum,p,i)=>sum+dist(...pts[i],...p),0) < (restored?HISTORIC_MIN_PIECE:MIN_SEGMENT)) return fail(tr("Слишком коротко", "Too short"));
   let curveOverlap = 0;
   const curveGroup = graph.nextId;
   const g = cloneGraph(graph);
@@ -315,7 +317,8 @@ export function addRoad(
     if (shape) for (const p of [pts[i], pts[i+1]]) for (const e of originalBridges) {
       const c = graph.nodes[e.a], d = graph.nodes[e.b], q = project(p[0],p[1],c.x,c.y,d.x,d.y);
       const bank=[c,d].some(n=>banks!.has(n.id)&&dist(p[0],p[1],n.x,n.y)<=epsi);
-      if (!bank && dist(p[0],p[1],q.x,q.y) <= (ROAD_KINDS[kind].width+ROAD_KINDS[e.kind].width)*.5)
+      const outsideBank=restored && ((q.t<=epsi&&banks!.has(c.id))||(q.t>=1-epsi&&banks!.has(d.id)));
+      if (!bank && !outsideBank && dist(p[0],p[1],q.x,q.y) <= (ROAD_KINDS[kind].width+ROAD_KINDS[e.kind].width)*.5)
         return fail(tr("Соединяйте дорогу с берегом, не с пролётом моста", "Connect to the bank, not the bridge span"));
     }
     const a: number = prev ?? nodeAt(g, pts[i], tol, onSplit, epsi,search);
@@ -324,7 +327,7 @@ export function addRoad(
     const A = g.nodes[a];
     const B = g.nodes[b];
     const L = dist(A.x, A.y, B.x, B.y);
-    if (a === b || L < (curve ? CURVE_MIN_PIECE : MIN_SEGMENT)) return fail(tr("Слишком коротко", "Too short"));
+    if (a === b || L < (restored?HISTORIC_MIN_PIECE:curve?CURVE_MIN_PIECE:MIN_SEGMENT)) return fail(tr("Слишком коротко", "Too short"));
 
     let overlap = 0;
     for (const e of Object.values(search.edges)) {
@@ -361,7 +364,7 @@ export function addRoad(
       const elen = Math.hypot(sx, sy);
       if (t * L <= epsi || t * L >= L - epsi || u * elen < -(shape ? epsi : 0.01) || u * elen > elen + (shape ? epsi : 0.01)) continue;
       if (shape && (isBridge(kind) || isBridge(e.kind))) return fail(tr("Соединение с мостом возможно на берегу", "A bridge can join roads only at the banks"));
-      if (curve && added.has(id)) return fail(OVERLAP_REASON);
+      if (arc && added.has(id)) return fail(OVERLAP_REASON);
       let node: number;
       if (u * elen < epsi) node = e.a;
       else if (u * elen > elen - epsi) node = e.b;
@@ -551,10 +554,10 @@ export function longestSpan(p: TerrainProfile): number {
 }
 
 // `spans`: effective span limits (effectiveSpans); without them the base limits apply.
-export function segmentCost(p: TerrainProfile, kind: RoadKind, spans?: Spans): SegmentCost {
+export function segmentCost(p: TerrainProfile, kind: RoadKind, spans?: Spans, restored=false): SegmentCost {
   const spec = ROAD_KINDS[kind];
   const pieces = p.land.length;
-  if (p.length < MIN_SEGMENT) return { ok: false, reason: tr("Слишком коротко", "Too short"), labor: 0, maxGrade: 0, stone: 0, span: 0 };
+  if (p.length < (restored?HISTORIC_MIN_PIECE:MIN_SEGMENT)) return { ok: false, reason: tr("Слишком коротко", "Too short"), labor: 0, maxGrade: 0, stone: 0, span: 0 };
   if (pieces < 1 || p.elev.length !== pieces + 1) return { ok: false, reason: tr("Нет данных о местности", "No terrain data"), labor: 0, maxGrade: 0, stone: 0, span: 0 };
   const pl = p.length / pieces;
   let labor = 0;

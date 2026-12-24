@@ -8,8 +8,9 @@ import type { RoadGraph, RoadKind } from "../sim/types";
 import { roadChains } from "./roadChains";
 import { frame, gameClock, roads, sendCmd, state } from "../simClient";
 import { oldWorld } from "./excavation";
-import { roadLine, snapToOldStreets, streetJunctions, stretchShort } from "../world/oldStreets";
-import type { Street } from "../world/oldworld";
+import { snapToOldStreets } from "../world/oldStreets";
+import { historicalRoads, lineMetres, withinRevealed } from "../world/historicalRoads";
+import type { OldWorld, Street } from "../world/oldworld";
 import { samplePathProfile } from "../world/profile";
 import { etaText } from "./buildCost";
 import { needsRoadDemolishConfirm } from "../ui/actionModel";
@@ -17,7 +18,7 @@ import { makeRegionalJunctions } from "./regionalJunction";
 import type { RegionalLink } from "../sim/region";
 import type { Frame } from "../world/frame";
 import { arcPath, snapAngle, tangentAtRoadEnd, type Pt } from "./curve";
-import { restoreMissingPieces } from "./roadRestoreModel";
+import { missingHistoricRoad } from "./roadRestoreModel";
 import { flash, isRoadTool, roadHousesCmd, roadKindOf, ROAD_MAX_MPP, roadMode, setSpacePan, syncPan, tool, type RoadTool } from "./tools";
 import { decimal, L } from "../i18n";
 
@@ -29,7 +30,8 @@ const DRAG_PX = 4; // screen pixels: beyond this a press is a drag, not a click
 const TOUCH_DRAG_PX = 15; // a finger drifts: the same slack the map gives a tap (view/engine/scale.ts)
 const ANGLE_STEP_DEG = 15;
 const CURVE_SNAP_M = 1; // curve ends are already resolved; interior points must not jump onto nearby roads
-const SHORT_WAY_M = MIN_SEGMENT + 2.5; // an old way shorter than a road segment is laid this long, over the ways it joins
+const MAX_RESTORE_LINES = 96; // bounded per click; a longer street can be restored in several clicks
+const MAX_RESTORE_VERTICES = 3200;
 
 // The active tool when it is a road tool, else null (fields and clearings are drawn by landTool.ts).
 const roadT = (): RoadTool | null => {
@@ -53,7 +55,8 @@ const drawT = (): RoadKind | null => {
 
 // The revealed old street under the restore tool: each of its ways is a line, priced once `priced`; the `ok` ones get built.
 interface RestoreLine {
-  pts: Pt[];
+  input: Pt[]; // the original choice sent to the authoritative graph
+  pts: Pt[]; // actual canonical path, also priced and displayed
   cls: string;
   kind: RoadKind;
   labor: number;
@@ -62,11 +65,14 @@ interface RestoreLine {
 }
 interface Restore {
   key: string; // "name:…" for a named street (all its ways), "id:…" for a single unnamed way
+  world: OldWorld;
   title: string;
   lines: RestoreLine[];
   priced: boolean;
   reason: string | null;
 }
+
+const sameRestoredPath=(a:readonly Pt[],b:readonly Pt[])=>a.length===b.length&&a.every((p,i)=>Math.hypot(p[0]-b[i][0],p[1]-b[i][1])<=1e-5);
 
 const empty = (): GeoJSON.FeatureCollection => ({ type: "FeatureCollection", features: [] });
 const line = (a: [number, number], b: [number, number], props: GeoJSON.GeoJsonProperties = {}): GeoJSON.Feature => ({
@@ -253,7 +259,8 @@ export function attachRoadTool(view: View): void {
     if (snap.kind !== "free") return { snap, guide: true, old: null };
     const junction=regional(p,tol);
     if(junction)return junction;
-    const old = snapToOldStreets(p, oldWorld.value?.streets ?? [], tol);
+    const w=oldWorld.peek();
+    const old = snapToOldStreets(p, w ? historicalRoads(w) : [], tol);
     if (!old) return { snap, guide: false, old: null };
     const ref = old.id !== undefined && old.cls !== undefined ? { id: old.id, cls: old.cls, bridge: old.bridge === true } : null;
     return { snap: { x: old.x, y: old.y, kind: "free" }, guide: true, name: old.name, old: ref };
@@ -624,72 +631,74 @@ export function attachRoadTool(view: View): void {
     const len = ok.reduce((s, l) => s + lengthOf(l.pts), 0);
     const labor = ok.reduce((s, l) => s + l.labor, 0);
     const missing = r.lines.length - ok.length;
-    return `${r.title} · ${costText(len, labor)}${missing ? ` · ${L("не пройдёт участков", "sections that won’t pass")}: ${missing}` : ""} · ${L("клик — восстановить", "click to restore")}`;
+    return `${r.title} · ${costText(len, labor)}${missing ? ` · ${L("не пройдёт участков", "sections that won’t pass")}: ${missing}` : ""}${r.reason?` · ${r.reason}`:""} · ${L("клик — восстановить", "click to restore")}`;
   };
 
-  // The ends of the old streets, recomputed when a dig reveals more.
-  let junctionsOf: readonly Street[] | null = null;
-  let junctions = new Set<string>();
-
-  const pickRestore = (key: string, name: string | undefined, ways: readonly Street[], all: readonly Street[]) => {
-    const g = roads.value;
-    const f = frame.value;
-    if (!g || !f) return;
-    if (junctionsOf !== all) {
-      junctionsOf = all;
-      junctions = streetJunctions(all);
-    }
-    const r: Restore = { key, title: name ? L(`Улица «${name}»`, `${name} street`) : L("Старая дорога", "Old road"), lines: [], priced: false, reason: null };
-    let hadGeometry = false;
-    for (const w of ways) {
-      const pts = roadLine(w.pts, MIN_SEGMENT, junctions) ?? stretchShort(w.pts, SHORT_WAY_M);
-      if (!pts) continue;
-      hadGeometry = true;
-      // An old way comes back as the road it was: a footway as a path, anything wider as a dirt road, and a bridge
-      // as the matching bridge; while that kind is locked, the lighter one of the same sort.
-      let kind: RoadKind = oldStreetKind(w.cls, w.bridge === true);
-      if (lockOf(kind)) kind = kind === "bridge" ? "footbridge" : kind === "dirt" ? "path" : kind;
-      // Existing parallel road pieces are not an error: restore only the missing gaps of the old street.
-      for (const piece of restoreMissingPieces(g, pts, kind)) {
-        const local = addRoad(g, piece, kind, CURVE_SNAP_M, laborByLength(piece, 1));
-        if (!local.ok && !r.reason) r.reason = local.reason;
-        r.lines.push({ pts: piece, cls: w.cls, kind, labor: 0, span: 0, ok: local.ok });
-      }
-    }
-    if (r.lines.length === 0) r.reason = hadGeometry ? L("Улица уже восстановлена", "The street is already restored") : L("Слишком коротко", "Too short");
-    restore = r;
-    drawRestore(r);
-    void Promise.all(
-      r.lines
-        .filter((l) => l.ok)
-        .map(async (l) => {
-          try {
-            const p = await samplePathProfile(f, l.pts, state.value?.clearings);
-            if (isBridge(l.kind)) l.kind = fitBridgeKind(l.kind, longestSpan(p), spans(), locked); // the bridge that spans it
-            const c = segmentCost(p, l.kind, spans());
-            const lock = lockOf(l.kind);
-            l.labor = c.labor;
-            l.span = c.span;
-            if (!c.ok || lock) {
-              l.ok = false;
-              if (!r.reason) r.reason = lock ?? c.reason ?? L("Нельзя", "Not allowed");
+  // Price the same exact graph transaction the worker will receive. A named
+  // street can have many tile fragments and newly exposed short branches:
+  // stage accepted pieces in order so aliases and shared intersections are
+  // never counted or sold twice, and reject any projection outside the dig.
+  const pickRestore = (key:string,name:string|undefined,ways:readonly Street[],world:OldWorld) => {
+    const g=roads.peek(),f=frame.peek();
+    if(!g||!f)return;
+    const r:Restore={key,world,title:name?L(`Улица «${name}»`,`${name} street`):L("Старая дорога","Old road"),lines:[],priced:false,reason:null};
+    restore=r;drawRestore(r);
+    const discs=world.surveyedDiscs??[],clearings=state.peek()?.clearings;
+    void (async()=>{
+      let staged=g,hadGeometry=false,metres=0,vertices=0,limit=false;
+      const refuse=(reason:string)=>{if(!r.reason)r.reason=reason;};
+      for(const w of [...ways].sort((a,b)=>a.id.localeCompare(b.id))){
+        if(restore!==r)return;
+        if(w.pts.length<2)continue;
+        hadGeometry=true;
+        let kind:RoadKind=oldStreetKind(w.cls,w.bridge===true);
+        if(lockOf(kind))kind=kind==="bridge"?"footbridge":kind==="dirt"?"path":kind;
+        const missing=missingHistoricRoad(staged,w.pts,kind);
+        if(missing.ambiguous)refuse(L("Старые полосы перекрываются, но не соединены. Уточните стык","Existing lanes overlap but are not connected. Refine the junction"));
+        for(const piece of missing.pieces){
+          // A whole bridge is proved bank to bank as one span, never a set of
+          // conveniently short spans; a long ground route may be chunked.
+          const chunks:Pt[][]=[];
+          if(isBridge(kind))chunks.push(piece);
+          else for(let i=0;i+1<piece.length;i+=400)chunks.push(piece.slice(i,i+401));
+          for(const input of chunks){
+            if(restore!==r)return;
+            if(r.lines.length>=MAX_RESTORE_LINES||metres+lineMetres(input)>15000||vertices+input.length>MAX_RESTORE_VERTICES){
+              limit=true;refuse(L("Длинную улицу восстановите ещё одним кликом","Restore the remaining street with another click"));break;
             }
-          } catch {
-            l.ok = false;
-            if (!r.reason) r.reason = L("Нет данных о местности", "No terrain data");
+            metres+=lineMetres(input);vertices+=input.length;
+            const l:RestoreLine={input,pts:input,cls:w.cls,kind,labor:0,span:0,ok:false};r.lines.push(l);
+            const plan=(k:RoadKind,labor:number)=>addRoad(staged,input,k,CURVE_SNAP_M,laborByLength(input,labor),"restore");
+            let local=plan(l.kind,1);
+            if(!local.ok){refuse(local.reason);continue;}
+            if(!withinRevealed(local.path,discs)){refuse(L("Сначала раскопайте этот стык","Excavate this junction first"));continue;}
+            l.pts=local.path;
+            try{
+              const profile=await samplePathProfile(f,l.pts,clearings,true);
+              if(restore!==r)return;
+              if(isBridge(l.kind))l.kind=fitBridgeKind(l.kind,longestSpan(profile),spans(),locked);
+              const cost=segmentCost(profile,l.kind,spans(),true),lock=lockOf(l.kind);
+              if(!cost.ok||lock){refuse(lock??cost.reason??L("Нельзя","Not allowed"));continue;}
+              local=plan(l.kind,cost.labor);
+              if(!local.ok){refuse(local.reason);continue;}
+              if(!sameRestoredPath(local.path,l.pts)){refuse(L("Уточните стык","Refine the junction"));continue;}
+              staged=local.graph;l.ok=true;l.labor=cost.labor;l.span=cost.span;
+            }catch{refuse(L("Нет данных о местности","No terrain data"));}
           }
-        }),
-    ).then(() => {
-      if (restore !== r) return; // the cursor moved on while pricing
-      r.priced = true;
-      drawRestore(r);
-      if (cursor) setLabel(restoreText(r));
-    });
+          if(limit)break;
+        }
+        if(limit)break;
+      }
+      if(restore!==r)return;
+      if(r.lines.length===0&&!r.reason)r.reason=hadGeometry?L("Улица уже восстановлена","The street is already restored"):L("Слишком коротко","Too short");
+      r.priced=true;drawRestore(r);if(cursor)setLabel(restoreText(r));
+    })();
   };
 
   // Hovering: the nearest revealed old street within the snap distance, with every way of the same name.
   const hoverRestore = (x: number, y: number, tol: number) => {
-    const all = oldWorld.value?.streets ?? [];
+    const world=oldWorld.peek();
+    const all=world?historicalRoads(world):[];
     const hit = snapToOldStreets({ x, y }, all, tol);
     if (!hit || hit.id === undefined) {
       if (restore) clearOverlay();
@@ -697,7 +706,7 @@ export function attachRoadTool(view: View): void {
       return;
     }
     const key = hit.name ? `name:${hit.name}` : `id:${hit.id}`;
-    if (restore?.key !== key) pickRestore(key, hit.name, hit.name ? all.filter((s) => s.name === hit.name) : all.filter((s) => s.id === hit.id), all);
+    if(world&&(restore?.key!==key||restore.world!==world))pickRestore(key,hit.name,hit.name?all.filter(s=>s.name===hit.name):all.filter(s=>s.id===hit.id),world);
     setSnap(null);
     if (restore) setLabel(restoreText(restore));
   };
@@ -715,14 +724,18 @@ export function attachRoadTool(view: View): void {
     let after = before; // the graph as the accepted ways leave it, to tell whether they reach the camp
     busy = true;
     let built = 0;
-    let reason = "";
+    let reason = r.reason??"";
     for (const l of todo) {
-      const res = await sendCmd({ type: "addRoad", kind: l.kind, pts: l.pts, snapTol: CURVE_SNAP_M, labor: laborByLength(l.pts, l.labor), span: l.span, houses: roadHousesCmd("restore") });
-      if (res.ok) {
-        built++;
-        const local = after && addRoad(after, l.pts, l.kind, CURVE_SNAP_M, laborByLength(l.pts, l.labor));
-        if (local && local.ok) after = local.graph;
-      } else if (!reason) reason = res.reason ?? L("Не удалось проложить", "Could not lay the road");
+      if(oldWorld.peek()!==r.world){reason=L("Раскоп обновился. Выберите улицу снова","Excavation changed. Select the street again");break;}
+      const labor=laborByLength(l.input,l.labor);
+      const local=after&&addRoad(after,l.input,l.kind,CURVE_SNAP_M,labor,"restore");
+      if(!local?.ok||!sameRestoredPath(local.path,l.pts)){
+        if(!reason)reason=local&&!local.ok?local.reason:L("Дороги изменились, повторите восстановление","Roads changed; restore again");
+        continue;
+      }
+      const res=await sendCmd({type:"addRoad",kind:l.kind,pts:l.input,shape:"restore",verified:l.pts,snapTol:CURVE_SNAP_M,labor,span:l.span,houses:roadHousesCmd("restore")});
+      if(res.ok){built++;after=local.graph;}
+      else if(!reason)reason=res.reason??L("Не удалось проложить","Could not lay the road");
     }
     busy = false;
     if (restore === r) clearOverlay();

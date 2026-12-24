@@ -8,6 +8,7 @@ import { buildings, finds, frame } from "../../simClient";
 import { DOMAIN_COLORS, PALETTE } from "../../ui/palette";
 import { ringCentroid, type XY } from "../../world/oldworld";
 import { oldWorld } from "../../map/excavation";
+import { historicalRoads } from "../../world/historicalRoads";
 import { hintSpots, selectedSite, typedAt, typedFoundations } from "../../map/heritageSpots";
 import { brokenWalls, streetWidth } from "../../map/ruinsGeometry";
 import { tool } from "../../map/tools";
@@ -136,7 +137,7 @@ export const ruinStreets: ReadonlySignal<FeatureCollection> = computed(() => {
   const f = frame.value;
   if (!w || !f) return EMPTY;
   return fc(
-    w.streets
+    historicalRoads(w)
       .filter((s) => s.pts.length >= 2)
       .map((s) => ({
         type: "Feature",

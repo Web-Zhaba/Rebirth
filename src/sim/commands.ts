@@ -338,7 +338,7 @@ function validateUpgradeRoad(cmd: Extract<Cmd, { type: "upgradeRoad" }>): string
 // The message crossed a thread boundary, so check the shape at runtime.
 function validateAddRoad(cmd: Extract<Cmd, { type: "addRoad" }>): string | null {
   const { pts, labor, kind, snapTol, span, shape, verified } = cmd;
-  if (shape !== undefined && shape !== "line" && shape !== "arc") return L("Некорректная кривая", "Invalid curve");
+  if (shape !== undefined && shape !== "line" && shape !== "arc" && shape !== "restore") return L("Некорректная кривая", "Invalid curve");
   if (shape && (!Array.isArray(verified) || verified.length<2 || verified.length>8192 || !verified.every(p=>Array.isArray(p)&&p.length===2&&finite(p[0])&&finite(p[1])))) return L("Некорректный проверенный маршрут", "Invalid surveyed route");
   if (span !== undefined && (!finite(span) || span < 0)) return L("Некорректный пролёт", "Invalid span");
   if (typeof kind !== "string" || !Object.hasOwn(ROAD_KINDS, kind)) return L("Неизвестный вид дороги", "Unknown road type");

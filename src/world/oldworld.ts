@@ -67,6 +67,7 @@ export interface OldTrace {
   lines: XY[][];
 }
 export interface OldWorld {
+  surveyedDiscs?: Disc[]; // exact excavation discs of this loaded snapshot, not an extrapolation
   foundations: Foundation[];
   streets: Street[];
   addressStreets: NamedStreet[];
@@ -773,5 +774,5 @@ export async function loadOldWorld(frame: Frame, discs: Disc[]): Promise<OldWorl
   const has = (x: number, y: number) => loaded.has(`${x}/${y}`);
   const world = mergeOldWorld(tiles.map((t, i) => parseTileFeatures(vts[i], OLDWORLD_ZOOM, t.x, t.y, frame, discs, HINT_BAND)));
   const pieces = tiles.flatMap((t, i) => buildingPieces(vts[i] ?? null, t.x, t.y, has));
-  return { ...world, foundations: joinBuildings(pieces, OLDWORLD_ZOOM, frame, discs) };
+  return { ...world, surveyedDiscs: discs.map(d=>({...d})), foundations: joinBuildings(pieces, OLDWORLD_ZOOM, frame, discs) };
 }

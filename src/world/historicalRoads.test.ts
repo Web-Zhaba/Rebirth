@@ -1,0 +1,107 @@
+import {expect,it} from "vitest";
+import {historicalRoads,lineMetres,withinRevealed} from "./historicalRoads";
+import type {OldWorld,Street,XY,Disc} from "./oldworld";
+import {addRoad,emptyRoads,isBridge,segmentCost} from "../sim/roads";
+import type {Building,RoadGraph,RoadKind,SaveV4} from "../sim/types";
+import {Handler,type Storage} from "../sim/handler";
+import type {Cmd,FromWorker} from "../sim/protocol";
+import {parseSave} from "../sim/save";
+import {makeFrame} from "./frame";
+import type {Region} from "../sim/region";
+import {shipmentPath} from "../sim/tradeRoutes";
+import {missingHistoricRoad} from "../map/roadRestoreModel";
+import {roadJunctions} from "../map/roadJunctions";
+import {buildNet,snapToRoad,spotTree,walkMetres} from "../sim/walkNet";
+
+const make=(streets:Street[],surveyedDiscs:Disc[]=[{x:0,y:0,r:100}]):OldWorld=>({streets,surveyedDiscs,foundations:[],addressStreets:[],pois:[],spots:[],features:[],traces:[]});
+const street=(id:string,pts:XY[],bridge=false):Street=>({id,cls:"minor",pts,...(bridge&&{bridge:true})});
+const distTo=(p:XY,pts:XY[])=>Math.min(...pts.slice(1).map((b,i)=>{
+  const a=pts[i],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy)));
+  return Math.hypot(p[0]-a[0]-dx*t,p[1]-a[1]-dy*t);
+}));
+const restore=(graph:RoadGraph,pts:XY[],kind:RoadKind="dirt")=>{
+  const r=addRoad(graph,pts,kind,1,pts.slice(1).map((p,i)=>Math.hypot(p[0]-pts[i][0],p[1]-pts[i][1])*.4),"restore");
+  if(!r.ok)throw Error(r.reason);
+  return {...r,graph:{...r.graph,edges:Object.fromEntries(Object.values(r.graph.edges).map(e=>[e.id,{...e,done:e.labor}]))}};
+};
+it("rounds only surveyed non-junction corners, with exact ends and raw OSM unchanged",()=>{
+  const raw=street("a",[[-20,0],[0,0],[20,12],[30,12]]),t=street("t",[[0,-20],[0,0]]);
+  const world=make([raw,t]),original=JSON.stringify(world),lines=historicalRoads(world),line=lines[0].pts;
+  expect(JSON.stringify(world)).toBe(original);
+  expect(historicalRoads(world)).toBe(lines);
+  expect(line.length).toBeGreaterThan(raw.pts.length);
+  expect(line[0]).toEqual(raw.pts[0]);expect(line.at(-1)).toEqual(raw.pts.at(-1));
+  expect(line).toContainEqual([0,0]);expect(line).not.toContainEqual([20,12]);
+  expect(withinRevealed(line,world.surveyedDiscs!)).toBe(true);
+  for(const p of line)expect(distTo(p,raw.pts)).toBeLessThanOrEqual(.65+1e-8);
+  expect(lineMetres(line)).toBeLessThan(lineMetres(raw.pts));
+});
+it("keeps a true T endpoint on a segment, not a merely nearby lane, and connects it in the actual graph",()=>{
+  const world=make([street("a",[[-10,0],[10,0],[30,12]]),street("t",[[0,-10],[0,0]]),street("near",[[5,-10],[5,-.4]])]);
+  const [a,t]=historicalRoads(world);
+  expect(a.pts).toContainEqual([0,0]);expect(a.pts).not.toContainEqual([5,-.4]);
+  let g=restore(emptyRoads(),a.pts).graph;g=restore(g,t.pts).graph;
+  expect(roadJunctions(g,()=>true).find(j=>j.p[0]===0&&j.p[1]===0)?.arms).toHaveLength(3);
+  const net=buildNet(g),from=snapToRoad(net,-10,0)!,to=snapToRoad(net,0,-10)!;
+  expect(walkMetres(spotTree(net,from,Infinity),from,to)).toBeCloseTo(20,5);
+});
+it("does not round outside the actual excavation or alter a mapped bridge",()=>{
+  const pts:XY[]=[[-10,0],[0,0],[0,10]],discs=[{x:-5,y:0,r:5},{x:0,y:5,r:5}];
+  const w=make([street("bend",pts),street("bridge",pts,true)],discs);
+  expect(historicalRoads(w).map(s=>s.pts)).toEqual([pts,pts]);
+  expect(withinRevealed(pts,discs)).toBe(true);
+  expect(withinRevealed([[-5,4],[5,4]],[{x:-5,y:0,r:5},{x:5,y:0,r:5}])).toBe(false);
+  expect(historicalRoads(make([street("no-disc",pts)],[]))[0].pts).toEqual(pts);
+});
+it("prices exactly a short real gap, and never creates a new junction in a bridge span",()=>{
+  let g=restore(emptyRoads(),[[0,0],[40,0]]).graph;
+  g=restore(g,[[45,0],[100,0]]).graph;
+  const gap=missingHistoricRoad(g,[[0,0],[100,0]],"dirt").pieces[0];
+  expect(gap).toEqual([[40,0],[45,0]]);
+  const done=restore(g,gap),added=done.added.map(id=>done.graph.edges[id]);
+  expect(added.reduce((s,e)=>s+e.length,0)).toBeCloseTo(5);
+  expect(segmentCost({length:5,land:["meadow"],elev:[0,0],ends:["meadow","meadow"]},"dirt",undefined,true).ok).toBe(true);
+  expect(missingHistoricRoad(done.graph,[[0,0],[100,0]],"dirt").pieces).toEqual([]);
+  const bridge=restore(emptyRoads(),[[0,0],[2,0],[4,0]],"footbridge").graph;
+  expect(Object.values(bridge.edges).every(e=>isBridge(e.kind))).toBe(true);
+  expect(addRoad(bridge,[[2,-5],[2,0]],"path",1,[1],"restore").ok).toBe(false);
+  expect(restore(bridge,[[4,0],[4.4,0],[8,0]],"path").ok).toBe(true);
+});
+it("identical buffered tile copies do not pin every ordinary corner or charge twice",()=>{
+  const pts:XY[]=[[-12,0],[0,0],[12,7]];
+  const world=make([street("copy1",pts),street("copy2",pts.map(p=>[...p] as XY))]);
+  const [a,b]=historicalRoads(world);
+  expect(a.pts.length).toBeGreaterThan(pts.length);
+  expect(a.pts).toEqual(b.pts);
+  const g=restore(emptyRoads(),a.pts).graph;
+  expect(missingHistoricRoad(g,b.pts,"dirt").pieces).toEqual([]);
+});
+it("uses the identical historical path in the worker, save and caravan route; never approves a stale preview",async()=>{
+  const now=1800000000000,city={name:"Historic QA",lat:58.38,lng:26.72,foundedAt:now};
+  const raw=street("old",[[0,0],[20,0],[32,14],[45,14]]),world=make([raw]);
+  const line=historicalRoads(world)[0].pts;
+  let stored:SaveV4|undefined;
+  const storage:Storage={get:async()=>stored,put:async(s)=>{stored=s},clear:async()=>{stored=undefined}};
+  const out:FromWorker[]=[];const h=new Handler(storage,m=>out.push(m),async()=>({land:"meadow",slope:0}),async()=>50);
+  await h.handle({t:"found",city,now});
+  const labor=line.slice(1).map((p,i)=>Math.hypot(p[0]-line[i][0],p[1]-line[i][1])*.04);
+  const preview=addRoad(stored!.sim.roads,line,"path",1,labor,"restore");expect(preview.ok).toBe(true);if(!preview.ok)return;
+  const cmd:Cmd={type:"addRoad",kind:"path",pts:line,snapTol:1,labor,shape:"restore",verified:preview.path};
+  await h.handle({t:"cmd",id:1,cmd:{...cmd,verified:raw.pts}});
+  expect(out.find(m=>m.t==="cmdResult"&&m.id===1)).toMatchObject({ok:false});
+  await h.handle({t:"cmd",id:2,cmd});
+  expect(out.find(m=>m.t==="cmdResult"&&m.id===2)).toMatchObject({ok:true});
+  await h.handle({t:"flush"});
+  const saved=parseSave(JSON.parse(JSON.stringify(stored)),now)!;
+  expect(saved.sim.roads).toEqual(preview.graph);
+  const g={...saved.sim.roads,edges:Object.fromEntries(Object.values(saved.sim.roads.edges).map(e=>[e.id,{...e,done:e.labor}]))};
+  const market:Building={id:1,template:"market",zone:"placed",lot:{cx:0,cy:4,angle:0,w:1,d:1},door:[0,0],side:1,footprint:[[-4,0],[4,0],[4,8],[-4,8]],height:2,state:"active",labor:1,done:1,paid:true,created:0,level:1,streak:0};
+  const f=makeFrame(city.lat,city.lng),[lng,lat]=f.toLngLat(45,14);
+  const region:Region={origin:[city.lng,city.lat],neighbors:[{id:"market-town",name:["Neighbors","Neighbors"],lng,lat,form:"republic",population:28}]};
+  const path=shipmentPath(region,"$home","market-town",{roads:g,buildings:{1:market}},1,0)!;
+  expect(path.length).toBeGreaterThan(raw.pts.length);
+  expect(lineMetres(path)).toBeCloseTo(lineMetres(line),4);
+  const cut={...g,edges:{...g.edges}};
+  delete cut.edges[Object.values(g.edges).find(e=>e.curve!==undefined)!.id];
+  expect(shipmentPath(region,"$home","market-town",{roads:cut,buildings:{1:market}},1,0)).toBeUndefined();
+});

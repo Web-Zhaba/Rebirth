@@ -153,3 +153,12 @@ describe("how far a street is from its name", () => {
     expect(lineCovered(t.lines!, under)).toBe(1);
   });
 });
+
+it("does not award one historical through line for disconnected or merely crossing pavement",()=>{
+  const a=addRoad(emptyRoads(),[[0,0],[45,0]],"dirt",1,[5]);if(!a.ok)throw Error(a.reason);
+  const b=addRoad(a.graph,[[55,0],[100,0]],"dirt",1,[5]);if(!b.ok)throw Error(b.reason);
+  for(const e of Object.values(b.graph.edges))e.done=e.labor;
+  expect(lineCovered([[[0,0],[50,0]],[[50,0],[100,0]]],b.graph)).toBeLessThan(.8);
+  const c=addRoad(emptyRoads(),[[0,-10],[0,10]],"dirt",1,[5]);if(!c.ok)throw Error(c.reason);for(const e of Object.values(c.graph.edges))e.done=e.labor;
+  expect(lineCovered([[[-5,0],[5,0]]],c.graph)).toBe(0);
+});

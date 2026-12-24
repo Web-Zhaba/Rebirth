@@ -100,33 +100,51 @@ export function streetFoundations(streets: readonly FoundPlace[], foundations: r
   return byStreets(streets)(foundations);
 }
 
-// Share of the old line that built roads cover.
+function components(){
+  const p=new Map<number,number>();
+  const root=(id:number):number=>{let n=id;while(p.has(n)&&p.get(n)!==n)n=p.get(n)!;p.set(id,n);return n;};
+  return {root,join:(a:number,b:number)=>{p.set(root(b),root(a));}};
+}
+// The award still needs 80% of the revealed street and its houses. But length,
+// not number of dense OSM vertices, determines that share. Perpendicular
+// crossings or separate road components are not a restored through road.
+const builtStreets=makeIdentityCache((roads:RoadGraph)=>{
+  const conn=components(),built=Object.values(roads.edges).filter(e=>e.done>=e.labor);
+  for(const e of built)conn.join(e.a,e.b);
+  return built.flatMap(e=>{
+    const a=roads.nodes[e.a],b=roads.nodes[e.b];if(!a||!b)return [];
+    const len=Math.hypot(b.x-a.x,b.y-a.y);if(!len)return [];
+    return [{e,component:conn.root(e.a),dx:(b.x-a.x)/len,dy:(b.y-a.y)/len,x0:Math.min(a.x,b.x)-STREET.road,x1:Math.max(a.x,b.x)+STREET.road,y0:Math.min(a.y,b.y)-STREET.road,y1:Math.max(a.y,b.y)+STREET.road}];
+  });
+});
 function buildCovered(lines: readonly Pt[][], roads: RoadGraph): number {
-  const built = Object.values(roads.edges).filter((e) => e.done >= e.labor);
-  if (built.length === 0) return 0;
-  let n = 0;
-  let hit = 0;
-  for (const l of lines)
-    for (let i = 1; i < l.length; i++) {
-      const [ax, ay] = l[i - 1];
-      const [bx, by] = l[i];
-      const k = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / STREET.step));
-      for (let j = i === 1 ? 0 : 1; j <= k; j++) {
-        const x = ax + ((bx - ax) * j) / k;
-        const y = ay + ((by - ay) * j) / k;
-        n++;
-        for (const e of built) {
-          const a = roads.nodes[e.a];
-          const b = roads.nodes[e.b];
-          if (!a || !b || Math.min(a.x, b.x) - STREET.road > x || Math.max(a.x, b.x) + STREET.road < x || Math.min(a.y, b.y) - STREET.road > y || Math.max(a.y, b.y) + STREET.road < y) continue;
-          if (distToEdge(roads, e, x, y) <= STREET.road) {
-            hit++;
-            break;
-          }
+  const built=builtStreets(roads);if(!built.length)return 0;
+  // Multiple clipped pieces of one revealed line may meet at actual source
+  // vertices. Respect those joins but don't require paving through unexcavated gaps.
+  const source=components(),vertices=new Map<string,number>();
+  lines.forEach((l,i)=>{for(const [x,y] of l){const key=`${Math.round(x*1000)},${Math.round(y*1000)}`,old=vertices.get(key);if(old!==undefined)source.join(old,i);else vertices.set(key,i);}});
+  const shares=new Map<number,Map<number,number>>();
+  let metres=0;
+  for(let n=0;n<lines.length;n++){
+    const l=lines[n],group=source.root(n);
+    let hit=shares.get(group);if(!hit)shares.set(group,hit=new Map());
+    for(let i=1;i<l.length;i++){
+      const [ax,ay]=l[i-1],[bx,by]=l[i],dx=bx-ax,dy=by-ay,len=Math.hypot(dx,dy);if(!len)continue;
+      metres+=len;
+      const k=Math.max(1,Math.ceil(len/STREET.step)),weight=len/k;
+      for(let j=0;j<k;j++){
+        const s=(j+.5)/k,x=ax+dx*s,y=ay+dy*s;
+        let best: number|undefined,near=STREET.road+1e-8;
+        for(const e of built){
+          if(x<e.x0||x>e.x1||y<e.y0||y>e.y1||Math.abs((dx*e.dx+dy*e.dy)/len)<.75)continue;
+          const d=distToEdge(roads,e.e,x,y);if(d<near){near=d;best=e.component;}
         }
+        if(best!==undefined)hit.set(best,(hit.get(best)??0)+weight);
       }
     }
-  return n > 0 ? hit / n : 0;
+  }
+  let covered=0;for(const m of shares.values())covered+=Math.max(0,...m.values());
+  return metres>0?Math.min(1,covered/metres):0;
 }
 
 // The same by the line and the roads it was measured against: the towns panel asks it for every street it lists.

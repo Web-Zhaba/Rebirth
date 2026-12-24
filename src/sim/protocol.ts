@@ -18,7 +18,7 @@ export type Cmd =
   // pts and labor are local meters / person-hours; labor has one entry per segment.
   // span: longest water run (m) of the line, for the bridge span limit; houses: lay them along both sides of the new road
   //, once its ground is surveyed
-  | { type: "addRoad"; kind: RoadKind; pts: [number, number][]; snapTol: number; labor: number[]; span?: number; shape?: "line" | "arc"; verified?: [number, number][]; houses?: { template: string; onlyFoundations?: boolean } }
+  | { type: "addRoad"; kind: RoadKind; pts: [number, number][]; snapTol: number; labor: number[]; span?: number; shape?: "line" | "arc" | "restore"; verified?: [number, number][]; houses?: { template: string; onlyFoundations?: boolean } }
   | { type: "removeRoad"; edgeId: number }
   | { type: "upgradeRoad"; kind: RoadKind; edges: number[]; labor: number[]; span?: number } // labor: each edge built anew as `kind`; span: longest water run of the bridge
   | { type: "addField"; pts: [number, number][] }

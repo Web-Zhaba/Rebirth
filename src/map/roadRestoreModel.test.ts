@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { restoreMissingPieces, type RoadGraphLike } from "./roadRestoreModel";
+import { missingHistoricRoad, restoreMissingPieces, type RoadGraphLike } from "./roadRestoreModel";
 
 const graph = (segments: [number, number, number, number][]): RoadGraphLike => {
   const nodes: RoadGraphLike["nodes"] = {};
@@ -57,23 +57,26 @@ describe("old street restoration gaps", () => {
     expect(out).toEqual([[[40, 2], [100, 0]]]);
   });
 
-  it("lengthens a gap too short for a road over the roads at both its ends", () => {
-    const out = restoreMissing(graph([[0, 0, 40, 0], [45, 0, 100, 0]]), [[0, 0], [100, 0]]);
-    expect(out).toHaveLength(1);
-    const [[a], [b]] = [out[0][0], out[0][out[0].length - 1]];
-    expect(b - a).toBeGreaterThanOrEqual(8);
-    expect(a).toBeLessThan(40);
-    expect(b).toBeGreaterThan(45);
+  it("fills precisely the five-metre missing gap rather than inventing extensions over both existing roads", () => {
+    expect(restoreMissing(graph([[0,0,40,0],[45,0,100,0]]),[[0,0],[100,0]])).toEqual([[[40,0],[45,0]]]);
   });
 
   it("leaves the seam of two roads that already meet", () => {
     expect(restoreMissing(graph([[0, 0, 40, 0]]), [[0, 0], [40, 0], [40.4, 30]])).toEqual([[[40, 0], [40.4, 30]]]);
   });
 
+  it("does not mistake overlapping disconnected road components for one restored street",()=>{
+    const r=missingHistoricRoad(graph([[0,0,60,0],[40,0,100,0]]),[[0,0],[100,0]],"dirt");
+    expect(r.ambiguous).toBe(true);
+    expect(r.pieces).toEqual([]);
+  });
+  it("keeps every real short source bend and does not invent a long approach",()=>{
+    expect(restoreMissing(graph([]),[[0,0],[1,1],[2,1.5],[3,1]])).toEqual([[[0,0],[1,1],[2,1.5],[3,1]]]);
+  });
   it("finishes a short end of a street from the road before it", () => {
     const out = restoreMissing(graph([[0, 0, 95, 0]]), [[0, 0], [100, 0]]);
     expect(out).toHaveLength(1);
     expect(out[0][out[0].length - 1]).toEqual([100, 0]);
-    expect(out[0][0][0]).toBeLessThan(95);
+    expect(out[0][0][0]).toBe(95);
   });
 });
