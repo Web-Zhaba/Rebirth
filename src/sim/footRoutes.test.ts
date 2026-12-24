@@ -34,3 +34,40 @@ describe("local foot routes", () => {
     expect(footRoutes({ buildings: {}, zones: emptyZones() }).between([0, 0], [24, 0], 150)).toBeNull();
   });
 });
+
+type Pt = [number, number];
+const block = (id: number, x: number, y: number, w: number, h: number) => ({
+  ...makeBuilding(BUILDINGS.izba, start, start, id, 0), state: "active" as const,
+  footprint: [[x, y], [x+w, y], [x+w, y+h], [x, y+h]] as Pt[],
+});
+const town = { wildland, zones: emptyZones(), buildings: { 1: block(1, 12, -6, 16, 12) } };
+
+describe("both ends of a local foot route", () => {
+  it("keeps the original detours and limit at fractional and half-cell positions", () => {
+    const routes = footRoutes(town);
+    const cases: Pt[][] = [
+      [[0.1, -0.9], [12, 8], [36, 8], [40, 1.22]],
+      [[-2, -2], [12, 8], [40, 8], [42, 2]],
+      [[0, 0], [12, 8], [28, 6]], // end on a corner: contact at the doorway is allowed
+    ];
+    for (const pts of cases) {
+      const first = pts[0], last = pts.at(-1)!;
+      const path = routes.between(first, last, 240)!;
+      expect(path.pts).toEqual(pts);
+      expect(routes.between(last, first, path.metres)).toEqual({ pts: [...pts].reverse(), metres: path.metres });
+      expect(routes.between(first, last, path.metres - 1e-8)).toBeNull();
+    }
+  });
+
+  it("rejects a sealed end in both directions, and opens it after an obstacle is removed", () => {
+    const p: Pt = [0, 0], q: Pt = [24, 3];
+    expect(footRoutes(town).between(p, q, 240)).toBeNull();
+    expect(footRoutes(town).between(q, p, 240)).toBeNull();
+    expect(footRoutes({ ...town, buildings: {} }).between(p, q, 240)?.pts).toEqual([p, q]);
+  });
+
+  it("keeps a direct route through a gap with no walkable grid centres", () => {
+    const narrow = { ...town, buildings: { 1: block(1, -10, -20, 60, 21.9), 2: block(2, -10, 2.1, 60, 20) } };
+    expect(footRoutes(narrow).between([4, 2], [23, 2], 19)).toEqual({ pts: [[4, 2], [23, 2]], metres: 19 });
+  });
+});

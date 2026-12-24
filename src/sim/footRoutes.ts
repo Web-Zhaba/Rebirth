@@ -125,6 +125,17 @@ function makeFootRoutes(s: Town) {
         best.set(n, len);
         open.push(len + dist(p, b), n);
       }
+    if (!open.size) return null;
+    // A* can finish only from a grid centre within this radius, with a clear last segment.
+    // If even one end is sealed, don't exhaust the search budget exploring the other end.
+    const bx = Math.round(b[0] / STEP), by = Math.round(b[1] / STEP);
+    let entrance = false;
+    for (let x = bx - 1; x <= bx + 1 && !entrance; x++)
+      for (let y = by - 1; y <= by + 1; y++) {
+        const q: Pt = [x * STEP, y * STEP];
+        if (dist(q, b) <= STEP * Math.SQRT2 && clear(q, b)) { entrance = true; break; }
+      }
+    if (!entrance) return null;
     for (let attempts = 0; open.size && attempts < SEARCH_BUDGET; ) {
       const [, n] = open.pop();
       if (closed.has(n)) continue;
