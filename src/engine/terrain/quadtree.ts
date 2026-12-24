@@ -79,6 +79,7 @@ export interface SelectView {
 }
 
 export interface SelectOptions {
+  regionalFloor?: (z:number,x:number,y:number)=>boolean;
   tau: number;
   maxZoom: number;
   maxNodes: number;
@@ -409,7 +410,8 @@ export function selectNodes(v: SelectView, cache: NodeCache, heights: HeightRang
     const sse = (node.cell / Math.max(node.dist, near)) * k;
     node.sse = sse;
     const limit = prevSplit.has(node.key) ? opt.tau * MERGE : opt.tau;
-    const refining = node.z < opt.maxZoom && sse > limit && nodes.length < opt.maxNodes;
+    const force=opt.regionalFloor?.(node.z,node.x,node.y) ?? false;
+    const refining = node.z < opt.maxZoom && ((sse>limit && nodes.length < opt.maxNodes-(opt.regionalFloor ? 120 : 0)) || force);
     if (!aboveHorizon(node, v, refining)) return;
     if (refining) {
       split.add(node.key);

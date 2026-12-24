@@ -1,3 +1,4 @@
+import { REGION_PAGES } from "../../world/relief/regional";
 import { MAX_EMITTERS } from "./incidentBatch";
 import { cameraAxes, type CameraState, type CameraView } from "../camera/camera";
 import { frustumPlanes } from "../camera/frustum";
@@ -384,7 +385,7 @@ export class Forest implements Drawable {
     this.jobs = this.jobBuffer(256);
     this.maskTexture = this.createMask(null);
 
-    const scatterModule = createShader(device, "forest scatter", scatterWgsl, { CASTER_MARGIN, SLOTS, COUNTERS, COVER_IDS, PROFILES: gpuProfiles.length, SPECIES: SPECIES.length, CLIFF_COVER_MASK, CLIFF_ROCK_MIN_HEIGHT, CLIFF_ROCK_MIN_SIZE, CLIFF_ROCK_MAX_SIZE, CLIFF_STONE_MASK, CLIFF_ALPINE_BIOMES, CLIFF_ICE_BIOME: biomeId("ice") });
+    const scatterModule = createShader(device, "forest scatter", scatterWgsl, { REGIONAL_LAYERS: REGION_PAGES, CASTER_MARGIN, SLOTS, COUNTERS, COVER_IDS, PROFILES: gpuProfiles.length, SPECIES: SPECIES.length, CLIFF_COVER_MASK, CLIFF_ROCK_MIN_HEIGHT, CLIFF_ROCK_MIN_SIZE, CLIFF_ROCK_MAX_SIZE, CLIFF_STONE_MASK, CLIFF_ALPINE_BIOMES, CLIFF_ICE_BIOME: biomeId("ice") });
     const compute = (entryPoint: string) => device.createComputePipeline({ label: `forest ${entryPoint}`, layout: "auto", compute: { module: scatterModule, entryPoint } });
     this.scatterPipe = compute("scatter");
     this.finalizePipe = compute("finalize");
@@ -580,7 +581,7 @@ export class Forest implements Drawable {
               if (height < .05) continue;
               const scale = heightPage ? 2 ** (z - heightPage.z) : 1;
               const ground = heightPage?.cpu
-                ? Math.max(0, samplePage(heightPage.cpu, (tx + uvx) / scale - heightPage.x, (ty + uvy) / scale - heightPage.y)) * EXAGGERATION
+                ? heightPage.layer < REGION_PAGES ? this.terrain.groundAt(tree.lat, tree.lng) ?? 0 : Math.max(0, samplePage(heightPage.cpu, (tx + uvx) / scale - heightPage.x, (ty + uvy) / scale - heightPage.y)) * EXAGGERATION
                 : this.terrain.groundAt(tree.lat, tree.lng) ?? 0;
               const origin = t.centre.map((c, i) => c + t.east[i] * (uvx - .5) + t.south[i] * (uvy - .5)
                 + t.up[i] * (ground - SINK)) as Vec3;

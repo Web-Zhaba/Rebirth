@@ -1,3 +1,4 @@
+import { regionalSample } from "./relief/regional";
 import { locate, metersPerPixel } from "./mercator";
 import { TERRAIN_ZOOM } from "./nature";
 import { getDemTile } from "./tiles";
@@ -104,6 +105,8 @@ export function completeTerrainStencil(block: DemBlock, px:number, py:number, si
 // The centre tile is required; neighbours are fetched only when the point is near an edge, and a neighbour that is
 // off the map or fails to load falls back to the edge clamp.
 export async function terrainAt(lng: number, lat: number, surveyDem?: Map<string,Promise<Float32Array>>): Promise<TerrainSample> {
+  const regional = regionalSample(lng, lat);
+  if (regional) return regional;
   const t = locate(lng, lat, TERRAIN_ZOOM);
   const px = t.u * TERRARIUM_SIZE;
   const py = t.v * TERRARIUM_SIZE;

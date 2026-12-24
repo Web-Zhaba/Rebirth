@@ -1,4 +1,5 @@
-import { BLOCKS, DEM_SIZE, PAGE_SIZE, samplePage } from "../bake/terrarium";
+import { coversTile, gridValue, REGION_PAGES, REGION_Z, RX, RY } from "../../world/relief/regional";
+import { blockRanges, BLOCKS, DEM_SIZE, PAGE_SIZE, samplePage } from "../bake/terrarium";
 import { keyToTile, lngLatToTile, tileKey } from "../geo/mercator";
 import type { DemPage } from "../stream/demStream";
 
@@ -57,6 +58,18 @@ export class HeightPages {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
     for (let i = layers - 1; i >= 0; i--) this.free.push(i);
+    // Installed before any live pages. These first four layers are never evicted; no per-camera choice of datum.
+    if (REGION_PAGES) {
+      if(layers<REGION_PAGES+21) throw Error("Insufficient terrain atlas for swiss-pilot");
+      for(let y=0;y<2;y++)for(let x=0;x<2;x++){
+        const key=tileKey(REGION_Z,RX+x,RY+y), h=new Float32Array(PAGE_SIZE*PAGE_SIZE);
+        let min=Infinity,max=-Infinity;
+        for(let j=0;j<PAGE_SIZE;j++)for(let i=0;i<PAGE_SIZE;i++){
+          const z=gridValue(x*128+(i-1)/2,y*128+(j-1)/2);h[j*PAGE_SIZE+i]=z;min=Math.min(min,z);max=Math.max(max,z);
+        }
+        this.hold(key); this.upload([{key,heights:h,blocks:blockRanges(h),min,max}]);
+      }
+    }
   }
 
   get resident(): number {
@@ -69,7 +82,7 @@ export class HeightPages {
 
   // Finest resident page covering tile (z, x, y), starting at min(z, DEM_MAX_ZOOM). Marks it used.
   best(z: number, x: number, y: number): Page | null {
-    let pz = Math.min(z, DEM_MAX_ZOOM);
+    let pz = Math.min(z, REGION_PAGES && coversTile(z,x,y) && z>=REGION_Z ? REGION_Z : DEM_MAX_ZOOM);
     let px = x >> (z - pz);
     let py = y >> (z - pz);
     for (;;) {
@@ -87,7 +100,7 @@ export class HeightPages {
 
   // Key of the page `best` would return (-1: none), without marking it used: lets node bounds skip unchanged ranges.
   source(z: number, x: number, y: number): number {
-    let pz = Math.min(z, DEM_MAX_ZOOM);
+    let pz = Math.min(z, REGION_PAGES && coversTile(z,x,y) && z>=REGION_Z ? REGION_Z : DEM_MAX_ZOOM);
     let px = x >> (z - pz);
     let py = y >> (z - pz);
     for (;;) {

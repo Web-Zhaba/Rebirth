@@ -57,7 +57,8 @@ const SNOW_GAIN = 0.8;
 
 // Bilinear height from a bordered page, centre convention: line-by-line copy of bake/terrarium.ts samplePage.
 fn pageHeight(layer: u32, uv: vec2f) -> f32 {
-  let p = uv * DEM + 0.5;
+  let regional = u32(layer) < ${REGIONAL_LAYERS}u;
+  let p = uv * DEM + select(0.5, 1.0, regional);
   let i0 = clamp(vec2i(floor(p)), vec2i(0), vec2i(256));
   let f = clamp(p - vec2f(i0), vec2f(0.0), vec2f(1.0));
   let l = i32(layer);
@@ -65,6 +66,7 @@ fn pageHeight(layer: u32, uv: vec2f) -> f32 {
   let b = textureLoad(heights, i0 + vec2i(1, 0), l, 0).r;
   let c = textureLoad(heights, i0 + vec2i(0, 1), l, 0).r;
   let d = textureLoad(heights, i0 + vec2i(1, 1), l, 0).r;
+  if(regional){return select(d+(c-d)*(1.0-f.x)+(b-d)*(1.0-f.y),a+(b-a)*f.x+(c-a)*f.y,f.x+f.y<=1.0);}
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
@@ -211,7 +213,7 @@ fn heightTexel(l: i32, x: i32, y: i32) -> f32 {
 // Raw height (m), east/north gradient and local convexity from the same five DEM samples. The bilinear samples
 // share texels (a 4 x 4 block without its corners), so they are read once: 12 loads, not 20.
 fn surface(layer: u32, uv: vec2f, texM: f32, cosLat: f32) -> vec4f {
-  let p = uv * DEM + 0.5;
+  let p = uv * DEM + select(0.5, 1.0, layer < ${REGIONAL_LAYERS}u);
   let i0 = clamp(vec2i(floor(p)), vec2i(0), vec2i(256));
   let f = clamp(p - vec2f(i0), vec2f(0.0), vec2f(1.0));
   let l = i32(layer);
@@ -234,7 +236,9 @@ fn surface(layer: u32, uv: vec2f, texM: f32, cosLat: f32) -> vec4f {
   let rowB = mix(b1, b2, f.x);
   let rowN = mix(heightTexel(l, i0.x, yn), heightTexel(l, x1, yn), f.x);
   let rowS = mix(heightTexel(l, i0.x, ys), heightTexel(l, x1, ys), f.x);
-  let h = mix(rowA, rowB, f.y);
+  let h = select(mix(rowA, rowB, f.y),
+    select(b2+(b1-b2)*(1.0-f.x)+(a2-b2)*(1.0-f.y), a1+(a2-a1)*f.x+(b1-a1)*f.y, f.x+f.y<=1.0),
+    layer < ${REGIONAL_LAYERS}u);
   let hw = max(mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y), 0.0);
   let he = max(mix(mix(a2, a3, f.x), mix(b2, b3, f.x), f.y), 0.0);
   let hn = max(mix(rowN, rowA, f.y), 0.0);

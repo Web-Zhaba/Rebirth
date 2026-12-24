@@ -6,7 +6,7 @@ const KEY = "current";
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open("rebirth", 1);
+    const req = indexedDB.open(import.meta.env.MODE === "swiss-pilot" ? "rebirth-swiss-pilot-v1" : "rebirth", 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

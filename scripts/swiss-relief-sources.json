@@ -1,0 +1,59 @@
+{
+  "baseSha256": "75f681eebaa244a4d46c34367a8984223b181ee34e621ccce408fd5bd6fd4b14",
+  "tiles": [
+    {
+      "id": "swissalti3d_2024_2616-1091",
+      "x": 2616,
+      "y": 1091,
+      "bytes": 1220791,
+      "sha256": "3ff8e8287cf93af1fe2fbf23c26bd48768f2684f19234957e60c442f66d1c63a",
+      "url": "https://data.geo.admin.ch/ch.swisstopo.swissalti3d/swissalti3d_2024_2616-1091/swissalti3d_2024_2616-1091_2_2056_5728.tif",
+      "file": "swissalti3d_2024_2616-1091_2_2056_5728.tif"
+    },
+    {
+      "id": "swissalti3d_2024_2616-1092",
+      "x": 2616,
+      "y": 1092,
+      "bytes": 1170020,
+      "sha256": "9cc876c455c70b6d72a4c1429dfabf30b03728d7ff6a2866f607c63246dc3f3d",
+      "url": "https://data.geo.admin.ch/ch.swisstopo.swissalti3d/swissalti3d_2024_2616-1092/swissalti3d_2024_2616-1092_2_2056_5728.tif",
+      "file": "swissalti3d_2024_2616-1092_2_2056_5728.tif"
+    },
+    {
+      "id": "swissalti3d_2024_2617-1091",
+      "x": 2617,
+      "y": 1091,
+      "bytes": 1211415,
+      "sha256": "f8ac2d9bed6596cc386b6d3221f21c9ca4ec18b895836706b6578060ef613eb0",
+      "url": "https://data.geo.admin.ch/ch.swisstopo.swissalti3d/swissalti3d_2024_2617-1091/swissalti3d_2024_2617-1091_2_2056_5728.tif",
+      "file": "swissalti3d_2024_2617-1091_2_2056_5728.tif"
+    },
+    {
+      "id": "swissalti3d_2024_2617-1092",
+      "x": 2617,
+      "y": 1092,
+      "bytes": 1118731,
+      "sha256": "a7e23f02756210f05c73e3ebbd153e8338b32a757b8d149584136b469541be11",
+      "url": "https://data.geo.admin.ch/ch.swisstopo.swissalti3d/swissalti3d_2024_2617-1092/swissalti3d_2024_2617-1092_2_2056_5728.tif",
+      "file": "swissalti3d_2024_2617-1092_2_2056_5728.tif"
+    },
+    {
+      "id": "swissalti3d_2024_2618-1091",
+      "x": 2618,
+      "y": 1091,
+      "bytes": 1164902,
+      "sha256": "1794f0972dad79955db2e352d16734e8057804890a9f273f7708a878b348bfef",
+      "url": "https://data.geo.admin.ch/ch.swisstopo.swissalti3d/swissalti3d_2024_2618-1091/swissalti3d_2024_2618-1091_2_2056_5728.tif",
+      "file": "swissalti3d_2024_2618-1091_2_2056_5728.tif"
+    },
+    {
+      "id": "swissalti3d_2024_2618-1092",
+      "x": 2618,
+      "y": 1092,
+      "bytes": 1132350,
+      "sha256": "ed59f0cc0999b8cc5b83b6dbb84270ec02bfa283e6f84db678a141e90033b431",
+      "url": "https://data.geo.admin.ch/ch.swisstopo.swissalti3d/swissalti3d_2024_2618-1092/swissalti3d_2024_2618-1092_2_2056_5728.tif",
+      "file": "swissalti3d_2024_2618-1092_2_2056_5728.tif"
+    }
+  ]
+}

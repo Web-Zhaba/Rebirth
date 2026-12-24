@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import Icons from "unplugin-icons/vite";
 import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
@@ -23,10 +24,13 @@ function portalSdkTag(mode: string): Plugin {
 export default defineConfig(({ mode }) => ({
   // Relative asset paths: portals serve the game from a subfolder inside their iframe.
   base: "./",
+  // The regional pilot is a separate standalone edition, never an ambient change to existing saves.
+  resolve: mode === "swiss-pilot" ? { alias: [{ find: "./regionalPayload", replacement: fileURLToPath(new URL("./src/world/relief/swissPayload.ts", import.meta.url)) }] } : undefined,
   // Per-portal settings: `vite build --mode <portal>` reads `env/.env.<portal>`.
+  cacheDir: mode === "swiss-pilot" ? "node_modules/.vite-swiss-pilot" : undefined,
   envDir: "env",
   // One release number on every portal; release-please bumps it in package.json.
-  define: { __APP_VERSION__: JSON.stringify(version) },
+  define: { __APP_VERSION__: JSON.stringify(version), ...(mode === "swiss-pilot" ? { "import.meta.env.VITE_PLATFORM": JSON.stringify("standalone") } : {}) },
   plugins: [Icons({ compiler: "jsx", jsx: "preact" }), portalSdkTag(mode === "crazygames-full" ? "crazygames" : mode)],
   esbuild: { jsx: "automatic", jsxImportSource: "preact" },
   // Agent worktrees under .claude/ hold other copies of src/; perf/bench/ measures instead of asserting and runs on its

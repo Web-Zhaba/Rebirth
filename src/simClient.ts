@@ -10,7 +10,7 @@ import type { BuildingQuery, City, ClientState, DialogueQuery, ResidentQuery } f
 import { makeFrame, type Frame } from "./world/frame";
 import { platform } from "./platform";
 
-const LEGACY_KEY = "rebirth.save";
+const LEGACY_KEY = import.meta.env.MODE === "swiss-pilot" ? "rebirth-swiss-pilot-v1.legacy" : "rebirth.save";
 
 export const city = signal<City | null>(null);
 export const state = signal<ClientState | null>(null);

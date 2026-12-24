@@ -112,7 +112,8 @@ fn cellRank(i: u32, j: u32, r: f32) -> f32 {
 
 // Bilinear height from a bordered page (terrain.wgsl pageHeight).
 fn pageHeight(layer: u32, uv: vec2f) -> f32 {
-  let p = uv * DEM + 0.5;
+  let regional = u32(layer) < ${REGIONAL_LAYERS}u;
+  let p = uv * DEM + select(0.5, 1.0, regional);
   let i0 = clamp(vec2i(floor(p)), vec2i(0), vec2i(256));
   let f = clamp(p - vec2f(i0), vec2f(0.0), vec2f(1.0));
   let l = i32(layer);
@@ -120,6 +121,7 @@ fn pageHeight(layer: u32, uv: vec2f) -> f32 {
   let b = textureLoad(heights, i0 + vec2i(1, 0), l, 0).r;
   let c = textureLoad(heights, i0 + vec2i(0, 1), l, 0).r;
   let d = textureLoad(heights, i0 + vec2i(1, 1), l, 0).r;
+  if(regional){return select(d+(c-d)*(1.0-f.x)+(b-d)*(1.0-f.y),a+(b-a)*f.x+(c-a)*f.y,f.x+f.y<=1.0);}
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 

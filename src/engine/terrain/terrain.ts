@@ -1,6 +1,7 @@
+import { coversTile, regionalSample, REGION_MESH_Z, REGION_PAGES, REGION_Z } from "../../world/relief/regional";
 import type { RenderTarget } from "../gpu/device";
 import type { CameraView } from "../camera/camera";
-import { ecefToGeodetic, type Vec3 } from "../geo/ellipsoid";
+import { ecefToGeodetic, geodeticToEcef, type Vec3 } from "../geo/ellipsoid";
 import { MAX_MERCATOR_LAT, tileKey } from "../geo/mercator";
 import { createShader, registerWgsl } from "../gpu/wgsl";
 import { SHADOW_DEPTH, type ShadowMap } from "../shadow/shadowMap";
@@ -32,6 +33,16 @@ registerWgsl("water", waterWgsl);
 
 export const EXAGGERATION = 1; // One source metre is one world metre, for rendering, picking and placement.
 
+// All covered points lie within a 4 km sphere of this ECEF centre. Include possible shadow casters as well.
+const regionCentre = REGION_PAGES ? geodeticToEcef(45.979, 7.6684, 3400) : null;
+function regionMayBeVisible(v: CameraView, reach: number): boolean {
+  if (!regionCentre) return false;
+  const [x,y,z] = regionCentre.map((a,i)=>a-v.eye[i]);
+  const dot = (a:Vec3)=> x*a[0]+y*a[1]+z*a[2];
+  const depth=dot(v.forward), ty=v.tanHalfY, tx=ty*v.aspect, r=4000;
+  const visible = depth > -r && Math.abs(dot(v.right))<=depth*tx+r*Math.hypot(1,tx) && Math.abs(dot(v.up))<=depth*ty+r*Math.hypot(1,ty);
+  return visible || (reach>0 && Math.hypot(...regionCentre.map((a,i)=>a-v.target[i])) < r+reach);
+}
 const MAX_NODES = 4096; // chunk-table capacity per frame
 const SLOTS = 1024; // resident node vertex blocks
 // An atlas colour as a linear WGSL vec3f literal, for the shader's compile-time constants.
@@ -178,7 +189,7 @@ export class Terrain {
       ],
     });
     const wet = COVER_TABLE.flatMap((c, i) => (c.key.startsWith("wetland") ? [i + 1] : []));
-    const module = createShader(device, "terrain", terrainWgsl, { GRID, DRAPE_SIZE, WOOD: coverIdOf("wood", ""), WET_LO: Math.min(...wet), WET_HI: Math.max(...wet),
+    const module = createShader(device, "terrain", terrainWgsl, { REGIONAL_LAYERS: REGION_PAGES, GRID, DRAPE_SIZE, WOOD: coverIdOf("wood", ""), WET_LO: Math.min(...wet), WET_HI: Math.max(...wet),
       ALPINE: linearVec3(C.fell), ROCK: linearVec3(C.rock), SNOW: linearVec3(C.ice), SHORE_PAD: SHORE_PAD.toFixed(1) });
     this.pipeline = device.createRenderPipeline({
       label: "terrain",
@@ -201,12 +212,13 @@ export class Terrain {
 
   // Drawn terrain height (source metres, sea clamped to 0) from CPU page copies, or null when nothing covers the point.
   groundAt = (lat: number, lng: number): number | null => {
+    const r=regionalSample(lng,lat); if(r)return r.elevation;
     const h = this.pages.heightAt(lat, lng);
     return h === null ? null : Math.max(h, 0) * EXAGGERATION;
   };
 
   // DEM zoom groundAt answers from at a point (-1 before any page covers it); it rises as finer pages stream in.
-  groundZoomAt = (lat: number, lng: number): number => this.pages.zoomAt(lat, lng);
+  groundZoomAt = (lat: number, lng: number): number => regionalSample(lng,lat) ? REGION_Z : this.pages.zoomAt(lat, lng);
 
   // Bumped whenever the pages groundAt answers from change.
   get groundVersion(): number {
@@ -222,6 +234,7 @@ export class Terrain {
     version: () => this.pages.version,
     range: (z, x, y) => {
       const r = this.pages.range(z, x, y);
+      if(r && REGION_PAGES && z<REGION_Z && coversTile(z,x,y)) return {min:Math.min(r.min,2318), max:Math.max(r.max,4475),z:r.z};
       return r ? { min: Math.max(r.min, 0) * EXAGGERATION, max: Math.max(r.max, 0) * EXAGGERATION, z: r.z } : null;
     },
   };
@@ -252,7 +265,9 @@ export class Terrain {
       viewportH: v.viewportH,
     };
     const targetGeo = this.casterReach > 0 ? ecefToGeodetic(v.target) : null;
+    const exactRegion = regionMayBeVisible(v, this.casterReach);
     const opts = {
+      regionalFloor: exactRegion ? (z:number,x:number,y:number) => z<REGION_MESH_Z && coversTile(z,x,y) : undefined,
       tau: this.tau,
       maxZoom: this.maxZoom,
       maxNodes: Math.min(MAX_NODES, SLOTS) - 4,
@@ -334,7 +349,9 @@ export class Terrain {
       // asks for that one.
       // From z11 down siblings share one page: look it up once per run of them.
       let page: Page | null;
-      if (node.z >= DEM_MAX_ZOOM) {
+      const local = !!REGION_PAGES && node.z>=REGION_Z && coversTile(node.z,node.x,node.y);
+      if(local)page=this.pages.best(node.z,node.x,node.y);
+      else if (node.z >= DEM_MAX_ZOOM) {
         const d = node.z - DEM_MAX_ZOOM;
         const k11 = tileKey(DEM_MAX_ZOOM, node.x >> d, node.y >> d);
         if (k11 !== lastK11 || this.pages.version !== lastVersion) {
@@ -344,7 +361,7 @@ export class Terrain {
         }
         page = lastPage;
       } else page = this.pages.best(node.z, node.x, node.y);
-      const pz = Math.min(node.sse <= band.lo ? node.z - 1 : node.z, DEM_MAX_ZOOM);
+      const pz = local ? REGION_Z : Math.min(node.sse <= band.lo ? node.z - 1 : node.z, DEM_MAX_ZOOM);
       if (pz >= 0 && (!page || page.z < pz)) {
         const want = tileKey(pz, node.x >> (node.z - pz), node.y >> (node.z - pz));
         if (!this.stream.isFailed(want)) {
@@ -379,7 +396,7 @@ export class Terrain {
       writePage(f, u, o + 4, o + 20, node, page);
       writePage(f, u, o + 8, o + 23, node, parent);
       f[o + 12] = hb;
-      f[o + 13] = node.z > 0 && this.morphing ? (EQUATOR / (1 << node.z) / (GRID - 1)) * k : 0; // morph: cell at the equator x K, 0 = never
+      f[o + 13] = node.z > 0 && this.morphing && !(local && node.z<=REGION_MESH_Z) ? (EQUATOR / (1 << node.z) / (GRID - 1)) * k : 0; // morph: cell at the equator x K, 0 = never
       f[o + 14] = band.lo;
       f[o + 15] = band.hi;
       const caps = node.z > 0 ? capFlags(node.z, node.y) : 0;

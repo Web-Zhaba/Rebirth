@@ -30,7 +30,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
 
 async function openSession(msg: Extract<ToWorker, { t: "load" }>): Promise<void> {
   try {
-    await navigator.locks.request("rebirth-save", { ifAvailable: true }, async (lock) => {
+    await navigator.locks.request(import.meta.env.MODE === "swiss-pilot" ? "rebirth-swiss-pilot-v1" : "rebirth-save", { ifAvailable: true }, async (lock) => {
       if (!lock) {
         msg.savePort?.close();
         post({ t: "loadFailed", reason: "locked" });

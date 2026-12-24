@@ -39,3 +39,7 @@ The in-game «Об игре» dialog (the info button at the right end of the to
 - Lunar map: NASA Scientific Visualization Studio / Ernie Wright, [CGI Moon Kit](https://science.nasa.gov/svs/cgi-moon-kit/), NASA media guidelines.
 - Solar and lunar ephemerides: [Astronomy Engine](https://github.com/cosinekitty/astronomy) by Don Cross, MIT.
 - See [asset notes](src/engine/sky/ASSETS.md) for provenance, changes and star catalogue rebuild instructions.
+
+## Optional Matterhorn terrain pilot (swiss-pilot edition only)
+
+© swisstopo. [swissALTI3D](https://www.swisstopo.admin.ch/en/height-model-swissalti3d), 2024, six 2 m source tiles. [OGD terms](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices). Offline conversion from LV95/LN02, EPSG:5431 to EVRF2000, resampling, quantisation and transition into the existing EU-DEM / Copernicus terrain. The default edition does not contain this pack.

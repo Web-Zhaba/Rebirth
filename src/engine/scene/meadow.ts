@@ -1,3 +1,4 @@
+import { REGION_PAGES } from "../../world/relief/regional";
 import { BIOMES } from "../../world/biomeCatalog";
 import { biomeAt, type BiomeMap } from "../../world/biomeMap";
 import { GRASS_COVER_MASK, coverIdOf } from "../../world/forestMix";
@@ -163,7 +164,7 @@ export class Meadow implements Drawable {
   constructor(engine: Engine, private readonly forest: Forest) {
     const { device, target, terrain } = engine;
     this.frame = engine.frameU;
-    const module = createShader(device, "meadow grass", meadowWgsl, {
+    const module = createShader(device, "meadow grass", meadowWgsl, { REGIONAL_LAYERS: REGION_PAGES,
       MAX_CANDIDATES, GRASS_IDS: GRASS_COVER_MASK, UNMAPPED_ID, WOOD_ID: coverIdOf("wood", ""),
       COARSE_BANDS: COARSE_BANDS.map((distance) => distance.toFixed(1)).join(", "),
       WET_MEADOW_ID: coverIdOf("grass", "wet_meadow"), MSAA: target.sampleCount > 1 ? "true" : "false",

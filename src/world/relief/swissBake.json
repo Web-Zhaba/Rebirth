@@ -1,0 +1,22 @@
+{
+  "source": "Copyright swisstopo / EU-DEM Copernicus",
+  "horizontal": "EPSG:2056 via PROJ",
+  "vertical": "EPSG:5431 LN02 → EVRF2000",
+  "verticalDeltaRange": [
+    -0.13499699105603735,
+    -0.13097783860880577
+  ],
+  "transformAccuracyMetres": 0.1,
+  "grid": "z16 x 32 node lattice (13.3 m at the site)",
+  "shape": [
+    259,
+    259
+  ],
+  "peak": 4473.5,
+  "min": 2318.7,
+  "bytes": 134162,
+  "baseSha256": "75f681eebaa244a4d46c34367a8984223b181ee34e621ccce408fd5bd6fd4b14",
+  "payloadSha256": "a76283ab178a0f458316fdae4bb28ec6b36128fa73248a49263f18f8c086dd71",
+  "maxQuantisationMetres": 0.0500000000001819,
+  "blendCollarMetres": 500
+}
