@@ -61,8 +61,13 @@ function advanceDefender(s: SimState, at: Point, to: Point, metres: number): Poi
 
 // Reuse the same daily walk/rest plan as the figures on screen: an indoor
 // resident must never materialize outside their house when a predator arrives.
-let planned: { state: SimState; life: LifeData; walks: Map<number, Trip[]>; field: string } | undefined;
+// Local towns advance in an interleaved tick. Keep the existing daily-plan
+// invalidation per immutable road graph instead of evicting every other
+// town on each wildlife step. Obsolete topologies are weakly held.
+type PlannedLife = { state: SimState; life: LifeData; walks: Map<number, Trip[]>; field: string };
+const plans = new WeakMap<SimState["roads"], PlannedLife>();
 function planFor(s: SimState) {
+  let planned = plans.get(s.roads);
   const prev = planned?.state, day = dayOf(s.gameMinutes), field = fieldWorkSig(s);
   const rosterChanged = !prev || (prev.residents !== s.residents && (
     Object.keys(prev.residents).length !== Object.keys(s.residents).length || Object.values(s.residents).some(r => {
@@ -74,7 +79,7 @@ function planFor(s: SimState) {
     return !old || old.home !== h.home || old.shelter !== h.shelter;
   }));
   if (!planned || !prev || planned.life.day !== day || prev.levers !== s.levers || prev.incoming !== s.incoming ||
-      prev.wildland !== s.wildland || rosterChanged || homesChanged || field !== planned.field || lifeLayoutChanged(prev,s)) {
+      prev.wildland !== s.wildland || prev.zones.terrain !== s.zones.terrain || rosterChanged || homesChanged || field !== planned.field || lifeLayoutChanged(prev,s)) {
     const life = computeLife(s, day);
     const walks = new Map<number, Trip[]>();
     for (const w of life.trips) if (w.who !== undefined) {
@@ -82,6 +87,7 @@ function planFor(s: SimState) {
       if (list) list.push(w); else walks.set(w.who,[w]);
     }
     planned = { state:s, life, walks, field };
+    plans.set(s.roads, planned);
   }
   return planned;
 }

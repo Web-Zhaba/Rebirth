@@ -99,6 +99,28 @@ describe("wildlife combat in the town simulation", () => {
     expect(wildlifeFightStep(indoor,10).wildlifeHealth?.[id]).toBeUndefined();
   });
 
+  it("keeps daily outdoor plans independent across alternating local towns and save/load",()=>{
+    const far={...wolf,x:620,y:620,homeX:620,homeY:620};
+    const a=game(far),fresh=game(far),b:SimState={...fresh,...emptyGrowth(711,180),wildland:fresh.wildland,wildlife:[far]};
+    const one=(s:SimState)=>{
+      let cur=s;
+      const poses=[];
+      for(let i=0;i<4;i++){poses.push(wildlifeOutdoorTargets(cur));cur=step(cur);}
+      return {poses,cur};
+    };
+    const separateA=one(structuredClone(a)),separateB=one(structuredClone(b));
+    let x=a,y=b;
+    for(let i=0;i<4;i++){
+      expect(wildlifeOutdoorTargets(x)).toEqual(separateA.poses[i]);
+      expect(wildlifeOutdoorTargets(y)).toEqual(separateB.poses[i]);
+      x=step(x);y=step(y);
+    }
+    expect(x).toEqual(separateA.cur);expect(y).toEqual(separateB.cur);
+    const restored=parseSave({version:4,city,sim:y},NOW)!;
+    expect(wildlifeOutdoorTargets(restored.sim)).toEqual(wildlifeOutdoorTargets(y));
+    expect(wildlifeOutdoorTargets(x)).toEqual(wildlifeOutdoorTargets(separateA.cur));
+  });
+
   it("attacks an outdoor villager without requiring first-person mode", () => {
     const initial=game();
     const target=wildlifeOutdoorTargets(initial).find(t=>initial.residents[t.id]);
