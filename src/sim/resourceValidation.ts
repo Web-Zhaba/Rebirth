@@ -9,7 +9,8 @@ function table(v:unknown,check:(k:string,n:unknown)=>boolean,max=65536){
   if(!rec(v))return false;let n=0;for(const [k,x] of Object.entries(v))if(++n>max||!cleanId(k)||!check(k,x))return false;return true;
 }
 export function validResourceEconomy(x:unknown,ledger:ItemLedgerState,settlement:string,building:(id:number)=>boolean):x is ResourceTownEconomy{
-  if(!rec(x)||!keys(x,["version","work","machineHours","power","activity","rotCarry","serviceCarry","eraStreak","lastDay"])||x.version!==1||!day(x.lastDay)||!rec(x.eraStreak)||!day(x.eraStreak.lastDay)||!uint(x.eraStreak.days)||x.eraStreak.days>10)return false;
+  if(!rec(x)||!keys(x,["version","issue","work","machineHours","power","activity","rotCarry","serviceCarry","eraStreak","lastDay"])||x.version!==1||!day(x.lastDay)||!rec(x.eraStreak)||!day(x.eraStreak.lastDay)||!uint(x.eraStreak.days)||x.eraStreak.days>10)return false;
+  if(x.issue!==undefined&&(!rec(x.issue)||!keys(x.issue,["day","used"])||!uint(x.issue.day)||x.issue.day>Math.max(0,Number(x.lastDay))||!uint(x.issue.used)||x.issue.used>12))return false;
   const ac=x.activity;if(!rec(ac)||!keys(ac,["deliveries","manufactured","mechanized","generated","books","care","farmBoost"])||!["deliveries","manufactured","mechanized","generated","books","care","farmBoost"].every(k=>uint(ac[k])))return false;
   const site=(k:string)=>String(Number(k))===k&&uint(Number(k))&&Number(k)>0&&building(Number(k));
   if(!table(x.work,(k,w)=>site(k)&&rec(w)&&keys(w,["recipe","quality","mode","carryHours"])&&typeof w.recipe==="string"&&RECIPE_BY_ID.has(w.recipe)&&

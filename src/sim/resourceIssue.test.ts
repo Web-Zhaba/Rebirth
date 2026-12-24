@@ -1,0 +1,35 @@
+import {it,expect} from "vitest";
+import {createResourceGame,initialResourceWorld} from "./resourceRuntime";
+import {foundingPreview} from "./worldSeed";
+import {factionForNumber} from "./worldCanon";
+import {CANON_VERSION} from "./worldTypes";
+import {resourceSupplyRead,requisitionTownIssue} from "./resourceIssue";
+import {tradeAccount,moneySupply} from "./marketDomain";
+import {BUILDINGS} from "./buildings";
+import {govStep} from "./government";
+import type {Building,SimState} from "./types";
+import {validResourceEconomy} from "./resourceValidation";
+const point=[31.2456,-20.41190784910674] as const;
+const faction=Array.from({length:19},(_,i)=>factionForNumber(i+1)!).find(id=>foundingPreview(initialResourceWorld(),id,point).allowed)!;
+it("institutional issue: staffed office, exact balanced cost, daily quota and replay-safe save data",()=>{
+ const created=createResourceGame({canonVersion:CANON_VERSION,lngLat:point,name:"Scope fixture",factionId:faction,clientNonce:"supply.test"},1800000000000,{lngLat:point,dry:true,buildable:true});
+ if(!created.ok)throw Error(created.reason);const {home,player,world}=created.runtime,owner=player.settlementId,payer=tradeAccount(owner),treasury=world.factions[faction].treasuryAccountId;
+ const id=resourceSupplyRead(player,home,world)[0].itemId;
+ expect(requisitionTownIssue(player,home,world,id,1,1)).toMatchObject({ok:false});
+ // Unit test only: a staffed office isolates the command from the pacing run.
+ const t=BUILDINGS.townhall,b:Building={id:1,template:t.id,zone:t.zone,lot:{cx:0,cy:0,angle:0,w:t.w,d:t.d},side:1,footprint:[],height:t.height,state:"active",labor:t.labor,done:t.labor,created:0,paid:true,level:1,streak:0};
+ let s:SimState={...home,buildings:{1:b}};s=govStep(s).sim;
+ const r=Object.values(s.residents).find(x=>x.job===null)!;s={...s,residents:{...s.residents,[r.id]:{...r,job:1}}};
+ const row=resourceSupplyRead(player,s,world).find(x=>x.itemId===id)!;expect(row).toMatchObject({available:true,maxQty:2,sequence:1});
+ const old=JSON.stringify(player),money=moneySupply(world.money),ok=requisitionTownIssue(player,s,world,id,row.maxQty,row.sequence);
+ if(!ok.ok)throw Error(ok.reason);
+ expect(ok.resource.economy.issue).toEqual({day:0,used:2});expect(ok.world.money.balances[payer]).toBe(world.money.balances[payer]-row.priceMinor*2);
+ expect(ok.world.money.balances[treasury]).toBe(world.money.balances[treasury]+row.priceMinor*2);expect(moneySupply(ok.world.money)).toBe(money);expect(JSON.stringify(player)).toBe(old);
+ const loaded=JSON.parse(JSON.stringify(ok.resource));expect(validResourceEconomy(loaded.economy,loaded.ledger,owner,k=>!!s.buildings[k])).toBe(true);
+ expect(resourceSupplyRead(loaded,s,ok.world).find(x=>x.itemId===id)).toMatchObject({available:false,maxQty:0,sequence:2});
+ expect(requisitionTownIssue(loaded,s,ok.world,id,1,1)).toMatchObject({ok:false});expect(requisitionTownIssue(loaded,s,ok.world,id,1,2)).toMatchObject({ok:false});
+ expect(validResourceEconomy({...loaded.economy,issue:{day:0,used:13}},loaded.ledger,owner,k=>!!s.buildings[k])).toBe(false);
+ const next={...s,gameMinutes:1440};loaded.economy.lastDay=1;
+ expect(requisitionTownIssue(loaded,next,ok.world,id,1,1)).toMatchObject({ok:false});
+ expect(requisitionTownIssue(loaded,next,ok.world,id,1,2)).toMatchObject({ok:true});
+});

@@ -15,7 +15,7 @@ import { storePoints } from "./storage";
 
 export interface WorkplaceResourceState {recipe:string;quality:QualityId;mode:WorkMode;carryHours:number}
 export interface ResourceTownEconomy {
-  version:1;work:Record<string,WorkplaceResourceState>;machineHours:Record<string,number>;power:{interval:number;remaining:number;suppliedBy:Record<string,number>};
+  version:1;issue?:{day:number;used:number};work:Record<string,WorkplaceResourceState>;machineHours:Record<string,number>;power:{interval:number;remaining:number;suppliedBy:Record<string,number>};
   activity:{deliveries:number;manufactured:number;mechanized:number;generated:number;books:number;care:number;farmBoost:number};rotCarry:Record<string,number>;serviceCarry:Record<string,number>;eraStreak:{lastDay:number;days:number};lastDay:number;
 }
 export function emptyResourceEconomy():ResourceTownEconomy{return {version:1,work:{},machineHours:{},power:{interval:-1,remaining:0,suppliedBy:{}},activity:{deliveries:0,manufactured:0,mechanized:0,generated:0,books:0,care:0,farmBoost:0},rotCarry:{},serviceCarry:{},eraStreak:{lastDay:-1,days:0},lastDay:-1};}
