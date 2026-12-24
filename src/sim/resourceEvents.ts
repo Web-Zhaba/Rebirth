@@ -1,17 +1,32 @@
 import { ITEM_REGISTRY, fullService } from "./goods";
 import { createItemLedger, uint, validBatch } from "./itemLedger";
 import { freeQ, FOOD_ORDER } from "./resourceNeeds";
-import { storePoints, haulMetres, HAUL } from "./storage";
+import { storePoints, haulMetres, HAUL, type StorePoint } from "./storage";
 import type { Batch, ItemLedgerState, OwnerCapacity, QualityId } from "./itemTypes";
 import type { SimState, Stock } from "./types";
 import type { StoreGroup } from "./buildings";
 export interface ResourceLocation {owner:string;metres:number}
 export interface ResourceAccess {state:ItemLedgerState;stores:readonly ResourceLocation[];capacity:OwnerCapacity}
 export type TownSpace=Pick<SimState,"roads"|"buildings">;
+type AccessGeometry=Pick<ResourceAccess,"stores"|"capacity">;
+const accessGeometry=new WeakMap<readonly StorePoint[],WeakMap<TownSpace["roads"],Map<string,AccessGeometry>>>();
 export function townAccess(settlementId:string,state:ItemLedgerState,town:TownSpace,at:[number,number]=[0,0]):ResourceAccess {
-  const points=storePoints(town.buildings),prefix=settlementId+"/store/",rooms=new Map(points.map(p=>[prefix+p.id,p.room]));
-  return {state,stores:points.map(p=>({owner:prefix+p.id,metres:haulMetres(town.roads,at,p.at)})).sort((a,b)=>a.metres-b.metres||a.owner.localeCompare(b.owner)),
-    capacity:(owner,group)=>rooms.get(owner)?.[group as StoreGroup]??0};
+  // Both storePoints and the constructed road graph are immutable snapshots.
+  // Cache only physical access geometry, never ledger, contents or reservations.
+  const points=storePoints(town.buildings),key=settlementId+"/"+at[0]+"/"+at[1];
+  let byRoad=accessGeometry.get(points);if(!byRoad){byRoad=new WeakMap();accessGeometry.set(points,byRoad);}
+  let origins=byRoad.get(town.roads);if(!origins){origins=new Map();byRoad.set(town.roads,origins);}
+  let geometry=origins.get(key);
+  if(!geometry){
+    const prefix=settlementId+"/store/",rooms=new Map(points.map(p=>[prefix+p.id,p.room]));
+    const stores=points.map(p=>Object.freeze({owner:prefix+p.id,metres:haulMetres(town.roads,at,p.at)})).sort((a,b)=>a.metres-b.metres||a.owner.localeCompare(b.owner));
+    geometry={stores:Object.freeze(stores),capacity:(owner,group)=>rooms.get(owner)?.[group as StoreGroup]??0};
+    // First-person/work sites can produce many distinct positions. Bound this
+    // short-lived cache; eviction changes no route, stock or price.
+    if(origins.size>=1024)origins.delete(origins.keys().next().value!);
+    origins.set(key,geometry);
+  }
+  return {state,stores:geometry.stores,capacity:geometry.capacity};
 }
 export function batchOf(itemId:string,q:number,quality:QualityId="normal"):Batch{
   const d=ITEM_REGISTRY[itemId];if(!d||!uint(q)||q===0)throw new RangeError("Invalid item or amount");
@@ -33,14 +48,31 @@ for(const key of LEGACY_KEYS)for(const id of LEGACY_FAMILIES[key]){
 /** Pure presentation of selected physical owners. No access-distance work,
  * and no per-batch scan of every family. Sum integer quanta before division
  * so the same stores display identically regardless of their haul ordering. */
-export function projectedStoreStock(state:ItemLedgerState,owners:Iterable<string>):Readonly<Stock>{
-  const s:Stock={food:0,logs:0,planks:0,stone:0,dishes:0,furniture:0,clothes:0,tools:0};
-  for(const owner of owners)for(const b of state.owners[owner]??[]){
+const zeroProjection=():Stock=>({food:0,logs:0,planks:0,stone:0,dishes:0,furniture:0,clothes:0,tools:0});
+const emptyProjection=Object.freeze(zeroProjection());
+const singleStoreProjection=new WeakMap<readonly Batch[],Readonly<Stock>>();
+function countProjection(s:Stock,rows:readonly Batch[]){
+  for(const b of rows){
     const family=LEGACY_ITEM_FAMILY.get(b.itemId);if(!family)continue;
     const total=s[family]+b.q;if(!Number.isSafeInteger(total))throw RangeError("Projection exceeds integer range");s[family]=total;
   }
+}
+function freezeProjection(s:Stock){
   for(const key of LEGACY_KEYS)s[key]/=LEGACY_SCALES[key]??1;
   return Object.freeze(s);
+}
+export function projectedStoreStock(state:ItemLedgerState,owners:Iterable<string>):Readonly<Stock>{
+  // The camp-only case is common. Every authoritative item move replaces the
+  // owner row array, so unchanged backing rows can safely reuse a frozen view.
+  if(Array.isArray(owners)&&owners.length===1){
+    const rows=state.owners[owners[0]];if(!rows)return emptyProjection;
+    const cached=singleStoreProjection.get(rows);if(cached)return cached;
+    const out=zeroProjection();countProjection(out,rows);const frozen=freezeProjection(out);
+    singleStoreProjection.set(rows,frozen);return frozen;
+  }
+  const s=zeroProjection();
+  for(const owner of owners){const rows=state.owners[owner];if(rows)countProjection(s,rows);}
+  return freezeProjection(s);
 }
 export function projectedStock(access:ResourceAccess):Readonly<Stock>{
   return projectedStoreStock(access.state,access.stores.map(s=>s.owner));
