@@ -3,7 +3,7 @@ import {classifySaveV5,parseSaveV5,type SaveV5Policy,type V5Load} from "./saveV5
 import {SaveQueue} from "./saveQueue";
 export interface SaveStorage<S> { get():Promise<unknown>; put(save:S):Promise<void>; clear():Promise<void>; keepOld?(raw:unknown,version:number):Promise<void> }
 // Integration G opts in only when all game state can be round-tripped. A never activates the v5 entrypoint.
-export const RESOURCE_V5_ENABLED = false;
+export const RESOURCE_V5_ENABLED = true;
 export function saveNamespaceV5(platform:string,swiss=false) {
   const db=swiss?"rebirth-swiss-pilot-res-v5":"rebirth-res-v5";
   // A shared backend needs a shared lock. Only CrazyGames writes to its independent SDK store.
