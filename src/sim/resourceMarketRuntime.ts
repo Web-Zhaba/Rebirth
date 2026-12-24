@@ -13,14 +13,14 @@ import {HOME} from "./caravanTypes";
 import {landTradeRoutes,marketGateRoutes,type LandTradeRoute} from "./tradeRoutes";
 import {tradeAccount,own,type Port,type MarketContext,type MarketWorld,type TradeOrder,type Route,type LocalMarket,type Treaty} from "./marketDomain";
 import {advanceShipments,dispatchOrder,quoteOrder,recallShipment,nextOrderSequence} from "./shipmentLedger";
-import {localTradeRoute,type TradeEdge} from "./worldMarketRoutes";
+import {localTradeRoute,networkTradeRoute,type TradeEdge} from "./worldMarketRoutes";
 import {canonicalHubs,aggregatePorts,currentMarketPorts} from "./marketRuntime";
 import {advanceWorldDay,demandFor,type Hub,type DayOptions} from "./worldEconomy";
 import {freeQ} from "./resourceNeeds";
 import {RECIPE_BY_ID} from "./resourceRecipes";
 import {CANON_NODES,INDEPENDENT_NODES,CANON_FACTIONS,factionCard} from "./worldCanon";
 import {recalculateAffectedCells} from "./worldTerritory";
-import {regionalAdjacency} from "./canonRegionSurvey";
+import {regionalAdjacency,validAggregateCorridors,type CertifiedAggregateCorridor} from "./canonRegionSurvey";
 import {tradeAccess,relation,offerTreaty,decideTreaty} from "./politics";
 import {calendar,dayOf} from "./time";
 import type {Order,Quote,MarketRead,DiplomacyRead,TreatyOffer,Pair} from "./resourceRead";
@@ -28,6 +28,7 @@ import type {Order,Quote,MarketRead,DiplomacyRead,TreatyOffer,Pair} from "./reso
 export interface ResourceMarketRuntime {
  world:MarketWorld;home:SimState;player:ResourceTown;
  details:Record<string,{town:SimState;resource:ResourceTown}>;region?:Region;
+ aggregateCorridors?:readonly CertifiedAggregateCorridor[];
 }
 type Change={ok:true;runtime:ResourceMarketRuntime;id:string}|{ok:false;reason:string};
 const invalid=(reason:string):{ok:false;reason:string}=>({ok:false,reason});
@@ -78,8 +79,18 @@ function regionFor(r:ResourceMarketRuntime){
  const view={...source,neighbors,caravans:undefined,caravanLog:undefined,barter:undefined,received:undefined};regionCache.set(source,{deps,view});return view;
 }
 interface Prepared {ctx:MarketContext;hubs:Record<string,Hub>;season:0|1|2|3}
+const corridorChecks=new WeakMap<readonly CertifiedAggregateCorridor[],{coords:string;ok:boolean}>();
+function aggregateEdges(r:ResourceMarketRuntime):TradeEdge[]{
+ const rows=r.aggregateCorridors;if(!rows||!Array.isArray(rows)||rows.length>128)return [];
+ const coords=rows.map(c=>[c?.a,r.world.settlements[c?.a]?.lngLat,c?.b,r.world.settlements[c?.b]?.lngLat]).map(x=>JSON.stringify(x)).join("/");
+ const prior=corridorChecks.get(rows),ok=prior?.coords===coords?prior.ok:validAggregateCorridors(r.world,rows);
+ if(!prior||prior.coords!==coords)corridorChecks.set(rows,{coords,ok});
+ if(!ok)return [];
+ return rows.filter(x=>r.world.settlements[x.a].mode==="aggregate"&&r.world.settlements[x.b].mode==="aggregate").map(x=>({id:x.id,a:x.a,b:x.b,open:x.open,metres:x.metres}));
+}
 function prepare(input:ResourceMarketRuntime,minute=input.home.gameMinutes,planning=true):Prepared {
  const w=input.world,pid=playerId(input),region=regionFor(input),ports=aggregatePorts(w),locals:Record<string,LocalMarket>={},staff=new Map<string,number[]>(),edges:TradeEdge[]=[];
+ const remote=aggregateEdges(input),remoteRoute=networkTradeRoute(remote);
  const idSet=new Set(region?.neighbors.map(n=>n.id)),manned=new Map<string,Set<number>>();
  const regional=planning&&region?regionalAdjacency(w,region):[];
  for(const [i,l] of regional.entries())if(idSet.has(l.from)&&idSet.has(l.to))edges.push({id:"region."+i,a:l.from,b:l.to,metres:l.distanceKm*1000,open:true});
@@ -99,7 +110,11 @@ function prepare(input:ResourceMarketRuntime,minute=input.home.gameMinutes,plann
   locals[n.localRef]={settlementId:n.id,ledger:d.resource.ledger};
  }
  const route=(from:string,to:string,previous?:Route):Route|undefined=>{
-  if(!region||!own(w.settlements,from)||!own(w.settlements,to)||from===to||previous?.kind==="network"||from!==pid&&!idSet.has(from)||to!==pid&&!idSet.has(to))return;
+  if(!own(w.settlements,from)||!own(w.settlements,to)||from===to)return;
+  const remoteAllowed=w.settlements[from].mode==="aggregate"&&w.settlements[to].mode==="aggregate";
+  if(previous?.kind==="network")return remoteAllowed?remoteRoute(from,to,previous):undefined;
+  const fallback=()=>remoteAllowed&&!previous?remoteRoute(from,to):undefined;
+  if(!region||from!==pid&&!idSet.has(from)||to!==pid&&!idSet.has(to))return fallback();
   // Even an aggregate endpoint must belong to this certified region. Never derive a path from faction/culture/geodesic.
   const possible=(id:string)=>w.settlements[id].mode==="aggregate"?[0]:staff.get(id)??[];
   const valid=(id:string)=>id===pid||!!region.neighbors.find(n=>n.id===id);
@@ -117,11 +132,11 @@ function prepare(input:ResourceMarketRuntime,minute=input.home.gameMinutes,plann
   // Prefer a complete real route. Bound the exact trace attempts; typical villages have one staffed market.
   let attempts=0,best:Route|undefined;
   for(const a of sources.slice(0,4))for(const b of targets.slice(0,4)){if(++attempts>16)break;const x=endpoints(a,b)(from,to);if(x&&(!best||x.metres<best.metres))best=x;}
-  return best;
+  return best??fallback();
  };
  const season=calendar(minute).season as 0|1|2|3;
  if(!planning)return {ctx:{world:w,locals,ports,route},hubs:{},season};
- const hubs=canonicalHubs(w,roles,edges,season);
+ const hubs=canonicalHubs(w,roles,[...edges,...remote],season);
  for(const id of Object.keys(w.settlements)){const d=materialized(input,id);if(d)hubs[id]={...hubs[id],needs:physicalDemand(d.town,d.resource)};}
  const base={world:w,locals,ports,route};return {ctx:{...base,ports:currentMarketPorts(base,hubs,season)},hubs,season};
 }

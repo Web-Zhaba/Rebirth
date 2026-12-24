@@ -12,6 +12,11 @@ import {batchOf} from "./resourceEvents";
 import {prepareMarketWorld,commitCharter,moneySupply,tradeAccount,type MarketWorld} from "./marketDomain";
 import {CANON_VERSION,WORLD_CURRENCY,type WorldState,type WorldSettlement} from "./worldTypes";
 import {marketContext,advanceMarketTick,quoteResourceOrder,dispatchResourceOrder,recallResourceOrder,resourceMarketRead,resourceCaravanView,resourceDiplomacyRead,decideResourceTreaty,type ResourceMarketRuntime} from "./resourceMarketRuntime";
+import {makeWorld,includeIndependentCommunities,applyFoundingGeography} from "./worldSeed";
+import {CANON_NODES,INDEPENDENT_NODES,INITIAL_RELATIONS} from "./worldCanon";
+import {canonicalCorridorCandidates,type CertifiedAggregateCorridor} from "./canonRegionSurvey";
+import {equipInitialMarkets} from "./worldEconomy";
+import {dispatchOrder,advanceShipments} from "./shipmentLedger";
 import {offerTreaty} from "./politics";
 import type {Order} from "./resourceRead";
 import {marketGateRoutes} from "./tradeRoutes";
@@ -90,6 +95,30 @@ describe("runtime markets against actual local markets and Canadian archive",()=
   expect(first.world.day).toBe(1);expect(first.player.ledger).toEqual(r.player.ledger);
   for(const key of Object.keys(r.details))expect(first.details[key].resource.ledger).toEqual(r.details[key].resource.ledger);
   expect(advanceMarketTick(first,0).world).toBe(first.world);
+ });
+ it("uses only validated aggregate corridor evidence; a missing, invalid or promoted terminal cannot teleport a network job",()=>{
+  // Synthetic structural-validation fixture ONLY. This is not a surveyed route used by the game.
+  const roles=Object.fromEntries([...CANON_NODES,...INDEPENDENT_NODES].map(n=>[n.id,n.role]));
+  const before=equipInitialMarkets(prepareMarketWorld(includeIndependentCommunities(makeWorld()),INITIAL_RELATIONS),id=>roles[id]),lngLat=[6.7,51.15] as const;
+  const found=applyFoundingGeography(before,{name:"QA",lngLat,factionId:"faction.masonry",clientNonce:"qa:aggregate",canonVersion:CANON_VERSION},{lngLat,dry:true});
+  if(!found.allowed)throw Error(found.reason);let w=commitCharter(before,found.world)!;
+  const [cand]=canonicalCorridorCandidates(w);if(!cand)throw Error("No canonical candidate");
+  const a=w.settlements[cand.a] as Extract<WorldSettlement,{mode:"aggregate"}>,b=w.settlements[cand.b] as Extract<WorldSettlement,{mode:"aggregate"}>;
+  w={...w,settlements:{...w.settlements,[a.id]:{...a,batches:[batchOf("food.grain",20000)]},[b.id]:{...b,batches:[]}}};
+  const link:CertifiedAggregateCorridor={...cand,metres:Math.ceil(cand.km*1000),open:true,link:{from:cand.a,to:cand.b,level:"path",sections:[{bridge:false,points:[[...a.lngLat],[...b.lngLat]]}]}};
+  const r={...fixture,world:w,details:{},region:undefined,aggregateCorridors:[link]},ctx=marketContext(r);
+  expect(marketContext({...r,aggregateCorridors:[]}).route(a.id,b.id)).toBeUndefined();
+  expect(marketContext({...r,aggregateCorridors:[{...link,metres:5}]}).route(a.id,b.id)).toBeUndefined();
+  expect(marketContext({...r,aggregateCorridors:[{...link,link:{...link.link,source:"generated"}}]}).route(a.id,b.id)).toBeUndefined();
+  const o=dispatchOrder(ctx,{from:a.id,to:b.id,seq:1,offer:{itemId:"food.grain",state:"fresh",q:2000},payment:{mode:"money"}});
+  if(!o.ok)throw Error(o.reason);
+  const mid=advanceShipments(o.ctx,10),live={...r,world:mid.world};
+  expect(mid.world.shipments[o.id].route.kind).toBe("network");expect(resourceCaravanView(live)).toEqual([]);
+  const loaded=snap(live) as ResourceMarketRuntime,broken=step({...loaded,aggregateCorridors:[]},10);
+  expect(broken.world.shipments[o.id]).toMatchObject({status:"blocked",travelled:10,recalling:false});
+  const moved=step({...broken,aggregateCorridors:[link]},10);expect(moved.world.shipments[o.id].travelled).toBe(20);
+  const promoted={...w,settlements:{...w.settlements,[a.id]:{id:a.id,ownerId:a.ownerId,cultureId:a.cultureId,lngLat:a.lngLat,eraId:a.eraId,population:a.population,mode:"localRef" as const,localRef:a.id,revision:0}}};
+  expect(marketContext({...r,world:promoted}).route(a.id,b.id)).toBeUndefined();
  });
  it("rejects foreign treaty decisions; accepts local accession without rewriting local ledger/culture",()=>{
   const r=fixture,w=offerTreaty(r.world,{kind:"accession",from:G,to:F,town:P,autonomy:95,contributionBps:100},{shortageCovered:1,surplusSold:1})!;
