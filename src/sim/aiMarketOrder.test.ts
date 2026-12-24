@@ -70,6 +70,14 @@ describe("unassisted AI offers on bounded test topology (not real-route evidence
   const needs=demandFor(context(loaded),A,work,0);expect(needs.find(x=>x.ids.includes(tool.itemId))?.shortage).toBe(1);
   expect(moneySupply(loaded.money)).toBe(moneySupply(w.money));expect(Object.hasOwn(loaded.settlements[A],"inventory")).toBe(false);
  });
+ it("does not wear aggregate tools when the actual recipe is locked by B knowledge",()=>{
+  const base=start(),n=base.settlements[A];if(n.mode!=="aggregate")throw Error("fixture");
+  const tool=batchOf("gear.tool.workshop.simple",2),w={...base,settlements:{...base.settlements,[A]:{...n,batches:[...n.batches,tool,batchOf("raw.logs",1000),batchOf("raw.stone",1000)]}}};
+  const forge:Hub={role:"workshop",suppliers:[],hours:80,techs:[],works:[{recipeId:"make.gear.tool.field.simple",hours:80}]};
+  const next=advanceWorldDay(context(w),{...day,hubs:{[A]:forge}}).world;
+  expect(stock(next,A,"gear.tool.field.simple")).toBe(0);
+  expect((next.settlements[A] as Extract<WorldSettlement,{mode:"aggregate"}>).batches.find(b=>b.itemId===tool.itemId)).toEqual(tool);
+ });
  it("a shared food basket is preserved, and raw material reserves are not duplicated by subtype",()=>{
   const r=context(start()),rows=availableMarketBatches(r,A),grain=rows[0];expect(exportSurplus(r,A,rows,grain,hubs[A],0)).toBe(72000);
   const wood=availableMarketBatches(r,B)[0];

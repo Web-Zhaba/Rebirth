@@ -90,10 +90,16 @@ function aiPort(ctx:MarketContext,id:string,o:DayOptions):Port{
 // are disjoint, no seasonal multiplier or machine, and each cycle consumes known whole quanta.
 // B still authoritatively runs the recipe; nonstandard work uses B's full forecast.
 function eligibleCrewHours(work:WorkContext,recipe:RecipeDef,amount:number,carry:number){
- const simple=(!work.mode||work.mode==="hand")&&!recipe.seasonal&&["grain","saw","make.gear.tool.field.simple","make.gear.tool.workshop.simple"].includes(recipe.id);
+ // The fast branch must not spend any tool service on locked or otherwise ineligible work.
+ if(recipe.era>work.era||recipe.unlock&&!work.techs.includes(recipe.unlock)||recipe.role!==work.role)return 0;
+ const ids=recipe.inputs.flatMap(x=>x.ids);
+ const simple=(!work.mode||work.mode==="hand")&&recipe.mode==="hand"&&!recipe.seasonal&&(!work.quality||work.quality==="normal")&&
+  work.stores.length===1&&Object.keys(work.state.reservations).length===0&&recipe.inputs.every(x=>x.ids.length===1)&&
+  new Set(ids).size===ids.length&&recipe.outputs.length===1&&["grain","saw","make.gear.tool.field.simple","make.gear.tool.workshop.simple"].includes(recipe.id);
  if(!simple){const f=recipeForecast(work,recipe);return Math.max(0,Math.min(amount,f.laborSpent+f.carryHours-carry));}
  const store=work.stores[0],stock=work.state.owners[store]??[],cap=work.capacity??(()=>Infinity);
- let cycles=recipe.site?work.sourceCycles?.[recipe.site]??0:Infinity;
+ const source=recipe.site?work.sourceCycles?.[recipe.site]:Infinity;if(recipe.site&&(!uint(source)||source===0))return 0;
+ let cycles=source??0;
  const occupancy=new Map<string,number>(),delta=new Map<string,number>();
  const volume=(id:string,q:number)=>{const d=ITEM_REGISTRY[id];return q*d.capacityPerUnit/d.quantaPerUnit;};
  const add=(m:Map<string,number>,id:string,q:number)=>{const g=ITEM_REGISTRY[id].capacityGroup;m.set(g,(m.get(g)??0)+volume(id,q));};
