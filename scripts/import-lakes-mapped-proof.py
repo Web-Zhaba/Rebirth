@@ -134,6 +134,6 @@ proof={"kind":"official-mapped-aggregate-v1","aggregateOnly":True,"open":True,
        "source":{"map":"OpenStreetMap","hydrology":"OpenFreeMap","dem":"Terrarium","observedAt":e["observedAt"],"rawSourceHashes":hashes}}
 out=pathlib.Path(__file__).resolve().parents[1]/"data"/"official-corridors"/"lakes.v1.json"
 out.parent.mkdir(parents=True,exist_ok=True)
-out.write_text(json.dumps(proof,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8")
+out.write_text(json.dumps(proof,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8",newline="\n")
 print(json.dumps({"metres":total,"groundEdges":ground_count,"wholeMappedDecks":deck_count,"distinctSourceNodes":len(visited),
                   "verifiedOriginalOSMFiles":18,"proofSha256":sha(out),"normalizedSourceSha256":sha(sidecar)},indent=2))
