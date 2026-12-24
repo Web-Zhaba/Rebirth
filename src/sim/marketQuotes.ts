@@ -1,12 +1,16 @@
 import { ITEM_REGISTRY, fullService } from "./goods";
 import {uint} from "./itemLedger";
 import type {Batch} from "./itemTypes";
-import {own} from "./marketDomain";
+import {own,type MarketWorld} from "./marketDomain";
 
 export function nextScarcity(previousBps:number, targetQ:number, stockQ:number, inboundQ:number):number {
  if(![targetQ,stockQ,inboundQ].every(uint))throw new Error("Invalid demand");
  const ratio=targetQ===0?7500:Math.min(15000,Math.max(7500,Math.round(10000+5000*(targetQ-stockQ-inboundQ)/targetQ)));
  return Math.round((3*Math.max(7500,Math.min(15000,previousBps))+ratio)/4);
+}
+// A shared settlement price function used by both the authoritative quote and the AI's candidate search.
+export function marketBatchPrice(w:MarketWorld,b:Batch,destination:string):number|null{
+ const d=own(ITEM_REGISTRY,b.itemId);return d?quoteMinor(b,own(w.market.ratios,destination+"/"+(d.category==="food"?"food":d.family))??10000):null;
 }
 // One upward rounding on the entire offered line. Splitting never underpays. Wear adjusts gear prices only.
 export function quoteMinor(b:Batch,bps:number):number|null{

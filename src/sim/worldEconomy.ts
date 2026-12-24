@@ -1,11 +1,12 @@
 import type {Batch,ItemLedgerState,OwnerCapacity} from "./itemTypes";
-import {uint} from "./itemLedger";
+import {uint,takeBatch,creditBatch} from "./itemLedger";
 import {ITEM_REGISTRY} from "./goods";
 import {stockNeeds,serveFood,consumptionPlan,freeQ} from "./resourceNeeds";
 import {runRecipe,RECIPE_BY_ID,type WorkMode} from "./resourceRecipes";
 import {initialIndustry,marketStore,own,type Port,type MarketContext,type MarketWorld} from "./marketDomain";
 import {collectContribution,advancePolitics,offerTreaty,openDispute,type UpdateCells} from "./politics";
-import {dispatchOrder,firmInbound,nextOrderSequence} from "./shipmentLedger";
+import {firmInbound} from "./shipmentLedger";
+import {chooseAIOrder} from "./aiMarketOrder";
 import {nextScarcity} from "./marketQuotes";
 import type {TreatyTerms} from "./marketDomain";
 
@@ -32,20 +33,38 @@ export function equipInitialMarkets(w:MarketWorld,role:(id:string)=>NationRole):
  return {...w,settlements,market:{...w.market,endowed:true,assets}};
 }
 const priority={heat:1,materials:2,service:3,optional:4} as const;
-function available(ctx:MarketContext,id:string):Batch[]{
+export function availableMarketBatches(ctx:MarketContext,id:string):Batch[]{
  const n=ctx.world.settlements[id];if(!n)return [];
  if(n.mode==="aggregate")return n.batches;
  const s=own(ctx.locals,n.localRef)?.ledger,p=own(ctx.ports,id);if(!s||!p)return [];
- return [...new Set(p.communalOwners)].filter(o=>o.startsWith(id+"/store/")).flatMap(o=>(s.owners[o]??[]).map(b=>({...b,q:freeQ(s,o,b)})).filter(b=>b.q>0));
+ let rows:Batch[]=[];
+ for(const o of new Set(p.communalOwners))if(o.startsWith(id+"/store/"))for(const b of s.owners[o]??[]){
+  const q=freeQ(s,o,b),free=q?takeBatch([b],b,q)?.taken:undefined;
+  if(free){const merged=creditBatch(rows,free);if(merged)rows=merged;}
+ }
+ return rows;
 }
 export function demandFor(ctx:MarketContext,id:string,hub:Hub|undefined,season:0|1|2|3){
- const n=ctx.world.settlements[id],stock=available(ctx,id),incoming=firmInbound(ctx.world,id);
+ const n=ctx.world.settlements[id],stock=availableMarketBatches(ctx,id),incoming=firmInbound(ctx.world,id);
  const food=stockNeeds({...n,batches:stock},season,incoming)[0];
  const needs=[{priority:0,ids:food.accepted,shortage:food.shortageQ}];
  const observed=[...stock,...incoming];for(const g of hub?.needs??[]){
   if(!uint(g.q)||!uint(g.alreadyQueued??0))continue;
   needs.push({priority:priority[g.priority],ids:g.ids,shortage:Math.max(0,g.q-(g.alreadyQueued??0)-observed.reduce((n,b)=>n+(g.ids.includes(b.itemId)?b.q:0),0))});
  }return needs.sort((a,b)=>a.priority-b.priority);
+}
+// Preserve the actual local reserve before exporting. All interchangeable foods share one
+// reserve; a material/service basket reserves its total, not a fictional reserve per subtype.
+export function exportSurplus(ctx:MarketContext,id:string,stock:readonly Batch[],batch:Batch,hub:Hub|undefined,season:0|1|2|3){
+ let surplus=batch.q;const food=consumptionPlan(ctx.world.settlements[id]);
+ const sum=(rows:readonly Batch[],ids:readonly string[])=>rows.reduce((n,b)=>n+(ids.includes(b.itemId)?b.q:0),0);
+ if(food.accepted.includes(batch.itemId))surplus=Math.min(surplus,Math.max(0,sum(stock,food.accepted)-food.foodQ*[4,4,8,6][season]));
+ const incoming=firmInbound(ctx.world,id);
+ for(const g of hub?.needs??[])if(g.ids.includes(batch.itemId)&&uint(g.q)&&uint(g.alreadyQueued??0)){
+  const reserve=Math.max(0,g.q-(g.alreadyQueued??0)-sum(incoming,g.ids));
+  surplus=Math.min(surplus,Math.max(0,sum(stock,g.ids)-reserve));
+ }
+ return surplus;
 }
 function aiPort(ctx:MarketContext,id:string,o:DayOptions):Port{
  const needs=demandFor(ctx,id,o.hubs[id],o.season);
@@ -78,7 +97,7 @@ export function advanceWorldDay(ctx:MarketContext,o:DayOptions):MarketContext {
  let next={...ctx,world:w};
  const ratios={...w.market.ratios};
  for(const id of ids){
-  const n=w.settlements[id],rows=available(next,id),ins=firmInbound(w,id),plan=consumptionPlan(n),target=plan.foodQ*[4,4,8,6][o.season];
+  const n=w.settlements[id],rows=availableMarketBatches(next,id),ins=firmInbound(w,id),plan=consumptionPlan(n),target=plan.foodQ*[4,4,8,6][o.season];
   const sum=(v:Batch[])=>v.reduce((n,b)=>n+(plan.accepted.includes(b.itemId)?b.q:0),0),key=id+"/food";
   ratios[key]=nextScarcity(ratios[key]??10000,target,sum(rows),sum(ins));
   const requested=new Map<string,number>();
@@ -102,24 +121,19 @@ export function advanceWorldDay(ctx:MarketContext,o:DayOptions):MarketContext {
   for(const g of need){if(!g.shortage)continue;
    for(const supplier of [...new Set(h.suppliers)].sort().slice(0,bias>=60?8:6)){
     if(supplier===id||supplier===w.playerSettlementId||!own(w.settlements,supplier)||!own(next.ports,supplier)?.open)continue;
-    const sp=w.settlements[supplier],stock=available(next,supplier),theirNeed=demandFor(next,supplier,o.hubs[supplier],o.season);
-    const food=consumptionPlan(sp),foodStock=stock.reduce((v,b)=>v+(food.accepted.includes(b.itemId)?b.q:0),0),reserve=food.foodQ*[4,4,8,6][o.season];
+    const sp=w.settlements[supplier],stock=availableMarketBatches(next,supplier),theirNeed=demandFor(next,supplier,o.hubs[supplier],o.season);
+    const buyerStock=availableMarketBatches(next,id);
+    const reciprocals=buyerStock.flatMap(batch=>{
+     const d=ITEM_REGISTRY[batch.itemId],need=Math.max(0,...theirNeed.filter(k=>k.ids.includes(batch.itemId)).map(k=>k.shortage));
+     const maxQ=Math.min(need,exportSurplus(next,id,buyerStock,batch,h,o.season),Math.floor(d.cartLoadUnits*d.quantaPerUnit*next.ports[id].carts));
+     return maxQ>0?[{batch,maxQ}]:[];
+    });
     const ports={...next.ports,[id]:aiPort(next,id,o),[supplier]:aiPort(next,supplier,o)};
     for(const x of stock){if(!g.ids.includes(x.itemId))continue;
-     const def=ITEM_REGISTRY[x.itemId],canSell=def.category==="food"?Math.max(0,foodStock-reserve):theirNeed.some(k=>k.ids.includes(x.itemId)&&k.shortage>0)?0:x.q;
+     const def=ITEM_REGISTRY[x.itemId],canSell=exportSurplus(next,supplier,stock,x,o.hubs[supplier],o.season);
      const q=Math.min(g.shortage,canSell,x.q,Math.floor(def.cartLoadUnits*def.quantaPerUnit*ports[supplier].carts));
      if(!q)continue;
-     const base={from:supplier,to:id,seq:nextOrderSequence(next.world,supplier),offer:{...x,q}};
-     const attempt=(qty:number)=>dispatchOrder({...next,ports},{...base,offer:{...base.offer,q:qty},payment:{mode:"money"}});
-     let r=attempt(q);
-     if(!r.ok&&r.reason==="funds"){let lo=0,hi=q-1;while(lo<hi){const mid=lo+Math.ceil((hi-lo)/2);if(attempt(mid).ok)lo=mid;else hi=mid-1;}if(lo)r=attempt(lo);}
-     if(!r.ok&&r.reason==="funds"){ // No free money: try genuine reciprocal inventory with consent on both offers.
-       for(const y of available(next,id)){if(y.itemId===x.itemId||!theirNeed.some(k=>k.shortage&&k.ids.includes(y.itemId)))continue;
-        const dy=ITEM_REGISTRY[y.itemId],price=def.basePriceMinor*q/def.quantaPerUnit,back=Math.ceil(price/dy.basePriceMinor*dy.quantaPerUnit);
-        if(back<=0||back>y.q)continue;
-        const swap=dispatchOrder({...next,ports},{...base,payment:{mode:"barter",offer:{...y,q:back}}});if(swap.ok){r=swap;break;}
-       }
-     }
+     const r=chooseAIOrder({...next,ports},supplier,id,{batch:x,maxQ:q},reciprocals);
      if(r.ok){next={...r.ctx,ports:ctx.ports};scheduled++;found=true;
       if(sp.ownerId&&sp.ownerId!==n.ownerId&&next.world.day%15===0){
        const town=n.ownerId?undefined:n.id,kind=town?"accession":"trade";

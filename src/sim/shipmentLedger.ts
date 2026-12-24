@@ -5,7 +5,7 @@ import {ITEM_REGISTRY} from "./goods";
 import type {Batch} from "./itemTypes";
 import {storeStage} from "./marketStores";
 import {tradeAccess} from "./politics";
-import {quoteMinor} from "./marketQuotes";
+import {marketBatchPrice} from "./marketQuotes";
 import {own,tradeAccount,type MarketContext,type TradeOrder,type Route,type TradeShipment} from "./marketDomain";
 
 export type Refusal="order"|"market"|"route"|"busy"|"stock"|"demand"|"capacity"|"funds"|"price"|"access";
@@ -54,7 +54,7 @@ function plan(ctx:MarketContext,o:TradeOrder){
  if(!receive.deposit(goods)||(back&&!counter.deposit(back)))return fail("capacity");
  const seller=tradeAccount(a.id),buyer=tradeAccount(b.id),carrier=a.ownerId?own(w.factions,a.ownerId)?.treasuryAccountId:seller;
  if(!carrier||own(w.money.balances,carrier)===undefined)return fail("market");
- const price=(batch:Batch,where:string)=>quoteMinor(batch,own(w.market.ratios,where+"/"+(ITEM_REGISTRY[batch.itemId].category==="food"?"food":ITEM_REGISTRY[batch.itemId].family))??10000);
+ const price=(batch:Batch,where:string)=>marketBatchPrice(w,batch,where);
  const priceA=price(goods,b.id);if(priceA===null)return fail("price");
  if(back){const priceB=price(back,a.id);if(priceB===null||priceB<priceA||BigInt(priceB)*4n>BigInt(priceA)*5n)return fail("price");}
  const quote=back?0:priceA,fee=back?0:Math.max(1,Math.ceil(route.metres/1000*Math.max(.1,load(goods))));
