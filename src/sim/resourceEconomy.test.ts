@@ -230,7 +230,7 @@ it("requisitions finished abstract equipment only against real quota, budget, or
 
 import {evacuateResourceSite} from "./resourceTown";
 it("site evacuation conserves batches, aborts on a reserved lot and dismantles equipment instead of renewing it",()=>{
-  const s=scenario(),v=foundResourceEconomy("s",s);s.buildings[12]=building(12,"barn");const ac=townAccess("s",v.ledger,s),owners="s/store/12",l=createItemLedger(v.ledger,ITEM_REGISTRY,ac.capacity);
+  const s=scenario(),v=foundResourceEconomy("s",s);s.buildings={...s.buildings,12:building(12,"barn")};const ac=townAccess("s",v.ledger,s),owners="s/store/12",l=createItemLedger(v.ledger,ITEM_REGISTRY,ac.capacity);
   takeAvailable(ac,["food.grain","food.preserved"],50000);
   expect(l.putProduction(owners,batchOf("food.fish",8000))).toBe(true);expect(l.reserve("waiting",{owner:owners,itemId:"food.fish",state:"fresh"},2000)).toBe(true);
   const old=JSON.stringify(v.ledger);expect(evacuateResourceSite(v,s,s.buildings[12])).toBe(false);expect(JSON.stringify(v.ledger)).toBe(old);
