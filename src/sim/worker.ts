@@ -7,6 +7,8 @@ import { remoteSaveStorage } from "./savePort";
 import { withResourceSessionV5, RESOURCE_V5_ENABLED } from "./saveNamespace";
 import { RESOURCE_V5_PRIVATE_QA } from "./resourceProtocol";
 import type {SaveV5} from "./worldTypes";
+import {ResourceController} from "./resourceController";
+import {resourceSavePolicy} from "./resourceRuntime";
 import { worldBiome, worldElevation, worldRegion, worldSampler, worldWoodland } from "./worldSampler";
 
 const post = (msg: FromWorker) => self.postMessage(msg);
@@ -36,7 +38,6 @@ async function openResourceSession(msg:Extract<ToWorker,{t:"load"}>):Promise<voi
     const swiss=import.meta.env.MODE==="swiss-pilot",platform=import.meta.env.VITE_PLATFORM??"standalone";
     if(platform==="crazygames"&&!msg.savePort){post({t:"loadFailed",reason:"unavailable"});return;}
     const store=platform==="crazygames"?remoteSaveStorage<SaveV5>(msg.savePort!):idbStorageV5(swiss);
-    const [{ResourceController},{resourceSavePolicy}]=await Promise.all([import("./resourceController"),import("./resourceRuntime")]);
     const readLegacyRaw=async()=>platform==="crazygames"?msg.legacy:(await readLegacyIdbV5(swiss))??msg.legacy;
     const status=await withResourceSessionV5({enabled:true,locks:navigator.locks,platform,swiss,storage:store,readLegacyRaw,policy:resourceSavePolicy},async session=>{
       const blocked=async():Promise<never>=>{throw Error("V4 slot cannot be written in V5");};

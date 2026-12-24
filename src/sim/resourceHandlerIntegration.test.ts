@@ -24,7 +24,7 @@ describe("V5 Handler authority and recovery",()=>{
      enabled:true,locks:locked,platform:"standalone",storage,readLegacyRaw:async()=>legacy,policy:resourceSavePolicy,
    },async session=>{
      const messages:FromWorker[]=[];
-     const c=new ResourceController(session,async p=>({lngLat:p,dry:true,buildable:true}),async(w,origin)=>canonicalRegion(w,origin));
+     const c=new ResourceController(session,async p=>({lngLat:p,dry:true,buildable:true}),async(w,origin)=>canonicalRegion(w,origin),async()=>undefined);
      await body(new Handler({get:blocked,put:blocked,clear:blocked},m=>messages.push(m),undefined,undefined,undefined,undefined,undefined,false,c),messages);
    });
    await run(async(h,m)=>{

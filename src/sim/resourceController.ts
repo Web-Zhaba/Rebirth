@@ -32,7 +32,8 @@ export class ResourceController {
   private atlasRevision=0;
   constructor(private readonly session:ResourceSession,
     private readonly surveySite:typeof surveyFoundSite=surveyFoundSite,
-    private readonly surveyRegion:typeof surveyCanonicalRegion=surveyCanonicalRegion) {}
+    private readonly surveyRegion:typeof surveyCanonicalRegion=surveyCanonicalRegion,
+    private readonly surveyAggregate:typeof surveyAggregateCorridor=surveyAggregateCorridor) {}
   revisions(){return {revision:this.revision,atlasRevision:this.atlasRevision};}
   private initial(){return this.virgin??=initialResourceWorld();}
   private update(next:ResourceRuntime,changed=true){
@@ -94,7 +95,7 @@ export class ResourceController {
   async probeCorridor(view:SaveV4):Promise<{day:number;next:number;proof?:CertifiedAggregateCorridor}>{
     const r=this.rebase(view),all=canonicalCorridorCandidates(r.world).filter(c=>!r.aggregateCorridors?.some(p=>p.id===c.id));
     const i=all.length?(r.corridorCursor??0)%all.length:0,c=all[i];
-    return {day:r.world.day,next:i+1,...(c&&{proof:await surveyAggregateCorridor(r.world,c.a,c.b)})};
+    return {day:r.world.day,next:i+1,...(c&&{proof:await this.surveyAggregate(r.world,c.a,c.b)})};
   }
   async acceptCorridor(view:SaveV4,r:{day:number;next:number;proof?:CertifiedAggregateCorridor}):Promise<SaveV4>{
     const base=this.rebase(view),proof=r.proof,old=base.aggregateCorridors??[];
