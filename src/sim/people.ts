@@ -428,6 +428,8 @@ export function peopleStats(s: ArtelState & Pick<SimState, "households">): Peopl
 export type Rule = "death" | "birth" | "marriage" | "emigration";
 
 export interface RuleOpts {
+  suppliedCare?: boolean; // V5 only, requires a staffed clinic that spent actual supplies
+  estate?: (resident:number,heir:number|null,reason:"death"|"departure")=>void;
   rand?: Rand;
   only?: Rule[];
 }
@@ -697,11 +699,12 @@ export function dailyStep(s: SimState, opts: RuleOpts = {}, provisions?:(kind:"l
       const r = w.residents[id];
       const home = w.households[r.household]?.home;
       const healer = home != null && covers(s.coverage[home], "healer") ? SERVICE.healerDeathFactor : 1;
-      const care = healer * mortalityFactor(s.weather, w.households[r.household]?.cold);
+      const care = healer * (opts.suppliedCare&&healer<1?.95:1) * mortalityFactor(s.weather, w.households[r.household]?.cold);
       const age = ageOf(r.born, now);
       // Starvation, exhaustion and cold add their own chance a day on top of the age table; a healer helps with those too.
       if (rand() < (deathRate(age) * care) / YEAR_DAYS + deathChanceFromNeeds(needsOf(r), age) * healer) {
         say(w, "death", L(`${r.sex === "m" ? "Умер" : "Умерла"} ${fullName(r)}`, `${fullName(r)} died`));
+        if(opts.estate){const heir=w.households[r.household]?.members.find(id=>id!==r.id&&!!w.residents[id])??null;opts.estate(r.id,heir,"death");}
         removePerson(w, r);
       }
     }
@@ -792,7 +795,7 @@ export function dailyStep(s: SimState, opts: RuleOpts = {}, provisions?:(kind:"l
       const n = h.members.length;
       const pop = Object.keys(w.residents).length;
       stock = provisions?provisions("leave",stock.food*n/pop,lotFront(buildings[h.home])):{ ...stock, food: stock.food * (1 - n / pop) };
-      for (const m of h.members) { w.inventory = discardOwner(w.inventory,m); delete w.residents[m]; }
+      for (const m of h.members) { opts.estate?.(m,null,"departure");w.inventory = discardOwner(w.inventory,m); delete w.residents[m]; }
       delete w.households[h.id];
       say(w, "departure", L(`Семья ${familyGenitive(h.last)} (${n} чел.) покинула поселение`, `The ${h.last} family (${n} ${n === 1 ? "person" : "people"}) left the settlement`), homePos(buildings[h.home]));
     }

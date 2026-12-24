@@ -16,9 +16,9 @@ import { storePoints } from "./storage";
 export interface WorkplaceResourceState {recipe:string;quality:QualityId;mode:WorkMode;carryHours:number}
 export interface ResourceTownEconomy {
   version:1;work:Record<string,WorkplaceResourceState>;machineHours:Record<string,number>;power:{interval:number;remaining:number;suppliedBy:Record<string,number>};
-  rotCarry:Record<string,number>;serviceCarry:Record<string,number>;eraStreak:{lastDay:number;days:number};lastDay:number;
+  activity:{deliveries:number;manufactured:number;mechanized:number;generated:number;books:number;care:number;farmBoost:number};rotCarry:Record<string,number>;serviceCarry:Record<string,number>;eraStreak:{lastDay:number;days:number};lastDay:number;
 }
-export function emptyResourceEconomy():ResourceTownEconomy{return {version:1,work:{},machineHours:{},power:{interval:-1,remaining:0,suppliedBy:{}},rotCarry:{},serviceCarry:{},eraStreak:{lastDay:-1,days:0},lastDay:-1};}
+export function emptyResourceEconomy():ResourceTownEconomy{return {version:1,work:{},machineHours:{},power:{interval:-1,remaining:0,suppliedBy:{}},activity:{deliveries:0,manufactured:0,mechanized:0,generated:0,books:0,care:0,farmBoost:0},rotCarry:{},serviceCarry:{},eraStreak:{lastDay:-1,days:0},lastDay:-1};}
 export type ResourceTown=LocalResourceState&{economy:ResourceTownEconomy};
 export function foundResourceEconomy(settlementId:string,town:TownSpace):ResourceTown {
   const local:ResourceTown={settlementId,gameMinutes:0,ledger:emptyItemLedger(),inventory:emptyInventoryV2(),economy:emptyResourceEconomy()};
@@ -56,7 +56,7 @@ export function generatePower(s:ResourceTown,town:TownSpace,b:Building,interval:
   const a=townAccess(s.settlementId,s.ledger,town,lotFront(b));// Four fuel packets per functioning generator per simulation hour; repeat calls cannot multiply its power.
   const prior=s.economy.power.suppliedBy[b.id]??0,packets=Math.min(n,requested,4-prior);if(packets<=0)return 0;
   if(!applyResourceEvent(a,[{kind:"debit",ids:[fuel],q:(fuel==="raw.coal"?2:1600)*packets}]).ok)return 0;
-  s.economy.power.suppliedBy[b.id]=prior+packets;s.economy.machineHours[b.id]-=packets;s.economy.power.remaining+=packets*4;return packets*4;
+  s.economy.activity.generated+=packets;s.economy.power.suppliedBy[b.id]=prior+packets;s.economy.machineHours[b.id]-=packets;s.economy.power.remaining+=packets*4;return packets*4;
 }
 export function workResourceTown(s:ResourceTown,town:TownSpace,b:Building,c:WorkEvidence):RecipeResult|null {
   const station=s.economy.work[b.id];if(!station||!workplaceAllows(b,station.recipe))return null;
@@ -64,6 +64,7 @@ export function workResourceTown(s:ResourceTown,town:TownSpace,b:Building,c:Work
   const result=runRecipe({...c,state:s.ledger,stores:a.stores.map(s=>s.owner),haulMetres:Object.fromEntries(a.stores.map(s=>[s.owner,s.metres])),
     capacity:a.capacity,role:r.role,carryHours:station.carryHours,quality:station.quality,mode:station.mode,
     machineService:s.economy.machineHours[b.id]??0,powerAvailable:c.interval===power.interval?power.remaining:0},r);
+  if(result.cycles){s.economy.activity.deliveries++;if(result.mode==="manufacture")s.economy.activity.manufactured++;if(result.mode==="mechanical"||result.mode==="electric")s.economy.activity.mechanized++;}
   station.carryHours=result.carryHours;if(result.machineWear)s.economy.machineHours[b.id]-=result.machineWear;if(result.powerUsed)power.remaining-=result.powerUsed;return result;
 }
 // Net landed kg from the real field/hunting methods, already paid for: do not schedule the generic grain/hunt recipe too.

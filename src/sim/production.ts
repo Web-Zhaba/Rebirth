@@ -1,3 +1,4 @@
+import { settleResourceCampaign } from "./resourceCampaign";
 import type { ResourceTown } from "./resourceTown";
 import { receiveHarvest } from "./resourceTown";
 import { actualWork,autoStation,displayStock,householdResources,residentToolHours,siteAccess,paySiteWithHandCosts } from "./resourceLocal";
@@ -236,7 +237,7 @@ export function fireCrewHours(s: SimState, dt: number, scales: readonly number[]
 // One tick of `dt` hours of work: producers, workshops and field work. Call during work hours only.
 // `scale` is the share of work left after workers were drafted into the artel (see people.ts): one for all, or by priority.
 export function produceStep(s: SimState, dt: number, scale: number | readonly number[] = productionScales(s), resources?:ResourceTown): SimState {
-  if(resources){const {stores:_stores,region:_region,...rest}=s;s={...rest,stock:displayStock(resources,s)};}
+  if(resources){const {stores:_stores,region:_region,...rest}=s;s={...rest,stock:displayStock(resources,s),stores:Object.freeze({})};}
   const cal = calendar(s.gameMinutes);
   const workers = workersByJob(s.residents, s.households);
   const win = windowAt(s.gameMinutes);
@@ -420,7 +421,8 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
         });
         const total = rem.reduce((m, r) => m + r, 0);
         if (total <= EPS) break;
-        const use = Math.min(win === "sowing" ? h * sowCredit(s.gameMinutes) : h, total); // sowing progress; late hours count less
+        const farmHours=h*(resources?.economy.activity.farmBoost?1.05:1);
+        const use = Math.min(win === "sowing" ? farmHours * sowCredit(s.gameMinutes) : farmHours, total); // sowing progress; late hours count less
         if (fields === s.prod.fields) fields = { ...fields };
         mine.forEach((f, i) => {
           const part = (use * rem[i]) / total;
@@ -522,7 +524,7 @@ function nightFrost(s: SimState, events: TownEvent[]): { weather: SimState["weat
 // 00:00: yesterday's output is filed, people eat, goods are handed out, moods move, the harvest window
 // is settled, food above the barns' capacity rots. Runs before the people's daily step.
 export function dailyEconomy(s: SimState,resources?:ResourceTown): SimState {
-  if(resources){const {stores:_stores,region:_region,...rest}=s;s={...rest,stock:displayStock(resources,s)};}
+  if(resources){const {stores:_stores,region:_region,...rest}=s;s={...rest,stock:displayStock(resources,s),stores:Object.freeze({})};}
   const now = s.gameMinutes;
   if(resources&&resources.economy.lastDay>=dayOf(now))return s;
   const cal = calendar(now);
@@ -716,7 +718,8 @@ export function dailyEconomy(s: SimState,resources?:ResourceTown): SimState {
   fields = pruneFieldWork(s.zones.fields, fields, cal.year);
   const fieldPatches = dailyFieldWork(s);
 
-  return { ...s, ...(tradedRegion && { region: tradedRegion }), ...("ledger" in shared?{stock:{...shared.ledger.stock},stores:shared.ledger.stores}:{stock:displayStock(resources!,s)}), events, buildings, residents, households, fieldPatches, weather: frost.weather, prod: { fields, flags, today: {}, yesterday: s.prod.today, orchard, ...(s.prod.haul ? { haul: s.prod.haul } : {}), ...(s.prod.fieldWork ? { fieldWork: s.prod.fieldWork } : {}), ...(region?.received?.length ? {trade:region.received} : {})} };
+  const progressed=resources?settleResourceCampaign(resources,s,fed):s;
+  return { ...progressed, ...(tradedRegion && { region: tradedRegion }), ...("ledger" in shared?{stock:{...shared.ledger.stock},stores:shared.ledger.stores}:{stock:displayStock(resources!,s)}), events, buildings, residents, households, fieldPatches, weather: frost.weather, prod: { fields, flags, today: {}, yesterday: s.prod.today, orchard, ...(s.prod.haul ? { haul: s.prod.haul } : {}), ...(s.prod.fieldWork ? { fieldWork: s.prod.fieldWork } : {}), ...(region?.received?.length ? {trade:region.received} : {})} };
 }
 
 // m3 of brushwood the idle adults gather in a day: only when a household is cold or the stock is below the day's

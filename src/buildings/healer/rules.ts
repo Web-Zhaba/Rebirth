@@ -3,6 +3,7 @@ import type { BuildingRules } from "../types";
 
 export const healer: BuildingRules = {
   id: "healer",
+  resourceService:"care",
   name: L("Лечебница", "Infirmary"),
   zone: "placed",
   group: "services",

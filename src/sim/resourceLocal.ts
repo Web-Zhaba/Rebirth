@@ -1,3 +1,5 @@
+import { createItemLedger } from "./itemLedger";
+import { inheritBagV2,readBagV2 } from "./inventoryV2";
 import { ITEM_REGISTRY, needsAt, NEED_PER_PERSON } from "./goods";
 import { BUILDINGS, type Materials } from "./buildings";
 import { batchOf,creditAvailable,projectedStock,townAccess,takeAvailable,applyResourceEvent } from "./resourceEvents";
@@ -36,8 +38,8 @@ export function actualWork(v:ResourceTown,s:SimState,b:Building,id:string,h:numb
   // Local source conditions for new industrial modes use surveyed ground (or an already-built quarry/garden).
   // An archaeological find/foreign supplier is never required: existing quarries can recover a small iron stream.
   const land=!!site&&site.water<.5;
-  const siteOK:Readonly<Record<string,boolean>>={plants:land||r.id==="garden",fruit:ripe,water:(site?.water??0)>=(rule.needs?.water??.05),
-    forest:(site?.forest??0)>0,flowers:land||r.id==="honey",earth:land,mineral:land,stone:land||r.id==="stone",salvage:land||rule.resourceRecipes?.includes("stone")===true,pasture:land};
+  const siteOK:Readonly<Record<string,boolean>>={plants:land||rule.resourceSite==="plants",fruit:ripe,water:(site?.water??0)>=(rule.needs?.water??.05),
+    forest:(site?.forest??0)>0,flowers:land||rule.resourceSite==="flowers",earth:land,mineral:land,stone:land||rule.resourceSite==="stone",salvage:land||rule.resourceRecipes?.includes("stone")===true,pasture:land};
   const sourceCycles:Record<string,number>={};if(r.site&&siteOK[r.site])sourceCycles[r.site]=1_000_000;
   // Timber/fish and forager deplete the real plot. Stock harvest and game landings are handled in production's existing branches.
   const factor=(r.site==="forest"?(site?.forest??0):1)*fieldFactor*wildFactor;
@@ -90,6 +92,18 @@ export function paySiteWithHandCosts(v:ResourceTown,s:SimState,b:Building,m:Mate
 export function townPhysicalPorts(v:ResourceTown,s:SimState){
   const toQ=(n:number)=>Math.max(0,Math.round(n*1000));
   return {
+    estate:(resident:number,heir:number|null,reason:"death"|"departure")=>{
+      const inv=v.inventory,p=Math.floor(resident/256),off=resident%256,bag=inv.pages[p]?.[off];if(!bag)return;
+      if(heir!==null&&inheritBagV2(inv,resident,heir))return;
+      if(reason==="death"){
+        // Unclaimed property remains a physical estate, never minted into spendable stock.
+        const items=readBagV2(inv,resident),owner=v.settlementId+"/service/estates",tmp={owners:{[owner]:v.ledger.owners[owner]??[]},reservations:v.ledger.reservations},l=createItemLedger(tmp,ITEM_REGISTRY);
+        for(const x of [...items.entries,...Object.values(items.worn??{}).map(g=>({...g,q:1}))])if(!l.putProduction(owner,x))throw new Error("Cannot settle resident estate");
+        v.ledger.owners[owner]=tmp.owners[owner];
+      }
+      // A departing family physically leaves the economy with its own possessions.
+      delete inv.pages[p][off];if(!Object.keys(inv.pages[p]).length)delete inv.pages[p];
+    },
     chargeStone:(e:SimState["roads"]["edges"][number],t:number)=>{
       const p=s.roads.nodes[e.a],z=s.roads.nodes[e.b];if(!p||!z)return false;
       return applyResourceEvent(siteAccess(v,s,[(p.x+z.x)/2,(p.y+z.y)/2]),[{kind:"debit",ids:["raw.stone"],q:Math.ceil(t*1000-1e-10)}]).ok;

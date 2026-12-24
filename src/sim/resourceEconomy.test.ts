@@ -129,7 +129,7 @@ it("runs the same inherited game work and midnight entrypoints without a writabl
     const series=[s.stock.food];let duration=0;
     for(let i=0;i<8;i++){if(i===4)local=JSON.parse(JSON.stringify(local));
       s={...s,gameMinutes:(24+i)*1440};const t=performance.now();s=dailyEconomy(s,kind==="legacy"?undefined:local);duration+=performance.now()-t;series.push(s.stock.food);
-      expect(s.residents[1].needs!.food).toBe(100);if(kind!=="legacy"){expect(s.stores).toBeUndefined();expect(s.stock).toEqual(displayStock(local,s));}
+      expect(s.residents[1].needs!.food).toBe(100);if(kind!=="legacy"){expect(s.stores).toEqual({});expect(Object.isFrozen(s.stores)).toBe(true);expect(s.stock).toEqual(displayStock(local,s));}
     }return {series,ms:duration};
   }
   const numbers={legacy:run("legacy"),fresh:run("fresh"),preserved:run("preserved")};

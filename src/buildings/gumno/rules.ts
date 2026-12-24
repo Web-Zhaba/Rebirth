@@ -4,6 +4,7 @@ import { fieldWork } from "../../sim/weatherSigns";
 
 export const gumno: BuildingRules = {
   id: "gumno",
+  resourceService:"farm",
   resourceRecipes: ["grain","fibre","herd","dairy","dry","bake"],
   name: L("Ферма", "Farm"),
   zone: "placed",

@@ -3,6 +3,7 @@ import type { BuildingRules } from "../types";
 
 export const school: BuildingRules = {
   id: "school",
+  resourceService:"school",
   name: L("Школа", "School"),
   zone: "placed",
   group: "services",

@@ -7,6 +7,7 @@ const W = { heavy: 0.35, light: 0.7, cold: 0.5, coldBelow: -15, deepSnow: 0.4 };
 
 export const quarry: BuildingRules = {
   id: "quarry",
+  resourceSite:"stone",
   resourceRecipes: ["stone","iron","coal","fuel"],
   name: L("Карьер", "Quarry"),
   zone: "placed",
