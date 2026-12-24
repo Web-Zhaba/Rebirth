@@ -111,3 +111,17 @@ it("sleep crosses a real V5 midnight exactly once per BASE_TICK and leaves the o
  if(!r.handled||!r.ok)throw Error(r.handled?r.reason:"not handled");expect(ticks).toBe(total);expect(r.sim.gameMinutes).toBe(s.gameMinutes+total*BASE_TICK);
  expect(r.resources.economy.lastDay).toBeGreaterThan(t.economy.lastDay);expect(JSON.stringify(t)).toBe(saved);
 });
+
+import {produceStep} from "./production";
+it("storage-only barns and cellars never offer fake work; employed gardeners actually dry a batch",()=>{
+ let s=sim();
+ s={...s,buildings:{1:building(1,"barn"),2:building(2,"cellar"),3:building(3,"garden")},progress:{...s.progress,techs:["storage","gardening"]}};
+ const t=foundResourceEconomy("s",s);
+ expect(resourceWorkRead(t,s,1)).toBeNull();expect(resourceWorkRead(t,s,2)).toBeNull();
+ expect(stageResourceCommand(t,s,{type:"resourceWork",id:1,recipeId:"dry"})).toMatchObject({handled:true,ok:false});
+ s={...s,residents:Object.fromEntries(Object.values(s.residents).map(r=>[r.id,{...r,job:3,commute:1}])),weather:{...s.weather,now:{...s.weather.now,temp:15}}};
+ expect(applyResourceEvent(siteAccess(t,s),[{kind:"debit",ids:["food.grain"],q:10000},{kind:"credit",batch:batchOf("food.fish",10000)}]).ok).toBe(true);
+ const r=ok(t,s,{type:"resourceWork",id:3,recipeId:"dry"}),total=(id:string)=>Object.entries(r.resources.ledger.owners).filter(([owner])=>owner.startsWith("s/store/")).flatMap(([,rows])=>rows).reduce((n,b)=>n+(b.itemId===id?b.q:0),0),before=total("food.preserved");
+ expect(total("food.fish")).toBe(10000);produceStep(r.sim,10,1,r.resources);
+ expect(total("food.fish")).toBe(0);expect(total("food.preserved")).toBe(before+8000);
+});

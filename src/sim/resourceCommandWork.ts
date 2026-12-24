@@ -10,6 +10,7 @@ import {startResourceResearch} from "./resourceCampaign";
 import type {SimState,Building} from "./types";
 import type {Pair,TechRead,WorkRead} from "./resourceRead";
 import {BUILDINGS} from "./buildings";
+import {jobsOf} from "./fields";
 import {siteAccess} from "./resourceLocal";
 import {freeQ} from "./resourceNeeds";
 const later:Pair=["Нужна более поздняя эпоха","A later era is required"],study:Pair=["Не изучена технология","Knowledge not yet researched"],maint:Pair=["Требуется исправная машина","A serviced machine is needed"],wiring:Pair=["Требуется проводка","Wiring is required"];
@@ -19,6 +20,7 @@ const hardware:Record<string,{era:number;item:string;name:Pair}>={"@install":{er
 function inspect(t:ResourceTown,s:SimState,b:Building,id:string,q:QualityId,mode:string):Pair|undefined {
   const era=s.progress.era,machine=t.economy.machineHours[b.id],wired=t.ledger.owners[t.settlementId+"/installed/"+b.id]?.some(x=>x.itemId==="mat.electricalGoods");
   if(b.state!=="active"||!BUILDINGS[b.template]?.resourceRecipes?.length)return ["Недействующая мастерская","Inactive workplace"];
+  if(jobsOf(b,s)<=0)return ["Нет рабочих мест: сначала закрепите поле","No workplaces: assign a field first"];
   if(Object.hasOwn(hardware,id)){const h=hardware[id];if(era<h.era)return later;
     if(id==="@install"&&machine!==undefined||id==="@wire"&&wired||id==="@service"&&machine===100)return ["Уже выполнено","Already complete"];
     if(id!=="@install"&&machine===undefined)return maint;

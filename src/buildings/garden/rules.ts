@@ -9,7 +9,7 @@ const W = { frostBelow: -1, drought: 0.4, mud: 0.7 };
 export const garden: BuildingRules = {
   id: "garden",
   resourceSite:"plants",
-  resourceRecipes: ["garden","fibre"],
+  resourceRecipes: ["garden","fibre","dry"],
   name: L("Огород", "Vegetable garden"),
   zone: "placed",
   group: "food",

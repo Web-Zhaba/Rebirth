@@ -3,7 +3,7 @@ import type { BuildingRules } from "../types";
 
 export const barn: BuildingRules = {
   id: "barn",
-  resourceRecipes: ["dry","bake"],
+  // Storage only: this template has no crew. Drying is performed in staffed food workplaces.
   name: L("Амбар", "Barn"),
   zone: "placed",
   group: "services",
