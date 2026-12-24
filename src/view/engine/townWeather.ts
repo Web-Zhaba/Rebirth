@@ -17,6 +17,9 @@ export interface WeatherOverride {
   direction?: number; // radians, east towards north
   particleTime?: number; // DEV: freeze the particle field to inspect its anchoring
   flash?: number;
+  cloudCover?: number; // DEV: exact global field climate override, 0..1
+  cloudType?: number; // DEV: stratus 0 .. convection 1
+  cloudTime?: number; // DEV: freeze/advance physical wind time in seconds
 }
 
 // Interpolate the front on the same game clock as the sun. DEV previews leave the

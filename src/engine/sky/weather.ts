@@ -1,4 +1,5 @@
 import type { Vec3 } from "../geo/ellipsoid";
+import { CLOUD_TILE_M, CLOUD_SHADOW_STRENGTH, LOW_CLOUD_M, HIGH_CLOUD_M } from "../../map/clouds/cloudField";
 import { registerWgsl } from "../gpu/wgsl";
 import { NOISE_TILE_M, OVERCAST_MAX, SHADOW_HEIGHT_M, SHADOW_MAX, SUN_FULL_DEG, SUN_OFF_DEG } from "../../map/clouds/shadowMath";
 import { EARTH_RADIUS_M } from "../../map/clouds/sphere";
@@ -30,6 +31,10 @@ registerWgsl(
   "weather",
   Object.entries({
     EARTH_R: f(EARTH_RADIUS_M),
+    LOW_CLOUD_M: f(LOW_CLOUD_M),
+    HIGH_CLOUD_M: f(HIGH_CLOUD_M),
+    CLOUD_TILE: f(CLOUD_TILE_M),
+    CLOUD_SHADOW_STRENGTH: f(CLOUD_SHADOW_STRENGTH),
     NOISE_TILE: f(NOISE_TILE_M),
     SHADOW_HEIGHT: f(SHADOW_HEIGHT_M),
     SHADOW_MAX: f(SHADOW_MAX),
@@ -47,7 +52,7 @@ registerWgsl(
   }).reduce((code, [k, v]) => code.replaceAll(`\${${k}}`, v), weatherWgsl),
 );
 
-export const WEATHER_FLOATS = 16 * 4;
+export const WEATHER_FLOATS = 18 * 4;
 
 // Local atmospheric channels. The same values light the sky, land and all scene geometry.
 export interface FrontLook {
@@ -87,6 +92,8 @@ export interface WeatherLook {
   front?: FrontLook | null;
   frontTime?: number; // seconds of visual motion
   frontDetail?: number; // -1 without noise, 0..2 by quality
+  cloudOffset?: Vec3; // metres of accumulated wind displacement / tile
+  cloudLocal?: [cover: number, type: number, rain: number, preview: number];
 }
 
 export const calmWeather = (): WeatherLook => ({
@@ -206,6 +213,8 @@ export class WeatherGpu {
     d[63] = f?.fog ?? 0;
     const wind = f?.wind ?? l.rainWind;
     d.set([wind?.[0] ?? 0, wind?.[1] ?? 0, l.frontTime ?? 0, l.frontDetail ?? -1], 48);
+    d.set([...(l.cloudOffset ?? [0, 0, 0]), 0], 64);
+    d.set(l.cloudLocal ?? [-1, 0, 0, 0], 68);
     this.device.queue.writeBuffer(this.buffer, 0, d);
   }
 

@@ -48,16 +48,11 @@ fn waterSky(rel: vec3f, up: vec3f, ray: vec3f, light: f32) -> vec3f {
   var colour = mix(vec3f(0.070, 0.175, 0.32), vec3f(0.42, 0.56, 0.63), horizon);
   colour += vec3f(0.47, 0.20, 0.065) * warmth;
 
-  // Reflect the same weather field that shades the ground. Ray length is capped at grazing angles.
-  if (weather.off1.w > 0.0) {
-    let point = normalize(frame.eye.xyz + rel + ray * (SHADOW_HEIGHT / max(elevation, 0.09)));
-    let clouds = weatherAt(point).r;
-    if (clouds > 0.06 && light > 0.01) {
-      let noiseUv = rotPolar(point.yzx, -radians(weather.shadow.x) * weather.drift.z) * (EARTH_R / NOISE_TILE) + weather.off0.xyz;
-      let noise = textureSampleLevel(baseNoise, weatherSampler, noiseUv, 0.0).g;
-      let veil = smoothstep(0.72 - clouds * 0.5, 0.86 - clouds * 0.5, noise);
-      colour = mix(colour, vec3f(0.57, 0.61, 0.64) * mix(0.70, 1.0, sunHeight(up)), veil * smoothstep(0.06, 0.45, clouds));
-    }
+  // Reflection looks up the very same world-space optical sheets as the sky;
+  // slightly blurred in the distance by the existing water roughness.
+  if (weather.off1.w > 0.0 && elevation > 0.0) {
+    let cloud = cloudRay(frame.eye.xyz + rel, ray, 0.0018, 1e9);
+    colour = mix(colour, colour * (1.0 - cloud.a) + cloud.rgb, 0.85);
   }
   return mix(vec3f(0.009, 0.014, 0.026) * frame.night.x, colour, light);
 }

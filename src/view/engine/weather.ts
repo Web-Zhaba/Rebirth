@@ -10,8 +10,9 @@ import { smoothstep, cloudOpacity, MIN_OPACITY, needsMarch, PRESETS, targetSize,
 import { CLOUD_BASE_M, CLOUD_TOP_M, CUBE_SIZE, FADE_TAU_MS, GLOBE_EXAGGERATION, interval, REBUILD_MIN } from "../../map/clouds/constants";
 import { activeFlashes, FLASH_MAX } from "../../map/clouds/lightning";
 import { cloudQuality, cloudsOn, type CloudSite } from "../../map/clouds/settings";
+import { advectClouds, CLOUD_TILE_M } from "../../map/clouds/cloudField";
 import { DRIFT_DEG, driftPhases } from "../../map/clouds/shadowMath";
-import { cubeBlend, dirToTexel, STORM_MAX } from "../../map/clouds/weatherCube";
+import { cloudType, cubeBlend, dirToTexel, STORM_MAX } from "../../map/clouds/weatherCube";
 import { EXAGGERATION } from "../../engine/terrain/terrain";
 import { motionOn, motionTime } from "../../map/graphicsSettings";
 import { canopySnow, rainDensity, precipDensity, precipSlant, precipVisibility, weatherCoverVisibility, WIND_DIR } from "../../map/weatherMath";
@@ -85,6 +86,9 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
   const flashes = new Float32Array(FLASH_MAX * 4);
   let snowOnTrees = 0;
   let rain = 0;
+  let cloudOffset: Vec3 = [0, 0, 0];
+  let cloudAt = -1;
+  let cloudLocal: [number, number, number] | null = null;
   let freeAnchor: { origin: Vec3; east: Vec3; north: Vec3; up: Vec3 } | null = null;
   let urbanBasis: { origin: Vec3; east: Vec3; north: Vec3; up: Vec3; lat: number; lng: number } | null = null;
   // Anchor directly to the town when it is on screen. Free exploration keeps its own fixed
@@ -269,7 +273,31 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
       const [x, y, z] = boltTop(bolt.seed);
       strike = { base, top: madd(madd(madd(base, east, x), north, y), up, z) };
     }
+    // The local simulated weather drives the common cloud field; ease weather-tick
+    // transitions and integrate actual wind in world metres per visual second.
+    const dt = cloudAt < 0 ? 0 : (now - cloudAt) / 1000;
+    cloudAt = now;
+    const windBasis = urbanBasis ?? enuAt(engine.state.lat, engine.state.lng);
+    const frontalWind = smoothstep(0, 0.45, Math.max(front?.dust ?? 0, front?.thunder ?? 0));
+    const dir = front ? WIND_DIR.map((v, i) => v + (front.wind[i] - v) * frontalWind) : WIND_DIR;
+    const windMps = Math.min(25, Math.max(1, own?.wind ?? 4));
+    const cloudVelocity = madd(madd([0, 0, 0], windBasis.east, dir[0] * windMps), windBasis.north, dir[1] * windMps);
+    cloudOffset = advectClouds(cloudOffset, cloudVelocity, dt, moving);
+    const offset = channels.cloudTime === undefined ? cloudOffset : cloudVelocity.map(v => v * channels.cloudTime!) as Vec3;
+    const previewCloud = channels.cloudCover !== undefined || channels.cloudType !== undefined;
+    const cloudRain = Math.min(1, Math.max((own?.precip ?? 0) / TUNING.precipMax, front?.thunder ?? 0));
+    const cloudCover = Math.max(weather?.now.cloud ?? 0, (front?.thunder ?? 0) * 0.96, cloudRain * 0.9);
+    const target: [number, number, number] = [
+      cloudCover, cloudType(townTemp ?? 12, cloudRain, townSite?.lat ?? engine.state.lat), cloudRain,
+    ];
+    if (!cloudLocal || !weather || previewCloud) cloudLocal = target;
+    else cloudLocal = cloudLocal.map((v, i) => v + (target[i] - v) * (1 - Math.exp(-Math.min(dt, 0.15) / 2))) as [number, number, number];
+    const visualCloud = previewCloud || weather ? [
+      channels.cloudCover ?? cloudLocal[0], channels.cloudType ?? cloudLocal[1], cloudLocal[2], previewCloud ? 1 : 0,
+    ] as [number, number, number, number] : undefined;
     gpu.write({
+      cloudOffset: offset.map(v => v / CLOUD_TILE_M) as Vec3,
+      cloudLocal: visualCloud,
       strike,
       rain: cloudsOn.peek() ? localRain : 0,
       impacts: moving ? localRain : 0,
@@ -358,14 +386,17 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
       matrix: [...view.viewProj, ...view.eye],
       width: size.width,
       height: size.height,
-      clock: t,
+      clock: t + (channels.cloudTime ?? 0),
       mix: Math.round(c.mix * 32) / 32,
       version: gpu.version,
       quality,
       generation: 0,
       flash: flashCount > 0,
     };
-    const march = needsMarch(made, key, flashCount > 0, now);
+    // Reproject on every camera/weather change; at globe pixel footprints even a
+    // 25 m/s wind travels less than a pixel in 250 ms, so a stationary view can
+    // reuse the coarse image briefly. Local sky and shadows are never cached.
+    const march = needsMarch(made, key, flashCount > 0, now) || (moving && !!made && now - made.at >= 250);
     if (march) made = { ...key, matrix: Float64Array.from(key.matrix), at: now };
     clouds.pass = {
       rBase: 1 + (CLOUD_BASE_M * GLOBE_EXAGGERATION) / WGS84_A,

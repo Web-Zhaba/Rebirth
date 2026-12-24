@@ -24,6 +24,8 @@ struct Weather {
   frontTint: vec4f, // display colour of distant air, +1 advancing / -1 clearing
   strikeBase: vec4f, // camera-relative metres, w = local strike
   strikeTop: vec4f,  // cloud endpoint in xyz, signed fog strength in w (negative for ice fog)
+  cloudOffset: vec4f, // integrated drift in world tiles
+  cloudLocal: vec4f, // cloud cover, type, rain; w = global DEV preview
 };
 
 @group(0) @binding(1) var<uniform> weather: Weather;
@@ -55,11 +57,6 @@ fn frontBank(ray: vec3f) -> f32 {
   return clamp(a * (0.32 + 2.45 * face * face + a * 0.85), 0.0, 1.0);
 }
 
-const EARTH_R = ${EARTH_R};
-const NOISE_TILE = ${NOISE_TILE};
-const SHADOW_HEIGHT = ${SHADOW_HEIGHT};
-const SHADOW_MAX = ${SHADOW_MAX};
-const OVERCAST_MAX = ${OVERCAST_MAX};
 const SUN_OFF = ${SUN_OFF};
 const SUN_FULL = ${SUN_FULL};
 const SHADOW_DUSK = ${SHADOW_DUSK}; // the old shadow layer multiplied the map towards the palette's dusk
@@ -70,8 +67,6 @@ const SNOW_TEMP_FAR = ${SNOW_TEMP_FAR};
 const CLIMATE_SNOW_M = ${CLIMATE_SNOW_M};
 const SNOW_TOWN_NEAR = ${SNOW_TOWN_NEAR};
 const SNOW_TOWN_FAR = ${SNOW_TOWN_FAR};
-const SHADOW_NOISE_MEAN = 0.48; // base volume G (Worley fbm from 4 cells per tile): mean 0.48, 5..95 % = 0.29..0.68
-const SHADOW_STRETCH = 2.2;     // widen it to about 0.1..0.9 so the patches have contrast
 
 fn weatherAt(ecefDir: vec3f) -> vec4f {
   let d = ecefDir.yzx;
@@ -82,46 +77,231 @@ fn weatherAt(ecefDir: vec3f) -> vec4f {
   return mix(a, textureSampleLevel(cubeB, weatherSampler, d, 0.0), weather.off0.w);
 }
 
-// Rotation about the polar axis of the cube's frame (+Y), eastward positive.
-fn rotPolar(v: vec3f, a: f32) -> vec3f {
-  let c = cos(a);
-  let s = sin(a);
-  return vec3f(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
+// Both the view ray and sunlight sample the same two optical sheets at physical
+// altitudes above WGS84. Curvature limits grazing rays, and terrain altitude is
+// part of the ray origin. No camera-facing dome or simulation-speed phase.
+const LOW_CLOUD_M = ${LOW_CLOUD_M};
+const HIGH_CLOUD_M = ${HIGH_CLOUD_M};
+const CLOUD_TILE = ${CLOUD_TILE};
+const CLOUD_A = 6378137.0;
+const CLOUD_K = 6378137.0 / 6356752.314245;
+
+fn cloudSpace(p: vec3f) -> vec3f { return vec3f(p.xy, p.z * CLOUD_K); }
+
+// Stable quadratic in metres: rationalize the near root, avoiding cancellation
+// for a close ray hit against an Earth-sized shell.
+fn cloudHit(p: vec3f, ray: vec3f, height: f32) -> f32 {
+  let o = cloudSpace(p);
+  let d = cloudSpace(ray);
+  let r = CLOUD_A + height;
+  let a = dot(d, d);
+  let b = dot(o, d);
+  let l = length(o);
+  let c = (l - r) * (l + r);
+  let disc = b * b - a * c;
+  if (disc < 0.0) { return -1.0; }
+  let s = sqrt(disc);
+  if (c < 0.0) { return -c / max(s + b, 0.001); }
+  if (b >= 0.0) { return -1.0; }
+  return c / max(s - b, 0.001);
 }
 
-// How much the clouds darken a ground point (the old cloudShadows layer, map/clouds/shadowShaders.ts): 0 in the open,
-// up to SHADOW_MAX under a cumulus patch plus OVERCAST_MAX under a thick deck. The point under the cloud that shades it
-// lies towards the sun, height / tan(elevation) away. `rel` is camera-relative, `up` its up, `foot` the ground width
-// of a pixel there (m): patches smaller than a few pixels give way to their mean.
+struct CloudSample {
+  alpha: f32,
+  mass: f32,
+  typ: f32,
+  rain: f32,
+  t: f32,
+  point: vec3f,
+  noiseUV: vec3f,
+};
+
+// A single continuously advected field. Metre-sized coordinates are rotated
+// into the cube frame only for weather sampling. Noise motion uses an integrated,
+// bounded world-space offset (meters / tile), independent of the game clock.
+fn cloudClimate(p: vec3f) -> vec4f {
+  var w = weatherAt(normalize(p));
+  if (weather.town.w > 0.0 && weather.cloudLocal.x >= 0.0) {
+    let local = 1.0 - smoothstep(TOWN_NEAR, TOWN_FAR, length(p - frame.eye.xyz + weather.town.xyz));
+    w = mix(w, vec4f(weather.cloudLocal.xyz, w.a), local);
+  }
+  // Development previews drive the exact same field everywhere; no extra sky overlay.
+  if (weather.cloudLocal.w > 0.5) { w = vec4f(weather.cloudLocal.xyz, w.a); }
+  return w;
+}
+
+fn cloudFieldUV(p: vec3f, high: bool) -> vec3f {
+  // A common UV is evaluated on each shell in metres. The high layer is sheared
+  // zonally and moves more quickly (real-world high-altitude wind).
+  let u = cloudSpace(p) / CLOUD_TILE;
+  if (high) {
+    return (u - weather.cloudOffset.xyz * 2.0) * vec3f(0.5, 0.5, 2.0) + vec3f(0.31, 0.77, 0.18);
+  }
+  return u - weather.cloudOffset.xyz;
+}
+
+fn cloudOptical(mass: f32, rayCos: f32) -> f32 {
+  return 1.0 - exp(-mass / max(rayCos, 0.33));
+}
+
+fn cloudBillow(n: vec4f) -> f32 {
+  return 0.60 * n.r + 0.28 * n.g + 0.08 * n.b + 0.04 * n.a
+    + 0.24 * (n.b - 0.48) + 0.15 * (n.a - 0.48);
+}
+
+fn cloudBody(shape: f32, threshold: f32, edge: f32) -> f32 {
+  return smoothstep(threshold - edge, threshold + edge, shape)
+    * (0.70 + 0.30 * smoothstep(threshold, threshold + 0.09, shape));
+}
+
+fn cloudSample(origin: vec3f, ray: vec3f, high: bool, foot: f32, limit: f32) -> CloudSample {
+  let height = select(LOW_CLOUD_M, HIGH_CLOUD_M, high);
+  let t = cloudHit(origin, ray, height);
+  if (t <= 0.0 || t >= limit) {
+    return CloudSample(0.0, 0.0, 0.0, 0.0, t, vec3f(0.0), vec3f(0.0));
+  }
+  let p = origin + ray * t;
+  let w = cloudClimate(p);
+  let rainy = smoothstep(0.02, 0.65, w.b);
+  let cover = clamp(max(w.r, 0.82 * rainy), 0.0, 1.0);
+  let typ = mix(w.g, 0.93, rainy * 0.73);
+  if (cover < 0.035) { return CloudSample(0.0, 0.0, typ, rainy, t, p, vec3f(0.0)); }
+  if (high && (cover > 0.90 || rainy > 0.995)) { return CloudSample(0.0, 0.0, typ, rainy, t, p, vec3f(0.0)); }
+  let uv = cloudFieldUV(p, high);
+  let n = textureSampleLevel(baseNoise, weatherSampler, uv, 0.0);
+  let broad = textureSampleLevel(baseNoise, weatherSampler, uv * 0.125 + vec3f(0.11, 0.43, 0.29), 0.0);
+  let incidence = abs(dot(normalize(cloudSpace(p)), normalize(cloudSpace(ray))));
+  // A grazing screen ray covers a long surface footprint: suppress aliasing
+  // on the horizon and average kilometre-scale cells on the orbital map.
+  let footprint = max(foot, -foot * t / max(incidence, 0.08));
+  let resolveDetail = 1.0 - smoothstep(350.0, 2800.0, footprint);
+  var mass: f32;
+  if (high) {
+    let cirrus = smoothstep(0.05, 0.28, cover) * (1.0 - smoothstep(0.52, 0.90, cover)) * (1.0 - rainy);
+    let filaments = smoothstep(0.48, 0.69, n.r * 0.61 + n.b * 0.39);
+    let wisps = filaments * smoothstep(0.28, 0.63, broad.g);
+    mass = cirrus * mix(0.13, 0.65 * wisps, resolveDetail);
+  } else {
+    // Stratiform sheets are broader, connected and flatter; convection yields
+    // isolated round billows, storm relief remains within a connected deck.
+    let convective = smoothstep(0.29, 0.72, typ);
+    let billow = cloudBillow(n);
+    let sheet = 0.60 * broad.r + 0.28 * n.r + 0.12 * n.b;
+    let shape = mix(sheet, billow, convective);
+    let threshold = mix(0.80, 0.48, cover);
+    let edge = mix(0.070, 0.015, convective);
+    let mask = cloudBody(shape, threshold, edge) * smoothstep(0.035, 0.21, cover);
+    let deck = smoothstep(0.71, 0.97, cover);
+    var body = mask;
+    // A small finite-thickness quadrature for the same advected 3D noise. Vertical
+    // relief resolves rounded tops and flat bases rather than infinite 2D stripes.
+    // Thin stratiform clouds need no extra samples; far zoom uses the broad field.
+    if (convective > 0.01 && resolveDetail > 0.01) {
+      let bottomHit = cloudHit(origin, ray, LOW_CLOUD_M - 650.0);
+      let topHit = cloudHit(origin, ray, LOW_CLOUD_M + mix(550.0, 1650.0, rainy));
+      var bottom = 0.0;
+      var top = 0.0;
+      if (bottomHit > 0.0 && bottomHit < limit) {
+        let q = cloudFieldUV(origin + ray * bottomHit, false);
+        let v = textureSampleLevel(baseNoise, weatherSampler, q, 0.0);
+        bottom = cloudBody(cloudBillow(v), threshold + 0.018, edge);
+      }
+      if (topHit > 0.0 && topHit < limit) {
+        let q = cloudFieldUV(origin + ray * topHit, false);
+        let v = textureSampleLevel(baseNoise, weatherSampler, q, 0.0);
+        top = cloudBody(cloudBillow(v), threshold + mix(0.060, -0.035, rainy), edge);
+      }
+      body = mix(mask, 0.33 * bottom + 0.45 * mask + 0.22 * top, convective);
+    }
+    let detailMass = mix(body * 2.85, 2.15 + 1.0 * n.g, deck);
+    let localRegion = smoothstep(threshold - 0.12, threshold + 0.12, broad.r);
+    var regionalMass = cover * (0.50 + 1.5 * cover) * mix(0.30, 1.7, localRegion);
+    if (footprint > 2800.0) {
+      // Orbital pixels contain many thousand metre-scale cells. Resolve their
+      // aggregate distribution with a continental octave of the weather field,
+      // not undersampled fine noise. The cube still supplies the weather fronts.
+      let uvFar = cloudSpace(p) / 1400000.0;
+      let far0 = textureSampleLevel(baseNoise, weatherSampler, uvFar, 0.0);
+      let far1 = textureSampleLevel(baseNoise, weatherSampler, uvFar * 4.0, 0.0);
+      let aggregate = 0.70 * far0.r + 0.22 * far1.r + 0.08 * far0.b;
+      let globalRegion = smoothstep(threshold - 0.08, threshold + 0.08, aggregate);
+      let globalMass = mix(2.6 * globalRegion * smoothstep(0.035, 0.25, cover), 3.2, deck);
+      regionalMass = mix(regionalMass, globalMass, smoothstep(2800.0, 7000.0, footprint));
+    }
+    mass = mix(regionalMass, detailMass, resolveDetail);
+    mass *= 1.0 + 1.45 * rainy;
+  }
+  return CloudSample(cloudOptical(mass, incidence), mass, typ, rainy, t, p, uv);
+}
+
+// The shadow and sky use the exact same intersection and optical depth, including
+// the secondary cirrus. Soft opacity is intrinsic to the cloud edges, not a second map.
 fn cloudShade(rel: vec3f, up: vec3f, foot: f32) -> f32 {
-  if (weather.off1.w <= 0.0) {
-    return 0.0;
-  }
-  let sinEl = dot(up, frame.sun.xyz);
-  let sun = smoothstep(SUN_OFF, SUN_FULL, sinEl);
-  if (sun <= 0.0) {
-    return 0.0;
-  }
-  let tang = frame.sun.xyz - sinEl * up;
-  let q = frame.eye.xyz + rel + tang * (SHADOW_HEIGHT / sinEl);
-  let n = normalize(q);
-  let c = weatherAt(n);
-  let cover = c.r;
-  if (cover < 0.03) {
-    return 0.0;
-  }
-  let d = n.yzx;
-  let drift = radians(weather.shadow.x);
-  let p0 = rotPolar(d, -drift * weather.drift.z) * (EARTH_R / NOISE_TILE) + weather.off0.xyz;
-  let p1 = rotPolar(d, -drift * weather.drift.w) * (EARTH_R / NOISE_TILE) + weather.off1.xyz;
-  var nv = 0.5 + weather.drift.x * (textureSampleLevel(baseNoise, weatherSampler, p0, 0.0).g - SHADOW_NOISE_MEAN)
-    + weather.drift.y * (textureSampleLevel(baseNoise, weatherSampler, p1, 0.0).g - SHADOW_NOISE_MEAN);
-  nv = clamp(0.5 + (nv - 0.5) * SHADOW_STRETCH, 0.0, 1.0);
-  let detail = 1.0 - smoothstep(NOISE_TILE / 16.0, NOISE_TILE / 6.0, foot);
-  let th = 1.0 - cover;
-  let pat = (detail * smoothstep(th - 0.12, th + 0.12, nv) + (1.0 - detail) * cover) * smoothstep(0.05, 0.3, cover);
-  let thick = smoothstep(0.45, 0.95, cover);
-  return min(1.0, sun * (SHADOW_MAX * c.g * pat + OVERCAST_MAX * thick));
+  if (weather.off1.w <= 0.0) { return 0.0; }
+  let solar = dot(up, frame.sun.xyz);
+  let gain = smoothstep(SUN_OFF, SUN_FULL, solar);
+  if (gain <= 0.0) { return 0.0; }
+  let origin = frame.eye.xyz + rel;
+  let low = cloudSample(origin, frame.sun.xyz, false, foot, 1e9);
+  if (low.alpha > 0.985) { return ${CLOUD_SHADOW_STRENGTH} * gain * low.alpha; }
+  let high = cloudSample(origin, frame.sun.xyz, true, foot, 1e9);
+  return ${CLOUD_SHADOW_STRENGTH} * gain * (1.0 - (1.0 - low.alpha) * (1.0 - high.alpha));
+}
+
+// Directional relief and silver lining are sampled on the same field. The alpha
+// stays untouched so every silhouette, regardless of lighting, casts its own shadow.
+fn cloudColour(c: CloudSample, ray: vec3f, high: bool, foot: f32) -> vec3f {
+  let up = normalize(c.point);
+  let solar = dot(up, frame.sun.xyz);
+  let lunar = frame.moon.w * frame.moon.w * smoothstep(-0.02, 0.28, dot(up, frame.moon.xyz));
+  let day = smoothstep(-0.05, 0.21, solar);
+  let warm = (1.0 - smoothstep(-0.015, 0.45, solar)) * smoothstep(-0.095, -0.035, solar);
+  let toLight = normalize(mix(frame.moon.xyz, frame.sun.xyz, smoothstep(-0.09, 0.04, solar)) + up * 0.001);
+  let n = textureSampleLevel(baseNoise, weatherSampler, c.noiseUV, 0.0);
+  let next = textureSampleLevel(baseNoise, weatherSampler, c.noiseUV + toLight * 0.016, 0.0);
+  let bump = clamp(0.50 + (n.r - next.r) * 7.8 + (n.g - next.g) * 3.5
+    + (n.b - next.b) * 2.8 + (n.a - next.a) * 1.6 + (n.b - 0.47) * 0.95, 0.0, 1.0);
+  let resolved = 1.0 - smoothstep(450.0, 2800.0, foot);
+  let relief = mix(0.5, bump, resolved);
+  let toward = pow(max(dot(ray, toLight), 0.0), 9.0);
+  let edge = exp(-c.mass * 1.45);
+  let underside = mix(vec3f(0.49, 0.56, 0.63), vec3f(0.99, 0.99, 0.98), 0.18 + relief * 0.74 + 0.08 * edge);
+  let thick = smoothstep(0.32, 2.9, c.mass);
+  let overcast = underside * mix(1.0, 0.62, thick * (0.28 + 0.72 * c.rain));
+  var sunlit = mix(overcast, vec3f(1.0, 0.98, 0.93), toward * (0.14 + 0.48 * edge));
+  let viewAbove = smoothstep(1000.0, 5000.0, frame.eye.w - select(LOW_CLOUD_M, HIGH_CLOUD_M, high));
+  sunlit = mix(sunlit, vec3f(0.95, 0.96, 0.98) * (0.88 + 0.12 * relief), viewAbove * 0.55);
+  if (high) { sunlit = mix(sunlit, vec3f(0.96, 0.96, 1.0), 0.64); }
+  let dusk = mix(vec3f(0.49, 0.37, 0.42), vec3f(1.0, 0.63, 0.36), relief * 0.60 + toward * 0.25);
+  let night = vec3f(0.044, 0.061, 0.094) * (0.7 + 0.5 * relief)
+    + vec3f(0.15, 0.21, 0.31) * lunar * (0.22 + 0.54 * relief + 0.27 * toward * edge);
+  var colour = mix(night, mix(sunlit, dusk, warm * 0.78), day);
+  // Amber tops stay visible just after ground sunset.
+  colour = mix(colour, dusk * (0.55 + 0.22 * relief), warm * (1.0 - day) * 0.88);
+  let haze = (1.0 - exp(-c.t / 18500.0)) * day * (1.0 - smoothstep(5000.0, 35000.0, frame.eye.w));
+  return mix(colour, vec3f(0.72, 0.78, 0.84), haze * 0.88);
+}
+
+fn cloudLayer(c: CloudSample, ray: vec3f, high: bool, foot: f32) -> vec4f {
+  if (c.alpha < 0.002) { return vec4f(0.0); }
+  // At grazing distances the true air path attenuates contrast; softens
+  // flattened silhouettes but still leaves the real weather gaps.
+  let horizonFilter = select(1.0, 1.0 - 0.82 * smoothstep(15000.0, 85000.0, c.t), frame.eye.w < 1500.0);
+  let alpha = c.alpha * horizonFilter;
+  return vec4f(cloudColour(c, ray, high, foot) * alpha, alpha);
+}
+
+// Premultiplied display-space colour. Depth order reverses when seen from above.
+fn cloudRay(origin: vec3f, ray: vec3f, pixel: f32, limit: f32) -> vec4f {
+  if (weather.off1.w <= 0.0) { return vec4f(0.0); }
+  // The footprint is the approximate width on the curved layer, not a function
+  // of time or camera pan. Broad weather structures remain legible on the globe.
+  let low = cloudSample(origin, ray, false, -pixel, limit);
+  let high = cloudSample(origin, ray, true, -pixel, limit);
+  let a = cloudLayer(low, ray, false, pixel * max(0.0, low.t));
+  let b = cloudLayer(high, ray, true, pixel * max(0.0, high.t));
+  if (low.t <= 0.0 || (high.t > 0.0 && high.t < low.t)) { return b + (1.0 - b.a) * a; }
+  return a + (1.0 - a.a) * b;
 }
 
 // The darkening as a multiplier of a display-space colour, the way the old layer blended it over the map.

@@ -12,14 +12,6 @@
 const WGS_A = 6378137.0;
 const WGS_B = 6356752.314245;
 const ATMO_TOP = 100000.0;
-// Forecast cover above the eye; off or missing clouds also disable the high veil.
-fn skyCover() -> f32 {
-  if (weather.off1.w <= 0.0) {
-    return 0.0;
-  }
-  return weatherAt(normalize(frame.eye.xyz)).r;
-}
-
 struct VsOut {
   @builtin(position) pos: vec4f,
   @location(0) ndc: vec2f,
@@ -83,61 +75,20 @@ fn skyScatter(d: vec3f, up: vec3f, scatter: vec3f, light: f32, angle2: f32) -> v
   return sky + tint * (glow * light) + colour * (afterglow * (0.19 + 0.81 * sunward * sunward));
 }
 
-// A thin high veil seen from below. Reuse the cloud volume and forecast: no
-// layer at all in clear air, a storm, on low quality or above the local sky.
-fn highVeil(colour: vec3f, ray: vec3f, up: vec3f, cover: f32, solar: f32, occult: f32) -> vec3f {
-  let el = dot(ray, up);
-  let broken = smoothstep(0.06, 0.30, cover) * (1.0 - smoothstep(0.52, 0.83, cover));
-  let amount = broken * smoothstep(0.025, 0.13, el) * (1.0 - smoothstep(2600.0, 6200.0, frame.eye.w))
-    * smoothstep(0.08, 0.45, solar) * (1.0 - smoothstep(0.0, 0.25, max(max(weather.shadow.w, weather.front.w), abs(weather.strikeTop.w))));
-  if (amount <= 0.001 || weather.frontWind.w < 1.0) { return colour; }
-  // Sample a shallow dome in earth-fixed coordinates. Zonal stretch makes
-  // broad streaks narrow towards the horizon without swimming on camera turns.
-  let p = frame.eye.xyz * 0.000036 + ray * (0.28 / (0.08 + max(0.0, el)));
-  let uv = vec3f(p.xy * 0.60, p.z * 2.45 + p.x * 0.34) - weather.wind.w * vec3f(0.018, 0.011, 0.0);
-  let n = textureSampleLevel(baseNoise, weatherSampler, uv, 0.0);
-  let thread = textureSampleLevel(baseNoise, weatherSampler, uv * vec3f(2.4, 2.4, 5.3) + vec3f(0.0, 0.0, n.g * 0.57), 0.0);
-  let wisps = smoothstep(0.42, 0.68, n.g * 0.78 + n.b * 0.22) * smoothstep(0.27, 0.63, thread.g * 0.8 + thread.b * 0.2);
-  return mix(colour, vec3f(0.90, 0.92, 0.95), 0.59 * wisps * amount * (1.0 - occult));
-}
-
-// Deep-night airlight and broken cloud seen from below. Composite in linear light
-// after the real celestial field: the same opacity hides stars and the lunar disc.
-fn nightAir(celestialLight: vec3f, ray: vec3f, up: vec3f, cover: f32) -> vec3f {
+// Deep-night airlight remains independent of the celestial catalogue. Cloud
+// opacity is applied later by cloudRay, uniformly to stars and lunar disc.
+fn nightAir(celestialLight: vec3f, ray: vec3f, up: vec3f) -> vec3f {
   let el = max(0.0, dot(ray, up));
   let horizon = 1.0 / (1.0 + 4.0 * el);
   let lunar = frame.moon.w * frame.moon.w * smoothstep(-0.02, 0.30, dot(up, frame.moon.xyz));
   let facing = max(0.0, dot(ray, frame.moon.xyz));
   let fill = 0.24 + lunar * (0.67 + 0.65 * facing * facing * facing);
-  let air = celestialLight + fill * (vec3f(0.0016, 0.0055, 0.021)
+  return celestialLight + fill * (vec3f(0.0016, 0.0055, 0.021)
     + vec3f(0.006, 0.064, 0.094) * horizon * horizon);
-  if (cover < 0.11) { return air; }
-
-  // A thick cloud deck: blend towards its nearer face on grazing rays, so
-  // distant billows do not collapse into horizontal stripes. No ray march.
-  let height = max(500.0, 4800.0 - frame.eye.w);
-  let path = (1.7 * height) / (0.16 + el + sqrt(el * el + 0.065));
-  let p = (frame.eye.xyz + ray * path) * 0.000074 - weather.wind.w * vec3f(0.039, 0.022, 0.0);
-  let broad = textureSampleLevel(baseNoise, weatherSampler, p, 0.0).g;
-  let detail = textureSampleLevel(baseNoise, weatherSampler,
-    p * 3.7 + vec3f(broad * 0.43, -broad * 0.22, broad * 0.16), 0.0);
-  let n = 0.57 * broad + 0.24 * detail.g + 0.12 * detail.b + 0.07 * detail.a;
-  let threshold = mix(0.83, 0.29, cover);
-  let depth = smoothstep(threshold - 0.07, threshold + 0.082, n);
-  let opaque = mix(depth, 1.0, smoothstep(0.84, 0.995, cover));
-  let body = mix(0.65 * opaque + 0.17 * cover, opaque, smoothstep(0.0, 0.11, el)) * smoothstep(0.11, 0.27, cover);
-  let adjacent = textureSampleLevel(baseNoise, weatherSampler, p + frame.moon.xyz * 0.055, 0.0).g;
-  let relief = clamp(0.14 + (broad - adjacent) * 2.5 + (detail.g - 0.48) * 0.76, 0.0, 0.67);
-  let edge = (1.0 - depth) * 0.49 + relief;
-  let light = lunar * (0.36 + 0.64 * facing) * edge;
-  let cloud = vec3f(0.0012, 0.0034, 0.0092) * (0.72 + 0.82 * horizon)
-            + vec3f(0.0085, 0.055, 0.098) * light;
-  return mix(air, cloud, body);
 }
-
 // A nearby front on a shallow dome. The same tiled volume already resident for
 // cloud shadows gives it billowing edges. No local ray march or offscreen pass.
-fn frontSky(clear: vec3f, ray: vec3f, up: vec3f, angle2: f32, disc: f32) -> vec3f {
+fn frontSky(clear: vec3f, ray: vec3f, up: vec3f, angle2: f32, disc: f32, cloudAlpha: f32) -> vec3f {
   let dust = weather.front.x;
   let thunder = weather.front.y;
   let isDust = dust > 0.0;
@@ -177,23 +128,10 @@ fn frontSky(clear: vec3f, ray: vec3f, up: vec3f, angle2: f32, disc: f32) -> vec3
   let rim = 1.0 - smoothstep(0.0, 0.048, abs(crest));
   let dusk = 1.0 - smoothstep(-0.03, 0.36, dot(up, frame.sun.xyz));
   let night = vec3f(0.030, 0.042, 0.069) * frame.night.x;
-  // Ordinary rain fills the dome behind an advancing storm. Keep the low sky
-  // close to the haze colour, with more relief in the cloud base overhead.
-  var background = clear;
-  let rain = weather.shadow.w;
-  if (rain > 0.0 && !isDust) {
-    let high = smoothstep(0.0, 0.55, elevation);
-    let base = mix(RAIN_HORIZON, vec3f(0.46, 0.52, 0.61) - 0.13 * rain, high);
-    let folds = (0.78 * roll + 0.32 * fine) * mix(0.15, 1.0, high);
-    let deck = base - folds + sunward * vec3f(0.15, 0.14, 0.12);
-    let lit = mix(night * (1.3 - high * 0.46 - folds), max(deck, vec3f(0.08)), daylight);
-    background = mix(clear, lit, 1.0 - pow(1.0 - rain, 4.0));
-    if (weather.front.w <= 0.0) {
-      return background;
-    }
-  }
-  var cover: f32;
-  var veil: vec3f;
+  // Dust is suspended at ground level, not a cloud sheet. Rain and thunder
+  // increase mass/coverage in the shared field instead of painting a second dome.
+  var cover = 0.0;
+  var veil = clear;
   if (isDust) {
     let high = smoothstep(0.12, 0.85, elevation);
     let body = smoothstep(0.015, 0.12, elevation) * (1.0 - high);
@@ -202,15 +140,8 @@ fn frontSky(clear: vec3f, ray: vec3f, up: vec3f, angle2: f32, disc: f32) -> vec3
     let lit = (sand + halo) * mix(vec3f(1.0), vec3f(1.0, 0.73, 0.57), dusk);
     veil = mix(night * vec3f(1.3, 0.96, 0.74), lit + vec3f(0.66, 0.55, 0.36) * disc, daylight);
     cover = mix(0.78 * dust * dust, smoothstep(0.0, 0.69, bank), wall);
-  } else {
-    let high = smoothstep(0.0, 0.36, elevation);
-    let underside = mix(weather.frontTint.rgb * 0.94, vec3f(0.17, 0.22, 0.31), high);
-    let cloud = underside - turbulence * 0.7 + sunward * vec3f(0.20, 0.17, 0.15);
-    let opening = smoothstep(0.12, 0.30, -turbulence) * (1.0 - smoothstep(0.53, 0.95, thunder));
-    veil = mix(night * (1.0 - turbulence - 0.35 * high), max(cloud, vec3f(0.05)), daylight);
-    cover = smoothstep(0.0, 0.82, bank) * (1.0 - opening * 0.68);
   }
-  let storm = mix(background, veil, cover);
+  let storm = mix(clear, veil, cover);
   if (weather.front.z <= 0.0) { return storm; }
   // Sheet lightning lights a broad pocket behind the cloud bank. A ground
   // strike instead blooms out of the exact point where the bolt enters it.
@@ -228,7 +159,7 @@ fn frontSky(clear: vec3f, ray: vec3f, up: vec3f, angle2: f32, disc: f32) -> vec3
             + vec3f(0.95, 0.94, 1.0) * bloom;
   // Compress only the added light so folds remain visible around the hot spot.
   let room = max(vec3f(0.001), vec3f(1.0) - storm);
-  return storm + room * (1.0 - exp(-flash * weather.front.z / room));
+  return storm + room * (1.0 - exp(-flash * weather.front.z * cloudAlpha / room));
 }
 
 @fragment
@@ -268,17 +199,16 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     let sea = vec3f(0.015, 0.05, 0.11) * (frame.sun.w * max(dot(n, frame.sun.xyz), 0.0) + 0.2) * sunLightAt(n);
     c = applyAir(sea, od, light);
   } else {
-    let cover = skyCover();
+
     let up = normalize(o);
     let storm = max(max(weather.front.w, weather.shadow.w), abs(weather.strikeTop.w));
     let localNight = select(0.0, deepNight(dot(up, frame.sun.xyz)) * (1.0 - smoothstep(2100.0, 4200.0, frame.eye.w))
       * (1.0 - smoothstep(0.0, 0.24, storm)), weather.off1.w > 0.0 && weather.frontWind.w >= 1.0);
-    // The local night deck resolves gaps per ray instead of greying every star equally.
-    let grey = smoothstep(0.45, 0.95, cover) * (1.0 - smoothstep(2500.0, 12000.0, frame.eye.w)) * (1.0 - localNight);
+    // The catalogue is composed first; the shared cloud field occults it per ray.
     let t = exp(-(BETA + vec3f(HAZE)) * od);
     let scatter = SKY_LIGHT * light * (vec3f(1.0) - t);
     let low = 1.0 - smoothstep(1500.0, 16000.0, frame.eye.w);
-    let local = low * (1.0 - grey);
+    let local = low;
     // The solar disc spans about half a degree. Filter the rim over a pixel at any resolution.
     let radius2 = celestial.settings.x * celestial.settings.x;
     let disc = 1.0 - smoothstep(radius2 - edge, radius2 + edge, angle2);
@@ -288,7 +218,7 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     let dark = 1.0 - smoothstep(-0.25, 0.015, dot(up, frame.sun.xyz));
     let night = 1.0 - smoothstep(0.0, 0.38, light);
     let glow = vec3f(0.003, 0.007, 0.017) * (1.0 - t) * night * low;
-    let clear = 1.0 - grey;
+    let clear = 1.0;
     c += glow + sunPhotosphere(d, angle2, disc, t) * clear;
     let deltaMoon = d - celestial.moon.xyz;
     let moonDist = length(deltaMoon);
@@ -317,17 +247,13 @@ fn fs(v: VsOut) -> @location(0) vec4f {
         c += vec3f(0.73, 0.87, 1.0) * t * (celestial.meteorHead.w * low * dark * clearNight * streak * (1.0 - moon.a));
       }
     }
-    if (grey > 0.0) {
-      // Keep the cloud deck cool and independent of the solar glow.
-      let lum = dot(SPACE * t + scatter + glow, vec3f(0.3, 0.59, 0.11));
-      c = mix(c, vec3f(lum) * vec3f(0.9, 0.94, 1.0) * 0.85, 0.85 * grey);
-    }
     if (localNight > 0.0) {
-      c = mix(c, nightAir(c, d, up, cover), localNight);
+      c = mix(c, nightAir(c, d, up), localNight);
     }
-    var display = highVeil(toneMap(c), d, up, cover, dot(up, frame.sun.xyz), max(disc, moon.a));
-    if (weather.front.w > 0.0 || weather.shadow.w > 0.0) {
-      display = frontSky(display, d, normalize(o), angle2, disc);
+    let cloud = cloudRay(o, d, pixel, 1e9);
+    var display = toneMap(c) * (1.0 - cloud.a) + cloud.rgb;
+    if (weather.front.x > 0.0 || weather.front.z > 0.0) {
+      display = frontSky(display, d, normalize(o), angle2, disc, cloud.a);
     }
     if (frame.eye.w < 2200.0) {
       let mist = lowMist(up);
