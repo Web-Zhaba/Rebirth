@@ -86,6 +86,7 @@ export function savedRegion(raw: unknown, city?: RegionOrigin): Region | undefin
       const units = stock[g];
       return isNum(units) && units >= 0 && units <= 1e9 ? units : 0;
     }) : startNeighborEconomy(neighbor, specialty).stock };
+    if(n.surveyedExpansion===true)neighbor.surveyedExpansion=true;
     if(n.surveyedLocal===true)neighbor.surveyedLocal=true;
     if(isRecord(n.local)){
       const local={...n.local};delete local.region;
@@ -102,7 +103,7 @@ export function savedRegion(raw: unknown, city?: RegionOrigin): Region | undefin
   if (!neighbors.length && raw.neighbors.length) return;
   const origin: Region["origin"] = city ? [city.lng, city.lat] : isPoint(raw.origin) && Math.abs(raw.origin[0]) <= 180 && Math.abs(raw.origin[1]) <= 90 ? raw.origin : undefined;
   const links = savedRegionalLinks(raw.links, ids);
-  return { neighbors, ...(neighbors.length && origin && { origin }), ...(links && { links }) };
+  return { neighbors, ...(raw.networkVersion===2 && {networkVersion:2}), ...(neighbors.length && origin && { origin }), ...(links && { links }) };
 }
 
 function savedRegionalLinks(raw: unknown, sites: Set<string>): RegionalLink[] | undefined {

@@ -1,0 +1,50 @@
+import { expect, it, vi } from "vitest";
+import { Handler } from "./handler";
+import { worldRegion } from "./worldSampler";
+import { makeFrame } from "../world/frame";
+import { startNeighborEconomy } from "./neighborEconomy";
+import type { Neighbor } from "./region";
+import type { SaveV4 } from "./types";
+import { savedRegion } from "./saveMigrations";
+const cfg=vi.hoisted(()=>({missing:true,complete:true,forest:true}));
+vi.mock("../world/regionalTiles",async orig=>({...await orig<typeof import("../world/regionalTiles")>(),surveyMapRegion:async()=>({places:[],ways:[],dry:()=>true,complete:cfg.complete}),knownSettlementLand:async()=>true}));
+vi.mock("../world/biomeMap",()=>({biomeAtLocation:async()=>({key:"broadleaf"})}));
+vi.mock("../world/terrain",()=>({terrainAt:async()=>({elevation:200,slope:0})}));
+vi.mock("../world/landcover",async orig=>({...await orig<typeof import("../world/landcover")>(),forestGrid:async(_f:unknown,side:number)=>new Uint8Array(side*side).fill(1),landAt:async(lng:number,lat:number)=>{
+  const [x,y]=makeFrame(56,42.13).toLocal(lng,lat);
+  if(cfg.missing && x>240.1 && x<336.1 && Math.abs(y)<.01)throw Error("tile temporarily unavailable");
+  return cfg.forest?"forest":"meadow";
+}}));
+it("real survey retries missing future street after save/reload without rebuilding its live town",async()=>{
+ const city={lng:42,lat:56,name:"Home",foundedAt:1800000000000};
+ const n:Neighbor={id:"test",name:["test","test"],lat:56,lng:42.13,population:28,form:"republic"};
+ n.economy=startNeighborEconomy(n,"timber");
+ // Two nearby large unmodelled towns avoid requesting fallback locations.
+ const others=[1,2].map(i=>({...n,id:"big-"+i,lng:42+.3*i,population:400}));
+ const r=await worldRegion(city,{origin:[city.lng,city.lat],links:[],neighbors:[n,...others]});
+ const a=r.neighbors[0];expect(a.local).toBeDefined();expect(a.expansion).toBeUndefined();expect(a.local!.weather.site?.elev).toBe(200);
+ expect(a.surveyedExpansion).not.toBe(true);
+ const home=structuredClone(a.local!);
+ let raw:SaveV4={version:4,city,sim:{...home,region:r}};
+ cfg.missing=false;
+ const h=new Handler({get:async()=>JSON.parse(JSON.stringify(raw)),put:async s=>{raw=structuredClone(s);},clear:async()=>{}},()=>{},undefined,undefined,undefined,undefined,worldRegion,true);
+ await h.handle({t:"load",now:city.foundedAt,legacy:null});await h.idle();
+ const b=raw.sim.region!.neighbors[0];expect(b.expansion?.labor).toBeGreaterThan(0);
+ expect(b.surveyedExpansion).toBe(true);
+ const stable=savedRegion(r,city)!.neighbors[0].local!;
+ expect(b.local!.buildings).toEqual(stable.buildings);expect(b.local!.households).toEqual(stable.households);
+ expect(b.local!.stock).toEqual(stable.stock);expect(b.local!.gameMinutes).toBe(stable.gameMinutes);
+ // Legacy lumberjack: upgrade without destroying the standing building or its residents.
+ const old=structuredClone(r);
+ const legacy=old.neighbors[0].local!;legacy.weather.site=null;
+ const cutter=Object.values(legacy.buildings).find(b=>b.template==="woodcutter")!;
+ cutter.site={forest:0.375,water:0,rock:0};cfg.forest=false;
+ const repaired=(await worldRegion(city,old)).neighbors[0].local!;
+ expect(repaired.buildings[cutter.id].site?.forest).toBe(0);
+ expect(repaired.buildings[cutter.id].footprint).toEqual(cutter.footprint);
+ expect(repaired.residents).toEqual(legacy.residents);
+ cfg.complete=false;
+ const link={from:n.id,to:others[0].id,level:"dirt" as const,sections:[{bridge:false,points:[[n.lng,n.lat],[others[0].lng,others[0].lat]] as [number,number][]}]};
+ const partial=await worldRegion(city,{...r,links:[link],networkVersion:undefined});
+ expect(partial.links).toEqual([link]);expect(partial.networkVersion).toBeUndefined();
+});

@@ -20,6 +20,7 @@ export interface Neighbor {
   expansion?: NeighborExpansion; // optional pre-surveyed continuation, not a road yet
   local?: SimState; // authoritative local city; never contains its own region
   scene?: { buildings: SimState["buildings"]; roads: SimState["roads"]; techs: string[]; activeTech: string|null };
+  surveyedExpansion?: true; // final terrain verdict; missing data is retried on load
   surveyedLocal?: true; // attempted verified placement, even when no valid site exists
   mapped?: true; // the real place's OpenStreetMap name and coordinates
 }
@@ -34,11 +35,12 @@ export interface RegionalLink {
 export interface Region {
   neighbors: Neighbor[];
   links?: RegionalLink[]; // existing intersettlement routes; finished local feeder roads can join them
+  networkVersion?: 2; // surveyed junction-preserving geometry
   origin?: [lng: number, lat: number]; // player city's geographic anchor for the local road graph
 }
 
 export type RegionOrigin = Pick<City, "lng" | "lat" | "foundedAt">;
-export type RegionSurvey = (origin: RegionOrigin, existing?: Region) => Promise<Region>;
+export type RegionSurvey = (origin: RegionOrigin, existing?: Region, gameMinutes?: number, home?: SimState) => Promise<Region>;
 
 export const REGION_LIMIT = 64;
 export const REGION_LAT_LIMIT = 85;

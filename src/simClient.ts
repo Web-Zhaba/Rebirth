@@ -41,6 +41,8 @@ export const loaded = signal(false);
 export const loadFailure = signal<Extract<FromWorker, { t: "loadFailed" }>["reason"] | null>(null);
 export const foundPending = signal(false);
 export const foundFailed = signal(false);
+export const regionSurveyPending=signal(false);
+export const skipRegionSurvey=()=>send({t:"skipRegionSurvey"});
 export const saveFailed = signal(false);
 export const resetFailed = signal(false);
 let unreadableSave: unknown;
@@ -177,6 +179,7 @@ function onWorkerMessage(e: MessageEvent<FromWorker>): void {
       foundPending.value = false;
       foundFailed.value = true;
       break;
+    case "regionSurvey": regionSurveyPending.value=m.pending; break;
     case "saveStatus":
       saveFailed.value = m.failed;
       break;

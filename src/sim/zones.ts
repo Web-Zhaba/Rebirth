@@ -119,7 +119,7 @@ export function segmentsIntersect(p1: P, p2: P, p3: P, p4: P): boolean {
   return on(p3, p4, p1, d1) || on(p3, p4, p2, d2) || on(p1, p2, p3, d3) || on(p1, p2, p4, d4);
 }
 
-function segmentsDistance(p1: P, p2: P, p3: P, p4: P): number {
+export function segmentsDistance(p1: P, p2: P, p3: P, p4: P): number {
   if (segmentsIntersect(p1, p2, p3, p4)) return 0;
   return Math.min(
     pointSegDist(p1[0], p1[1], p3[0], p3[1], p4[0], p4[1]),

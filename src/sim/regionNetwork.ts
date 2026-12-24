@@ -144,6 +144,7 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
     }
     return joined ? [{ n, node: gate }] : [];
   });
+  const junctions=new Set(points.filter((_,id)=>(net.adj.get(id)?.length??0)>2));
   const out: RegionalLink[] = [];
   const roots: typeof terminals = [];
   for (const target of terminals) {
@@ -168,7 +169,7 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
         const hub = Math.max(target.n.population, closest.n.population);
         out.push({
           from: target.n.id, to: closest.n.id, level: development >= 200 ? "stone" : hub >= 200 || development >= 100 ? "dirt" : "path",
-          sections: runs.map(({ bridge, xy }) => ({ bridge, points: (bridge ? xy : roundRoad(xy, dry)).map(geo) })),
+          sections: runs.map(({ bridge, xy }) => ({ bridge, points: (bridge ? xy : roundRoad(xy, dry, junctions)).map(geo) })),
         });
       }
     }
@@ -178,13 +179,13 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
 }
 
 // Keep each curve inside a small dry corner, checking the swept chord. Never round a bridge or a wet turn.
-function roundRoad(line: Point[], dry: (a: Point, b: Point) => boolean): Point[] {
+function roundRoad(line: Point[], dry: (a: Point, b: Point) => boolean, junctions: ReadonlySet<Point>): Point[] {
   if (line.length < 3) return line;
   const out = [line[0]];
   for (let i = 1; i + 1 < line.length; i++) {
     const a = line[i - 1], b = line[i], c = line[i + 1];
     const p = between(a, b), q = between(b, c);
-    if (Math.min(p, q) < 2) { out.push(b); continue; }
+    if (junctions.has(b) || Math.min(p, q) < 2) { out.push(b); continue; }
     const bite = Math.min(35, p / 4, q / 4);
     const start: Point = [b[0] + (a[0] - b[0]) * bite / p, b[1] + (a[1] - b[1]) * bite / p];
     const end: Point = [b[0] + (c[0] - b[0]) * bite / q, b[1] + (c[1] - b[1]) * bite / q];

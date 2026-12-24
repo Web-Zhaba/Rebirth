@@ -1,3 +1,4 @@
+import { foreignPolygon, FOREIGN_BLOCK } from "./neighborCollision";
 import { BUILDINGS, type BuildingTemplate } from "./buildings";
 import { orderDig } from "./digging";
 import { centroid } from "./excavation";
@@ -147,6 +148,7 @@ export function planStroke<S extends PlaceState>(s: S, t: BuildingTemplate, span
   for (const { f, order } of alongFoundations(s, fr)) {
     const use = purposeOn(f, t);
     const at = centroid(f.ring);
+    if (foreignPolygon(cur.region,f.ring)){skipped.push({foundationId:f.id,reason:FOREIGN_BLOCK(),at});continue;}
     if (typeof use === "string") {
       skipped.push({ foundationId: f.id, reason: use, at });
       continue;
@@ -241,7 +243,7 @@ export function applyStroke<S extends PlaceState>(s: S, items: readonly StrokeIt
   const ctx = placeCtx(s);
   for (const it of items) {
     const t = BUILDINGS[it.building.template];
-    if (!t) continue;
+    if (!t || foreignPolygon(cur.region,it.building.footprint)) continue;
     if (it.kind === "lot") {
       if (!canPlaceIn(ctx, cur, t, it.edge, it.side, it.i, NO_SITE, true).ok) continue;
       cur = placeBuilding(cur, t, it.edge, it.side, it.i);

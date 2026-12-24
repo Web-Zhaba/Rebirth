@@ -1,3 +1,4 @@
+import { foreignPolygon, foreignRoads, FOREIGN_BLOCK } from './neighborCollision';
 import { refreshServices } from "./coverage";
 import { BUILDINGS } from "./buildings";
 import { addArticles } from "./articles";
@@ -57,6 +58,7 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
     if (tooLong) return { ok: false, reason: tooLong };
     const r = addRoad(roads, cmd.pts, cmd.kind, cmd.snapTol, cmd.labor);
     if (!r.ok) return { ok: false, reason: r.reason };
+    if (foreignRoads(sim.region,r.graph,r.added)) return {ok:false,reason:FOREIGN_BLOCK()};
     next = r.graph;
     zones = rezone(z, next, z.fields);
     let queued = roadHouses;
@@ -76,6 +78,7 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
     if (tooLong) return { ok: false, reason: tooLong };
     const r = upgradeRoads(roads, cmd.edges, cmd.kind, cmd.labor);
     if (!r.ok) return { ok: false, reason: r.reason };
+    if (foreignRoads(sim.region,r.graph,cmd.edges,cmd.kind)) return {ok:false,reason:FOREIGN_BLOCK()};
     next = r.graph;
     zones = rezone(z, next, z.fields);
   } else if (cmd.type === "removeRoad") {
@@ -85,6 +88,7 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
   } else if (cmd.type === "addField") {
     const v = validateField(cmd.pts, roads, z.fields, Object.values(sim.buildings).map((b) => b.footprint));
     if (!v.ok) return { ok: false, reason: v.reason };
+    if (foreignPolygon(sim.region,v.pts)) return {ok:false,reason:FOREIGN_BLOCK()};
     zones = rezone(z, roads, [...z.fields, { id: nextFieldId(z.fields), pts: v.pts, area: v.area }]);
   } else if (cmd.type === "removeField") {
     if (!z.fields.some((f) => f.id === cmd.id)) return { ok: false, reason: L("Поле уже убрано", "The field is already removed") };
@@ -94,6 +98,7 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
   } else if (cmd.type === "addClearing") {
     const v = validateClearing(cmd.pts, cmd.forest, roads, z.fields, sim.clearings);
     if (!v.ok) return { ok: false, reason: v.reason };
+    if (foreignPolygon(sim.region,v.pts)) return {ok:false,reason:FOREIGN_BLOCK()};
     const c: Clearing = { id: nextClearingId(sim.clearings), pts: v.pts, area: v.area, forest: cmd.forest, labor: v.labor, done: 0 };
     const clearings = [...sim.clearings, c];
     return { ok: true, sim: { ...sim, clearings, fieldPatches: pruneFieldPatches({ ...sim, clearings }) } };
@@ -150,6 +155,7 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
   } else if (cmd.type === "digFoundation" || cmd.type === "digStreet") {
     const r = cmd.type === "digFoundation" ? orderDig(sim, cmd.foundationId) : orderStreetDig(sim, cmd.streetId);
     if (!r.ok) return { ok: false, reason: r.reason };
+    if (Object.values(r.sim.buildings).some(b=>!sim.buildings[b.id]&&foreignPolygon(sim.region,b.footprint))) return {ok:false,reason:FOREIGN_BLOCK()};
     return { ok: true, sim: r.sim };
   } else if (cmd.type === "setFireResponse") {
     if (typeof cmd.on !== "boolean") return { ok: false, reason: L("Некорректный режим тушения", "Invalid fire response setting") };

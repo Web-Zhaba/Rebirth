@@ -9,7 +9,7 @@ import { lockReason, techOf } from "../sim/tech";
 import { calendar, type Speed } from "../sim/clock";
 import type { City, Stock } from "../sim/types";
 import { setManualOverlay, tool } from "../map/tools";
-import { buildings, economy, incomingCount, people, roads, setSpeed, speed, state, stock } from "../simClient";
+import { regionSurveyPending,skipRegionSurvey,buildings, economy, incomingCount, people, roads, setSpeed, speed, state, stock } from "../simClient";
 import { Icon } from "./Icon";
 import type { IconName } from "./icons";
 import { aboutOpen } from "./AboutDialog";
@@ -148,6 +148,7 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
 
   return (
     <header class="topbar" aria-label={L("Верхняя панель управления", "Top control bar")}>
+      {regionSurveyPending.value && <div role="status" class="tb-plate"><span>{L("Обследуем соседние поселения. Поручения ждут в очереди.","Surveying neighbouring settlements. Your orders are queued.")}</span> <button type="button" class="tb-btn" onClick={skipRegionSurvey}>{L("Пропустить до следующей загрузки","Skip until next load")}</button></div>}
       <div class="tb-plate">
         <div class="tb-city">
           {hallReady() ? (

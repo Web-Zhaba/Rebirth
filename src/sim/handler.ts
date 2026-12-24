@@ -1,3 +1,4 @@
+import { recoverSurveyJournal, type SurveyInput } from "./surveyJournal";
 import { evacuationOrders } from "./evacuation";
 import { houseGoods, refreshServices, serviceStats } from "./coverage";
 import { finishAll, grantStock, nextEra, reveal, unlockAll } from "./admin";
@@ -15,7 +16,7 @@ import { digInfos } from "./excavation";
 import { computeLife, lifeLayoutChanged } from "./life";
 import { snapshotDelta, type Posted } from "./delta";
 import { regionView } from "./regionView";
-import { withStock } from "./storage";
+
 import type { RegionSurvey } from "./region";
 import { emptyGrowth, reconcile, seedOf } from "./growth";
 import { freeHomes, isWorkplace, peopleStats, queryBuilding, queryResident, rebalanceJobs, resettleShelterJobs, syncPeople } from "./people";
@@ -149,6 +150,9 @@ export class Handler {
   private enriching: Promise<void> | null = null;
   private survey: Promise<void> | null = null;
   private regionTask: Promise<void> | null = null;
+  private regionInputs: SurveyInput[] | null = null;
+  private regionCheckpoint: SaveV4 | null = null;
+  private skipSurvey: (()=>void) | null = null;
   private failed = new Set<string>(); // qkeys that could not be sampled; retried later
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   // What the main thread's visual life was drawn from: the game day, the families on their way, the residents (their
@@ -181,25 +185,41 @@ export class Handler {
     return startWeather({ lat: city.lat, lng: city.lng, elev: finite(height) ? height : 0, biome, seed: seedOf(city.foundedAt), phase: city.lat < 0 ? 0.5 : 0 }, t);
   }
 
-  private surveyRegion(): void {
+  private surveyRegion(restored?:SurveyInput[]): void {
     const city = this.save?.city;
     const survey = this.regionSurvey;
     const existing = this.save?.sim.region;
-    if (!city || !survey || (existing && (!this.upgradeRegion || (existing.links !== undefined && existing.neighbors.every(n=>n.local || n.surveyedLocal)))) || this.regionTask) return;
-    // A slow survey cannot resurrect a reset city or replace a market's stock after it has traded.
-    const task = Promise.resolve().then(() => survey(city, existing)).catch(() => undefined).then(async (region) => {
-      if (!region || this.regionTask !== task || !this.save) return;
-      const live = new Map(this.save.sim.region?.neighbors.map((n) => [n.id, n]));
-      const neighbors = region.neighbors.map((n) => {
-        const previous = live.get(n.id);
-        if (!previous) return n;
-        if (previous.local || !n.local) return {...n,...previous};
-        const stock = previous.economy?.stock ?? n.local.stock;
-        return {...n, economy:{...n.economy!,stock}, local:withStock(n.local,stock)};
-      });
-      this.save = { ...this.save, sim: { ...this.save.sim, region: { ...region, neighbors } } };
-      this.postSnapshot();
-      await this.persist(this.save);
+    if (!city || !survey || this.regionTask) return;
+    if (existing && (!this.upgradeRegion || (existing.networkVersion===2 && existing.links !== undefined &&
+      existing.neighbors.every(n=>n.local ? n.local.weather.site && n.local.wildland && (n.expansion || n.surveyedExpansion) : n.surveyedLocal)))) return;
+    // Before geometry exists we cannot validate a road through a neighbour, or execute a market
+    // order against that neighbour. Replay inputs (including tick timestamps) in their original
+    // order after the survey, unless the player explicitly skips it. Rendering, queries, reload and reset remain available.
+    const inputs:SurveyInput[]=restored??[];
+    this.regionInputs=inputs;
+    this.regionCheckpoint=this.save;
+    this.post({t:"regionSurvey",pending:true});
+    const minute=this.save!.sim.gameMinutes;
+    const skip=new Promise<undefined>(resolve=>{this.skipSurvey=()=>resolve(undefined);});
+    const result=Promise.resolve().then(()=>survey(city,existing,minute,this.regionCheckpoint?.sim)).catch(()=>undefined);
+    const task=Promise.race([result,skip]).then(async region=>{
+      if(this.regionInputs!==inputs || !this.save) return;
+      if(region){
+        this.save={...this.save,sim:{...this.save.sim,region}};
+        this.postSnapshot();
+      }
+      // Pushes arriving during asynchronous command persistence join the same queue.
+      for(let i=0;i<inputs.length && this.regionInputs===inputs;i++){
+        const event=inputs[i];
+        if(event.t==="clock") this.tickNow(event.now);
+        else await this.dispatch(event);
+        if(i>0 && i%128===0)await new Promise(r=>setTimeout(r,0));
+      }
+      if(this.regionInputs===inputs){
+        this.regionInputs=null; this.regionCheckpoint=null; this.skipSurvey=null;
+        this.post({t:"regionSurvey",pending:false});
+        if(this.save && (region || inputs.length))await this.persist(this.save);
+      }
     });
     this.regionTask = task;
   }
@@ -211,6 +231,22 @@ export class Handler {
   }
 
   async handle(msg: ToWorker): Promise<void> {
+    if(this.regionInputs && !this.busy){
+      if(msg.t==="skipRegionSurvey"){this.skipSurvey?.();return;}
+      if(msg.t==="flush"){if(this.save)await this.persist(this.save);return;}
+      if(msg.t==="cmd"||msg.t==="speed"||msg.t==="visibility"){
+        if(msg.t==="cmd" && (msg.cmd.type==="admin" || msg.cmd.type.startsWith("fp"))){
+          this.post({t:"cmdResult",id:msg.id,ok:false,reason:L("Дождитесь обследования соседних поселений","Wait for the regional survey")});return;
+        }
+        this.regionInputs.push(msg);
+        if(msg.t==="cmd" && this.save)await this.persist(this.save);
+        return;
+      }
+    }
+    return this.dispatch(msg);
+  }
+
+  private async dispatch(msg: ToWorker): Promise<void> {
     if (this.busy) {
       this.queue.push(msg); // applied, in order, when the load ends
       return;
@@ -269,7 +305,7 @@ export class Handler {
         case "speed":
           if (!validSpeed(msg.speed) || !finite(msg.now)) return;
           if (this.save?.sim.fp?.active && msg.speed !== 1) return;
-          this.tick(msg.now); // up to now at the old speed; a pause then owes nothing, an unpause starts from now
+          this.tickNow(msg.now); // up to now at the old speed; a pause then owes nothing, an unpause starts from now
           this.changeSpeed(msg.speed, msg.now);
           this.postSnapshot(); // carries the new wall-time anchor
           return;
@@ -280,6 +316,8 @@ export class Handler {
           return;
         case "reset":
           this.busy = true;
+          this.skipSurvey?.(); this.skipSurvey=null; this.regionCheckpoint=null;
+          this.regionInputs = null;
           this.regionTask = null; // a survey that finishes while storage is clearing must not recreate the town
           try {
             await this.writes;
@@ -315,9 +353,12 @@ export class Handler {
 
   private async load(legacy: string | null, now: number): Promise<void> {
     this.allowFound = false;
+    this.skipSurvey?.(); this.skipSurvey=null; this.regionCheckpoint=null;
+    this.regionInputs = null;
     this.regionTask = null;
     await this.writes;
     const raw = await this.storage.get();
+    const outstanding=recoverSurveyJournal(raw,now);
     const version = typeof raw === "object" && raw !== null ? (raw as { version?: unknown }).version : undefined;
     const empty = raw === undefined || raw === null;
     const migrated = empty && legacy !== null;
@@ -342,7 +383,7 @@ export class Handler {
       }
     }
     // The town waits where it was left: the time since the last save is not played back.
-    save = { ...save, sim: this.settle(save.sim.wildlife ? { ...save.sim, realTime: now } : wildlifeStep({ ...save.sim, realTime: now })) };
+    save = { ...save, sim: this.settle(save.sim.wildlife ? { ...save.sim, realTime: outstanding?.anchor??now } : wildlifeStep({ ...save.sim, realTime: outstanding?.anchor??now })) };
     // Keep the old format until the replacement has been written successfully.
     if (version === 3) await this.storage.keepOld?.(raw, 3);
     const writesMigration = version === 3 || migrated;
@@ -353,7 +394,7 @@ export class Handler {
     if (ready !== save || (enrichedWeather && !writesMigration)) await this.persist(ready);
     this.postLoaded(ready, migrated);
     this.postLife();
-    this.surveyRegion();
+    this.surveyRegion(outstanding?.inputs);
     this.enrich();
   }
 
@@ -393,6 +434,8 @@ export class Handler {
     this.save = save;
     this.posted = null;
     this.survey = null;
+    this.skipSurvey?.(); this.skipSurvey=null; this.regionCheckpoint=null;
+    this.regionInputs = null;
     this.regionTask = null;
     this.postedRev = save ? save.sim.zones.rev : -1;
     this.postedChronicle = save ? save.sim.chronicle : null;
@@ -642,6 +685,7 @@ export class Handler {
   }
 
   private persist(save: SaveV4): Promise<void> {
+    if(this.regionCheckpoint && this.regionInputs) save=Object.assign({},this.regionCheckpoint,{regionJournal:{anchor:this.regionCheckpoint.sim.realTime,inputs:this.regionInputs.slice()}});
     // Opening separate IndexedDB transactions can reorder writes. Commit snapshots in the order they were taken.
     this.writes = this.writes.then(async () => {
       let failed = false;
@@ -683,6 +727,15 @@ export class Handler {
 
   // Called by the worker timer every 250 ms.
   tick(now: number): void {
+    if (this.regionInputs && !this.busy) {
+      this.regionInputs.push({t:"clock",now});
+      if(this.save && now-this.persistedAt>=PERSIST_MS){this.persistedAt=now;void this.persist(this.save);}
+      return;
+    }
+    this.tickNow(now);
+  }
+
+  private tickNow(now: number): void {
     if (!this.save || this.busy) return;
     const pace = this.pace(now);
     // a device that slept owes nothing: the wall time of the gap is dropped

@@ -1,3 +1,4 @@
+import { foreignPolygon, FOREIGN_BLOCK } from './neighborCollision';
 import { DIG, emptyFinds } from "./excavation";
 import { initialProgress } from "./tech";
 import { forageFuel, type ForageWorld } from "./forage";
@@ -7,7 +8,7 @@ import { fieldCentroid } from "./fields";
 import { createFounders, FOUNDERS, MOOD_START } from "./people";
 import { clearingLogs } from "./clearing";
 import { makeIdentityCache } from "./memo";
-import { FOUNDATION_LOT, foundationBuilding, FOUNDATION_TAKEN, lotCheck, onReservedGround, OUTLINE_TAKEN } from "./foundationLots";
+import { FOUNDATION_LOT, foundationBuilding, FOUNDATION_TAKEN, lotCheck, lotRing, onReservedGround, OUTLINE_TAKEN } from "./foundationLots";
 import { isHeritage } from "./heritage";
 import { cellSquare, HERITAGE_TAKEN } from "./heritageGeo";
 import { emptyProd, emptyStock, say } from "./production";
@@ -247,7 +248,7 @@ export const BLOCK_REASON: Record<string, string> = {
 };
 
 // Can `t` stand on the lot whose depth-0 start cell is (edge, side, i)? The lot is t.w x t.d cells.
-type PlacementCheckTown = Pick<SimState, "roads" | "zones" | "buildings"> & { finds?: Finds } & Partial<ForageWorld>;
+type PlacementCheckTown = Pick<SimState, "roads" | "zones" | "buildings"> & { finds?: Finds; region?: SimState['region'] } & Partial<ForageWorld>;
 
 // Shared by the worker (which enforces it) and the placement tool (which previews it). With `planned`, the road may be
 // one not built yet (a stroke: the site waits for it).
@@ -302,6 +303,7 @@ export function canPlaceIn(
       cells.push(c);
     }
   }
+  if (foreignPolygon(s.region,previewBuilding(t,cells[0]).footprint)) return NO_PLACE(FOREIGN_BLOCK());
   const need = t.needs;
   const wild = t.produce && "wildFood" in t.produce && t.produce.wildFood;
   if (wild && s.weather?.site) {
@@ -322,26 +324,27 @@ export function canPlaceIn(
 }
 
 // Can the player put `t` on the old foundation `foundationId`? (Shared by the worker and the placement tool.)
-export function canPlaceOnFoundation(s: Pick<SimState, "roads" | "zones" | "buildings" | "finds" | "progress">, t: BuildingTemplate, foundationId: string, planned = false): PlaceCheck {
+export function canPlaceOnFoundation(s: Pick<SimState, "roads" | "zones" | "buildings" | "finds" | "progress"> & Partial<Pick<SimState,"region">>, t: BuildingTemplate, foundationId: string, planned = false): PlaceCheck {
   const f = s.finds.foundations.find((x) => x.id === foundationId);
   if (!f) return NO_PLACE(L("Нет такого фундамента", "No such foundation"));
   const r = checkFoundationPlacement(s, t, f, planned);
   return r.ok ? { ok: true } : r;
 }
 
-export function checkFoundationPlacement(s: Parameters<typeof lotCheck>[0], t: BuildingTemplate, f: Parameters<typeof lotCheck>[1], planned = false): ReturnType<typeof lotCheck> {
+export function checkFoundationPlacement(s: Parameters<typeof lotCheck>[0] & Partial<Pick<SimState,"region">>, t: BuildingTemplate, f: Parameters<typeof lotCheck>[1], planned = false): ReturnType<typeof lotCheck> {
   const one = secondOne(s, t);
   if (one && !one.ok) return one;
+  if (foreignPolygon(s.region,lotRing(f))) return {ok:false,reason:FOREIGN_BLOCK()};
   return lotCheck(s, f, t, planned);
 }
 
 // Adds a planned building on the old foundation; one "as it was" starts the site's restoration. Call canPlaceOnFoundation first.
 // The town a placement reads and writes: the worker's state, or the main thread's copy for a preview.
-export type PlaceState = Pick<SimState, "roads" | "zones" | "buildings" | "finds" | "progress" | "nextBuildingId" | "gameMinutes">;
+export type PlaceState = Pick<SimState, "roads" | "zones" | "buildings" | "finds" | "progress" | "nextBuildingId" | "gameMinutes"> & Partial<Pick<SimState,"region">>;
 
 export function placeOnFoundation<S extends PlaceState>(s: S, t: BuildingTemplate, foundationId: string, planned = false): S {
   const f = s.finds.foundations.find((x) => x.id === foundationId)!;
-  const r = lotCheck(s, f, t, planned);
+  const r = checkFoundationPlacement(s,t,f,planned);
   if (!r.ok) return s;
   const id = s.nextBuildingId;
   const b = waiting(s.roads, foundationBuilding(t, f, r.door, id, s.gameMinutes, s.progress));

@@ -1,3 +1,6 @@
+import { playerBuildPolicy,playerLandMask } from './neighborCollision';
+import { DAY_MIN } from './time';
+import type { SimState } from './types';
 import { advanceNeighborTick } from "./neighborLocal";
 import { byGood, STOCK_KEYS } from "./goods";
 import type { Neighbor, Region } from "./region";
@@ -33,11 +36,13 @@ export function offers(n: Neighbor, economy: NeighborEconomy): { buys: Stock; se
   };
 }
 
-export function neighborTick(region:Region):Region {
+export function neighborTick(region:Region,home?:Pick<SimState,'roads'|'buildings'|'zones'>):Region {
   if(!region.neighbors.some(n=>n.local))return region;
+  let mask:ReturnType<typeof playerLandMask>|undefined;
   const neighbors=region.neighbors.map(n=>{
     if(!n.local||!n.economy)return n;
-    const local=advanceNeighborTick(n.local,n.expansion);
+    const policy=home&&region.origin&&n.local.gameMinutes%DAY_MIN===0?playerBuildPolicy(region.origin,n,()=>mask??=playerLandMask(home)):undefined;
+    const local=advanceNeighborTick(n.local,n.expansion,policy);
     return {...n,local,population:Object.keys(local.residents).length,economy:{...n.economy,stock:local.stock}};
   });
   return {...region,neighbors};
