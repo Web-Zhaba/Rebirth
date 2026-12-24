@@ -1,4 +1,4 @@
-import { recoverSurveyJournal, type SurveyInput } from "./surveyJournal";
+import { pollTimes, queueSurveyClock, recoverSurveyJournal, type SurveyInput } from "./surveyJournal";
 import { evacuationOrders } from "./evacuation";
 import { houseGoods, refreshServices, serviceStats } from "./coverage";
 import { finishAll, grantStock, nextEra, reveal, unlockAll } from "./admin";
@@ -151,6 +151,7 @@ export class Handler {
   private survey: Promise<void> | null = null;
   private regionTask: Promise<void> | null = null;
   private regionInputs: SurveyInput[] | null = null;
+  private replayFrom=0;
   private regionCheckpoint: SaveV4 | null = null;
   private skipSurvey: (()=>void) | null = null;
   private failed = new Set<string>(); // qkeys that could not be sampled; retried later
@@ -196,7 +197,7 @@ export class Handler {
     // order against that neighbour. Replay inputs (including tick timestamps) in their original
     // order after the survey, unless the player explicitly skips it. Rendering, queries, reload and reset remain available.
     const inputs:SurveyInput[]=restored??[];
-    this.regionInputs=inputs;
+    this.replayFrom=0; this.regionInputs=inputs;
     this.regionCheckpoint=this.save;
     this.post({t:"regionSurvey",pending:true});
     const minute=this.save!.sim.gameMinutes;
@@ -209,11 +210,13 @@ export class Handler {
         this.postSnapshot();
       }
       // Pushes arriving during asynchronous command persistence join the same queue.
+      let yieldAfter=0;
       for(let i=0;i<inputs.length && this.regionInputs===inputs;i++){
-        const event=inputs[i];
+        const event=inputs[i];this.replayFrom=i+1;yieldAfter+=event.t==="clocks"?event.count:1;
         if(event.t==="clock") this.tickNow(event.now);
+        else if(event.t==="clocks"){for(const at of pollTimes(event))this.tickNow(at);}
         else await this.dispatch(event);
-        if(i>0 && i%128===0)await new Promise(r=>setTimeout(r,0));
+        if(yieldAfter>=128 && i+1<inputs.length){yieldAfter=0;await new Promise(r=>setTimeout(r,0));}
       }
       if(this.regionInputs===inputs){
         this.regionInputs=null; this.regionCheckpoint=null; this.skipSurvey=null;
@@ -728,7 +731,8 @@ export class Handler {
   // Called by the worker timer every 250 ms.
   tick(now: number): void {
     if (this.regionInputs && !this.busy) {
-      this.regionInputs.push({t:"clock",now});
+      if(this.replayFrom===this.regionInputs.length && this.replayFrom>0)this.regionInputs.push({t:"clock",now});
+      else queueSurveyClock(this.regionInputs,now);
       if(this.save && now-this.persistedAt>=PERSIST_MS){this.persistedAt=now;void this.persist(this.save);}
       return;
     }

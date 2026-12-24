@@ -50,7 +50,7 @@ function roadTouches(pts:readonly Pt[],a:Pt,b:Pt,hw:number){
  return false;
 }
 export const FOREIGN_BLOCK=()=>L("Нельзя занимать постройки и участки соседнего поселения","Cannot occupy the neighboring settlement's buildings or land");
-// roads can connect and cross existing roads; they cannot occupy a foreign lot.
+// Roads can connect and cross existing roads, but cannot occupy a foreign lot or duplicate a road.
 // Other construction may neither occupy its buildings/fields nor obstruct its roads.
 export function foreignPolygon(region:SimState["region"],pts:readonly Pt[]):boolean{
  if(pts.length<3)return false;
@@ -58,13 +58,13 @@ export function foreignPolygon(region:SimState["region"],pts:readonly Pt[]):bool
  return f.polys.some(p=>overlap(box,p.box)&&polygonsOverlap(pts,p.pts)) || f.roads.some(r=>overlap(box,r.box)&&roadTouches(pts,r.a,r.b,r.hw));
 }
 export function foreignRoads(region:SimState["region"],g:RoadGraph,ids:readonly number[],kind?:RoadKind):boolean{
- const p=foreign(region).polys;
- if(!p.length)return false;
+ const f=foreign(region);
+ if(!f.polys.length&&!f.roads.length)return false;
  for(const id of ids){
   const e=g.edges[id];if(!e)continue;
   const a=g.nodes[e.a],b=g.nodes[e.b];if(!a||!b)continue;
   const aa:Pt=[a.x,a.y],bb:Pt=[b.x,b.y],hw=ROAD_KINDS[kind??e.kind].width/2,box=bounds([aa,bb],hw);
-  if(p.some(v=>overlap(box,v.box)&&roadTouches(v.pts,aa,bb,hw)))return true;
+  if(f.polys.some(v=>overlap(box,v.box)&&roadTouches(v.pts,aa,bb,hw)) || f.roads.some(r=>overlap(box,r.box)&&parallelOverlap(aa,bb,r,hw)))return true;
  }
  return false;
 }

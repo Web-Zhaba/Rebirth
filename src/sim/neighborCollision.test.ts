@@ -3,7 +3,7 @@ import { BUILDINGS } from "./buildings";
 import { canPlace,placeBuilding,previewBuilding } from "./growth";
 import { addRoad,emptyRoads } from "./roads";
 import { playerBuildPolicy,playerLandMask } from "./neighborCollision";
-import { polygonsOverlap } from "./zones";
+import { polygonsOverlap,regenerateCells,qkey } from "./zones";
 import { Handler,type Storage } from "./handler";
 import { makeFrame } from "../world/frame";
 import { buildNeighborLocal } from "./neighborLocal";
@@ -29,7 +29,8 @@ describe("worker protects neighboring settlements",()=>{
   const top=Math.max(...poly.map(v=>v[1]));
   let save:SaveV4|null=null;const messages:FromWorker[]=[];
   const storage:Storage={get:async()=>save,put:async v=>{save=structuredClone(v);},clear:async()=>{save=null;}};
-  const h=new Handler(storage,m=>messages.push(m),async()=>({land:"forest",slope:0}),undefined,undefined,undefined,async()=>({origin:[city.lng,city.lat],neighbors:[n]}));
+  const regional=[100,700].map((y,i):Neighbor=>{const [lng,lat]=f.toLngLat(7700,y);return {id:`reg-${i}`,lng,lat,name:[`reg-${i}`,`reg-${i}`],population:28,form:"monarchy"};});
+  const h=new Handler(storage,m=>messages.push(m),async()=>({land:"forest",slope:0}),undefined,undefined,undefined,async()=>({origin:[city.lng,city.lat],neighbors:[n,...regional],links:[{from:"reg-0",to:"reg-1",level:"path",sections:[{bridge:false,points:[f.toLngLat(7700,100),f.toLngLat(7700,700)]}]}]}));
   await h.handle({t:"found",city,now,elevation:50});await h.idle();
   let id=0;
   const send=async(cmd:Cmd)=>{const i=++id;await h.handle({t:"cmd",id:i,cmd});const r=messages.find(m=>m.t==="cmdResult"&&m.id===i);if(!r||r.t!=="cmdResult")throw Error("missing command");return r.ok;};
@@ -42,8 +43,22 @@ describe("worker protects neighboring settlements",()=>{
   // The old road could already exist in a migrated save; new lots along that road
   // must still respect the other settlement, including the stroke planner.
   const at=(p:[number,number])=>f.toLocal(...tf.toLngLat(...p));
-  const street=await send({type:"addRoad",kind:"path",pts:[at([0,0]),at([160,0])],snapTol:1,labor:[0]});
-  expect(street).toBe(true);await h.idle();
+  const duplicateLocal=await send(segment(at([0,0]),at([120,0])));
+  const duplicateRegional=await send(segment([7700,140],[7700,260]));
+  const crossing=await send(segment([7680,400],[7720,400]));
+  const touch=await send(segment([7680,500],[7700,500]));
+  console.info("road overlap command results",{duplicateLocal,duplicateRegional,crossing,touch});
+  expect({duplicateLocal,duplicateRegional,crossing,touch}).toEqual({duplicateLocal:false,duplicateRegional:false,crossing:true,touch:true});
+  // Re-open a legacy fixture containing a road that used to be permitted.
+  // No retroactive deletion: only subsequent construction is protected.
+  const before=h["save"]!;
+  const old=addRoad(before.sim.roads,[at([0,0]),at([160,0])],"path",1,[0]);
+  if(!old.ok)throw Error(old.reason);
+  const terrain={...before.sim.zones.terrain};
+  for(const c of regenerateCells(old.graph,before.sim.zones.fields,terrain))terrain[qkey(c.cx,c.cy)]={land:"forest",slope:0};
+  save={...before,sim:{...before.sim,roads:old.graph,zones:{...before.sim.zones,terrain,cells:regenerateCells(old.graph,before.sim.zones.fields,terrain)}}};
+  await h.handle({t:"load",now,legacy:null});await h.idle();
+  expect(Object.keys(h["save"]!.sim.roads.edges).length).toBe(Object.keys(old.graph.edges).length);
   const sim=h["save"]!.sim;
   const lot=sim.zones.cells.find(c=>c.depth===0 && !c.block && polygonsOverlap(previewBuilding(BUILDINGS.izba,c).footprint,poly));
   expect(lot).toBeDefined();
@@ -105,7 +120,8 @@ describe("reverse autonomous construction protection",()=>{
   expect(policy.roads(parallel.graph,parallel.added)).toBe(true);
   expect(policy.roads(feeder.graph,feeder.added)).toBe(false);
  });
-});describe("safe migration from aggregate settlement to actual lots",()=>{
+});
+describe("safe migration from aggregate settlement to actual lots",()=>{
  it("tries another street orientation around existing player development, or leaves the neighbor aggregate",async()=>{
   const [lng,lat]=f.toLngLat(8100,0),n:Neighbor={id:"legacy-aggregate",lng,lat,form:"monarchy",population:28,name:["Legacy","Legacy"]};
   n.economy=startNeighborEconomy(n,"timber");
