@@ -1,18 +1,20 @@
 import { expect, it, vi } from "vitest";
 import { Handler } from "./handler";
 import { worldRegion } from "./worldSampler";
-import { makeFrame } from "../world/frame";
 import { startNeighborEconomy } from "./neighborEconomy";
 import type { Neighbor } from "./region";
 import type { SaveV4 } from "./types";
 import { savedRegion } from "./saveMigrations";
-const cfg=vi.hoisted(()=>({missing:true,complete:true,forest:true}));
+import { neighborMapAt } from "../world/neighborMap";
+import { availablePartnerMarkets } from "./trade";
+vi.mock("../world/neighborMap",()=>({neighborMapAt:vi.fn(async()=>undefined)}));
+// Reused suite workers must start this fixture with its own map/sampler mocks.
+const cfg=vi.hoisted(()=>{vi.resetModules(); return {missing:false,complete:true,forest:true};});
 vi.mock("../world/regionalTiles",async orig=>({...await orig<typeof import("../world/regionalTiles")>(),surveyMapRegion:async()=>({places:[],ways:[],dry:()=>true,complete:cfg.complete}),knownSettlementLand:async()=>true}));
 vi.mock("../world/biomeMap",()=>({biomeAtLocation:async()=>({key:"broadleaf"})}));
 vi.mock("../world/terrain",()=>({terrainAt:async()=>({elevation:200,slope:0})}));
-vi.mock("../world/landcover",async orig=>({...await orig<typeof import("../world/landcover")>(),forestGrid:async(_f:unknown,side:number)=>new Uint8Array(side*side).fill(1),landAt:async(lng:number,lat:number)=>{
-  const [x,y]=makeFrame(56,42.13).toLocal(lng,lat);
-  if(cfg.missing && x>240.1 && x<336.1 && Math.abs(y)<.01)throw Error("tile temporarily unavailable");
+vi.mock("../world/landcover",async orig=>({...await orig<typeof import("../world/landcover")>(),forestGrid:async(_f:unknown,side:number)=>new Uint8Array(side*side).fill(1),landAt:async()=>{
+  if(cfg.missing)throw Error("tile temporarily unavailable");
   return cfg.forest?"forest":"meadow";
 }}));
 it("real survey retries missing future street after save/reload without rebuilding its live town",async()=>{
@@ -21,7 +23,13 @@ it("real survey retries missing future street after save/reload without rebuildi
  n.economy=startNeighborEconomy(n,"timber");
  // Two nearby large unmodelled towns avoid requesting fallback locations.
  const others=[1,2].map(i=>({...n,id:"big-"+i,lng:42+.3*i,population:400}));
- const r=await worldRegion(city,{origin:[city.lng,city.lat],links:[],neighbors:[n,...others]});
+ const initial=await worldRegion(city,{origin:[city.lng,city.lat],links:[],neighbors:[n,...others]});
+ // Lose only the frontier survey, not the live town. This must not depend on
+ // an eastbound road, its length, or the new generator's chosen street layout.
+ const incomplete={...initial.neighbors[0],expansion:undefined,surveyedExpansion:undefined,surveyedStreets:undefined,frontierSearch:undefined};
+ expect(incomplete.local).toBeDefined();
+ cfg.missing=true;
+ const r=await worldRegion(city,{...initial,neighbors:[incomplete,...others]});
  const a=r.neighbors[0];expect(a.local).toBeDefined();expect(a.expansion).toBeUndefined();expect(a.local!.weather.site?.elev).toBe(200);
  expect(a.surveyedExpansion).not.toBe(true);
  const home=structuredClone(a.local!);
@@ -47,4 +55,23 @@ it("real survey retries missing future street after save/reload without rebuildi
  const link={from:n.id,to:others[0].id,level:"dirt" as const,sections:[{bridge:false,points:[[n.lng,n.lat],[others[0].lng,others[0].lat]] as [number,number][]}]};
  const partial=await worldRegion(city,{...r,links:[link],networkVersion:undefined});
  expect(partial.links).toEqual([link]);expect(partial.networkVersion).toBeUndefined();
+});
+
+it("the actual regional survey feeds mapped streets to a new village and leaves aggregate towns unbuilt",async()=>{
+ cfg.missing=false;cfg.complete=true;cfg.forest=true;
+ const city={lng:42,lat:56,name:"Home",foundedAt:1800000000000};
+ const n:Neighbor={id:"mapped",name:["Map","Map"],lng:42.13,lat:56,form:"monarchy",population:28,mapped:true};
+ n.economy=startNeighborEconomy(n,"farm");
+ const q:[number,number]=[47,23];
+ vi.mocked(neighborMapAt).mockResolvedValueOnce({foundations:[],streets:[
+   {id:"1",cls:"minor",pts:[[-110,-41],[0,0],q,[145,51]]},
+   {id:"2",cls:"minor",pts:[q,[24,128]]},
+   {id:"3",cls:"minor",pts:[q,[77,-105]]},
+ ]});
+ const others=[1,2].map(i=>({...n,id:"large-"+i,lng:42.4+i/5,population:400}));
+ const r=await worldRegion(city,{networkVersion:2,links:[],origin:[city.lng,city.lat],neighbors:[n,...others]});
+ const local=r.neighbors[0].local!;
+ expect(Object.values(local.roads.nodes).some(node=>Math.hypot(node.x-q[0],node.y-q[1])<.01)).toBe(true);
+ expect(availablePartnerMarkets(local).length).toBeGreaterThan(0);
+ expect(r.neighbors.slice(1).map(n=>[n.population,n.local,n.economy?.specialty])).toEqual([[400,undefined,"farm"],[400,undefined,"farm"]]);
 });

@@ -65,7 +65,7 @@ it("the live worker renews the frontier on road completion without a reload or r
  await h.handle({t:"speed",speed:4,now});
  for(let i=1;i<=180 && !calls;i++){h.tick(now+250*i);await h.idle();}
  await h.handle({t:"flush"});expect(calls).toBe(1);
- const live=saved.sim.region!.neighbors[0];expect(live.surveyedStreets).toBe(2);expect(finishedStreets(live.local!)).toBe(2);
+ const live=saved.sim.region!.neighbors[0];expect(live.surveyedStreets).toBe(finishedStreets(base)+1);expect(finishedStreets(live.local!)).toBe(live.surveyedStreets);
  expect(live.local!.gameMinutes).toBe(saved.sim.gameMinutes);
  expect(Object.keys(live.local!.residents)).toEqual(Object.keys(local.residents));
  expect(live.expansion?.from).not.toEqual(undefined);

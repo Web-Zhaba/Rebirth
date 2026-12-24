@@ -13,6 +13,7 @@ import { fillRegionalGaps } from "./regionTerrainLinks";
 import { selectPlaces, surveyMappedCandidates } from "./regionNetwork";
 import { knownSettlementLand, surveyMapRegion } from "../world/regionalTiles";
 import { makeFrame } from "../world/frame";
+import { neighborMapAt } from "../world/neighborMap";
 import type { ElevationSampler, TerrainSampler, WoodlandSampler } from "./handler";
 import { makeWildland, WILD_SIDE, WILD_STEP } from "./wildland";
 
@@ -34,7 +35,7 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
   const land = async (lng: number, lat: number, fallback = false): Promise<boolean> => {
     const [valid, terrain] = await Promise.all([knownSettlementLand(lng, lat), terrainAt(lng, lat, roadDem)]);
     // A verified mapped community can be below sea level; an invented point must not fall offshore.
-    return valid && (!fallback || terrain.elevation > 1) && terrain.slope <= 25;
+    return valid && !terrain.incomplete && (!fallback || terrain.elevation > 1) && terrain.slope <= 25;
   };
   let neighbors=existing?.neighbors.slice()??[],links=existing?.links,replace=false;
   // Renew only local frontier samples when existing regional geography is already complete.
@@ -74,13 +75,18 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
       neighbors[i]={...n,surveyedLocal:true}; continue;
     }
     const frame=makeFrame(n.lat,n.lng);
+    const localDem=new Map<string,Promise<Float32Array>>();
     const sample=async(x:number,y:number)=>{
       const [lng,lat]=frame.toLngLat(x,y);
-      const [land,t]=await Promise.all([landAt(lng,lat),terrainAt(lng,lat)]);
+      const [land,t]=await Promise.all([landAt(lng,lat,true),terrainAt(lng,lat,localDem)]);
+      if(t.incomplete || !Number.isFinite(t.elevation) || !Number.isFinite(t.slope)) throw new Error("Incomplete local terrain");
       return {land,slope:t.slope,elevation:t.elevation};
     };
     try {
       let local=n.local;
+      const radius=local?Object.values(local.roads.nodes).reduce((r,p)=>Math.max(r,Math.hypot(p.x,p.y)),0):0;
+      // Optional history and required climate/woodland tiles can load concurrently.
+      const layout=neighborMapAt(n.lat,n.lng,n.population,radius);
       if (!local?.weather.site || !local.wildland) {
         const [elev,biome,wildland]=await Promise.all([worldElevation(n.lng,n.lat),worldBiome(n.lng,n.lat),local?.wildland??worldWoodland(frame)]);
         const weather={lat:n.lat,lng:n.lng,elev,biome,seed:seedOf(origin.foundedAt),phase:n.lat<0?.5:0};
@@ -98,11 +104,11 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
           local={...local,buildings};
         }
         local=local?{...local,weather:local.weather.site?local.weather:startWeather(weather,local.gameMinutes),wildland}
-          :await buildNeighborLocal(n,sample,undefined,{weather,wildland,gameMinutes},policy);
+          :await buildNeighborLocal(n,sample,undefined,{weather,wildland,gameMinutes},policy,await layout);
       }
       if(local&&!n.local&&n.ordinalInventory)local=promoteOrdinalInventory(n,local)??undefined;
       if (!local) { neighbors[i]={...n,surveyedLocal:true}; continue; }
-      const result=await surveyStreets(n,local,sample,policy);
+      const result=await surveyStreets(n,local,sample,policy,await layout);
       if(result?.complete && result.plan) local={...local,zones:{...local.zones,terrain:{...local.zones.terrain,...result.terrain}}};
       neighbors[i]={...n,ordinalInventory:undefined,local,surveyedLocal:true,...(result.complete ? {surveyedExpansion:true as const,surveyedStreets:finishedStreets(local),expansion:result.plan,frontierSearch:result.search} : {surveyedStreets:undefined,frontierSearch:undefined}),
         population:Object.keys(local.residents).length,economy:{specialty:n.economy!.specialty,stock:local.stock}};

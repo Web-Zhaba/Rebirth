@@ -9,7 +9,7 @@ const now=1800000000000, city={lng:42,lat:56,name:"Home",foundedAt:now};
 const n:Neighbor={id:"test",name:["test","test"],lat:56,lng:42.13,population:28,form:"republic"};
 n.economy=startNeighborEconomy(n,"timber");
 it("an asynchronous survey preserves tick, speed and command ordering at x4",async()=>{
-  const local=(await buildNeighborLocal(n,async()=>({land:"forest",slope:0})))!;
+  const local=(await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200})))!;
   async function run(slow:boolean){
     let raw:SaveV4|undefined;
     let done!:(r:Region)=>void;
@@ -32,7 +32,7 @@ it("an asynchronous survey preserves tick, speed and command ordering at x4",asy
 });
 
 it("accepts a survey after 30 seconds; flush journals an unacknowledged road across tab close",async()=>{
- const local=(await buildNeighborLocal(n,async()=>({land:"forest",slope:0})))!;
+ const local=(await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200})))!;
  const road={t:"cmd" as const,id:8,cmd:{type:"addRoad" as const,kind:"dirt" as const,pts:[[0,0],[120,0]] as [number,number][],snapTol:1,labor:[0]}};
  const region=()=>({neighbors:[{...n,local:structuredClone(local)}]});
  let raw:SaveV4|undefined;const messages:string[]=[];

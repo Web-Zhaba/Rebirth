@@ -99,6 +99,21 @@ of town buildings, discoveries and simulation state.
   search use this catalog directly, so a new landmark can be found without a geocoding service.
   Run `src/map/wonderModels.test.ts` and `src/world/geocode.test.ts` after adding an entry.
 
+## AI settlements and regional roads
+
+- Local towns use the same road, lot, building, market and save types as the player's town. At founding,
+  `world/neighborMap` supplies measured OSM street polylines and building rings to `sim/neighborLayout`.
+  Recovered streets can guide the road graph; an old foundation is evidence for choosing a legal site,
+  not a new game building or an exact reconstruction. Without a usable plan, a geographic seed chooses
+  a branching street pattern. Both paths still require surveyed dry land, elevation and an accessible market.
+- `sim/neighborDistrict` re-surveys the next road project as the frontier grows. It does not rebuild a
+  town already in a save. Larger settlements handled by the aggregate economy retain their populations
+  and trade; the view does not invent a local scene for them.
+- `sim/regionNetwork` looks for complete paths in the measured network, including bounded detailed
+  corridors when coarse tiles miss a connection. Different street ends, bridge decks and settlement
+  labels do not imply junctions. `sim/regionTerrainLinks` certifies new terminal spurs and falls back
+  to an independently surveyed alignment only where terrain and water permit. Saved links remain authoritative.
+
 ## Buildings
 
 Everything about one building lives in `src/buildings/<id>/`, where `<id>` is its template id (a save key: `izba`,
@@ -166,7 +181,7 @@ Held to short allowlists by the boundary tests (`buildings/boundaries.test.ts`, 
 - The sim worker reads pure data leaves only: `map/life` (the trip types), `map/geometryClip` (the heraldry flag clip),
   `world/landcover`, `world/terrain` and `world/frame`. Town weather also reads `world/biomeMap` to look up the
   town on the bundled map and `world/biomeCatalog` for its climate and stable save key.
-  The region survey reads `world/regionalTiles`, a data-only decoder for the existing OpenFreeMap tiles.
+  The region survey reads `world/regionalTiles` and `world/neighborMap`: data-only decoders for regional roads and the local OSM streets/building rings.
   The wildlife simulation reads `world/wildlifeCatalog`, the shared pure catalog of species and biome pairs. Its tests may assert
   through the UI's pure view models.
 - `ui/` talks to the view's root modules (`view/view.ts`, `scale`, `selection`...), never to `engine/` or the view's

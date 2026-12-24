@@ -7,18 +7,20 @@ import { refreshServices } from "./coverage";
 import { canPlace, emptyGrowth, placeBuilding, previewBuilding, seedOf } from "./growth";
 import { createFounders, rebalanceJobs, syncPeople, vacantHouses } from "./people";
 import { startResearch, startBlocker } from "./research";
-import { addRoad, emptyRoads, segmentCost } from "./roads";
+import { addRoad } from "./roads";
 import { withStock } from "./storage";
 import { TECHS, lockReason } from "./tech";
+import {marketGateRoutes} from "./tradeRoutes";
 import { DAY_MIN } from "./time";
-import { cellCorners, emptyZones, qkey, regenerateCells } from "./zones";
+import { CELL_SIZE, cellCorners, emptyZones, polygonsOverlap, qkey, regenerateCells } from "./zones";
 import {startWeather,type WeatherSite} from "./weather";
 import type {Wildland} from "./wildland";
-import type { SimState, TerrainInfo, Site } from "./types";
+import type { Building, SimState, TerrainInfo, Site } from "./types";
 import type { Neighbor, NeighborExpansion } from "./region";
+import { foundationAnchors, neighborRoadLayouts, neighborRoadProfile, safeNeighborTerrain as safe, type NeighborLayoutMap, type FoundationAnchors } from "./neighborLayout";
 type Point = [number, number];
 type Sample = (x: number,y: number)=>Promise<TerrainInfo & { elevation?: number }>;
-const safe=(t:TerrainInfo)=>t.land!=="water" && t.land!=="wetland" && t.land!=="ice" && t.slope<=10;
+
 const NONE:Site={forest:0,water:0,rock:0};
 export interface NeighborEnvironment {weather:WeatherSite;wildland?:Wildland;gameMinutes?:number}
 
@@ -33,12 +35,79 @@ export async function neighborSite(cx:number,cy:number,radius:number,at:(p:Point
   if(lands.some(l=>!l))return;
   return {forest:lands.filter(l=>l!.land==="forest").length/lands.length,water:lands.filter(l=>l!.land==="water").length/lands.length,rock:lands.filter(l=>l!.land==="rock"||l!.land==="sand").length/lands.length};
 }
-async function placeStarter(s:SimState,template:string,at:(p:Point)=>Promise<TerrainInfo|null>,policy?:NeighborBuildPolicy):Promise<SimState>{
+const centre=(fp:readonly Point[]):Point=>[fp.reduce((sum,p)=>sum+p[0],0)/fp.length,fp.reduce((sum,p)=>sum+p[1],0)/fp.length];
+// A normal house may sit farther back from the street on its own surveyed
+// lot. Keep its template rectangle and orientation; translate it only inside
+// the cells reserved by the normal placement rule. This is reconstruction,
+// never a claim that the simulated rectangle is the measured historic ring.
+function oldLotFit(b:Building,anchors:FoundationAnchors,used:ReadonlySet<number>){
+  const [x,y]=centre(b.footprint),{cx,cy,angle,w,d}=b.lot;
+  const u=[Math.cos(angle),Math.sin(angle)],v=[-u[1],u[0]],halfW=w*CELL_SIZE/2-.25,halfD=d*CELL_SIZE/2-.25;
+  const local=(p:Point)=>[(p[0]-cx)*u[0]+(p[1]-cy)*u[1],(p[0]-cx)*v[0]+(p[1]-cy)*v[1]];
+  const corners=b.footprint.map(local),us=corners.map(p=>p[0]),vs=corners.map(p=>p[1]);
+  const clamp=(a:number,min:number,max:number)=>Math.max(min,Math.min(max,a));
+  let best:{footprint:Point[];id:number;distance:number;overlap:boolean;cost:number}|undefined;
+  for(const a of anchors.nearby(x,y,36)){
+    if(used.has(a.id))continue;
+    const dx=a.center[0]-x,dy=a.center[1]-y;
+    const su=clamp(dx*u[0]+dy*u[1],-halfW-Math.min(...us),halfW-Math.max(...us));
+    const sv=clamp(dx*v[0]+dy*v[1],-halfD-Math.min(...vs),halfD-Math.max(...vs));
+    const ox=su*u[0]+sv*v[0],oy=su*u[1]+sv*v[1];
+    const footprint=b.footprint.map(([px,py]):Point=>[px+ox,py+oy]);
+    const dist=Math.hypot(dx-ox,dy-oy),overlap=polygonsOverlap(footprint,a.ring);
+    if(!overlap&&dist>18)continue;
+    const cost=(overlap?0:45)+dist+Math.hypot(ox,oy)*.08;
+    if(!best||cost<best.cost)best={footprint,id:a.id,distance:dist,overlap,cost};
+  }
+  return best;
+}
+function claimedFoundations(s:SimState,anchors?:FoundationAnchors){
+  const used=new Set<number>();let overlap=0,distance=0;
+  if(anchors)for(const b of Object.values(s.buildings).filter(b=>b.zone==="res")){
+    const [x,y]=centre(b.footprint);
+    const candidates=anchors.nearby(x,y,36).filter(a=>!used.has(a.id)).map(a=>({
+      a,dist:Math.hypot(a.center[0]-x,a.center[1]-y),hits:polygonsOverlap(b.footprint,a.ring)
+    })).sort((a,b)=>Number(b.hits)-Number(a.hits)||a.dist-b.dist||a.a.id-b.a.id);
+    const best=candidates[0];
+    if(best&&(best.hits||best.dist<=18)){used.add(best.a.id);if(best.hits)overlap++;distance+=best.dist;}
+  }
+  return {used,overlap,distance};
+}
+// Rank *legal* roadside lots by village geography, not object/edge order.
+// A market and stores cluster at a junction, dwellings spread across its
+// neighbourhood, and land-hungry work sites prefer the fringe. Historic
+// housing evidence outranks those preferences where an ordinary lot fits.
+function orderedLots(s:SimState,t:typeof BUILDINGS[string],anchors?:FoundationAnchors){
+  const nodes=Object.values(s.roads.nodes),degree=new Map<number,number>();
+  for(const e of Object.values(s.roads.edges))for(const id of [e.a,e.b])degree.set(id,(degree.get(id)??0)+1);
+  const core=nodes.sort((a,b)=>(degree.get(b.id)??0)-(degree.get(a.id)??0)||Math.hypot(a.x,a.y)-Math.hypot(b.x,b.y)||a.id-b.id)[0]??{x:0,y:0};
+  const radius=Math.max(55,Math.min(140,Object.keys(s.residents).length*2));
+  const houses=Object.values(s.buildings).filter(b=>b.zone==="res");
+  const usesBySector=new Array<number>(8).fill(0);
+  const sector=(x:number,y:number)=>Math.floor(((Math.atan2(y-core.y,x-core.x)+2*Math.PI)%(2*Math.PI))/(Math.PI/4))%8;
+  for(const b of houses)usesBySector[sector(b.lot.cx,b.lot.cy)]++;
+  const residential=t.zone==="res",fringe=!!t.needs||t.openGround||t.group==="materials"||t.group==="crafts";
+  const {used}=claimedFoundations(s,anchors);
+  return s.zones.cells.filter(c=>c.depth===0&&!c.block).map(c=>{
+    const preview=previewBuilding(t,c),{lot}=preview,d=Math.hypot(lot.cx-core.x,lot.cy-core.y);
+    let score=residential?Math.abs(d-radius*.60)+usesBySector[sector(lot.cx,lot.cy)]*14:
+      fringe?Math.abs(d-radius*1.35):d;
+    const fit=anchors&&oldLotFit(residential?preview:previewBuilding(BUILDINGS[NEIGHBOR_BUILD.house],c),anchors,used);
+    // Keep service/work sites away from promising residential frontage where
+    // alternatives exist. The usual legality and worker reach still win.
+    if(anchors){
+      if(residential)score=fit?score*.15+fit.cost*3-(fit.overlap?220:0):score+100;
+      else if(fit)score+=fit.overlap?300:100;
+    }
+    return {c,score,footprint:residential&&fit?fit.footprint:undefined};
+  }).sort((a,b)=>a.score-b.score||a.c.edge-b.c.edge||a.c.side-b.c.side||a.c.i-b.c.i);
+}
+async function placeStarter(s:SimState,template:string,at:(p:Point)=>Promise<TerrainInfo|null>,policy?:NeighborBuildPolicy,anchors?:FoundationAnchors):Promise<SimState>{
   const t=BUILDINGS[template];
-  if(!t?.needs)return place(s,template,NONE,true,policy);
-  const fitting=s.zones.cells.filter(c=>c.depth===0&&!c.block&&canPlace(s,t,c.edge,c.side,c.i,{forest:1,water:1,rock:1}).ok&&!policy?.building(previewBuilding(t,c).footprint));
+  if(!t?.needs)return place(s,template,NONE,true,policy,undefined,anchors);
+  const fitting=orderedLots(s,t,anchors).map(v=>v.c).filter(c=>canPlace(s,t,c.edge,c.side,c.i,{forest:1,water:1,rock:1}).ok&&!policy?.building(previewBuilding(t,c).footprint));
   // Limit candidate site surveys to a distributed, deterministic sample of the actual legal lots.
-  const stride=Math.max(1,Math.floor(fitting.length/16));
+  const stride=Math.max(1,Math.floor(fitting.length/24));
   for(let k=0;k<fitting.length;k+=stride){
     const c=fitting[k],lot=previewBuilding(t,c).lot;
     const site=await neighborSite(lot.cx,lot.cy,t.reach??150,at);
@@ -49,9 +118,9 @@ async function placeStarter(s:SimState,template:string,at:(p:Point)=>Promise<Ter
   return s;
 }
 
-function place(s:SimState,template:string,site:Site=NONE,finished=false,policy?:NeighborBuildPolicy,admit?:(x:number,y:number)=>boolean):SimState {
+function place(s:SimState,template:string,site:Site=NONE,finished=false,policy?:NeighborBuildPolicy,admit?:(x:number,y:number)=>boolean,anchors?:FoundationAnchors):SimState {
   const t=BUILDINGS[template]; if(!t||lockReason(s,t.id))return s;
-  for(const c of s.zones.cells){
+  for(const {c} of orderedLots(s,t,anchors)){
     if(c.depth!==0||c.block||!canPlace(s,t,c.edge,c.side,c.i,site).ok)continue;
     if(admit){const lot=previewBuilding(t,c).lot;if(!admit(lot.cx,lot.cy))continue;}
     if(policy?.building(previewBuilding(t,c).footprint))continue;
@@ -62,6 +131,28 @@ function place(s:SimState,template:string,site:Site=NONE,finished=false,policy?:
   return s;
 }
 
+// A shifted historic-inspired house has a new physical surface within its
+// already surveyed lot. Check that surface too, rather than assuming a narrow
+// wet feature between the lot's original sample points is absent.
+async function placeMappedHouse(s:SimState,at:(p:Point)=>Promise<TerrainInfo|null>,anchors:FoundationAnchors,policy?:NeighborBuildPolicy):Promise<SimState>{
+  const t=BUILDINGS[NEIGHBOR_BUILD.house];
+  for(const {c,footprint:shifted} of orderedLots(s,t,anchors)){
+    if(!canPlace(s,t,c.edge,c.side,c.i,NONE).ok)continue;
+    const footprint=shifted??previewBuilding(t,c).footprint;
+    if(policy?.building(footprint))continue;
+    if(shifted){
+      const samples=[centre(footprint),...footprint.flatMap((p,i)=>{
+        const q=footprint[(i+1)%footprint.length],count=Math.max(1,Math.ceil(Math.hypot(p[0]-q[0],p[1]-q[1])/4));
+        return Array.from({length:count},(_,j):Point=>[p[0]+(q[0]-p[0])*j/count,p[1]+(q[1]-p[1])*j/count]);
+      })];
+      const measured=await Promise.all(samples.map(at));
+      if(measured.some(m=>!m||!safe(m)))continue;
+    }
+    const next=placeBuilding(s,t,c.edge,c.side,c.i,NONE),b=next.buildings[s.nextBuildingId];
+    return {...next,buildings:{...next.buildings,[b.id]:{...b,footprint,state:"active",done:b.labor,paid:true}}};
+  }
+  return s;
+}
 // Survey only the next extension; do not mutate a live local city or rebuild its roster.
 // A missing tile/elevation means retry later, not a proven impossible site.
 export async function retryNeighborExpansion(local:Pick<SimState,"roads"|"zones">,sample:Sample,heading?:{from:Point;to:Point}):Promise<{plan?:NeighborExpansion;terrain:SimState["zones"]["terrain"];complete:boolean}>{
@@ -73,48 +164,58 @@ export async function retryNeighborExpansion(local:Pick<SimState,"roads"|"zones"
   const [near,far]=Math.hypot(a.x,a.y)<Math.hypot(b.x,b.y)?[a,b]:[b,a];
   const end:Point=heading?.from??[far.x,far.y];
   const ext:Point=heading?.to??[far.x+(far.x-near.x)/edge.length*96,far.y+(far.y-near.y)/edge.length*96];
-  const dx=(ext[0]-end[0])/96,dy=(ext[1]-end[1])/96;
+
   let complete=true;
   const cache=new Map<string,Promise<TerrainInfo & {elevation?:number}|null>>();
   function at(p:Point){
     const key=p.map(v=>v.toFixed(3)).join(",");
     let req=cache.get(key);
-    if(!req){req=sample(...p).catch(()=>{complete=false;return null;});cache.set(key,req);}
+    if(!req){req=sample(...p).then(t=>{if(!Number.isFinite(t.elevation)||!Number.isFinite(t.slope)){complete=false;return null;}return t;}).catch(()=>{complete=false;return null;});cache.set(key,req);}
     return req;
   }
-  const measures=await Promise.all(Array.from({length:25},(_,i)=>at([end[0]+dx*i*4,end[1]+dy*i*4])));
-  if(measures.some(t=>!t||typeof t.elevation!=="number"||!Number.isFinite(t.elevation)))return {terrain,complete:false};
-  const samples=measures as (TerrainInfo&{elevation:number})[];
-  if(!samples.every(safe))return {terrain,complete};
-  const cost=segmentCost({length:96,land:samples.filter((_,i)=>i%2===1).map(t=>t.land),elev:samples.filter((_,i)=>i%2===0).map(t=>t.elevation)},"dirt");
-  const proposed=cost.ok&&cost.labor>0?addRoad(roads,[end,ext],"dirt",1,[cost.labor]):null;
-  if(!proposed?.ok)return {terrain,complete};
+  // Survey what the authoritative road graph actually draws after snapping
+  // and physical junction splitting, not the pre-snap suggestion.
+  const preview=addRoad(roads,[end,ext],"dirt",1,[1]);
+  if(!preview.ok)return {terrain,complete};
+  const profiles=await Promise.all(preview.added.map(id=>{
+    const e=preview.graph.edges[id],a=preview.graph.nodes[e.a],b=preview.graph.nodes[e.b];
+    return neighborRoadProfile([a.x,a.y],[b.x,b.y],sample);
+  }));
+  complete&&=profiles.every(t=>t.complete);
+  if(profiles.some(t=>!t.labor))return {terrain,complete};
+  const labor=profiles.reduce((sum,t)=>sum+t.labor!,0);
+  const proposed=addRoad(roads,[end,ext],"dirt",1,[labor]);
+  if(!proposed.ok)return {terrain,complete};
   const future=regenerateCells(proposed.graph,local.zones.fields,terrain).filter(c=>proposed.added.includes(c.edge)&&c.block==="pending");
   for(let i=0;i<future.length;i+=16)await Promise.all(future.slice(i,i+16).map(async c=>{
     const ts=await Promise.all([[c.cx,c.cy] as Point,...cellCorners(c)].map(p=>at(p)));
     if(ts.some(t=>!t||!safe(t)))return;
     terrain[qkey(c.cx,c.cy)]=ts[0]!;
   }));
-  const plan=regenerateCells(proposed.graph,local.zones.fields,terrain).some(c=>proposed.added.includes(c.edge)&&c.depth===0&&!c.block)?{from:end,to:ext,labor:cost.labor}:undefined;
+  const plan=regenerateCells(proposed.graph,local.zones.fields,terrain).some(c=>proposed.added.includes(c.edge)&&c.depth===0&&!c.block)?{from:end,to:ext,labor}:undefined;
   return {terrain,complete,...(plan&&{plan})};
 }
 
 // A surveyed seed settlement. Starting buildings and technologies describe past development;
 // normal construction and research rules are used for everything built afterwards.
-export async function buildNeighborLocal(n:Neighbor,sample:Sample,onExpansion?:(plan:NeighborExpansion)=>void,environment?:NeighborEnvironment,policy?:NeighborBuildPolicy):Promise<SimState|undefined>{
+export async function buildNeighborLocal(n:Neighbor,sample:Sample,onExpansion?:(plan:NeighborExpansion)=>void,environment?:NeighborEnvironment,policy?:NeighborBuildPolicy,map?:NeighborLayoutMap):Promise<SimState|undefined>{
   if(n.local)return n.local;
-  // Do not truncate existing larger populations. A single-street village is the
-  // supported slice; larger towns retain their old economy until a district layout exists.
+  // Do not truncate larger aggregate populations or relocate a live saved town.
   if(n.population<14 || n.population>100)return;
   let unavailable=false;
-  const sampled:Sample=async(x,y)=>{try{return await sample(x,y);}catch(e){unavailable=true;throw e;}};
-  for(const delta of [[1,0],[0,1],[-1,0],[0,-1]] as Point[]){
-    const span=n.population>45?640:240;
-    const steps=Math.ceil(span/8);
-    const end:Point=[delta[0]*span,delta[1]*span];
-    const r=addRoad(emptyRoads(),[[0,0],end],"dirt",1,[0]); if(!r.ok||policy?.roads(r.graph,r.added))continue;
-    const roadSamples=await Promise.all(Array.from({length:steps+1},(_,i)=>sampled(end[0]*i/steps,end[1]*i/steps).catch(()=>null)));
-    if(roadSamples.some(t=>!t||!safe(t)))continue;
+  const sampled:Sample=async(x,y)=>{try{const t=await sample(x,y);if(!Number.isFinite(t.elevation)||!Number.isFinite(t.slope))throw new Error("Missing neighbor DEM");return t;}catch(e){unavailable=true;throw e;}};
+  // Cache exact samples across failed layouts without confusing different rotated
+  // corners that happen to land in the same quantized terrain square.
+  const cached=new Map<string,ReturnType<Sample>>();
+  const once:Sample=(x,y)=>{
+    const key=x.toFixed(3)+":"+y.toFixed(3);
+    let req=cached.get(key);if(!req){req=sampled(x,y);cached.set(key,req);}
+    return req;
+  };
+  let bestMapped:{s:SimState;expansion?:NeighborExpansion;score:number}|undefined;
+  for await(const r of neighborRoadLayouts(n,once,policy,map)){
+    if(!r.source&&bestMapped)break;
+    const anchors=r.mapped?foundationAnchors(map):undefined;
     const terrain:SimState["zones"]["terrain"]={};
     const cells=regenerateCells(r.graph,[],{});
     // Validate each plot with its centre and corners, rather than inventing dry land.
@@ -123,20 +224,22 @@ export async function buildNeighborLocal(n:Neighbor,sample:Sample,onExpansion?:(
     function at(p:Point){
       const key=p.map(v=>v.toFixed(3)).join(",");
       let req=sampledPoints.get(key);
-      if(!req){req=sampled(...p).catch(()=>null);sampledPoints.set(key,req);}
+      if(!req){req=once(...p).catch(()=>null);sampledPoints.set(key,req);}
       return req;
     }
+    const rejected=new Set<string>();
     for(let i=0;i<candidates.length;i+=16)await Promise.all(candidates.slice(i,i+16).map(async c=>{
       const ts=await Promise.all([[c.cx,c.cy] as Point,...cellCorners(c)].map(p=>at(p)));
-      if(ts.some(t=>!t||!safe(t)))return;
+      if(ts.some(t=>!t||!safe(t))){rejected.add(qkey(c.cx,c.cy));return;}
       terrain[qkey(c.cx,c.cy)]=ts[0]!;
     }));
+    for(const key of rejected)delete terrain[key];
     const seed=seedOf(Math.abs(Math.round(n.lat*1e5))^Math.round(n.lng*1e5));
     // The future road is not placed in the live graph. Its grade and work cost
     // are measured now while mapping data is available; no future free roads.
     let expansion:NeighborExpansion|undefined;
     if(onExpansion){
-      const surveyed=await retryNeighborExpansion({roads:r.graph,zones:{...emptyZones(),terrain}},sampled);
+      const surveyed=await retryNeighborExpansion({roads:r.graph,zones:{...emptyZones(),terrain}},once);
       Object.assign(terrain,surveyed.terrain); expansion=surveyed.plan;
     }
     const zones={...emptyZones(),terrain,cells:regenerateCells(r.graph,[],terrain)};
@@ -172,8 +275,8 @@ export async function buildNeighborLocal(n:Neighbor,sample:Sample,onExpansion?:(
     const specialty=n.economy?.specialty;
     // Basic subsistence plus differing workshops. No artificial output: each building
     // must employ residents and run through production recipes.
-    for(const id of starterBuildings(specialty,1,n.population))s=await placeStarter(s,id,at,policy);
-    for(let i=0;i<Object.keys(s.households).length+2;i++)s=place(s,NEIGHBOR_BUILD.house,NONE,true,policy);
+    for(const id of starterBuildings(specialty,1,n.population))s=await placeStarter(s,id,at,policy,anchors);
+    for(let i=0;i<Object.keys(s.households).length+2;i++)s=anchors?await placeMappedHouse(s,at,anchors,policy):place(s,NEIGHBOR_BUILD.house,NONE,true,policy);
     if(!Object.values(s.buildings).some(b=>BUILDINGS[b.template]?.trades)||!Object.values(s.buildings).some(b=>homesOf(b)>0))continue;
     const homes=vacantHouses(s.buildings,s.households);
     if(homes.length<Object.keys(s.households).length)continue;
@@ -194,9 +297,18 @@ export async function buildNeighborLocal(n:Neighbor,sample:Sample,onExpansion?:(
       }
       s={...s,gameMinutes:offset,weather:startWeather(environment.weather,offset),...(environment.wildland&&{wildland:environment.wildland})};
     }
+    if(!marketGateRoutes(s).length)continue;
+    const finished=refreshServices(rebalanceJobs(syncPeople(s)));
+    if(r.source&&anchors){
+      const quality=claimedFoundations(finished,anchors),houses=Object.values(finished.buildings).filter(b=>b.zone==="res").length;
+      const score=quality.overlap*100+r.sourceShare*houses*100+quality.used.size*2-quality.distance*.05;
+      if(!bestMapped||score>bestMapped.score)bestMapped={s:finished,expansion,score};
+      if(r.sourceShare<.65||quality.overlap<Math.min(map!.foundations.length,Math.ceil(houses*.65)))continue;
+    }
     if(expansion)onExpansion?.(expansion);
-    return refreshServices(rebalanceJobs(syncPeople(s)));
+    return finished;
   }
+  if(bestMapped){if(bestMapped.expansion)onExpansion?.(bestMapped.expansion);return bestMapped.s;}
   if(unavailable)throw new Error("Neighbor terrain survey unavailable");
 }
 

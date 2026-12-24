@@ -14,12 +14,12 @@ const seed=(population:number):Neighbor=>{
   n.economy=startNeighborEconomy(n,"timber");return n;
 };
 it("uses forest only inside the actual building reach",async()=>{
-  const s=await buildNeighborLocal(seed(90),async(x)=>({land:x>=340?"forest":"meadow",slope:0,elevation:200}));
+  const s=await buildNeighborLocal(seed(90),async(x,y)=>({land:Math.hypot(x,y)>=220?"forest":"meadow",slope:0,elevation:200}));
   expect(s).toBeDefined();
   const cutters=Object.values(s!.buildings).filter(b=>b.template==="woodcutter");
   console.log("cutters",cutters.map(b=>({x:b.lot.cx,forest:b.site?.forest})));
   expect(cutters.length).toBeGreaterThan(0);
-  for(const b of cutters){expect(b.lot.cx+150).toBeGreaterThan(340);expect(b.site!.forest).toBeGreaterThanOrEqual(.1);expect(b.site!.forest).toBeLessThan(.5);}
+  for(const b of cutters){expect(Math.hypot(b.lot.cx,b.lot.cy)+150).toBeGreaterThan(220);expect(b.site!.forest).toBeGreaterThanOrEqual(.1);expect(b.site!.forest).toBeLessThan(.5);}
 });
 it("seeds all integer village sizes 14 through 100 on surveyed dry terrain",async()=>{
   const failures:number[]=[];
@@ -59,17 +59,17 @@ it("retries missing extension terrain without touching the old city",async()=>{
 
 it("finds distant forest only within the woodcutter's own work radius and measures actual output",async()=>{
   const n=seed(90);
-  const local=await buildNeighborLocal(n,async(x)=>({land:x>=400?"forest":"meadow",slope:0,elevation:200}));
+  const local=await buildNeighborLocal(n,async(x,y)=>({land:Math.hypot(x,y)>=260?"forest":"meadow",slope:0,elevation:200}));
   expect(local).toBeDefined();
   const b=Object.values(local!.buildings).find(b=>b.template==="woodcutter");
   expect(b).toBeDefined();
-  const samples=await neighborSite(b!.lot.cx,b!.lot.cy,150,async([x])=>({land:x>=400?"forest":"meadow",slope:0}));
-  expect(b!.lot.cx+150).toBeGreaterThan(400);
+  const samples=await neighborSite(b!.lot.cx,b!.lot.cy,150,async([x,y])=>({land:Math.hypot(x,y)>=260?"forest":"meadow",slope:0}));
+  expect(Math.hypot(b!.lot.cx,b!.lot.cy)+150).toBeGreaterThan(260);
   expect(b!.site?.forest).toBe(samples?.forest);
-  expect((await neighborSite(60,0,150,async([x])=>({land:x>=400?"forest":"meadow",slope:0})))?.forest).toBe(0);
+  expect((await neighborSite(60,0,150,async([x,y])=>({land:Math.hypot(x,y)>=260?"forest":"meadow",slope:0})))?.forest).toBe(0);
   let s=rebalanceJobs(withStock({...local!,levers:{...local!.levers,jobs:{...local!.levers.jobs,materials:3}}},{...local!.stock,logs:0,planks:0})),made=0;
   for(let i=0;i<8;i++){s=advanceNeighborLocal(s);made+=s.prod.yesterday[b!.id]??0;}
-  console.log("forest after x400",{oldX:60,oldReach:210,actualX:b!.lot.cx,forest:b!.site!.forest,logsMade8days:made});
+  console.log("forest beyond radius 260m",{oldX:60,oldReach:210,actualX:b!.lot.cx,forest:b!.site!.forest,logsMade8days:made});
   expect(made).toBeGreaterThan(0);
 });
 it("compares actual winter series at 15° and 70° latitude and isolates weather-only production",async()=>{

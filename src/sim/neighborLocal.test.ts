@@ -1,4 +1,5 @@
 import { BUILDINGS } from "./buildings";
+import {distToEdge} from "./roads";
 import {canPlace,placeBuilding} from "./growth";
 import { Handler } from "./handler";
 import { tradeDay } from "./trade";
@@ -18,7 +19,7 @@ const seed=():Neighbor=>{
 describe("locally simulated neighbors",()=>{
   it("uses surveyed terrain, real construction and research, and round-trips the authoritative local state",async()=>{
     const n=seed();
-    const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0}));
+    const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200}));
     expect(local).toBeDefined(); expect(Object.keys(local!.residents)).toHaveLength(n.population);
     expect(Object.values(local!.buildings).some(b=>b.template==="market"&&b.state==="active")).toBe(true); expect(Object.values(local!.residents).some(r=>r.job!==null&&local!.buildings[r.job]?.template==="market")).toBe(true);
     expect(Object.values(local!.buildings).some(b=>b.zone==="res")).toBe(true);
@@ -38,16 +39,16 @@ describe("locally simulated neighbors",()=>{
     expect(day.economy?.stock).toEqual(day.local?.stock);
   });
   it("does not put towns on unverified terrain",async()=>{
-    expect(await buildNeighborLocal(seed(),async()=>({land:"water",slope:0}))).toBeUndefined();
+    expect(await buildNeighborLocal(seed(),async()=>({land:"water",slope:0,elevation:200}))).toBeUndefined();
   });
 });
 
 it("retains large legacy populations and distinguishes transient terrain failures",async()=>{
-  const n=seed();n.population=400;expect(await buildNeighborLocal(n,async()=>({land:"forest",slope:0}))).toBeUndefined();
+  const n=seed();n.population=400;expect(await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200}))).toBeUndefined();
   await expect(buildNeighborLocal(seed(),async()=>{throw new Error("offline");})).rejects.toThrow("unavailable");
 });
 it("profiles 1, 5 and 10 local settlements over ten days",async()=>{
-  const n=seed(), local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0})); expect(local).toBeDefined();
+  const n=seed(), local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200})); expect(local).toBeDefined();
   for(const count of [1,5,10]){
     const start=performance.now();let states=Array.from({length:count},()=>structuredClone(local!));
     for(let i=0;i<10;i++)states=states.map(s=>advanceNeighborLocal(s));
@@ -58,7 +59,7 @@ it("profiles 1, 5 and 10 local settlements over ten days",async()=>{
 it("supports common 36, 86 and 90-person villages without deleting residents",async()=>{
   for(const size of [36,86,90]){
     const n=seed();n.population=size;
-    const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0}));
+    const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200}));
     expect(local,"local size "+size).toBeDefined();
     expect(Object.keys(local!.residents)).toHaveLength(size);
     expect(Object.values(local!.households).every(h=>h.home!==null)).toBe(true); expect(Object.values(local!.residents).some(r=>r.job!==null&&local!.buildings[r.job]?.template==="market")).toBe(true);
@@ -66,7 +67,7 @@ it("supports common 36, 86 and 90-person villages without deleting residents",as
   }
 });
 it("builds a sawpit, researches a new tech and produces planks across seasons",async()=>{
-  const n=seed(),local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0}));
+  const n=seed(),local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200}));
   expect(local).toBeDefined();
   let s=local!,made=0;
   for(let day=0;day<32;day++){
@@ -82,7 +83,7 @@ it("builds a sawpit, researches a new tech and produces planks across seasons",a
 
 it("profiles ten larger villages over ten days",async()=>{
   const n=seed();n.population=90;
-  const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0})); expect(local).toBeDefined();
+  const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200})); expect(local).toBeDefined();
   const states=Array.from({length:10},()=>structuredClone(local!));
   const start=performance.now();let next=states;for(let day=0;day<10;day++)next=next.map(s=>advanceNeighborLocal(s));
   console.log("10 x 90 residents, ten days ms",Math.round(performance.now()-start),"save bytes",JSON.stringify(next).length);
@@ -90,7 +91,7 @@ it("profiles ten larger villages over ten days",async()=>{
 });
 
 it("advances regional cities through the actual home clock, with no midnight duplication or load divergence",async()=>{
-  const n=seed(),local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0})); expect(local).toBeDefined();
+  const n=seed(),local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200})); expect(local).toBeDefined();
   const region={neighbors:[{...n,local:local!}]};
   const home={...local!,region};
   let direct:SimState=home;
@@ -109,7 +110,7 @@ it("advances regional cities through the actual home clock, with no midnight dup
 });
 it("profiles tick-spread simulation at 10 villages of 90 residents",async()=>{
   const n=seed();n.population=90;
-  const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0}));expect(local).toBeDefined();
+  const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200}));expect(local).toBeDefined();
   let region={neighbors:Array.from({length:10},(_,i)=>({...n,id:String(i),local:structuredClone(local!)}))};
   const measurements:number[]=[];
   for(let i=0;i<144;i++){const t=performance.now();region=neighborTick(region) as typeof region;measurements.push(performance.now()-t);}
@@ -119,7 +120,7 @@ it("profiles tick-spread simulation at 10 villages of 90 residents",async()=>{
 });
 
 it("trades with real staffed village stores, refuses empty market, and reloads the exchange",async()=>{
-  const n=seed(),local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0})); expect(local).toBeDefined();
+  const n=seed(),local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200})); expect(local).toBeDefined();
   const region={neighbors:[{...n,local:local!,economy:{...n.economy!,stock:local!.stock}}]};
   const stock={...zeroStock(),food:4000};
   const order={partnerId:n.id,give:"food",get:"logs",keep:0} as const;
@@ -142,7 +143,7 @@ it("trades with real staffed village stores, refuses empty market, and reloads t
 });
 
 it("preserves initial market workers across actual Handler.load",async()=>{
-  const n=seed(),local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0})); expect(local).toBeDefined();
+  const n=seed(),local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200})); expect(local).toBeDefined();
   const raw={version:4,city:{name:"Home",lng:40,lat:56,foundedAt:1},sim:local!};
   const jobs=(s:SimState)=>Object.values(s.residents).filter(r=>r.job!==null&&s.buildings[r.job]?.template==="market").length;
   const parsed=parseSave(raw,1)!;
@@ -155,7 +156,7 @@ it("preserves initial market workers across actual Handler.load",async()=>{
 
 it.skipIf(!(import.meta.env as Record<string,unknown>).DEV)("loaded representative seed at late game minute retains staffed market",async()=>{
   const n=seed();n.lat=56.26193;n.lng=41.86946;
-  const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0})); expect(local).toBeDefined();
+  const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200})); expect(local).toBeDefined();
   const raw={version:4,city:{name:"Home",lng:n.lng,lat:n.lat,foundedAt:1772700000000},sim:{...local!,gameMinutes:960}};
   const jobs=(s:SimState)=>Object.values(s.residents).filter(r=>r.job!==null&&s.buildings[r.job]?.template==="market").length;
   const h=new Handler({get:async()=>raw,put:async()=>{},clear:async()=>{}},()=>{}, async()=>({land:"forest",slope:0}),async()=>200);
@@ -179,9 +180,9 @@ it("spends real labor on a surveyed street extension, then builds and operates o
     const b=s.buildings[id];s.buildings[id]={...b,state:"active",done:b.labor,paid:true,staff:0};
   }
   expect(Object.values(s.buildings).some(b=>b.template==="sawpit")).toBe(false);
-  expect(Object.keys(s.roads.edges)).toHaveLength(1);
+  const count=Object.keys(s.roads.edges).length;expect(count).toBeGreaterThan(1);
   const expanded=advanceNeighborTick(s,expansion);
-  expect(Object.keys(expanded.roads.edges)).toHaveLength(2);
+  expect(Object.keys(expanded.roads.edges)).toHaveLength(count+1);
   const edge=Object.values(expanded.roads.edges).find(e=>e.labor>0)!;
   expect(edge.done).toBeLessThan(edge.labor);
   expect(expanded.zones.cells.some(c=>c.edge===edge.id&&!c.block)).toBe(true);
@@ -197,12 +198,14 @@ it("spends real labor on a surveyed street extension, then builds and operates o
   console.log("new road labor",edge.labor,"finished",end.roads.edges[edge.id].done,"sawmill",saw?.state,saw?.lot.cx,"planks",made);
   expect(end.roads.edges[edge.id].done).toBe(edge.labor);
   expect(saw?.state).toBe("active");
-  expect(saw?.lot.cx).toBeGreaterThan(expansion!.from[0]);
+  expect(distToEdge(end.roads,end.roads.edges[edge.id],saw!.lot.cx,saw!.lot.cy)).toBeLessThan(20);
   expect(made).toBeGreaterThan(0);
   expect(end.progress.techs).not.toContain("fishing");
 });
 it("never plans an extension across water or unavailable elevation",async()=>{
-  const n=seed();let expansion:NeighborExpansion|undefined;
-  const local=await buildNeighborLocal(n,async(x)=>({land:x>240?"water":"forest",slope:0,elevation:200}),p=>{expansion=p;});
+  const n=seed();let expansion:NeighborExpansion|undefined,baseline:NeighborExpansion|undefined;
+  await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200}),p=>{baseline=p;});
+  expect(baseline).toBeDefined();
+  const local=await buildNeighborLocal(n,async(x,y)=>({land:Math.hypot(x-baseline!.to[0],y-baseline!.to[1])<20?"water":"forest",slope:0,elevation:200}),p=>{expansion=p;});
   expect(local).toBeDefined();expect(expansion).toBeUndefined();
 });

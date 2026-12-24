@@ -9,7 +9,7 @@ import type {Neighbor} from "./region";
 import type {SimState} from "./types";
 import {parseSave} from "./save";
 const n:Neighbor={id:"stone-town",name:["Stone","Stone"],lat:56,lng:42,population:86,form:"monarchy"};n.economy=startNeighborEconomy(n,"timber");
-export const site=async(x:number)=>({land:x>260?"rock" as const:"forest" as const,slope:2,elevation:180});
+export const site=async(x:number,y:number)=>({land:Math.hypot(x,y)>180?"rock" as const:"forest" as const,slope:2,elevation:180});
 it("observes an outcrop, researches, pays for, staffs and operates a quarry, and spends the stone",async()=>{
  const initial=(await buildNeighborLocal(n,site))!;
  let s=withStock(initial,{...initial.stock,stone:2});

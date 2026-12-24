@@ -10,7 +10,7 @@ const run=process.env.REBIRTH_NEIGHBOR_PROFILE==="1";
 it.skipIf(!run)("exports comparable local-only regional cost",async()=>{
   const base:Neighbor={id:"benchmark",lat:56,lng:42,name:["Benchmark","Benchmark"],form:"republic",population:90};
   base.economy=startNeighborEconomy(base,"timber");
-  const local=await buildNeighborLocal(base,async()=>({land:"forest",slope:0}));expect(local).toBeDefined();
+  const local=await buildNeighborLocal(base,async()=>({land:"forest",slope:0,elevation:200}));expect(local).toBeDefined();
   const dayTicks=144,days=10,rows:Record<string,unknown>[]=[];
   const measure=(count:number,mode:"legacy"|"exact_midnight"|"exact_tick")=>{
     let r:Region={neighbors:Array.from({length:count},(_,i)=>({...base,id:String(i),...(mode!=="legacy"&&{local:structuredClone(local!)})}))};

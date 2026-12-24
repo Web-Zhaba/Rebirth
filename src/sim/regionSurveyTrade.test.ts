@@ -19,12 +19,16 @@ const seed=(id:string,x:number,y:number,sp:"timber"|"crafts"|"farm"):Neighbor=>{
 };
 describe("regional survey replay with real market commands",()=>{
  it("a fast and delayed survey yield the same entire save and a real trade receipt",async()=>{
-  const homeSeed=seed("home",0,0,"timber"),a=seed("birch",240,-800,"farm"),b=seed("cross",240,800,"timber"),c=seed("hill",240,2000,"crafts");
+  const homeSeed=seed("home",0,0,"timber");
   const homeLocal=await buildNeighborLocal(homeSeed,terrain);expect(homeLocal).toBeDefined();
+  // Cross an actual finished home road, rather than assuming a straight
+  // 240 m street east of the origin. Both survey timings use this same junction.
+  const gate = Object.values(homeLocal!.roads.nodes).sort((a,b)=>b.x-a.x)[0];
+  const a=seed("birch",gate.x,-800,"farm"),b=seed("cross",gate.x,800,"timber"),c=seed("hill",gate.x,2000,"crafts");
   const neighbors=[a,b,c];
   const region:Region={origin:[city.lng,city.lat],neighbors,links:[
-   {from:a.id,to:b.id,level:"path",sections:[{bridge:false,points:[p(240,-800),p(240,800)]}]},
-   {from:b.id,to:c.id,level:"stone",sections:[{bridge:false,points:[p(240,800),p(240,2000)]}]},
+   {from:a.id,to:b.id,level:"path",sections:[{bridge:false,points:[p(gate.x,-800),p(gate.x,800)]}]},
+   {from:b.id,to:c.id,level:"stone",sections:[{bridge:false,points:[p(gate.x,800),p(gate.x,2000)]}]},
   ]};
   const surveyRegion:Region={...region,networkVersion:2,neighbors:await Promise.all(neighbors.map(async n=>{
    const local=await buildNeighborLocal(n,terrain);expect(local).toBeDefined();

@@ -3,7 +3,7 @@ import { BUILDINGS } from "./buildings";
 import { canPlace,placeBuilding,previewBuilding } from "./growth";
 import { addRoad,emptyRoads } from "./roads";
 import { playerBuildPolicy,playerLandMask } from "./neighborCollision";
-import { polygonsOverlap,regenerateCells,qkey } from "./zones";
+import { polygonsOverlap,regenerateCells,qkey,segmentsDistance } from "./zones";
 import { Handler,type Storage } from "./handler";
 import { makeFrame } from "../world/frame";
 import { buildNeighborLocal } from "./neighborLocal";
@@ -19,7 +19,7 @@ describe("worker protects neighboring settlements",()=>{
   const [lng,lat]=f.toLngLat(8100,0);
   const n:Neighbor={id:"remote",lng,lat,form:"monarchy",population:28,name:["Village","Village"]};
   n.economy=startNeighborEconomy(n,"timber");
-  const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0}));
+  const local=await buildNeighborLocal(n,async()=>({land:"forest",slope:0,elevation:200}));
   expect(local).toBeDefined();n.local=local;
   const house=Object.values(local!.buildings).find(b=>b.template==="izba")!;
   expect(house).toBeDefined();
@@ -39,11 +39,16 @@ describe("worker protects neighboring settlements",()=>{
   const through=await send(segment([x-15,y],[x+15,y]));
   const width=await send(segment([x-15,top+.5],[x+15,top+.5]));
   const gate=f.toLocal(lng,lat);
-  const feed=await send(segment([gate[0]-24,gate[1]],[gate[0],gate[1]]));
+  const gateNode=Object.values(local!.roads.nodes).find(p=>Math.hypot(p.x,p.y)<.01)!;
+  const gateEdge=Object.values(local!.roads.edges).find(e=>e.a===gateNode.id||e.b===gateNode.id)!;
+  const intoTown=local!.roads.nodes[gateEdge.a===gateNode.id?gateEdge.b:gateEdge.a];
+  const outside=tf.toLngLat(-24*intoTown.x/gateEdge.length,-24*intoTown.y/gateEdge.length);
+  const feed=await send(segment(f.toLocal(...outside),[gate[0],gate[1]]));
   // The old road could already exist in a migrated save; new lots along that road
   // must still respect the other settlement, including the stroke planner.
   const at=(p:[number,number])=>f.toLocal(...tf.toLngLat(...p));
-  const duplicateLocal=await send(segment(at([0,0]),at([120,0])));
+  const firstRoad=Object.values(local!.roads.edges)[0],r0=local!.roads.nodes[firstRoad.a],r1=local!.roads.nodes[firstRoad.b];
+  const duplicateLocal=await send(segment(at([r0.x,r0.y]),at([r1.x,r1.y])));
   const duplicateRegional=await send(segment([7700,140],[7700,260]));
   const crossing=await send(segment([7680,400],[7720,400]));
   const touch=await send(segment([7680,500],[7700,500]));
@@ -52,7 +57,13 @@ describe("worker protects neighboring settlements",()=>{
   // Re-open a legacy fixture containing a road that used to be permitted.
   // No retroactive deletion: only subsequent construction is protected.
   const before=h["save"]!;
-  const old=addRoad(before.sim.roads,[at([0,0]),at([160,0])],"path",1,[0]);
+  // Legacy player plat that really lies alongside the foreign house.
+  const occupiedEdge=Object.values(local!.roads.edges).find(e=> {
+    const a=local!.roads.nodes[e.a],b=local!.roads.nodes[e.b];
+    return segmentsDistance([a.x,a.y],[b.x,b.y],[house.lot.cx,house.lot.cy],[house.lot.cx,house.lot.cy])<18;
+  })!;
+  const oa=local!.roads.nodes[occupiedEdge.a],ob=local!.roads.nodes[occupiedEdge.b];
+  const old=addRoad(before.sim.roads,[at([oa.x,oa.y]),at([ob.x,ob.y])],"path",1,[0]);
   if(!old.ok)throw Error(old.reason);
   const terrain={...before.sim.zones.terrain};
   for(const c of regenerateCells(old.graph,before.sim.zones.fields,terrain))terrain[qkey(c.cx,c.cy)]={land:"forest",slope:0};
@@ -84,7 +95,7 @@ describe("reverse autonomous construction protection",()=>{
   // Use one field over the candidate area to isolate reservation from access;
   // it may already overlap an older house, which must not be demolished.
   const land={roads:emptyRoads(),buildings:{},zones:{...local!.zones,fields:[field]}};
-  const all={...field,pts:[at([-50,-200]),at([500,-200]),at([500,200]),at([-50,200])]};
+  const all={...field,pts:[at([-500,-500]),at([500,-500]),at([500,500]),at([-500,500])]};
   const masked={...land,zones:{...land.zones,fields:[all]}};
   const before=local!;
   const region={origin,neighbors:[{...n,local:before,expansion}]};
@@ -127,12 +138,17 @@ describe("safe migration from aggregate settlement to actual lots",()=>{
   n.economy=startNeighborEconomy(n,"timber");
   const tf=makeFrame(lat,lng),at=(p:[number,number])=>f.toLocal(...tf.toLngLat(...p));
   // Earlier versions allowed the player to develop around the aggregate marker.
-  const existing=addRoad(emptyRoads(),[at([0,8]),at([240,8])],"dirt",1,[0]);if(!existing.ok)throw Error(existing.reason);
-  const field={id:1,pts:[at([15,-30]),at([230,-30]),at([230,35]),at([15,35])],area:13975};
-  const land={roads:existing.graph,buildings:{},zones:{fields:[field],terrain:{},rev:0,cells:[]}};
-  const policy=playerBuildPolicy([city.lng,city.lat],n,()=>playerLandMask(land));
+  // Reserve land along the actual deterministic first road, not a fictional
+  // east-facing street which no longer represents every village.
   const sample=async()=>({land:"forest" as const,slope:0,elevation:200});
   const prior=await buildNeighborLocal(n,sample);
+  const oldEdge=Object.values(prior!.roads.edges)[0],a=prior!.roads.nodes[oldEdge.a],b=prior!.roads.nodes[oldEdge.b];
+  const ux=(b.x-a.x)/oldEdge.length,uy=(b.y-a.y)/oldEdge.length;
+  const localAt=(x:number,y:number)=>at([a.x+x*ux-y*uy,a.y+x*uy+y*ux]);
+  const existing=addRoad(emptyRoads(),[localAt(0,8),localAt(oldEdge.length,8)],"dirt",1,[0]);if(!existing.ok)throw Error(existing.reason);
+  const field={id:1,pts:[localAt(15,-30),localAt(oldEdge.length-2,-30),localAt(oldEdge.length-2,35),localAt(15,35)],area:13975};
+  const land={roads:existing.graph,buildings:{},zones:{fields:[field],terrain:{},rev:0,cells:[]}};
+  const policy=playerBuildPolicy([city.lng,city.lat],n,()=>playerLandMask(land));
   expect(prior).toBeDefined();
   expect(policy.roads(prior!.roads,Object.keys(prior!.roads.edges).map(Number))).toBe(true);
   expect(Object.values(prior!.buildings).some(b=>policy.building(b.footprint))).toBe(true);

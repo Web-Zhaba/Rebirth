@@ -3,6 +3,7 @@ import type {SimState,TerrainInfo} from "./types";
 import {addRoad} from "./roads";
 import {playerBuildPolicy,playerLandMask,type NeighborBuildPolicy} from "./neighborCollision";
 import {retryNeighborExpansion} from "./neighborLocal";
+import {mappedFrontiers,type NeighborLayoutMap} from "./neighborLayout";
 import {atOutcrop,reserveStone,rockSurvey} from "./neighborIndustry";
 import {dayOf} from "./time";
 type Pt=[number,number];
@@ -59,13 +60,32 @@ export function needsWorldStreetSurvey(n:Neighbor,origin:[number,number],home?:S
  let mask:ReturnType<typeof playerLandMask>|undefined;
  return needsStreetSurvey(n,home?playerBuildPolicy(origin,n,()=>mask??=playerLandMask(home)):undefined);
 }
-export async function surveyStreets(n:Neighbor,s:SimState,sample:(x:number,y:number)=>Promise<TerrainInfo & {elevation?:number}>,player?:NeighborBuildPolicy){
+export async function surveyStreets(n:Neighbor,s:SimState,sample:(x:number,y:number)=>Promise<TerrainInfo & {elevation?:number}>,player?:NeighborBuildPolicy,map?:NeighborLayoutMap){
  const terrain={...s.zones.terrain},f=frontier(s),blocked=blockTest(n,s,player);let complete=true;
  const previous=n.surveyedStreets===finishedStreets(s)?n.frontierSearch:undefined;
  const start=previous?.next&&previous.next<f.anchors.length?previous.next:0,limit=Math.min(start+ANCHORS_PER_SURVEY,f.anchors.length);
  const gates=new Set(start?previous?.gates:[]),choices:{street:NeighborStreet;score:number}[]=[];
  const cached=new Map<string,ReturnType<typeof sample>>();
  const once=(x:number,y:number)=>{const k=x.toFixed(3)+":"+y.toFixed(3);let r=cached.get(k);if(!r){r=sample(x,y);cached.set(k,r);}return r;};
+ // Try attached source-street geometry first. Only the positively surveyed
+ // subset enters the plan; a missing/blocked source way cannot substitute for
+ // a usable corridor. The normal bounded frontier search remains the fallback.
+ if(map?.streets.length){
+  let checked=0,examined=0;const candidates=mappedFrontiers(map);
+  for(const tip of f.anchors){
+   const from:Pt=[tip.x,tip.y];
+   for(const to of candidates(from)){
+    if(checked>=ANCHORS_PER_SURVEY||examined>=ANCHORS_PER_SURVEY*3)break;
+    if(Object.values(s.roads.nodes).some(node=>Math.hypot(node.x-to[0],node.y-to[1])<.1))continue;
+    examined++;const r=addRoad(s.roads,[from,to],"dirt",1,[1]);if(!r.ok||blocked({from,to,r}))continue;
+    checked++;
+    const tested=await retryNeighborExpansion(s,once,{from,to});complete&&=tested.complete;
+    if(!tested.plan)continue;
+    Object.assign(terrain,tested.terrain);choices.push({street:tested.plan,score:1000-tested.plan.labor});
+   }
+   if(checked>=ANCHORS_PER_SURVEY||examined>=ANCHORS_PER_SURVEY*3)break;
+  }
+ }
  for(let i=start;i<limit;i++){
   const tip=f.anchors[i];
   for(let turn=0;turn<3;turn++){
