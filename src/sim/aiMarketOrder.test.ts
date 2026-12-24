@@ -2,6 +2,8 @@ import {describe,it,expect} from "vitest";
 import {prepareMarketWorld,commitCharter,moneySupply,tradeAccount,transfer,type MarketContext,type MarketWorld} from "./marketDomain";
 import {CANON_VERSION,WORLD_CURRENCY,type WorldState,type WorldSettlement} from "./worldTypes";
 import {batchOf} from "./resourceEvents";
+import {fullService} from "./goods";
+import {demandFor} from "./worldEconomy";
 import {equipInitialMarkets,advanceWorldDay,exportSurplus,availableMarketBatches,type Hub} from "./worldEconomy";
 import {aggregatePorts,currentMarketPorts} from "./marketRuntime";
 import {networkTradeRoute} from "./worldMarketRoutes";
@@ -54,6 +56,19 @@ describe("unassisted AI offers on bounded test topology (not real-route evidence
   expect(resumed.world.shipments).toEqual({});expect(stock(resumed.world,A,"raw.logs")).toBe(j.returnCargo[0].q);expect(stock(resumed.world,B,"food.grain")).toBe(j.cargo[0].q);
   expect(total(resumed.world,"food.grain")).toBe(93000);expect(total(resumed.world,"raw.logs")).toBe(10000);expect(resumed.world.money).toEqual(w.money);
   expect(advanceShipments(resumed,99)).toBe(resumed);
+ });
+ it("aggregates actual B crew service without resident bags; unloaded/worn tools change yield and demand",()=>{
+  const base=start(),n=base.settlements[A],b=base.settlements[B];if(n.mode!=="aggregate"||b.mode!=="aggregate")throw Error("fixture");
+  const tool=batchOf("gear.tool.field.simple",1),w={...base,settlements:{...base.settlements,[A]:{...n,batches:[...n.batches,tool]}}};
+  const work:Hub={role:"supplies",suppliers:[],hours:10,works:[{recipeId:"grain",hours:10}],sourceCycles:{harvest:100},needs:[{priority:"service",ids:["gear.tool.field.simple"],q:1,servicePoints:fullService(tool.itemId)}]};
+  const options={...day,hubs:{[A]:work,[B]:{role:"independent",suppliers:[]} satisfies Hub}};
+  const loaded=advanceWorldDay(context(w),options).world,unloaded=advanceWorldDay(context(base),options).world;
+  expect(stock(loaded,A,"food.grain")-stock(unloaded,A,"food.grain")).toBe(8000);
+  const remaining=(loaded.settlements[A] as Extract<WorldSettlement,{mode:"aggregate"}>).batches.find(x=>x.itemId===tool.itemId);
+  expect(remaining?.serviceRemaining).toBe(fullService(tool.itemId)-1000);
+  expect(remaining?.state).toBe("used");
+  const needs=demandFor(context(loaded),A,work,0);expect(needs.find(x=>x.ids.includes(tool.itemId))?.shortage).toBe(1);
+  expect(moneySupply(loaded.money)).toBe(moneySupply(w.money));expect(Object.hasOwn(loaded.settlements[A],"inventory")).toBe(false);
  });
  it("a shared food basket is preserved, and raw material reserves are not duplicated by subtype",()=>{
   const r=context(start()),rows=availableMarketBatches(r,A),grain=rows[0];expect(exportSurplus(r,A,rows,grain,hubs[A],0)).toBe(72000);
