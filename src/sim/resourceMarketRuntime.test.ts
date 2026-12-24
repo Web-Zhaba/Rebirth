@@ -51,8 +51,18 @@ const buy=():Order=>({from:peer,to:P,offer:{itemId:"food.grain",state:"fresh",q:
 const total=(r:ResourceMarketRuntime,item:string)=>[r.player,...Object.values(r.details).map(x=>x.resource)].reduce((q,s)=>q+Object.values(s.ledger.owners).flat().filter(b=>b.itemId===item).reduce((a,b)=>a+b.q,0),0)+Object.values(r.world.shipments).flatMap(j=>[...j.cargo,...j.returnCargo]).filter(b=>b.itemId===item).reduce((q,b)=>q+b.q,0);
 const snap=(r:ResourceMarketRuntime)=>JSON.parse(JSON.stringify(r));
 const step=(r:ResourceMarketRuntime,n:number)=>advanceMarketTick({...r,home:{...r.home,gameMinutes:r.home.gameMinutes+n}},n);
-const order=(r:ResourceMarketRuntime,o=buy())=>{const x=dispatchResourceOrder(r,o);if(!x.ok)throw Error(x.reason);return x;};
+const order=(r:ResourceMarketRuntime,o=buy())=>{const accepted=quoteResourceOrder(r,o);if(!accepted.ok)throw Error(accepted.reason);const x=dispatchResourceOrder(r,o,accepted);if(!x.ok)throw Error(x.reason);return x;};
 describe("runtime markets against actual local markets and Canadian archive",()=>{
+ it("rejects every changed waybill term and absent acceptance with no physical or financial mutation",()=>{
+  const r=fixture,before=JSON.stringify(r),accepted=quoteResourceOrder(r,buy());if(!accepted.ok)throw Error(accepted.reason);
+  for(const field of ["quoteMinor","goodsMinor","feeMinor","duration","metres"] as const){
+   expect(dispatchResourceOrder(r,buy(),{...accepted,[field]:accepted[field]+1})).toEqual({ok:false,reason:"quote-changed"});
+   expect(JSON.stringify(r)).toBe(before);
+  }
+  expect(dispatchResourceOrder(r,buy(),undefined as unknown as typeof accepted)).toEqual({ok:false,reason:"quote-changed"});
+  expect(JSON.stringify(r)).toBe(before);
+  expect(dispatchResourceOrder(r,buy(),accepted).ok).toBe(true);
+ });
  it("binds authoritative ledgers only; buys real free stock through a staffed road, reloads and settles exactly once",()=>{
   const r=fixture,before=total(r,"food.grain"),c=marketContext(r),old=JSON.stringify(r.world);
   expect(c.ports[P].open).toBe(true);expect(c.ports[peer].open).toBe(true);

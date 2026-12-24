@@ -199,7 +199,7 @@ export class ResourceController {
       return {data:{ok:true},view:this.update(staged.runtime)};
     }
     let market:ReturnType<typeof dispatchResourceOrder>|undefined;
-    if(req.kind==="dispatch")market=dispatchResourceOrder(r,req.order);
+    if(req.kind==="dispatch")market=dispatchResourceOrder(r,req.order,req.expected);
     else if(req.kind==="recall")market=recallResourceOrder(r,req.id);
     else if(req.kind==="offer")market=offerResourceTreaty(r,req.offer);
     else if(req.kind==="decide")market=decideResourceTreaty(r,req.id,req.accept);

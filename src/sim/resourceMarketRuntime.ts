@@ -24,7 +24,7 @@ import {regionalAdjacency,validAggregateCorridors,type CertifiedAggregateCorrido
 import {verifiedMappedAggregateProof,type ApprovedMappedAggregateCorridor} from "./aggregateMappedProof";
 import {tradeAccess,relation,offerTreaty,decideTreaty} from "./politics";
 import {calendar,dayOf} from "./time";
-import type {Order,Quote,MarketRead,DiplomacyRead,TreatyOffer,Pair} from "./resourceRead";
+import type {Order,Quote,AcceptedQuote,MarketRead,DiplomacyRead,TreatyOffer,Pair} from "./resourceRead";
 
 export interface ResourceMarketRuntime {
  world:MarketWorld;home:SimState;player:ResourceTown;
@@ -220,8 +220,15 @@ function authorizedOrder(r:ResourceMarketRuntime,raw:Order){
  return {ctx:{...c,ports:{...c.ports,[pid]:{...port,demand:request}}},order};
 }
 export function quoteResourceOrder(r:ResourceMarketRuntime,o:Order):Quote{const q=authorizedOrder(r,o);return q?quoteOrder(q.ctx,q.order):invalid("order");}
-export function dispatchResourceOrder(r:ResourceMarketRuntime,o:Order):Change{
- const q=authorizedOrder(r,o);if(!q)return invalid("order");const result=dispatchOrder(q.ctx,q.order);
+export function dispatchResourceOrder(r:ResourceMarketRuntime,o:Order,expected:AcceptedQuote):Change{
+ const q=authorizedOrder(r,o);if(!q)return invalid("order");
+ const quote=quoteOrder(q.ctx,q.order);
+ if(!quote.ok)return quote;
+ // A live tick can change price, availability or physical travel. Never charge for
+ // a different waybill than the one the player explicitly accepted.
+ if(!rec(expected)||expected.ok!==true||(["quoteMinor","goodsMinor","feeMinor","duration","metres"] as const).some(k=>expected[k]!==quote[k]))
+  return invalid("quote-changed");
+ const result=dispatchOrder(q.ctx,q.order);
  return result.ok?{ok:true,runtime:apply(r,result.ctx),id:result.id}:result;
 }
 export function recallResourceOrder(r:ResourceMarketRuntime,id:string):Change{

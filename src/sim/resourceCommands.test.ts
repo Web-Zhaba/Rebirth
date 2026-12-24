@@ -21,6 +21,16 @@ function ok(t:ResourceTown,s:SimState,c:Cmd|ResourceDirectCommand){const r=stage
 function q(t:ResourceTown,id:string){return (t.ledger.owners[owner]??[]).reduce((a,b)=>a+(b.itemId===id?b.q:0),0);}
 function fp(s:SimState){const out=enterFirstPerson(s);if(!out.ok)throw Error(out.reason);return out.sim;}
 describe("authoritative V5 command boundary",()=>{
+ it("describes every locked era's real entry conditions without claiming progress in it",()=>{
+  const s=sim(),t=foundResourceEconomy("s",s),read=resourceTechRead(t,s);
+  expect(read.current).toBe(1);expect(read.eras[0].gate?.[1]).toContain("0/7");
+  for(const [i,era] of read.eras.entries()){
+   if(i===0){expect(era.entryGate).toBeUndefined();continue;}
+   expect(era.entryGate?.[1]).toContain("95% fed");expect(era.entryGate?.[1]).toContain(i<3?"7 consecutive days":"10 consecutive days");
+   expect(era.gate).toBeUndefined();expect(era.knowledge.every(k=>!k.canStart)).toBe(true);
+  }
+  expect(read.eras[4].entryGate?.[1]).toContain("mechanized output");
+ });
  it("issue, dress, undress, transfer and return preserve an exact grade and its remaining use; failed multi-store issue rolls back",()=>{
   const s=sim(),t=foundResourceEconomy("s",s);const [id,to]=Object.values(s.residents).map(x=>x.id);
   const a=siteAccess(t,s),lot={...batchOf("gear.clothing.shirt",2,"sturdy"),state:"used" as const,serviceRemaining:101};

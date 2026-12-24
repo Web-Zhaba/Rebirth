@@ -1,5 +1,5 @@
 import type {FoundRequest, LngLat} from "./worldTypes";
-import type {Bounds, GearOp, Order, TreatyOffer} from "./resourceRead";
+import type {Bounds, GearOp, Order, AcceptedQuote, TreatyOffer} from "./resourceRead";
 import type {QualityId} from "./itemTypes";
 // Only the build-time private QA candidate may activate before a full RC.
 export const RESOURCE_V5_PRIVATE_QA = import.meta.env.VITE_PRIVATE_RESOURCE_QA === "1";
@@ -10,7 +10,8 @@ export type ResourceRequest =
  | {kind:"summary"}
  | {kind:"atlas";bounds:Bounds;lod:number}
  | {kind:"market";partnerId?:string}
- | {kind:"quote"|"dispatch";order:Order}
+ | {kind:"quote";order:Order}
+ | {kind:"dispatch";order:Order;expected:AcceptedQuote}
  | {kind:"recall";id:string}
  | {kind:"supply"}
  | {kind:"requisition";itemId:string;q:number;sequence:number}
