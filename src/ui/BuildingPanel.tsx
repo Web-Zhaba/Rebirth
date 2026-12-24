@@ -342,6 +342,7 @@ function PersonRow({ view, id, name, age, needs, problems, children }: { view?: 
 // Inspector of the selected building (right slot).
 import {Workshop} from "./ResourceInspectors";
 import {resourcePort} from "./resourcePort";
+import {culturalBuilding} from "./culturalBuilding";
 export function BuildingPanel({ view }: { view?: View }) {
   const [confirming, setConfirming] = useState(false);
   const id = selectedBuilding.value;
@@ -367,6 +368,7 @@ export function BuildingPanel({ view }: { view?: View }) {
   const fireFirst = ws?.fire?.priority === b.id;
   const chip = burning ? { label: L("горит", "on fire"), tone: "bad" as const } : buildingStatus(b, info, shortfall);
   const repairMaterials = maintenanceCost(b);
+  const culture = resourcePort.value ? culturalBuilding(b) : null;
   const workTitle = repairing ? L("Восстановление", "Repair") : upgrading ? L("Перестройка", "Rebuild") : L("Стройка", "Construction");
   const jobs = info?.kind === "workplace" ? info.capacity : t.jobs;
   const capacity =
@@ -400,10 +402,11 @@ export function BuildingPanel({ view }: { view?: View }) {
   return (
     <aside class="rs-panel inspector panel" aria-labelledby={SEMANTIC_IDS.buildingInspectorTitle}>
       <InspectorHead icon={templateIcon(b.template)} title={(snap && realName(snap, b)) ?? (b.asItWas && site ? siteTitle(site) : t.name)} chip={chip} sub={`${size}${level}`} onClose={closePanel} headingId={SEMANTIC_IDS.buildingInspectorTitle} />
+      {culture&&<Section><Line label={L("Стиль","Style")}>{L(...culture.form)}</Line><Line label={L("Климат","Climate")}>{L(...culture.climate)}</Line><Line label={L("Материал","Material")}>{L(...culture.material)}</Line></Section>}
       {resourcePort.value&&<Workshop port={resourcePort.value} id={b.id}/>}
       {!t.workSite && (b.state === "active" || repairing) && (
         <Section>
-          <Line label={L("Материал", "Material")}>{MATERIAL_NAMES[fireMaterial(b)]}</Line>
+          {!culture&&<Line label={resourcePort.value?L("Материал по модели пожара","Fire material model"):L("Материал", "Material")}>{MATERIAL_NAMES[fireMaterial(b)]}</Line>}
           <Line label={L("Прочность", "Durability")} tone={repairing || burning ? "bad" : durability < 100 ? "warn" : undefined}>
             {durability}{L(" %", "%")}
           </Line>
@@ -493,7 +496,7 @@ export function BuildingPanel({ view }: { view?: View }) {
               {weatherBuild.reason ? ` — ${weatherBuild.reason}` : ""}
             </Line>
           )}
-          {b.state !== "active" && !(repairing && b.paid && !b.hand && !b.haul) && <SiteMaterials m={siteMaterials(b)} paid={b.paid} hand={b.hand} haul={b.haul} st={stock.value} />}
+          {b.state !== "active" && !(repairing && b.paid && !b.hand && !b.haul) && (culture?<div class="people-note">{L("Материал оплачен.","Material paid.")}{(b.hand??0)>0&&L(` Ручная работа: ${num(b.hand!)} ч.`,` Hand work: ${num(b.hand!)} h.`)}{(b.haul??0)>=0.05&&L(` Подвоз: ${num(b.haul!)} ч.`,` Carting: ${num(b.haul!)} h.`)}</div>:resourcePort.value&&!b.paid?<div class="people-note">{L("Состав и доступность материалов проверяются при начале строительства.","Materials and their availability are checked when construction starts.")}</div>:<SiteMaterials m={siteMaterials(b)} paid={b.paid} hand={b.hand} haul={b.haul} st={stock.value} />)}
           {left > 0 && <SiteLevers siteKey={b.id} />}
         </Section>
       )}

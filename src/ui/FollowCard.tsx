@@ -9,6 +9,7 @@ import { Icon } from "./Icon";
 import { IconButton, Panel } from "./kit";
 import {ResourceBag} from "./ResourceInspectors";
 import {resourcePort} from "./resourcePort";
+import {culturalBuilding} from "./culturalBuilding";
 import { ResidentBag } from "./ResidentBag";
 import { NeedsBars } from "./NeedsBars";
 import { L } from "../i18n";
@@ -28,6 +29,7 @@ export function FollowCard({ view }: { view?: View }) {
   const now = gameNow();
   const minute = (((now + START_MINUTE_OF_DAY) % 1440) + 1440) % 1440;
   const liveWalk = view?.activeWalk ? view.activeWalk(target.id) : undefined;
+  const culture=resourcePort.value&&info?.id===target.id&&info.shelter?culturalBuilding(info.shelter):null;
   const status = followStatus(info, residentPlace(lifeTrips.value, lifeRests.value, target.id, minute, liveWalk));
   return (
     <Panel class={`follow-card follow-${status.key}`} role="status" aria-live="polite">
@@ -40,6 +42,7 @@ export function FollowCard({ view }: { view?: View }) {
       </div>
       <div class="follow-status">{status.text}</div>
       <div class="people-note">{status.note ?? L("Данных о жителе нет", "No data on this resident")}</div>
+      {culture&&<div class="people-note">{L(...culture.form)} · {L(...culture.climate)} · {L(...culture.material)}</div>}
       {resourcePort.value?<ResourceBag key={target.id} id={target.id} port={resourcePort.value}/>:info?.id===target.id && info.inventory && <ResidentBag key={target.id} id={target.id} bag={info.inventory} />}
       {info?.needs && <NeedsBars needs={info.needs} />}
       {info?.problems && info.problems.length > 0 && <div class="prod-warn">{L("Тяжело:", "Struggling:")} {info.problems.join(", ")}</div>}
