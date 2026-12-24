@@ -1,24 +1,27 @@
-import {useState} from "preact/hooks";
+import {useRef,useState} from "preact/hooks";
 import {L} from "../i18n";
 import type {Batch,ItemRegistry,SlotId} from "../sim/itemTypes";
 import {Button} from "./kit";
 import {ReadNote,selectedOffer} from "./ResourceMarket";
 import {useRead,useAction} from "./resourceRead";
-import type {GearOp,ResourcePort} from "./resourcePort";
+import type {GearOp,ResourcePort,ResourceSummary,TownRead} from "./resourcePort";
 import {batchKey,batchName,money,qty,roman,tr} from "./resourceText";
 const list=(r:ItemRegistry,rows:readonly Batch[])=>rows.map(b=>batchName(r,b)+" "+qty(r,b.itemId,b.q)).join(", ");
 const cat=(s:string)=>s==="food"?L("Еда","Food"):s==="gear"?L("Экипировка","Equipment"):s==="consumer"?L("Быт","Household"):L("Материалы","Materials");
 export function ResourceStats({port}:{port:ResourcePort}){
- const d=useRead("town",()=>port.town(),port.revision.value),t=d.value,r=port.registry;
- if(!t)return <div class="rv-summary"><ReadNote error={d.failed} retry={d.reload}/></div>;
+ const [open,setOpen]=useState(false),last=useRef<ResourceSummary|null>(null);
+ const compact=!open&&!!port.summary;
+ const d=useRead<ResourceSummary|TownRead>(compact?"summary":"town",()=>compact?port.summary!():port.town(),port.revision.value),r=port.registry;
+ if(d.value)last.current={foodDays:d.value.foodDays,treasuryMinor:d.value.treasuryMinor};
+ const summary=last.current,t=d.value&&"stock" in d.value?d.value:null;
  const ids=["food","consumer","gear","raw"] as const;
- return <details class="rv-summary"><summary>{L("Снабжение","Supplies")} · {t.foodDays===null?L("еда не требуется","no food demand"):L("еды на ","food for ")+Math.floor(t.foodDays)+L(" дн."," d")} · {money(t.treasuryMinor)}</summary><div class="rv-book">
+ return <details class="rv-summary" onToggle={e=>setOpen(e.currentTarget.open)}><summary>{L("Снабжение","Supplies")}{summary&&" · "+(summary.foodDays===null?L("еда не требуется","no food demand"):L("еды на ","food for ")+Math.floor(summary.foodDays)+L(" дн."," d"))+" · "+money(summary.treasuryMinor)}{!summary&&d.failed&&L(" · Нет данных"," · Unavailable")}</summary>{open&&<div class="rv-book">{!t?<ReadNote error={d.failed} retry={d.reload}/>:<>
  {ids.map(k=>{const rows=t.stock.rows.filter(x=>{const c=r[x.itemId]?.category;return k==="raw"?c==="raw"||c==="intermediate":c===k});return <details key={k}><summary>{cat(k)} · {rows.length}</summary>{rows.length?<ul>{rows.map(b=><li key={b.itemId}>{list(r,[b])}</li>)}</ul>:<p>{L("Нет на складе.","Nothing in store.")}</p>}</details>})}
  {t.household&&<p>{L("Быт","Household")}: {tr(t.household)}</p>}{t.work&&<p>{L("Готовность к работе","Work readiness")}: {tr(t.work)}</p>}
  {!!t.supply?.length&&<p>{t.supply.map(s=>tr(s.name)+": "+s.used+"/"+s.capacity+" "+tr(s.unit)).join(" · ")}</p>}
  {!!t.stockDetails?.length&&<details><summary>{L("Партии и хранение","Batches and storage")}</summary><ul>{t.stockDetails.map((b,i)=><li key={i}>{list(r,[b])} · {tr(b.location)}</li>)}</ul></details>}
  {t.stock.truncated&&<p>{L("Показана часть запасов.","Showing part of the stock.")}</p>}
- <p>{L("В пути, не на складе","Incoming, not in store")}: {t.incoming.length?list(r,t.incoming):L("нет","none")}</p><p>{L("Свободная казна","Spendable treasury")}: {money(t.treasuryMinor)}</p></div></details>
+ <p>{L("В пути, не на складе","Incoming, not in store")}: {t.incoming.length?list(r,t.incoming):L("нет","none")}</p><p>{L("Свободная казна","Spendable treasury")}: {money(t.treasuryMinor)}</p></>}</div>}</details>
 }
 export function Diplomacy({port}:{port:ResourcePort}){
  const d=useRead(port.diplomacy?"diplomacy":"",()=>port.diplomacy!(),port.revision.value),a=useAction(),v=d.value;
