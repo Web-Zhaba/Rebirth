@@ -9,22 +9,27 @@ const peer="settlement.test.02";
 function detailedFixture() {
   const s=coreFixtureV5();
   s.world.settlements[peer]={id:peer,ownerId:"faction.test",cultureId:"culture.test",lngLat:[26,50],eraId:1,population:1,mode:"localRef",localRef:peer,revision:0};
-  Object.assign(s.sim,{records:{[TEST_PLAYER]:{settlementId:TEST_PLAYER},[peer]:{settlementId:peer}},roster:{7:{id:7}}});
+  Object.assign(s.sim,{body:{residents:{7:{id:7}}},economy:{version:1}});
+  s.sim.details={[peer]:{settlementId:peer,revision:0,gameMinutes:0,body:{residents:{9:{id:9}}},economy:{version:1},
+    ledger:{owners:{[peer+"/store/0"]:[{itemId:"food.grain",q:30}]},reservations:{}},
+    inventory:{version:2,pages:{0:{9:{version:2,entries:[{itemId:"food.grain",q:15}]}}}}}};
+
   s.sim.inventory.pages={"0":{"7":{version:2,entries:[{itemId:"food.grain",q:25}]}}};
   return s;
 }
 describe("integrator V5 validation context",()=>{
   it("checks raw local identities against candidate world, not a previous in-memory game",()=>{
     const policy:SaveV5Policy={...CORE_TEST_POLICY,localRef:(ref,id,sim,world)=>{
-      const r=rec(sim.records)&&sim.records[ref],town=rec(world.settlements)&&world.settlements[id];
+      const r=ref===TEST_PLAYER?sim:rec(sim.details)&&sim.details[ref],town=rec(world.settlements)&&world.settlements[id];
       return rec(r)&&r.settlementId===id&&rec(town)&&town.localRef===ref;
-    },resident:(id,sim)=>rec(sim.roster)&&Object.hasOwn(sim.roster,String(id)),
-    localExtension:(sim,world)=>rec(sim.records)&&rec(world.settlements)&&Object.keys(sim.records).every(id=>Object.hasOwn(world.settlements as object,id)),
-    worldExtension:(world,sim)=>rec(world.settlements)&&rec(sim.records)};
+    },resident:(id,sim)=>rec(sim.body)&&rec(sim.body.residents)&&Object.hasOwn(sim.body.residents,String(id)),
+    owner:(owner,sim)=>owner===sim.settlementId+"/store/0",
+    localExtension:(sim,world)=>rec(sim.body)&&rec(sim.body.residents)&&rec(world.settlements)&&typeof sim.settlementId==="string"&&Object.hasOwn(world.settlements,sim.settlementId),
+    worldExtension:(world,sim)=>rec(world.settlements)&&rec(sim.details)};
     const good=detailedFixture();
     expect(parseSaveV5(good,policy)).toEqual(good);
     const missing=detailedFixture();
-    delete (missing.sim as unknown as {records:Record<string,unknown>}).records[peer];
+    delete missing.sim.details![peer];
     expect(parseSaveV5(missing,policy)).toBeNull();
     const forged=detailedFixture();
     forged.sim.inventory.pages["0"]["8"]=forged.sim.inventory.pages["0"]["7"];

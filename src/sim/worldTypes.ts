@@ -24,4 +24,9 @@ export interface Shipment { id: string; from: SettlementId; to: SettlementId; ca
 export interface WorldState { canonVersion: typeof CANON_VERSION; seed: number; playerSettlementId: SettlementId; factions: Record<FactionId,FactionState>; settlements: Record<SettlementId,WorldSettlement>; territory: Record<string,TerritoryCell>; money: MoneyLedger; shipments: Record<string,Shipment>; day: number }
 export interface WorldView { canonVersion: typeof CANON_VERSION; day: number; playerSettlementId: SettlementId|null; markers: readonly Pick<WorldSettlement,"id"|"ownerId"|"cultureId"|"lngLat"|"eraId"|"population">[] }
 export interface LocalResourceState { settlementId: SettlementId; ledger: ItemLedgerState; inventory: InventoryV2; gameMinutes: number }
-export interface SaveV5 { version:5; city: City; sim: LocalResourceState; world: WorldState; roadHouses?: RoadHouses[] }
+// A detailed neighbor persists only here. WorldSettlement.localRef is a pointer to
+// this record, never another copy of its stock or resident bags.
+export interface LocalTownDetail extends LocalResourceState { revision:number; body:unknown; economy:unknown }
+export const MAX_LOCAL_DETAILS=64;
+export interface ResourceSaveState extends LocalResourceState { details?:Record<string,LocalTownDetail> }
+export interface SaveV5 { version:5; city: City; sim: ResourceSaveState; world: WorldState; roadHouses?: RoadHouses[] }

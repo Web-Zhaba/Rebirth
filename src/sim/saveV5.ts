@@ -1,7 +1,7 @@
 import type { ItemRegistry, ItemLedgerState } from "./itemTypes";
 import { cleanId, rec, uint } from "./itemLedger";
 import { validRowsV2, validInventoryV2 } from "./inventoryV2";
-import { CANON_VERSION, WORLD_CURRENCY, type SaveV5 } from "./worldTypes";
+import { CANON_VERSION, WORLD_CURRENCY, MAX_LOCAL_DETAILS, type SaveV5 } from "./worldTypes";
 import { isEraId } from "./epochDefs";
 import { parseCity } from "./saveChecks";
 
@@ -45,6 +45,18 @@ export function parseSaveV5(raw:unknown,p:SaveV5Policy): SaveV5|null {
   // as invalid so recovery keeps its original bytes rather than failing load.
   try {return checkSaveV5(raw,p);} catch {return null;}
 }
+const SETTLEMENT_FIELDS=["id","ownerId","cultureId","lngLat","eraId","population","mode"] as const;
+const LOCAL_FIELDS=["settlementId","ledger","inventory","gameMinutes"] as const;
+function noLegacyLocal(local:Record<string,unknown>):boolean {
+  const forbidden=["stock","stores","region","local","resources"];
+  if(forbidden.some(k=>k in local))return false;
+  // G validates the rest of the non-economic SimState, but not a second legacy economic authority.
+  if(local.body!==undefined){
+    const body=local.body;
+    if(!rec(body)||[...forbidden,"inventory","gameMinutes","ledger","details","economy"].some(k=>k in body))return false;
+  }
+  return true;
+}
 function checkSaveV5(raw:unknown,p:SaveV5Policy): SaveV5|null {
   if(!rec(raw)||!keysOnly(raw,["version","city","sim","world","roadHouses"])||raw.version!==5||!parseCity(raw.city)||!rec(raw.sim)||!rec(raw.world))return null;
   const s=raw.sim,w=raw.world;
@@ -52,28 +64,61 @@ function checkSaveV5(raw:unknown,p:SaveV5Policy): SaveV5|null {
   const money=w.money, balances=money.balances, localTown=w.playerSettlementId;
   if(!rec(balances)||Object.keys(balances).length>65536||money.currency!==WORLD_CURRENCY||Object.entries(balances).some(([id,value])=>!cleanId(id)||!uint(value)))return null;
   let total=0;for(const value of Object.values(balances)){total+=Number(value);if(!uint(total))return null;}
-  const fac=w.factions, towns=w.settlements, localRefs=new Set<string>();
+  const fac=w.factions,towns=w.settlements,localRefs=new Set<string>();
+  // Bound by the existing regional limit, not the global population. Keyed by canonical localRef.
+  const details=s.details===undefined?{}:s.details;
+  if(!rec(details)||!table(details,MAX_LOCAL_DETAILS,(d,ref)=>ref!==localTown&&cleanId(d.settlementId)&&d.settlementId!==localTown&&
+      uint(d.revision)&&rec(d.body)&&rec(d.economy)&&keysOnly(d,[...LOCAL_FIELDS,"revision","body","economy"])&&noLegacyLocal(d)))return null;
+  if(Object.keys(details).length&&!p.localExtension)return null;
+  let usedDetails=0;
+  // Structured clone (IDB) can preserve object aliases. Reject shared mutable directories
+  // even when one happens to be empty, so local and aggregate inventories cannot edit each other.
+  const authoritative=new WeakSet<object>();
+  function claim(o:object):boolean {if(authoritative.has(o))return false;authoritative.add(o);return true;}
+  function claimInventory(v:{pages:Record<string,Record<string,unknown>>}):boolean {
+    if(!claim(v)||!claim(v.pages))return false;
+    for(const page of Object.values(v.pages))if(!claim(page))return false;
+    return true;
+  }
+  function checkLocal(v:Record<string,unknown>,id:string,revision?:number):boolean {
+    if(v.settlementId!==id||!finite(v.gameMinutes)||v.gameMinutes<0||!noLegacyLocal(v)||
+       (revision!==undefined&&v.revision!==revision))return false;
+    if(!validInventoryV2(v.inventory,p.items,r=>p.resident(r,v))||!claimInventory(v.inventory)||
+       !validLedgerV2(v.ledger,p.items,owner=>{
+         const [settlement,kind,local,...rest]=owner.split("/");
+         return settlement===id&&["store","installed","service"].includes(kind)&&!!local&&rest.length===0&&p.owner(owner,v);
+       })||!claim(v.ledger)||!claim(v.ledger.owners)||!claim(v.ledger.reservations))return false;
+    // Keep active ledger arrays independent; all quantities are validated before extension checks.
+    for(const rows of Object.values(v.ledger.owners))if(!claim(rows))return false;
+    for(const ext of [v.body,v.economy])if(rec(ext)&&!claim(ext))return false;
+    if(rec(v.body))for(const field of ["residents","households","buildings"])if(rec(v.body[field])&&!claim(v.body[field]))return false;
+    return p.localExtension?p.localExtension(v,w):keysOnly(v,id===localTown?[...LOCAL_FIELDS,"details"]:LOCAL_FIELDS);
+  }
   if(!table(fac,512,(f,id)=>f.id===id&&p.canon("faction",id)&&typeof f.canonId==="string"&&p.canon("faction",f.canonId)&&cleanId(f.leaderId)&&p.canon("leader",f.leaderId)&&has(towns,f.capitalId)&&has(balances,f.treasuryAccountId)&&Array.isArray(f.institutions)&&f.institutions.length<=128&&f.institutions.every(cleanId)&&rec(f.doctrine)&&Object.keys(f.doctrine).length<=128&&Object.entries(f.doctrine).every(([k,v])=>cleanId(k)&&finite(v))))return null;
   if(!table(towns,4096,(t,id)=>{
-    if(t.id!==id||!(t.ownerId===null||has(fac,t.ownerId))||!cleanId(t.cultureId)||!p.canon("culture",t.cultureId)||!lngLat(t.lngLat)||!isEraId(t.eraId)||!uint(t.population)||"local" in t||"region" in t)return false;
-    if(t.mode==="aggregate")return !("localRef" in t)&&validRowsV2(t.batches,p.items,1024)&&(t.inventory===undefined||validInventoryV2(t.inventory,p.items,ordinal=>ordinal<=(t.population as number)));
-    if(t.mode!=="localRef"||"batches" in t||"inventory" in t||!cleanId(t.localRef)||localRefs.has(t.localRef)||!p.localRef(t.localRef,id,s,w)||!uint(t.revision))return false;
+    if(t.id!==id||!(t.ownerId===null||has(fac,t.ownerId))||!cleanId(t.cultureId)||!p.canon("culture",t.cultureId)||!lngLat(t.lngLat)||!isEraId(t.eraId)||!uint(t.population))return false;
+    if(t.mode==="aggregate")return keysOnly(t,[...SETTLEMENT_FIELDS,"batches","inventory"])&&validRowsV2(t.batches,p.items,1024)&&claim(t.batches)&&
+      (t.inventory===undefined||validInventoryV2(t.inventory,p.items,ordinal=>ordinal<=(t.population as number))&&claimInventory(t.inventory));
+    if(t.mode!=="localRef"||!keysOnly(t,[...SETTLEMENT_FIELDS,"localRef","revision"])||!cleanId(t.localRef)||localRefs.has(t.localRef)||!uint(t.revision))return false;
+    if(id===localTown){
+      if(t.localRef!==localTown||!checkLocal(s,id))return false;
+      if(s.revision!==undefined&&s.revision!==t.revision)return false;
+    }else{
+      const detail=Object.hasOwn(details,t.localRef)?details[t.localRef]:undefined;
+      if(!rec(detail)||!checkLocal(detail,id,t.revision))return false;
+      usedDetails++;
+    }
+    if(!p.localRef(t.localRef,id,s,w))return false;
     localRefs.add(t.localRef);return true;
-  })||!has(towns,localTown))return null;
+  })||!has(towns,localTown)||usedDetails!==Object.keys(details).length)return null;
   const player=towns[localTown];if(!rec(player)||player.mode!=="localRef"||!lngLat(player.lngLat)||!rec(raw.city)||player.lngLat[0]!==raw.city.lng||player.lngLat[1]!==raw.city.lat||!p.roster(Object.keys(fac),Object.keys(towns),w.seed))return null;
   if(!table(w.territory,100000,(c,k)=>c.cellId===k&&(c.ownerId===null||has(fac,c.ownerId))&&(c.sphereId===null||has(fac,c.sphereId))&&typeof c.contested==="boolean"))return null;
-  if(!table(w.shipments,4096,(j,k)=>(!!p.worldExtension || keysOnly(j,["id","from","to","cargo","payment","quoteMinor","status","remainingMinutes"]))&&j.id===k&&j.from!==j.to&&has(towns,j.from)&&has(towns,j.to)&&validRowsV2(j.cargo,p.items,256)&&j.cargo.length>0&&["money","barter"].some(v=>v===j.payment)&&uint(j.quoteMinor)&&["outbound","blocked","returning"].some(v=>v===j.status)&&finite(j.remainingMinutes)&&j.remainingMinutes>=0&&(j.payment==="money"?has(money.escrow,k):!has(money.escrow,k))))return null;
+  if(!table(w.shipments,4096,(j,k)=>(!!p.worldExtension || keysOnly(j,["id","from","to","cargo","payment","quoteMinor","status","remainingMinutes"]))&&j.id===k&&j.from!==j.to&&has(towns,j.from)&&has(towns,j.to)&&validRowsV2(j.cargo,p.items,256)&&j.cargo.length>0&&claim(j.cargo)&&(j.returnCargo===undefined||validRowsV2(j.returnCargo,p.items,256)&&claim(j.returnCargo))&&["money","barter"].some(v=>v===j.payment)&&uint(j.quoteMinor)&&["outbound","blocked","returning"].some(v=>v===j.status)&&finite(j.remainingMinutes)&&j.remainingMinutes>=0&&(j.payment==="money"?has(money.escrow,k):!has(money.escrow,k))))return null;
   if(!table(money.escrow,4096,(e,k)=>{
     if(!pos(e.minor)||!uint(total+=e.minor))return false;
     const sh=rec(w.shipments)?w.shipments[k]:null;return rec(sh)&&sh.payment==="money"&&pos(e.minor)&&e.minor===sh.quoteMinor&&e.payer!==e.payee&&has(balances,e.payer)&&has(balances,e.payee);
   }))return null;
-  if(!finite(s.gameMinutes)||s.gameMinutes<0||!validInventoryV2(s.inventory,p.items,id=>p.resident(id,s))||!validLedgerV2(s.ledger,p.items,id=>{
-    // Cargo and a resident bag have dedicated physical owners. Never mirror them in local stores.
-    const [settlement,kind,local,...rest]=id.split("/");return p.owner(id,s)&&settlement===localTown&&["store","installed","service"].includes(kind)&&!!local&&rest.length===0;
-  }))return null;
   if(p.worldExtension?!p.worldExtension(w,s):Object.keys(w).some(k=>!["canonVersion","seed","day","playerSettlementId","money","settlements","shipments","territory","factions"].includes(k)))return null;
-  if("stock" in s||"stores" in s||"region" in s)return null;
-  if(p.localExtension?!p.localExtension(s,w):Object.keys(s).some(k=>!["ledger","inventory","settlementId","gameMinutes"].includes(k)))return null;
   if(raw.roadHouses!==undefined&&(!Array.isArray(raw.roadHouses)||raw.roadHouses.length>65536||!raw.roadHouses.every(r=>rec(r)&&cleanId(r.template)&&typeof r.only==="boolean"&&Array.isArray(r.edges)&&r.edges.length<=65536&&r.edges.every(pos))))return null;
   return raw as unknown as SaveV5; // wholly validated above; retain approved extension fields verbatim
 }
