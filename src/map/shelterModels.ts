@@ -1,5 +1,6 @@
 import { cylinder, Mesh, PATTERN, rgb, type Model, type P3, type RGB, type XY } from "./modelGeometry";
 
+import type { StyleIdentity } from "../sim/cultureCatalog";
 const CANVAS = rgb("#c9a675");
 const CANVAS_SHADE = rgb("#ac8355");
 const HIDE = rgb("#8f6645");
@@ -7,7 +8,7 @@ const POLE = rgb("#63503a");
 const BOARD = rgb("#846446");
 const THATCH = rgb("#947c4d");
 
-export function buildShelterModel(ring: readonly XY[], height: number, kind: string): Model {
+export function buildShelterModel(ring: readonly XY[], height: number, kind: string, style?:StyleIdentity|null): Model {
   const [a, b, d] = [ring[0], ring[1], ring[3]];
   const width = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const depth = Math.hypot(d[0] - a[0], d[1] - a[1]);
@@ -20,9 +21,9 @@ export function buildShelterModel(ring: readonly XY[], height: number, kind: str
     mesh.flat(a, b, c, color);
     mesh.flat(a, c, d, color);
   };
-  if (kind === "leanTo") {
-    const back = 0.62, front = height - 0.1;
-    face([-w,-l,height], [w,-l,height], [w,l,back + 0.1], [-w,l,back + 0.1], THATCH);
+  if(style?.climate==="humid-hot"||style?.climate==="dry-hot"||kind==="leanTo"&&style?.climate!=="cold") {
+    const back = style?.climate==="dry-hot"?height-.37:style?.climate==="humid-hot"?height*.58:.62, front = height - 0.1;
+    face([-w,-l,height], [w,-l,height], [w,l,back + 0.1], [-w,l,back + 0.1], style?rgb(style.token.roof):THATCH);
     mesh.wall([w,l], [-w,l], 0, 0, back, back, [0,1,0], BOARD, 0, width, width, 0, PATTERN.boards);
     for (const x of [-w + 0.12, w - 0.12]) {
       cylinder(mesh, [x,-l,0], [x,-l,front], 0.075, POLE, POLE, 6);
@@ -37,7 +38,7 @@ export function buildShelterModel(ring: readonly XY[], height: number, kind: str
     const rise = height - 0.09;
     const flap = 0.58;
     face([-w,-l,0.06], [0,-l,rise], [0,l,rise], [-w,l,0.06], CANVAS_SHADE);
-    face([0,-l,rise], [w,-l,0.06], [w,l,0.06], [0,l,rise], CANVAS);
+    face([0,-l,rise], [w,-l,0.06], [w,l,0.06], [0,l,rise], style?rgb(style.token.wall):CANVAS);
     mesh.flat([-w,l,0.06], [w,l,0.06], [0,l,rise], HIDE, undefined, [0,1,0]);
     mesh.flat([-w,-l,0.06], [-flap,-l,0.09], [0,-l,rise], CANVAS, undefined, [0,-1,0]);
     mesh.flat([flap,-l,0.09], [w,-l,0.06], [0,-l,rise], CANVAS_SHADE, undefined, [0,-1,0]);

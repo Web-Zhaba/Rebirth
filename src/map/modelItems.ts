@@ -1,3 +1,4 @@
+import { styleFromId } from "../sim/cultureCatalog";
 import { signal } from "@preact/signals";
 import { BUILDINGS } from "../sim/buildings";
 import type { FlagDesign } from "../sim/heraldry";
@@ -29,6 +30,8 @@ const PROGRESS_STEPS = 24; // progress < 1 is quantised, so a slowly growing sit
 // - junction: the apron where built chains meet (roadJunctions.ts); ring is the node, `junction` its arms, kind the
 //   dominant arm's RoadKind.
 export interface ModelItem {
+  styleId?: string;
+  lod?: "far";
   id: string | number;
   ring: XY[];
   height: number;
@@ -106,11 +109,11 @@ export function modelOf(it: ModelItem): Model {
   // the road items always give a junction item its arms; the style alone cannot carry them
   if (it.style === "approach") return approachMesh(it.ring);
   if (it.style === "junction") return buildJunctionModel(it.junction!);
-  if (it.style === "shelter") return buildShelterModel(it.ring, it.height, it.kind);
+  if (it.style === "shelter") return buildShelterModel(it.ring, it.height, it.kind, styleFromId(it.styleId));
   if (it.style === "road") return buildRoadModel(it.ring, isRoadKind(it.kind) ? it.kind : "path", { start: it.ends?.[0], end: it.ends?.[1] });
   if (it.progress < 1) return buildScaffold(it.ring, it.height, it.progress);
   if (it.style === "heritage") return buildHeritageModel(it.ring, it.height, it.kind);
-  return buildTownModel(it.ring, it.height, it.kind, { level: it.level, front: it.front, tint: it.tint || null, upgrading: it.upgrading, flag: it.flag });
+  return buildTownModel(it.ring, it.height, it.kind, { culture: styleFromId(it.styleId), lod: it.lod, level: it.level, front: it.front, tint: it.tint || null, upgrading: it.upgrading, flag: it.flag });
 }
 
 // A chimney top of a finished building (Model.smoke), town-local metres with the ground under it: where the smoke
@@ -152,7 +155,7 @@ export const keyOf = (it: ModelItem, p: number, k: number): string => {
   if (it.style === "junction") return `junction|${it.junction ? armKey(it.junction) : ""}|${ring}`;
   if (p < 1) return `site|${it.height}|${p}|${ring}`;
   const f = it.front ? `${it.front[0].toFixed(3)},${it.front[1].toFixed(3)}` : "";
-  return `${it.style}|${it.kind}|${it.height}|${it.level ?? 1}|${f}|${it.tint ?? ""}|${it.upgrading ? 1 : 0}|${lampOf(it)}|${it.flag ? JSON.stringify(it.flag) : ""}|${ring}`;
+  return `${it.style}|${it.styleId?it.styleId+"|"+(it.lod??"near")+"|":""}${it.kind}|${it.height}|${it.level ?? 1}|${f}|${it.tint ?? ""}|${it.upgrading ? 1 : 0}|${lampOf(it)}|${it.flag ? JSON.stringify(it.flag) : ""}|${ring}`;
 };
 
 

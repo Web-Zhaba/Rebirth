@@ -1,5 +1,6 @@
 import type { Engine } from "../../engine/engine";
 import { TownMesh, type TownMeshData } from "../../engine/scene/townMesh";
+import { frozenStyleId } from "../../sim/cultureCatalog";
 import { state } from "../../simClient";
 import { makeFrame, type Frame } from "../../world/frame";
 import { facadeDirection } from "../../buildings/facade";
@@ -16,7 +17,7 @@ export function neighborItems(scene:NonNullable<Neighbor["scene"]>):ModelItem[]{
   const out:ModelItem[]=[];
   for(const b of Object.values(scene.buildings)){
     if(b.state==="planned")continue;
-    out.push({id:b.id,kind:b.template,style:"town",ring:b.footprint,front:facadeDirection(b),height:b.height,level:b.level,progress:b.state==="active"?1:Math.min(.99,b.done/Math.max(1,b.labor))});
+    out.push({id:b.id,kind:b.template,style:"town",styleId:frozenStyleId(b),ring:b.footprint,front:facadeDirection(b),height:b.height,level:b.level,progress:b.state==="active"?1:Math.min(.99,b.done/Math.max(1,b.labor))});
   }
   const g=scene.roads, built=(e:typeof g.edges[number])=>e.done>=e.labor;
   const joined=connectedRoadNodes(g,built);
@@ -46,7 +47,9 @@ export function attachNeighborTowns<P>(engine:Engine, town:TownMesh, projector:(
     const key=[n.id,n.lng,n.lat].join(",");
     if(key!==current){clear();current=key;}
     const items=neighborItems(scene);
-    const geom=JSON.stringify(items.map(i=>[i.id,i.kind,i.level,i.height,Math.round(i.progress*24),i.ring]));
+    const far=engine.metersPerPixel()>1.4;
+    if(far)for(const it of items)if(it.styleId)it.lod="far";
+    const geom=JSON.stringify(items.map(i=>[i.id,i.styleId,i.lod,i.kind,i.level,i.height,Math.round(i.progress*24),i.ring]));
     if(last===geom&&!seat.finer())return;
     const points=coverOf(items).map(([x,y])=>tf.toLngLat(x,y));
     seat.cover(points.map(([lng,lat])=>[lat,lng]));

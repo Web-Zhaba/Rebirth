@@ -1,3 +1,4 @@
+import { frozenStyleId } from "../../sim/cultureCatalog";
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import { fireMaterial } from "../../sim/fireSpread";
 import { BUILDINGS } from "../../sim/buildings";
@@ -110,7 +111,7 @@ export const buildingItems: ReadonlySignal<ModelItem[]> = computed(() => {
     }
     const item: ModelItem = heritage
       ? { id: b.id, ring: b.footprint, height: b.height, kind: foundations.get(b.foundationId!)?.cls ?? "", progress, style: "heritage", lamp }
-      : { id: b.id, ring: b.footprint, height: b.height, kind: b.template, progress, style: "town", level: b.level, front: facadeDirection(b), tint: key.tint, upgrading: !!b.upgrade, lamp, flag: flies };
+      : { id: b.id, ring: b.footprint, height: b.height, kind: b.template, progress, style: "town", styleId: frozenStyleId(b), level: b.level, front: facadeDirection(b), tint: key.tint, upgrading: !!b.upgrade, lamp, flag: flies };
     if (b.durability !== undefined && b.durability < 100) {
       // The low byte keeps the fire-scar encoding. Six extra bits carry separate weathered patina.
       const material = fireMaterial(b);

@@ -1,3 +1,5 @@
+import { cultureBody, cultureRelief } from "./culturalForm";
+import type { StyleIdentity } from "../sim/cultureCatalog";
 import { edgeFrame, frontEdge } from "../buildings/facade";
 export { edgeFrame, frontEdge } from "../buildings/facade";
 import { band, cornerPosts, cylinder, DOOR, GATE, Mesh, offsetRing, PATTERN, pointInRing, prism, revolve, rgb, ROOF_FAC, roofOf, roofSurface, shade, shiftRoof, signedArea, square, triangulate, type Model, type RGB, type Roof, type RoofShape, type Tri, type XY } from "./modelGeometry";
@@ -9,6 +11,8 @@ import type { FlagDesign } from "../sim/heraldry";
 // Everything is in the lot's box frame (map/modelGeometry.ts framed): u along the lot, v across it.
 
 export interface TownOptions {
+  culture?: StyleIdentity | null;
+  lod?: "far";
   flag?: FlagDesign;
   seed?: number; // default: from the ring
   level?: number; // 2: a rebuilt house, a floor higher
@@ -165,9 +169,21 @@ export function addDoorEntry(c: Ctx, o: EntryOpts): void {
 // Walls, plinth and roof (with its overhang and fascia) of a closed building, a step at its door; returns the roof.
 export function body(c: Ctx, b: Body): Roof {
   const { mesh, uv } = c;
+  const style=c.opts.culture;
+  if(style)b=cultureBody(c,b,style);
+  const raised=style?.climate==="humid-hot"&&b.doorPat-b.pat===DOOR;
+  if(style?.materialProfileId==="earth"){mesh.m.plinthEarth=true;mesh.m.plinthColor=c.tint??b.wall;}
   const wall = c.tint ?? b.wall, roofC = c.tint ? mix(b.roofC, c.tint, 0.45) : b.roofC;
   const roof = shiftRoof(roofOf(b.roof, c.hl, c.hw, b.rise), c.cu, c.cv);
-  band(mesh, uv, b.eaves, roof, 0, null, wall, b.pat, b.eaves, c.door, b.doorPat);
+  band(mesh, uv, b.eaves, roof, 0, null, wall, b.pat, b.eaves, c.door, b.doorPat,raised?.36:0);
+  if(raised){
+    const legs=offsetRing(uv,-.16)??uv;
+    for(const [x,y] of legs)prism(mesh,square(x,y,.23),0,.38,shade(wall,.77),wall);
+    const floor=roofOf("flat",c.hl,c.hw,0);
+    band(mesh,uv,.38,floor,0,-.06,shade(wall,.72),PATTERN.plain,0);
+    roofSurface(mesh,c.tris,.38,floor,wall,[0,0,0,PATTERN.plain]);
+    if(c.door>=0)addDoorEntry(c,{halfWidth:.68,depth:.5,topZ:.35,tread:shade(wall,.87),side:shade(wall,.7),kind:"step"});
+  }
   if (b.plinth) {
     const baseStone = pick(c, TOWN_COLORS.stone);
     const stoneCol = c.tint ? mix(baseStone, c.tint, 0.25) : baseStone;
@@ -179,6 +195,7 @@ export function body(c: Ctx, b: Body): Roof {
     addDoorEntry(c, { halfWidth: 0.68, depth: 0.45, topZ: 0.1, tread: shade(stone, 1.12), side: shade(stone, 0.92), kind: "step" });
   }
   eavesRoof(c, roof, b.eaves, b.overhang, roofC);
+  if(style)cultureRelief(c,b,roof,style);
   return roof;
 }
 

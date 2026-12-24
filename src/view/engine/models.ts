@@ -68,6 +68,7 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
   let originKey = "";
   let streetLamps: StreetLamp[] = [];
   let dirty = true;
+  let culturalFar=false,hasStyled=false;
   let wait = 0;
   let ruinsDirty = true;
   let ruinsWait = 0;
@@ -76,7 +77,7 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
   const ruinsSeat = new GroundSeat(engine);
 
   effect(() => {
-    void items.value;
+    hasStyled=items.value.some(it=>!!it.styleId);
     void frame.value;
     dirty = true;
   });
@@ -150,7 +151,8 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
     const finishes: { at: number; pack: Pack }[] = [];
     const workSpots = new Map<number, readonly WorkSpot[]>();
     const seatAt = (x: number, y: number) => ground(x, y) ?? 0;
-    for (const it of list) {
+    for (const raw of list) {
+      const it=raw.styleId&&culturalFar?{...raw,lod:"far" as const}:raw;
       const p = it.style === "road" ? 1 : quantise(it.progress);
       const k = keyOf(it, p, EXAGGERATION);
       used.add(k);
@@ -199,6 +201,8 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
 
   engine.onBeforeFrame(() => {
     const tf = frame.peek();
+    if(hasStyled){const mpp=engine.metersPerPixel();const far=culturalFar?mpp>1.0:mpp>1.7;
+      if(far!==culturalFar){culturalFar=far;dirty=true;wait=0;}}
     // Finer ground under the town than it was seated on (pages still streaming at the first build): seat it again.
     if (!dirty && wait-- <= 0) {
       wait = RETRY_FRAMES;

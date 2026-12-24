@@ -1,5 +1,6 @@
-import { clamp, clipPoly, cylinder, PATTERN, prism, pyramid, revolve, rgb, shade, signedArea, square, type XY } from "../../map/modelGeometry";
+import { clamp, clipPoly, cylinder, DOOR, PATTERN, prism, pyramid, revolve, rgb, shade, signedArea, square, type XY } from "../../map/modelGeometry";
 import { type Ctx, pick, mix, ccw, body, splitLot, part, frameOf, slabIn, up, type TownModel } from "../../map/townKit";
+import { publicCourt } from "./cultureCourt";
 import { flagShapes } from "../../sim/heraldry";
 import { TOWN_COLORS } from "../../ui/palette";
 
@@ -52,6 +53,10 @@ function townHall(c: Ctx): void {
   const wall = c.tint ?? base, roofC = c.tint ? mix(roofBase, c.tint, 0.45) : roofBase;
   const eaves = clamp(c.height * 0.62, 4.6, 6.2);
   const rise = clamp(Math.min(h.hw, h.hl) * 2 * 0.22, 1.2, 2.6);
+  if(c.opts.culture){
+    body(h,{eaves,roof:"hip",rise,overhang:.5,wall:base,roofC:roofBase,pat:PATTERN.hall,doorPat:PATTERN.hall+DOOR,plinth:true});
+    publicCourt(c,H,Y.D,c.opts.culture);
+  }else{
   body(h, { eaves, roof: "hip", rise, overhang: 0.6, wall: base, roofC: roofBase, pat: PATTERN.hall, doorPat: PATTERN.hall, plinth: true });
   // The tower is as wide as it takes to hide the windows of the hall it stands over: they sit every 3 m, centred on the wall.
   const nw = H.L >= 2.7 ? Math.floor((H.L - 2.7) / 3) + 1 : 0;
@@ -107,6 +112,7 @@ function townHall(c: Ctx): void {
   slabIn(c, H, -0.7, 0.7, front - 0.09, front - 0.05, 0, 2.35, shade(wood, 0.55), shade(wood, 0.55), PATTERN.boards);
   slabIn(c, H, -(tw - 0.2), tw - 0.2, front - 0.9, front, 0, 0.22, shade(stone, 1.15), shade(stone, 1.25));
   slabIn(c, H, -(tw + 0.2), tw + 0.2, front - 1.5, front - 0.9, 0, 0.11, shade(stone, 1.15), shade(stone, 1.25));
+  }
   // the square: paving, a flagpole with a flag, a notice board with notes
   const pave = shade(stone, 1.2);
   slabIn(c, Y, -Y.L / 2 + 0.3, Y.L / 2 - 0.3, 0.2, Y.D, 0, 0.04, pave, pave);

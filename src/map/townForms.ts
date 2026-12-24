@@ -28,14 +28,15 @@ export function cabin(c: Ctx, look: CabinLook = {}): void {
   const rise = clamp(wid * range(c, p0, p1), 1.2, 4.5);
   const wall = pick(c, plastered ? TOWN_COLORS.plaster : TOWN_COLORS.logs);
   const pat = plastered ? PATTERN.hall : PATTERN.cabin;
-  const hasPorch = !look.atDoor && c.door >= 0 && eaves >= 2.4 && c.r() < 0.45 && edgeFrame(c.uv, c.door).len >= 3;
+  const hasPorch = !c.opts.culture && !look.atDoor && c.door >= 0 && eaves >= 2.4 && c.r() < 0.45 && edgeFrame(c.uv, c.door).len >= 3;
   const r = body(c, { eaves, roof, rise, overhang: range(c, 0.35, 0.6), wall, roofC: pick(c, roofPalette(c, wid < 6)), pat, doorPat: pat + DOOR, plinth: true, noStep: hasPorch });
   // the logs' ends stand out of the corners as posts resting on the stone plinth
-  const corners = plastered ? null : offsetRing(c.uv, 0.13);
+  const corners = plastered || (c.opts.culture && (c.opts.culture.materialProfileId !== "timber" || c.opts.culture.token.motif !== "carving" || c.opts.culture.climate === "dry-hot" || c.opts.culture.climate === "humid-hot")) ? null : offsetRing(c.uv, 0.13);
   if (corners) cornerPosts(c.mesh, corners, eaves - 0.4, shade(c.tint ?? wall, 0.8), 0.3, PLINTH_H);
   const brick = pick(c, TOWN_COLORS.stone);
   const fu = range(c, -0.3, 0.3) * c.hl, fv = (c.r() < 0.5 ? 0.2 : -0.2) * c.hw;
-  if (look.twoChimneys) {
+  if(c.opts.culture?.climate==="humid-hot"||c.opts.culture?.climate==="dry-hot"){ /* Open, ventilated dwelling */ }
+  else if (look.twoChimneys) {
     chimney(c, r, eaves, eaves + rise + 0.5, fu, fv, 0.7, brick);
     chimney(c, r, eaves, eaves + rise + 0.5, -fu, -fv, 0.7, brick);
   } else if (c.r() < 0.85) chimney(c, r, eaves, eaves + rise + 0.5, fu, fv, 0.6, brick);

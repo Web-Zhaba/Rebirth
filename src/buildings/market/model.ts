@@ -1,4 +1,4 @@
-import { PATTERN, prism, shade, square } from "../../map/modelGeometry";
+import { PATTERN, prism, rgb, shade, square } from "../../map/modelGeometry";
 import { type Ctx, pick, range, rect, barrel, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
 
@@ -17,15 +17,17 @@ function market(c: Ctx): void {
     for (let k = 0; k < cols; k++) {
       const cu = stallU(k), back = side * (c.hw - 0.3), front = side * frontV;
       const hw = sw / 2 - 0.25;
-      const stripeA = pick(c, TOWN_COLORS.goods), stripeB = pick(c, TOWN_COLORS.trim);
+      const style=c.opts.culture;
+      const stripeA = style?rgb(style.token.accent):pick(c, TOWN_COLORS.goods), stripeB = style?rgb(style.token.wall):pick(c, TOWN_COLORS.trim);
+      const top=style?.climate==="cold"?2.95:style?.climate==="dry-hot"?2.2:2.5;
       const n = 4;
       for (let s = 0; s < n; s++) {
         const u0 = cu - hw + (2 * hw * s) / n, u1 = cu - hw + (2 * hw * (s + 1)) / n;
         const col = s % 2 ? stripeA : stripeB;
-        c.mesh.flat([u0, back, 2.5], [u1, back, 2.5], [u1, front - side * 0.3, 2.0], col);
-        c.mesh.flat([u0, back, 2.5], [u1, front - side * 0.3, 2.0], [u0, front - side * 0.3, 2.0], col);
+        c.mesh.flat([u0, back, top], [u1, back, top], [u1, front - side * 0.3, 2.0], col);
+        c.mesh.flat([u0, back, top], [u1, front - side * 0.3, 2.0], [u0, front - side * 0.3, 2.0], col);
       }
-      for (const u of [cu - hw, cu + hw]) for (const [v, z] of [[back, 2.5], [front - side * 0.3, 2.0]] as const) prism(c.mesh, square(u, v, 0.1), 0, z, wood, wood);
+      for (const u of [cu - hw, cu + hw]) for (const [v, z] of [[back, top], [front - side * 0.3, 2.0]] as const) prism(c.mesh, square(u, v, 0.1), 0, z, wood, wood);
       const counter = rect(cu - hw + 0.1, Math.min(front, front + side * 0.7), cu + hw - 0.1, Math.max(front, front + side * 0.7));
       prism(c.mesh, counter, 0, 0.9, wood, shade(wood, 1.1), PATTERN.boards);
       for (const du of [-0.6, 0, 0.6]) if (Math.abs(du) < hw - 0.2 && c.r() < 0.8) prism(c.mesh, square(cu + du, front + side * 0.35, 0.38), 0.9, 0.9 + range(c, 0.15, 0.35), pick(c, TOWN_COLORS.goods), pick(c, TOWN_COLORS.goods));
