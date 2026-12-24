@@ -52,13 +52,13 @@ async function run() {
         const cover = {cumulus:0.52,"cumulus-motion":0.52,"ground-cumulus":0.52,"ground-motion":0.52,stratus:0.73,cirrus:0.25,storm:0.95,sunset:0.52,night:0.52}[scene];
         const typ = scene==="stratus"?0.1:0.9;
         Object.assign(window.engineWeather.override,{snowpack:0,ice:0,snowing:false,precip:scene==="storm"?2:0,wind:8,cloudCover:cover,cloudType:cover===undefined?undefined:typ,cloudTime:scene.endsWith("-motion")?120:0,thunder:scene==="storm"?1:0,flash:0});
-        window.cloudBenchPin.gameMinutes = scene==="sunset"?710:scene==="night"?1080:360;
+        window.cloudBenchPin.gameMinutes = scene==="sunset"?875:scene==="night"?1080:360;
         // The player-eye camera is the same state used by firstPerson.ts.
         const offPose = engine.onBeforeFrame(()=> {
-          if (fp) Object.assign(engine.state,{eyeAnchor:true,lat,lng,h:(engine.groundAt(lat,lng)??180)+2.5,distance:10,pitch:108,fovY:65,heading:scene==="sunset" ? 270 : 120});
+          if (fp) Object.assign(engine.state,{eyeAnchor:true,lat,lng,h:(engine.groundAt(lat,lng)??180)+2.5,distance:10,pitch:108,fovY:65,heading:scene==="sunset" ? 307 : 120});
           else { delete engine.state.eyeAnchor; engine.state.fovY=36.87; view.jumpTo(pose); }
         });
-        const metrics=await b.run(()=>null,{warm:scene==="natural"?7000:2000,ms:1800});
+        const metrics=await b.run(()=>null,{warm:scene==="natural"||scene==="sunset"?7000:2000,ms:1800});
         offPose();
         const image=await new Promise(resolve=>{const off=engine.onFrame(()=>{off();resolve(engine.canvas.toDataURL());});});
         return {metrics,image,pose:view.camera(),stats:engine.terrain.stats};
