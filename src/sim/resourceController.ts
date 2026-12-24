@@ -8,24 +8,22 @@ import {applyCmd} from "./commands";
 import {parseCity} from "./saveChecks";
 import {seatActive} from "./government";
 import {isFlagDesign} from "./heraldry";
-import {surveyFoundSite,surveyCanonicalRegion} from "./canonRegionSurvey";
+import {surveyFoundSite,surveyCanonicalRegion,canonicalCorridorCandidates,surveyAggregateCorridor,validAggregateCorridor,type CertifiedAggregateCorridor} from "./canonRegionSurvey";
 import {foundingPreview} from "./worldSeed";
 import {cellsInBounds} from "./worldTerritory";
-import {createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceGameView,rebaseResourceView,syncLocalWorld,resourceTownRead,advanceResourceTo,acceptResourceSurvey,type ResourceRuntime} from "./resourceRuntime";
+import {createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceGameView,rebaseResourceView,syncLocalWorld,resourceTownRead,advanceResourceTo,advanceResourceStep,acceptResourceSurvey,type ResourceRuntime} from "./resourceRuntime";
 import {resourceMarketRead,quoteResourceOrder,dispatchResourceOrder,recallResourceOrder,resourceDiplomacyRead,offerResourceTreaty,decideResourceTreaty,type ResourceMarketRuntime} from "./resourceMarketRuntime";
 import type {Region} from "./region";
 import type {Pace} from "./clock";
 import {resettleShelterJobs} from "./people";
 import {rec} from "./itemLedger";
-import {resourceShelters} from "./resourceStyle";
+import {resourceShelters,physicalStyle} from "./resourceStyle";
+import {stageResourceCommand,resourceBagRead,resourceWorkRead,resourceTechRead,type ResourceDirectCommand} from "./resourceCommands";
 
 type Reply={ok:true}|{ok:false;reason:string};
 type LegacyStage={ok:true;view:SaveV4;result:Extract<CmdOutcome,{ok:true}>}|{ok:false;reason:string};
 export type ResourceLoader={kind:"missing"|"legacy";legacy:boolean}|{kind:"invalid"|"future";raw:unknown}|{kind:"loaded";view:SaveV4};
 const failed=(reason:string)=>({ok:false,reason} as const);
-// Until B's full port arrives, never call a V4 resource-writing command.
-// The audited geometric operations below only place plans or alter priorities.
-const currentPure=new Set<Cmd["type"]>(["addRoad","removeRoad","upgradeRoad","addField","removeField","addClearing","removeClearing","placeBuilding","placeOnFoundation","placeStroke","cancelStroke","digFoundation","digStreet","setExhibition","arrangeExhibitions","setPriority","callToloka","setSchedule","setFireResponse","setFireDepotRadius","setFirePriority","setRations","setAdultSchool","chooseHead","setGovForm","setTerm","nameStall","setJobPriority","setStaff","addArticles","recordFinds"]);
 export class ResourceController {
   private game:ResourceRuntime|null=null;
   private virgin:ResourceRuntime["world"]|null=null;
@@ -89,11 +87,47 @@ export class ResourceController {
   survey(view:SaveV4):Promise<Region>{
     const r=this.rebase(view);return this.surveyRegion(r.world,r.city,r.home,r.region);
   }
+  corridorDue(view:SaveV4):boolean{
+    const r=this.rebase(view);
+    return (r.aggregateCorridors?.length??0)<128&&(r.lastCorridorDay===undefined||r.world.day-r.lastCorridorDay>=7);
+  }
+  async probeCorridor(view:SaveV4):Promise<{day:number;next:number;proof?:CertifiedAggregateCorridor}>{
+    const r=this.rebase(view),all=canonicalCorridorCandidates(r.world).filter(c=>!r.aggregateCorridors?.some(p=>p.id===c.id));
+    const i=all.length?(r.corridorCursor??0)%all.length:0,c=all[i];
+    return {day:r.world.day,next:i+1,...(c&&{proof:await surveyAggregateCorridor(r.world,c.a,c.b)})};
+  }
+  async acceptCorridor(view:SaveV4,r:{day:number;next:number;proof?:CertifiedAggregateCorridor}):Promise<SaveV4>{
+    const base=this.rebase(view),proof=r.proof,old=base.aggregateCorridors??[];
+    const candidate={...base,corridorCursor:r.next,lastCorridorDay:r.day,aggregateCorridors:proof&&validAggregateCorridor(base.world,proof)&&!old.some(p=>p.id===proof.id)?[...old,proof]:old};
+    await this.session.put(packResourceGame(candidate));return this.update(candidate);
+  }
   async acceptSurvey(view:SaveV4,result:Region):Promise<SaveV4>{
     const candidate=acceptResourceSurvey(this.rebase(view),result);
     await this.session.put(packResourceGame(candidate));return this.update(candidate);
   }
-  async legacyCommand(view:SaveV4,cmd:Cmd):Promise<LegacyStage>{
+  private stage(base:ResourceRuntime,cmd:Cmd|ResourceDirectCommand,fpEnabled=false):{ok:true;runtime:ResourceRuntime;result:Extract<CmdOutcome,{ok:true}>}|{ok:false;reason:string}{
+    let advanced=base;
+    const style=physicalStyle(base.player,base.home,base.world.settlements[base.player.settlementId]);
+    const staged=stageResourceCommand(base.player,base.home,cmd,{...style,firstPersonEnabled:fpEnabled,roadHouses:base.roadHouses,
+      stepSleep:(resource,town)=>{
+        advanced=advanceResourceStep({...advanced,player:resource,home:town},0,true);
+        return {resources:advanced.player,sim:advanced.home};
+      }});
+    let result:CmdOutcome,player:ResourceRuntime["player"];
+    if(staged.handled){
+      if(!staged.ok)return staged;
+      result=staged;player=staged.resources;
+    }else{
+      result=applyCmd(base.home,cmd as Cmd,base.roadHouses,fpEnabled);
+      if(!result.ok)return result;
+      if(JSON.stringify(result.sim.stock)!==JSON.stringify(base.home.stock)||result.sim.inventory!==undefined||Object.keys(result.sim.stores).length)return failed("legacy-resource-write");
+      player=structuredClone(base.player);
+    }
+    const home=resourceShelters(player,base.home,resettleShelterJobs(result.sim),advanced.world.settlements[player.settlementId]);
+    const runtime=syncLocalWorld({...advanced,home,player,...(result.roads&&{roadHouses:result.roadHouses})});
+    return {ok:true,runtime,result};
+  }
+  async legacyCommand(view:SaveV4,cmd:Cmd,fpEnabled=false):Promise<LegacyStage>{
     const base=this.rebase(view);
     if(!rec(cmd)||typeof cmd.type!=="string")return failed("bad-request");
     if(cmd.type==="setCityIdentity"){
@@ -104,17 +138,10 @@ export class ResourceController {
       try{await this.session.put(packResourceGame(next));}catch{return failed("save-failed");}
       return {ok:true,view:this.update(next),result:{ok:true,sim:next.home}};
     }
-    if(!currentPure.has(cmd.type))return failed("unsupported-resource-command");
-    const result=applyCmd(base.home,cmd,base.roadHouses,false);
-    if(!result.ok)return result;
-    // The audited rule set above may only change geometry/jobs/research metadata,
-    // never mutate a shadow scalar stock into an apparent paid material event.
-    if(JSON.stringify(result.sim.stock)!==JSON.stringify(base.home.stock)||result.sim.inventory!==undefined||Object.keys(result.sim.stores).length)return failed("legacy-resource-write");
-    const player=structuredClone(base.player);
-    const home=resourceShelters(player,base.home,resettleShelterJobs(result.sim),base.world.settlements[player.settlementId]);
-    const changed=syncLocalWorld({...base,home,player,...(result.roads&&{roadHouses:result.roadHouses})});
-    try{await this.session.put(packResourceGame(changed));}catch{return failed("save-failed");}
-    return {ok:true,view:this.update(changed),result};
+    const staged=this.stage(base,cmd,fpEnabled);
+    if(!staged.ok)return staged;
+    try{await this.session.put(packResourceGame(staged.runtime));}catch{return failed("save-failed");}
+    return {ok:true,view:this.update(staged.runtime),result:staged.result};
   }
   async request(req:ResourceRequest,view:SaveV4|null):Promise<{data:unknown;view?:SaveV4}>{
     if(!rec(req)||typeof req.kind!=="string")throw Error("Invalid resource request");
@@ -127,6 +154,15 @@ export class ResourceController {
     if(req.kind==="market")return {data:resourceMarketRead(r,req.partnerId)};
     if(req.kind==="quote")return {data:quoteResourceOrder(r,req.order)};
     if(req.kind==="diplomacy")return {data:resourceDiplomacyRead(r)};
+    if(req.kind==="bag")return {data:resourceBagRead(r.player,r.home,req.id)};
+    if(req.kind==="workplace")return {data:resourceWorkRead(r.player,r.home,req.id)};
+    if(req.kind==="technology")return {data:resourceTechRead(r.player,r.home)};
+    const direct:ResourceDirectCommand|undefined=req.kind==="gear"?{type:"resourceGear",op:req.op}:req.kind==="setWork"?{type:"resourceWork",id:req.id,recipeId:req.recipeId,quality:req.quality,mode:req.mode}:req.kind==="research"?{type:"resourceResearch",id:req.id}:undefined;
+    if(direct){
+      const staged=this.stage(r,direct);if(!staged.ok)return {data:staged};
+      try{await this.session.put(packResourceGame(staged.runtime));}catch{return {data:failed("save-failed")};}
+      return {data:{ok:true},view:this.update(staged.runtime)};
+    }
     let market:ReturnType<typeof dispatchResourceOrder>|undefined;
     if(req.kind==="dispatch")market=dispatchResourceOrder(r,req.order);
     else if(req.kind==="recall")market=recallResourceOrder(r,req.id);

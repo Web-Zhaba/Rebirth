@@ -121,6 +121,7 @@ export class Handler {
   private enriching: Promise<void> | null = null;
   private survey: Promise<void> | null = null;
   private regionTask: Promise<void> | null = null;
+  private corridorTask:Promise<void>|null=null;
   private regionInputs: SurveyInput[] | null = null;
   private replayFrom=0;
   private regionCheckpoint: SaveV4 | null = null;
@@ -170,7 +171,7 @@ export class Handler {
   }
 
   private surveyRegion(restored?:SurveyInput[]): void {
-    if(this.resourceController){this.surveyResourceRegion();return;}
+    if(this.resourceController){this.surveyResourceRegion();this.surveyResourceCorridor();return;}
     const city = this.save?.city;
     const survey = this.regionSurvey;
     const existing = this.save?.sim.region;
@@ -251,6 +252,20 @@ export class Handler {
       finally{await this.release();}
     }).finally(()=>{if(this.regionTask===task){this.regionTask=null;this.skipSurvey=null;this.post({t:"regionSurvey",pending:false});}});
     this.regionTask=task;
+  }
+
+  private surveyResourceCorridor():void{
+    const c=this.resourceController,view=this.save,session=this.posted;
+    if(!c||!view||this.corridorTask||!c.corridorDue(view))return;
+    const task=c.probeCorridor(view).then(async result=>{
+      while(this.busy&&this.posted===session)await new Promise(r=>setTimeout(r,20));
+      if(!this.save||this.posted!==session)return;
+      this.busy=true;
+      try{this.save=await c.acceptCorridor(this.save,result);this.publishResourceRevision();}
+      catch{this.post({t:"saveStatus",failed:true});}
+      finally{await this.release();}
+    }).catch(()=>{}).finally(()=>{if(this.corridorTask===task)this.corridorTask=null;});
+    this.corridorTask=task;
   }
 
   private async resourceRequest(id:number,request:ResourceRequest):Promise<void>{
@@ -369,7 +384,7 @@ export class Handler {
           this.skipSurvey?.(); this.skipSurvey=null; this.regionCheckpoint=null;
           this.regionInputs = null;
           this.journalWrite = undefined;
-          this.regionTask = null; // a survey that finishes while storage is clearing must not recreate the town
+          this.regionTask = null; this.corridorTask=null; // a survey that finishes while storage is clearing must not recreate the town
           try {
             await this.writes.idle();
             if(this.resourceController)await this.resourceController.reset(msg.confirmed===true);
@@ -508,7 +523,7 @@ export class Handler {
     this.skipSurvey?.(); this.skipSurvey=null; this.regionCheckpoint=null;
     this.regionInputs = null;
     this.journalWrite = undefined;
-    this.regionTask = null;
+    this.regionTask = null;this.corridorTask=null;
     this.postedRev = save ? save.sim.zones.rev : -1;
     this.postedChronicle = save ? save.sim.chronicle : null;
     this.postedFinds = save ? save.sim.finds : null;
@@ -692,11 +707,20 @@ export class Handler {
       if (!this.save) return reject(L("Нет поселения", "No settlement"));
       const sim = this.save.sim;
       if(this.resourceController){
+        if(import.meta.env.DEV&&cmd.type==="admin"&&cmd.op?.k==="firstPerson"){
+          if(typeof cmd.op.on!=="boolean"||!cmd.op.on&&sim.fp?.active)return reject("Invalid first person setting");
+          this.firstPersonEnabled=cmd.op.on;this.post({t:"cmdResult",id,ok:true});return;
+        }
         this.busy=true;
         try{
-          const previous=this.save,stage=await this.resourceController.legacyCommand(previous,cmd);
+          const previous=this.save,stage=await this.resourceController.legacyCommand(previous,cmd,this.firstPersonEnabled);
           if(!stage.ok)return reject(stage.reason);
-          this.save=stage.view;if(stage.view.city!==previous.city)this.post({t:"cityChanged",city:stage.view.city});
+          this.save=stage.view;
+          if(import.meta.env.DEV&&(cmd.type==="fpEnter"||cmd.type==="fpExit")&&sim.fp?.active!==this.save.sim.fp?.active){
+            const now=Date.now();if(this.save.sim.fp?.active)this.speed=1;
+            this.pausedFraction=0;this.save={...this.save,sim:{...this.save.sim,realTime:now}};
+          }
+          if(stage.view.city!==previous.city)this.post({t:"cityChanged",city:stage.view.city});
           if(stage.result.roads)this.layRoadHouses();
           this.postSnapshot();this.refreshLife(sim,this.save.sim);this.publishResourceRevision();
           if(this.save!==stage.view)await this.persist(this.save,true);
@@ -876,6 +900,7 @@ export class Handler {
         this.save={...view,sim};
         if(sim.gameMinutes===prev)return;
         this.postSnapshot();this.refreshLife(cur,sim);this.publishResourceRevision();
+        if(dayOf(prev)!==dayOf(sim.gameMinutes))this.surveyResourceCorridor();
         if(now-this.persistedAt>=PERSIST_MS){this.persistedAt=now;void this.persist(this.save,true);}
       }catch(e){this.post({t:"error",message:errorText(e)});this.post({t:"saveStatus",failed:true});this.speed=0;}
       return;
