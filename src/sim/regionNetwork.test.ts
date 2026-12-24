@@ -40,7 +40,8 @@ describe("regional topography", () => {
     expect(links).toHaveLength(1);
     expect(links[0]).toMatchObject({ from: "b", to: "a", level: "dirt" });
     expect(links[0].sections.map((s) => s.bridge)).toEqual([false, true, false]);
-    expect(links[0].sections[2].points).toHaveLength(5);
+    // A mapped bend stays on its actual three OSM vertices, regardless of the dry shortcut.
+    expect(links[0].sections[2].points).toHaveLength(3);
     const max = buildRegionLinks(origin, neighbors.map((s) => ({ ...s, population: 400 })), ways, () => false);
     expect(max[0].level).toBe("stone");
     expect(max[0].sections[2].points).toHaveLength(3);

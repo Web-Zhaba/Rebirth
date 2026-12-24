@@ -80,6 +80,7 @@ export function slopeDegrees(grid: Float32Array, px: number, py: number, metersP
 export interface TerrainSample {
   elevation: number;
   slope: number;
+  incomplete?: true; // visual edge clamping was used; not proof for constructing a new road
 }
 
 // Slope in degrees by central differences over +-1 DEM pixel, across tile edges.
@@ -89,9 +90,20 @@ export function slopeBlock(block: DemBlock, px: number, py: number, metersPerPx:
   return (Math.atan(Math.hypot(dx, dy)) * 180) / Math.PI;
 }
 
+// Only tiles furnishing a positive-weight elevation/central-difference pixel are required.
+export function completeTerrainStencil(block: DemBlock, px:number, py:number, size=TERRARIUM_SIZE):boolean {
+  for (const [x,y] of [[px,py],[px-1,py],[px+1,py],[px,py-1],[px,py+1]]) {
+    const u=x-.5,v=y-.5;
+    for(let i=Math.floor(u);i<=Math.ceil(u);i++)for(let j=Math.floor(v);j<=Math.ceil(v);j++){
+      if(!block[(Math.floor(j/size)+1)*3+Math.floor(i/size)+1])return false;
+    }
+  }
+  return true;
+}
+
 // The centre tile is required; neighbours are fetched only when the point is near an edge, and a neighbour that is
 // off the map or fails to load falls back to the edge clamp.
-export async function terrainAt(lng: number, lat: number): Promise<TerrainSample> {
+export async function terrainAt(lng: number, lat: number, surveyDem?: Map<string,Promise<Float32Array>>): Promise<TerrainSample> {
   const t = locate(lng, lat, TERRAIN_ZOOM);
   const px = t.u * TERRARIUM_SIZE;
   const py = t.v * TERRARIUM_SIZE;
@@ -103,12 +115,20 @@ export async function terrainAt(lng: number, lat: number): Promise<TerrainSample
       need.dx.map(async (dx) => {
         const y = t.y + dy;
         if (y < 0 || y >= n) return;
-        const load = getDemTile((((t.x + dx) % n) + n) % n, y);
+        const x=(((t.x + dx) % n) + n) % n, key=x+":"+y;
+        // A missing tile must not be re-requested for every lattice point during the same road survey.
+        // Ordinary terrain/visual callers do not keep this negative cache.
+        let load=surveyDem?.get(key);
+        if(!load){
+          load=surveyDem && surveyDem.size>=96?Promise.reject(new Error("Regional DEM budget exhausted")):getDemTile(x,y);
+          if(surveyDem && surveyDem.size<96)surveyDem.set(key,load);
+        }
         block[(dy + 1) * 3 + dx + 1] = dx === 0 && dy === 0 ? await load : await load.catch(() => null);
       }),
     ),
   );
   return {
+    ...((need.dx.length>1 || need.dy.length>1) && !completeTerrainStencil(block,px,py) && {incomplete:true as const}),
     elevation: sampleBlock(block, px, py),
     slope: slopeBlock(block, px, py, metersPerPixel(lat, TERRAIN_ZOOM)),
   };

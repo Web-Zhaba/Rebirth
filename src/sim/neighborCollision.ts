@@ -97,6 +97,10 @@ function parallelOverlap(a:Pt,b:Pt,road:Road,hw:number):boolean {
  if(Math.min(len,hi)-Math.max(0,lo)<2)return false;
  return segmentsDistance(a,b,road.a,road.b)<hw+road.hw-1e-6;
 }
+export function blockedPlayerCorridor(f: ReturnType<typeof playerLandMask>, a:Pt, b:Pt, kind:RoadKind):boolean {
+ const hw=ROAD_KINDS[kind].width/2, box=bounds([a,b],hw);
+ return f.polys.some(v=>overlap(box,v.box)&&roadTouches(v.pts,a,b,hw)) || f.roads.some(r=>overlap(box,r.box)&&parallelOverlap(a,b,r,hw));
+}
 export function playerBuildPolicy(origin:NonNullable<Region["origin"]>,neighbor:Pick<Region["neighbors"][number],"lat"|"lng">,mask:()=>Foreign):NeighborBuildPolicy{
  const home=makeFrame(origin[1],origin[0]),local=makeFrame(neighbor.lat,neighbor.lng);
  const at=(p:Pt)=>home.toLocal(...local.toLngLat(...p));

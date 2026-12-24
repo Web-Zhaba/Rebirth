@@ -3,11 +3,12 @@ import { startWeather } from "./weather";
 import { forestGrid, landAt } from "../world/landcover";
 import { biomeAtLocation } from "../world/biomeMap";
 import { terrainAt } from "../world/terrain";
-import { playerBuildPolicy, playerLandMask } from "./neighborCollision";
+import { blockedPlayerCorridor, playerBuildPolicy, playerLandMask } from "./neighborCollision";
 import { finishedStreets, needsStreetSurvey, surveyStreets } from "./neighborDistrict";
 import { BUILDINGS } from "./buildings";
 import { buildNeighborLocal, neighborSite } from "./neighborLocal";
 import { makeRegion, type RegionSurvey } from "./region";
+import { fillRegionalGaps, keepRegionalLinks } from "./regionTerrainLinks";
 import { buildRegionLinks, selectPlaces } from "./regionNetwork";
 import { knownSettlementLand, surveyMapRegion } from "../world/regionalTiles";
 import { makeFrame } from "../world/frame";
@@ -28,8 +29,9 @@ export const worldBiome = async (lng: number, lat: number) => (await biomeAtLoca
 
 export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0, home) => {
   let mask:ReturnType<typeof playerLandMask>|undefined;
+  const roadDem=new Map<string,Promise<Float32Array>>();
   const land = async (lng: number, lat: number, fallback = false): Promise<boolean> => {
-    const [valid, terrain] = await Promise.all([knownSettlementLand(lng, lat), terrainAt(lng, lat)]);
+    const [valid, terrain] = await Promise.all([knownSettlementLand(lng, lat), terrainAt(lng, lat, roadDem)]);
     // A verified mapped community can be below sea level; an invented point must not fall offshore.
     return valid && (!fallback || terrain.elevation > 1) && terrain.slope <= 25;
   };
@@ -52,7 +54,13 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
     }
   }
   if (!neighbors.length && !map.complete) throw new Error("Regional tiles unavailable");
-  const freshLinks = buildRegionLinks(origin, neighbors, map.ways, map.dry);
+  const mapped = buildRegionLinks(origin, neighbors, map.ways, map.dry);
+  const frame = makeFrame(origin.lat, origin.lng);
+  // A loaded game keeps its road geometry; this is generation, not a save migration.
+  const certified = await fillRegionalGaps(origin, neighbors, mapped, map, p=>terrainAt(...frame.toLngLat(...p),roadDem),
+    (a,b,kind)=>!!home && blockedPlayerCorridor(mask??=playerLandMask(home),a,b,kind), !existing,
+    allow=>buildRegionLinks(origin, neighbors, map.ways, (a,b)=>allow(a,b)&&map.dry(a,b)));
+  const freshLinks = existing ? keepRegionalLinks(existing.links ?? [], certified) : certified;
   // A partial map is not evidence that an established road disappeared.
   replace = map.complete && (freshLinks.length > 0 || !existing?.links?.length);
   links = replace ? freshLinks : existing?.links ?? (freshLinks.length ? freshLinks : undefined);

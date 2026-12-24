@@ -53,19 +53,33 @@ export async function selectPlaces(origin: RegionOrigin, places: MapSettlement[]
   return out;
 }
 
-export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neighbor[], ways: readonly MapRoad[], dry: (a: Point, b: Point) => boolean): RegionalLink[] {
+export function regionalLevel(a: number, b: number): RegionalLink["level"] {
+  const development = Math.min(a,b), hub = Math.max(a,b);
+  return development >= 200 ? "stone" : hub >= 200 || development >= 100 ? "dirt" : "path";
+}
+
+// Candidate-only metadata, in local metres. Strip it after certifying the invented attachments;
+// never serialize these preliminary links in place of established roads.
+export type MappedCandidate = RegionalLink & { pendingGround?: [Point, Point][] };
+
+export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neighbor[], ways: readonly MapRoad[], dry: (a: Point, b: Point) => boolean): MappedCandidate[] {
   const frame = makeFrame(origin.lat, origin.lng);
   const net: Net = { adj: new Map(), edges: [] };
   const points: Point[] = [];
   const coords = new Map<string, number>();
   const bridges = new Set<string>();
+  const invented = new Set<string>();
   const edgeKey = (a: number, b: number) => a < b ? `${a}:${b}` : `${b}:${a}`;
   const parent: number[] = [];
   const ground: [number, number][] = [];
-  const node = (at: Point): number => {
+  const node = (at: Point, exact = false): number => {
     // Half-metre quantization reunites duplicate points across a tile seam, not separate riverbanks.
-    const key = `${Math.round(at[0] * 2)}:${Math.round(at[1] * 2)}`;
-    const found = coords.get(key);
+    let key = `${Math.round(at[0] * 2)}:${Math.round(at[1] * 2)}`;
+    let found = coords.get(key);
+    // Survey gates and projections must not snap silently over even a tiny unknown strip.
+    if (exact && found !== undefined && between(points[found], at) > 1e-6) {
+      key = `exact:${at[0]}:${at[1]}`; found = coords.get(key);
+    }
     if (found !== undefined) return found;
     const id = points.push(at) - 1;
     coords.set(key, id);
@@ -76,10 +90,11 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
     while (i !== parent[i]) { parent[i] = parent[parent[i]]; i = parent[i]; }
     return i;
   };
-  const edge = (a: number, b: number): void => {
+  const edge = (a: number, b: number, added = false): void => {
     if (a === b) return;
     const aa = net.adj.get(a) ?? [];
     if (aa.some(([id]) => id === b)) return;
+    if (added) invented.add(edgeKey(a,b));
     const distance = between(points[a], points[b]);
     const bb = net.adj.get(b) ?? [];
     aa.push([b, distance]); bb.push([a, distance]);
@@ -120,8 +135,8 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
     }).sort((a, b) => a.d - b.d);
   };
   const connect = (from: number, on: ReturnType<typeof nearby>[number]): void => {
-    const to = node(on.foot);
-    edge(on.a, to); edge(to, on.b); edge(from, to);
+    const to = node(on.foot, true);
+    edge(on.a, to); edge(to, on.b); edge(from, to, true);
   };
   // Vector simplification can leave short gaps in a mapped junction. Rejoin only
   // dry, known pieces; never attach to the interior of a bridge or invent a river crossing.
@@ -134,18 +149,17 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
   }
 
   const terminals = neighbors.flatMap((n) => {
-    const at = frame.toLocal(n.lng, n.lat), gate = node(at);
+    const at = frame.toLocal(n.lng, n.lat), gate = node(at,true);
     let joined = 0;
     for (const nearest of nearby(at, ROAD_GATE_M)) {
       if (root(nearest.a) === root(gate)) { if (!joined) joined++; continue; }
-      if (nearest.d >= 0.05 && !dry(at, nearest.foot)) continue;
+      if (nearest.d > 1e-6 && !dry(at, nearest.foot)) continue;
       connect(gate, nearest);
       if (++joined >= 3) break;
     }
     return joined ? [{ n, node: gate }] : [];
   });
-  const junctions=new Set(points.filter((_,id)=>(net.adj.get(id)?.length??0)>2));
-  const out: RegionalLink[] = [];
+  const out: MappedCandidate[] = [];
   const roots: typeof terminals = [];
   for (const target of terminals) {
     // Connect to the nearest already surveyed road settlement; leave disconnected components separate.
@@ -155,8 +169,11 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
       const path = nodePath(tree, closest.node);
       if (path && path.length > 1) {
         const runs: { bridge: boolean; xy: Point[] }[] = [];
+        const pendingGround: [Point,Point][] = [];
         for (let i = 1; i < path.length; i++) {
-          const bridge = bridges.has(edgeKey(path[i - 1], path[i]));
+          const key=edgeKey(path[i-1],path[i]);
+          if (invented.has(key)) pendingGround.push([points[path[i-1]],points[path[i]]]);
+          const bridge = bridges.has(key);
           const last = runs.at(-1);
           if (!last || last.bridge !== bridge || last.xy.length >= POINTS_PER_SECTION) runs.push({ bridge, xy: [points[path[i - 1]], points[path[i]]] });
           else last.xy.push(points[path[i]]);
@@ -165,34 +182,15 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
           const [lng, lat] = frame.toLngLat(...p);
           return [normalLon(lng), lat];
         };
-        const development = Math.min(target.n.population, closest.n.population);
-        const hub = Math.max(target.n.population, closest.n.population);
         out.push({
-          from: target.n.id, to: closest.n.id, level: development >= 200 ? "stone" : hub >= 200 || development >= 100 ? "dirt" : "path",
-          sections: runs.map(({ bridge, xy }) => ({ bridge, points: (bridge ? xy : roundRoad(xy, dry, junctions)).map(geo) })),
+          from: target.n.id, to: closest.n.id, level: regionalLevel(target.n.population, closest.n.population),
+          // OSM vertices and bridge banks are authoritative. Only generated roads are rounded.
+          sections: runs.map(({ bridge, xy }) => ({ bridge, points: xy.map(geo) })),
+          ...(pendingGround.length && {pendingGround}),
         });
       }
     }
     roots.push(target);
   }
-  return out;
-}
-
-// Keep each curve inside a small dry corner, checking the swept chord. Never round a bridge or a wet turn.
-function roundRoad(line: Point[], dry: (a: Point, b: Point) => boolean, junctions: ReadonlySet<Point>): Point[] {
-  if (line.length < 3) return line;
-  const out = [line[0]];
-  for (let i = 1; i + 1 < line.length; i++) {
-    const a = line[i - 1], b = line[i], c = line[i + 1];
-    const p = between(a, b), q = between(b, c);
-    if (junctions.has(b) || Math.min(p, q) < 2) { out.push(b); continue; }
-    const bite = Math.min(35, p / 4, q / 4);
-    const start: Point = [b[0] + (a[0] - b[0]) * bite / p, b[1] + (a[1] - b[1]) * bite / p];
-    const end: Point = [b[0] + (c[0] - b[0]) * bite / q, b[1] + (c[1] - b[1]) * bite / q];
-    const middle: Point = [(start[0] + 2 * b[0] + end[0]) / 4, (start[1] + 2 * b[1] + end[1]) / 4];
-    if (dry(start, middle) && dry(middle, end)) out.push(start, middle, end);
-    else out.push(b);
-  }
-  out.push(line.at(-1)!);
   return out;
 }
