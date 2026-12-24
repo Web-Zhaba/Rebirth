@@ -1,3 +1,4 @@
+import {sameAlignment} from "./caravanCorridor";
 import {CARAVAN_SPEED,MAX_CARAVANS,MAX_ROUTE_POINTS,pathLength} from "./caravanTypes";
 import {cleanId,uint} from "./itemLedger";
 import {ITEM_REGISTRY} from "./goods";
@@ -41,7 +42,11 @@ function plan(ctx:MarketContext,o:TradeOrder){
  // Availability including both debits is staged; delivery repeats capacity checks because rooms can fill on the road.
  const debited=to.publish(from.publish(ctx));
  const receive=storeStage(debited,b.id),counter=storeStage(debited,a.id);
- if(!receive?.deposit(goods)||(back&&!counter?.deposit(back)))return fail("capacity");
+ if(!receive||!counter)return fail("market");
+ for(const job of jobs){for(const [target,rows] of [[job.recalling?job.from:job.to,job.cargo],[job.recalling?job.to:job.from,job.returnCargo]] as const){
+  const staged=target===b.id?receive:target===a.id?counter:null;if(staged&&rows.some(x=>!staged.deposit(x)))return fail("capacity");
+ }}
+ if(!receive.deposit(goods)||(back&&!counter.deposit(back)))return fail("capacity");
  const seller=tradeAccount(a.id),buyer=tradeAccount(b.id),carrier=a.ownerId?own(w.factions,a.ownerId)?.treasuryAccountId:seller;
  if(!carrier||own(w.money.balances,carrier)===undefined)return fail("market");
  const price=(batch:Batch,where:string)=>quoteMinor(batch,own(w.market.ratios,where+"/"+(ITEM_REGISTRY[batch.itemId].category==="food"?"food":ITEM_REGISTRY[batch.itemId].family))??10000);
@@ -64,8 +69,8 @@ export function dispatchOrder(ctx:MarketContext,order:TradeOrder):TradeResult{
  return {ok:true,id:j.id,ctx:{...p.debited,world:{...w,money,shipments:{...w.shipments,[j.id]:j},market:{...w.market,sequences:{...w.market.sequences,[order.from+"/dispatch"]:order.seq}}}}};
 }
 function replace(ctx:MarketContext,j:TradeShipment){return {...ctx,world:{...ctx.world,shipments:{...ctx.world.shipments,[j.id]:j}}};}
-export function recallShipment(ctx:MarketContext,id:string):TradeResult {
- const j=own(ctx.world.shipments,id);if(!j||j.recalling)return fail("order");
+export function recallShipment(ctx:MarketContext,id:string,actor=ctx.world.playerSettlementId):TradeResult {
+ const j=own(ctx.world.shipments,id);if(!j||j.recalling||actor!==j.from&&actor!==j.to)return fail("order");
  return {ok:true,id,ctx:replace(ctx,{...j,recalling:true,status:"returning",remainingMinutes:j.travelled})};
 }
 function finish(ctx:MarketContext,j:TradeShipment):MarketContext|undefined{
@@ -78,7 +83,13 @@ function finish(ctx:MarketContext,j:TradeShipment):MarketContext|undefined{
    if(!uint(own(balances,acct))||!uint(balances[acct]+n))return;balances[acct]+=n;
   }delete escrow[j.id];
  }
- delete jobs[j.id];return b.publish(a.publish({...ctx,world:{...w,shipments:jobs,money:{...m,escrow,balances}}}));
+ delete jobs[j.id];let market=w.market;
+ if(!j.recalling&&j.payment==="money"){
+  const turnover={...market.turnover};for(const [id,n] of [[j.from,j.goodsMinor],[j.to,-j.quoteMinor]] as const){
+   const old=turnover[id]??{net:0,streak:0},net=old.net+n;if(!Number.isSafeInteger(net))return;turnover[id]={...old,net};
+  }market={...market,turnover};
+ }
+ return b.publish(a.publish({...ctx,world:{...w,market,shipments:jobs,money:{...m,escrow,balances}}}));
 }
 export function advanceShipments(ctx:MarketContext,minutes:number):MarketContext{
  if(!uint(minutes))throw new RangeError("Invalid elapsed game minutes");
@@ -86,7 +97,8 @@ export function advanceShipments(ctx:MarketContext,minutes:number):MarketContext
  for(const id of Object.keys(ctx.world.shipments).sort()){
   const old=next.world.shipments[id],recalling=old.recalling||!own(next.ports,old.from)?.open||!own(next.ports,old.to)?.open;
   const total=old.duration,at=old.travelled,landed=recalling?at===0:at===total;
-  const open=landed||!!next.route(old.from,old.to,old.route); // provider must recertify the BOOKED corridor, not an alternative
+  const verified=landed?old.route:next.route(old.from,old.to,old.route),booked=old.route;
+  const open=verified===booked||!!verified&&verified.metres===booked.metres&&(verified.kind==="road"&&booked.kind==="road"?sameAlignment(booked.path,verified.path):verified.kind==="network"&&booked.kind==="network"&&verified.edgeIds.length===booked.edgeIds.length&&verified.edgeIds.every((id,i)=>id===booked.edgeIds[i]));
   const travelled=open?Math.max(0,Math.min(total,at+(recalling?-minutes:minutes))):at;
   const j:TradeShipment={...old,recalling,travelled,remainingMinutes:recalling?travelled:total-travelled,status:!open?"blocked":recalling?"returning":"outbound"};
   if(j.remainingMinutes===0){const done=finish(next,j);if(done){next=done;continue;}j.status="blocked";}

@@ -8,8 +8,14 @@ export type TreatyKind = "trade"|"transit"|"nonaggression"|"association"|"access
 export interface TreatyTerms {kind:TreatyKind;from:string;to:string;town?:string;autonomy:number;contributionBps:number}
 export interface Treaty extends TreatyTerms {id:string;createdDay:number;reviewDay:number;status:"offered"|"accepted"|"refused"|"expired";cause:"tradeGain"|"selfRule"|"neutralTransit"|"peace";score:number}
 export interface Dispute {town:string;claimant:string;owner:string;start:number;end:number;support:number;status:"talks"|"settled"|"withdrawn"}
+export interface IndustryAsset {plots:number;fieldCrew:number;joiners:number;carts:number}
+export function initialIndustry(pop:number,role:"capital"|"supplies"|"workshop"|"independent"|"local"):IndustryAsset {
+ const p=role==="supplies"?1.5:role==="workshop"?.57:role==="independent"?.78:.87;
+ const plots=Math.ceil(pop*p);
+ return {plots,fieldCrew:Math.ceil(pop*(role==="supplies"?.18:.12)),joiners:role==="workshop"?Math.ceil(pop*.02):0,carts:Math.max(1,Math.ceil(pop/250))};
+}
 export interface MarketBook {
- version:1;endowed?:true;workCarry:Record<string,number>;supply:number;funded:string|null;serial:number;lastDay:number;
+ version:1;endowed?:true;turnover:Record<string,{net:number;streak:number}>;assets:Record<string,IndustryAsset>;workCarry:Record<string,number>;supply:number;funded:string|null;serial:number;lastDay:number;
  sequences:Record<string,number>;ratios:Record<string,number>;relations:Record<string,number>;
  treaties:Record<string,Treaty>;disputes:Record<string,Dispute>;lastOffer:Record<string,number>;
 }
@@ -43,8 +49,11 @@ export function moneySupply(m:MoneyLedger):number {
 export function prepareMarketWorld(w:WorldState,relations:readonly {a:string;b:string;kind:"trade"|"dispute"}[]=[]):MarketWorld {
  if("market" in w)throw new Error("Market already initialized");
  if(w.playerSettlementId||Object.keys(w.money.balances).length||Object.keys(w.money.escrow).length||Object.keys(w.shipments).length)throw new Error("Expected uninitialized world");
- const balances:Record<string,number>={},initial:Record<string,number>={};
- for(const f of Object.values(w.factions)){if(!cleanId(f.treasuryAccountId)||Object.hasOwn(balances,f.treasuryAccountId))throw new Error("Treasury ID");balances[f.treasuryAccountId]=STARTING_FUND_MINOR;}
+ const balances:Record<string,number>={},initial:Record<string,number>={},factions={...w.factions};
+ for(const f of Object.values(w.factions)){if(!cleanId(f.treasuryAccountId)||Object.hasOwn(balances,f.treasuryAccountId))throw new Error("Treasury ID");balances[f.treasuryAccountId]=STARTING_FUND_MINOR;
+  // Initial institutional preferences (08). They do not attach traits to culture or residents.
+  const key=f.canonId.split(".").at(-1)!,outward=["masonry","atlas","pacific","north","swahili","two_coasts","steppe","niger"],reserve=["jade","nile","veche","lakes","gardens","hills","monsoon"];
+  factions[f.id]={...f,institutions:[...new Set([...f.institutions,"council","treasury"])],doctrine:{trade:outward.includes(key)?80:reserve.includes(key)?45:60,reserve:reserve.includes(key)?80:55,claims:key==="straits"?70:15,...f.doctrine}};}
  for(const n of Object.values(w.settlements)){
    if(!cleanId(n.id)||!uint(n.population)||Object.hasOwn(balances,tradeAccount(n.id)))throw new Error("Invalid settlement");
    balances[tradeAccount(n.id)] = n.population*80;
@@ -53,7 +62,7 @@ export function prepareMarketWorld(w:WorldState,relations:readonly {a:string;b:s
  for(const {a,b,kind} of relations){if(a===b||!own(w.factions,a)||!own(w.factions,b))throw new Error("Invalid relation");initial[pair(a,b)]=kind==="trade"?40:-25;
   if(kind==="trade"){const id="treaty."+(++serial);treaties[id]={id,from:a,to:b,kind:"trade",autonomy:100,contributionBps:0,createdDay:0,reviewDay:365,status:"accepted",cause:"tradeGain",score:40};}}
  const money:MoneyLedger={currency:WORLD_CURRENCY,balances,escrow:{}};
- return {...w,money,shipments:{},market:{version:1,workCarry:{},supply:moneySupply(money),funded:null,serial,lastDay:w.day,sequences:{},ratios:{},relations:initial,treaties,disputes:{},lastOffer:{}}};
+ return {...w,factions,money,shipments:{},market:{version:1,turnover:{},assets:{},workCarry:{},supply:moneySupply(money),funded:null,serial,lastDay:w.day,sequences:{},ratios:{},relations:initial,treaties,disputes:{},lastOffer:{}}};
 }
 // Call only with C's successful, staged geography. If this fails, publish NEITHER stage.
 export function commitCharter(before:MarketWorld,geography:WorldState):MarketWorld|null {

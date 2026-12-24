@@ -13,6 +13,7 @@ export function quoteMinor(b:Batch,bps:number):number|null{
  const d=own(ITEM_REGISTRY,b.itemId);
  if(!d||!uint(b.q)||!b.q||!uint(bps)||bps<7500||bps>15000)return null;
  const svc=fullService(b.itemId),remaining=b.serviceRemaining;
+ if(d.slot&&(!uint(remaining)||remaining===0))return null;
  const units=d.slot&&remaining!==undefined?BigInt(remaining):BigInt(b.q);
  const divisor=d.slot?BigInt(svc):1n;
  const num=BigInt(d.basePriceMinor)*BigInt(bps)*units,den=10000n*BigInt(d.quantaPerUnit)*divisor;
