@@ -33,6 +33,18 @@ describe("Resource V5 actual town + canonical domain",()=>{
    expect(first.sim.region!.networkVersion).not.toBe(2);
  });
 
+ it("preserves two distinct scheduled households for a two-family house in a current V5 save",()=>{
+   const owner=createResourceGame(request,now,dry);if(!owner.ok)throw Error(owner.reason);
+   const r=owner.runtime,house={id:1,template:"izba5",zone:"res" as const,lot:{cx:40,cy:17,angle:0,w:2,d:4},
+     side:1 as const,footprint:[[34,3],[46,3],[46,16],[34,16]] as [number,number][],height:7,state:"active" as const,labor:70,done:70,created:0,paid:true,level:2,streak:0};
+   const incoming=[{house:1,arrive:300.25},{house:1,arrive:600.75}];
+   const raw=JSON.parse(JSON.stringify(packResourceGame({...r,home:{...r.home,buildings:{1:house},nextBuildingId:2,incoming}})));
+   const parsed=parseSaveV5(raw,resourceSavePolicy);expect(parsed).not.toBeNull();
+   const restored=restoreResourceGame(raw,now)!;expect(restored.home.incoming).toEqual(incoming);
+   const invalid=structuredClone(raw);invalid.sim.body.incoming.push({house:1,arrive:700});expect(parseSaveV5(invalid,resourceSavePolicy)).toBeNull();
+   const bad=structuredClone(raw);bad.sim.body.incoming[0].house=999;expect(parseSaveV5(bad,resourceSavePolicy)).toBeNull();
+   const malformed=structuredClone(raw);malformed.sim.body.incoming[0].arrive=-1;expect(parseSaveV5(malformed,resourceSavePolicy)).toBeNull();
+ });
  it("validates the name and worker coordinate evidence before the sponsor purse changes",()=>{
    const base=initialResourceWorld();
    assertAllowed();

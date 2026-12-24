@@ -601,6 +601,24 @@ function parseIncoming(v: unknown, buildings: Record<number, Building>): Incomin
   return out;
 }
 
+// V5 keeps every actual scheduled arrival. V4's migration parser deliberately
+// deduplicates by house; that is invalid for a modern multi-family building.
+// The runtime reserves one real home per family, so bound promises by the
+// current house's actual capacity and reject malformed rows, not distinct
+// arrivals to the same finished house.
+function validFreshIncoming(v:unknown,buildings:Record<number,Building>):boolean {
+  if(!Array.isArray(v))return false;
+  const counts=new Map<number,number>();
+  for(const entry of v){
+    if(!isRecord(entry)||Object.keys(entry).some(k=>k!=="house"&&k!=="arrive")||
+      !Number.isSafeInteger(entry.house)||Number(entry.house)<=0||!isNum(entry.arrive)||entry.arrive<0)return false;
+    const id=Number(entry.house),home=buildings[id],count=(counts.get(id)??0)+1;
+    if(!isFinishedHouse(home)||count>homesOf(home))return false;
+    counts.set(id,count);
+  }
+  return true;
+}
+
 const num = (v: unknown, lo: number, hi: number, d: number): number => (isNum(v) ? Math.min(hi, Math.max(lo, v)) : d);
 
 function parseDay(v: unknown, d: DayStats): DayStats {
@@ -689,7 +707,7 @@ export function validFreshBodyExtras(raw:Record<string,unknown>,minute:number,bu
   if(!numberTable(raw.coverage)||!numberTable(raw.landValue)||!finiteFields(raw.attraction,["food","mood","jobs","services","score","cap"]))return false;
   if(!Array.isArray(raw.clearings)||parseClearings(raw.clearings).length!==raw.clearings.length||
     !Array.isArray(raw.fieldPatches)||parseFieldPatches(raw.fieldPatches,undefined).length!==raw.fieldPatches.length||
-    !Array.isArray(raw.incoming)||parseIncoming(raw.incoming,buildings).length!==raw.incoming.length)return false;
+    !validFreshIncoming(raw.incoming,buildings))return false;
   if(!Array.isArray(raw.articles)||parseArticles(raw.articles).length!==raw.articles.length||!Array.isArray(raw.chronicle)||parseChronicle(raw.chronicle).length!==raw.chronicle.length)return false;
   if(raw.summary!==null&&!parseSummary(raw.summary))return false;
   if(raw.gov!==null&&!parseGov(raw.gov)||!Array.isArray(raw.history)||parseHistory(raw.history).length!==raw.history.length)return false;
