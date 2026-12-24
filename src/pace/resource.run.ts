@@ -109,7 +109,8 @@ it("fresh I-V campaign (public Handler messages, measured virtual time)",async()
  async function play(session:ConstructorParameters<typeof ResourceController>[0],fresh:boolean){
   const prior=!fresh&&raw?fingerprint(raw):null;start(session);await h.handle({t:"load",legacy:null,now});await h.idle();if(prior){await flush();expect(fingerprint(raw!)).toBe(prior);}
   if(fresh){const r=await resource({kind:"found",request,now,confirmed:true});expect(r?.ok).toBe(true);expect(Object.keys(read().buildings)).toHaveLength(0);await checkpoint("I-founded");}
-  else {reloads++;expect(raw).not.toBeNull();log({kind:"reload",era:read().progress.era});}
+  else {reloads++;expect(raw).not.toBeNull();log({kind:"reload",era:read().progress.era});
+    if(process.env.RES_PACE_STOP_AFTER_ERA&&Number(process.env.RES_PACE_STOP_AFTER_ERA)===read().progress.era){await checkpoint("boundary-reloaded");return "boundary";}}
   await h.handle({t:"speed",speed:4,now});await h.idle();
   while(dayOf(read().gameMinutes)<CAP){
    const s=read(),d=dayOf(s.gameMinutes),era=s.progress.era;
@@ -206,9 +207,12 @@ it("fresh I-V campaign (public Handler messages, measured virtual time)",async()
  const resume=process.env.RES_PACE_RESUME;
  if(resume){raw=JSON.parse(readFileSync(resume,"utf8")) as SaveV5;const checked=parseSaveV5(raw,resourceSavePolicy);if(!checked)throw Error("Invalid saved intermediate replay");const body=(raw.sim as SaveV5["sim"]&{body:SimState}).body;now=body.realTime;roadEnd=Math.max(0,...Object.values(body.roads.nodes).map(n=>along(n.x,n.y)));lastEra=body.progress.era;
   records.push({kind:"resume-checkpoint",path:resume,minute:raw.sim.gameMinutes});}
+ // In a real browser the worker remains open; a test simulates a reload by closing its session.
+ // Drain a pending corridor probe before this artificial teardown (it may persist its cursor).
+ const drain=async()=>{await h.idle();while(h["corridorTask"])await h["corridorTask"];await h.idle();};
  const sessionOptions={enabled:true,locks:locked,platform:"standalone",storage,readLegacyRaw:async()=>null,policy:resourceSavePolicy};
- try{for(let pass=0;pass<6&&outcome==="reload";pass++)await withResourceSessionV5(sessionOptions,async session=>{outcome=await play(session,pass===0&&!resume);});
-  if(outcome==="complete"){const prior=fingerprint(raw!);await withResourceSessionV5(sessionOptions,async session=>{start(session);await h.handle({t:"load",legacy:null,now});await h.idle();await flush();expect(fingerprint(raw!)).toBe(prior);reloads++;await checkpoint("V-reloaded");});}
+ try{for(let pass=0;pass<6&&outcome==="reload";pass++)await withResourceSessionV5(sessionOptions,async session=>{outcome=await play(session,pass===0&&!resume);await drain();});
+  if(outcome==="complete"){const prior=fingerprint(raw!);await withResourceSessionV5(sessionOptions,async session=>{start(session);await h.handle({t:"load",legacy:null,now});await h.idle();await flush();expect(fingerprint(raw!)).toBe(prior);reloads++;await checkpoint("V-reloaded");await drain();});}
  }finally{dump();console.log("summary",JSON.stringify({outcome,allTicks,reloads,failSaves,seconds:(performance.now()-started)/1000,pop:pop(),era:read().progress.era,day:dayOf(read().gameMinutes)}));}
- expect(failSaves).toBe(0);expect(outcome).toBe("complete");if(!resume)expect(toolFinished).toBe(true);
+ expect(failSaves).toBe(0);expect(outcome).toBe(process.env.RES_PACE_STOP_AFTER_ERA?"boundary":"complete");if(!resume&&!process.env.RES_PACE_STOP_AFTER_ERA)expect(toolFinished).toBe(true);
 },600000);
