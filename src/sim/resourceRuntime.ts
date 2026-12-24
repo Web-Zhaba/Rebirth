@@ -19,7 +19,9 @@ import { emptyGrowth, seedOf } from "./growth";
 import { emptyRoads } from "./roads";
 import { emptyZones } from "./zones";
 import { displayStock, siteAccess } from "./resourceLocal";
-import { storePoints } from "./storage";
+import { isStore, storePoints } from "./storage";
+import { savedDurability } from "./saveMigrations";
+import { rebuilding } from "./maintenanceCost";
 import type { City, SimState, RoadHouses, Stock } from "./types";
 import type { Region } from "./region";
 import type { WeatherState } from "./weather";
@@ -88,7 +90,8 @@ function townBody(raw:unknown,minute:number):raw is TownBody {
   const people=parsePeople(raw,buildings);if(!people||people.events.length!==(raw.events as unknown[]).length||!validFreshBodyExtras(raw,minute,buildings,people.residents))return false;
   for(const [id,b] of Object.entries(raw.buildings)){
     if(!rec(b)||typeof b.paid!=="boolean"||b.paid!==buildings[Number(id)]?.paid||b.level!==buildings[Number(id)]?.level)return false;
-    if((b.styleId!==undefined||b.materialProfileId!==undefined)&&(!b.paid||!isStyleStamp(b)))return false;
+    // The original paid shell keeps its stamp after fire. paid now refers to the new repair bill.
+    if((b.styleId!==undefined||b.materialProfileId!==undefined)&&(!isStyleStamp(b)||!b.paid&&!rebuilding(buildings[Number(id)])))return false;
   }
   for(const [id,h] of Object.entries(raw.households)){
     if(!rec(h)||h.home!==people.households[Number(id)]?.home)return false;
@@ -133,7 +136,12 @@ export const resourceSavePolicy:SaveV5Policy={
     const b=localBody(s);if(!b||!rec(b.buildings)||typeof s.settlementId!=="string")return false;
     if(id===s.settlementId+"/service/estates")return true;
     const [settlement,kind,n,...rest]=id.split("/");if(rest.length||settlement!==s.settlementId||!/^\d+$/.test(n)||String(Number(n))!==n)return false;
-    if(kind==="store")return storePoints(b.buildings as SimState["buildings"]).some(p=>String(p.id)===n);
+    if(kind==="store"){
+      if(storePoints(b.buildings as SimState["buildings"]).some(p=>String(p.id)===n))return true;
+      // Retain goods behind a closed store's doors. Access, capacity and stock views still use active stores only.
+      const site=(b.buildings as SimState["buildings"])[Number(n)];
+      return !!site&&isStore(site)&&rebuilding(site)&&savedDurability(site.durability,site)!==undefined;
+    }
     return kind==="installed"&&Object.hasOwn(b.buildings,n);
   },
   worldExtension:(w,s)=>validateMarketWorld(w as Record<string,unknown>)&&validWorldIdentities(w as unknown as MarketWorld)&&(!rec(s.details)||Object.values(s.details).every(d=>rec(d)&&d.gameMinutes===s.gameMinutes)),
