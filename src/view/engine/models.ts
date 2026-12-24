@@ -14,6 +14,7 @@ import type { WildAnimal } from "../../sim/wildlife";
 import type { Model, WorkSpot } from "../../map/modelGeometry";
 import { coverOf, demoModelItems, isFlatRoad, keyOf, lampOf, modelEmitters, quantise, seatedModelOf, type Emitter, type ModelItem } from "../../map/modelItems";
 import { ruinWallModel } from "../../map/ruinsGeometry";
+import { attachRoadside } from "./regionalWayposts";
 import { attachNeighborTowns } from "./neighborTowns";
 import { buildingItems } from "../layers/buildings";
 import { shelterItems } from "../layers/shelters";
@@ -57,6 +58,7 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
   const mesh = new TownMesh(engine.device, engine.target, engine.frameU.layout);
   engine.drawables.push(mesh);
   attachWildlife(engine, mesh);
+  if (!opts.debug) attachRoadside(engine,mesh,projector,merge);
   if (!opts.debug) attachNeighborTowns(engine,mesh,projector,merge);
   const fieldItems = fieldModelItems(opts.light?.clock);
   const items: ReadonlySignal<ModelItem[]> = opts.debug ? signal(demoModelItems()) : computed(() => [...buildingItems.value, ...shelterItems.value, ...roadItems.value, ...fieldPatchItems.value, ...wildFoodItems.value, ...fieldItems.value]);
