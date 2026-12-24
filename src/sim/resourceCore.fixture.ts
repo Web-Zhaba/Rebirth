@@ -8,6 +8,8 @@ export const CORE_TEST_REGISTRY:ItemRegistry=Object.freeze({
   [base.id]:base,"gear.tool.field.iron":{...base,id:"gear.tool.field.iron",family:"field",era:2,category:"gear",unit:"piece",quantaPerUnit:1,capacityGroup:"goods",qualities:["normal","sturdy","masterwork"],slot:"tool"},
 });
 export const TEST_PLAYER="settlement.test.01", TEST_OWNER=TEST_PLAYER+"/store/0";
+export const CORE_TEST_POLICY:import("./saveV5").SaveV5Policy={items:CORE_TEST_REGISTRY,canon:(kind,id)=>id===({faction:"faction.test",culture:"culture.test",leader:"leader.test.01"})[kind],
+ roster:(f,t,seed)=>f.length===1&&t.includes(TEST_PLAYER)&&seed===1,localRef:(r,id)=>r===id,owner:id=>id===TEST_OWNER,resident:id=>id<10};
 export function coreFixtureV5():SaveV5 {
   const f="faction.test",c="culture.test",a="account.test";
   return {version:5,city:{name:"Test",lng:25,lat:50,foundedAt:1}, sim:{settlementId:TEST_PLAYER,ledger:emptyItemLedger(),inventory:emptyInventoryV2(),gameMinutes:0},

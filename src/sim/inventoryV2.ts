@@ -1,5 +1,5 @@
 import type { Bag, Batch, BatchKey, InventoryV2, ItemLedger, ItemRegistry, SlotId, StackRef } from "./itemTypes";
-import { cleanId, creditBatch, rec, sameBatch, takeBatch, uint, validBatch } from "./itemLedger";
+import { cleanId, creditBatch, rec, takeBatch, uint, validBatch } from "./itemLedger";
 
 const PAGE=256, MAX_ID=0xffffffff;
 const validId=(id:number)=>Number.isInteger(id)&&id>0&&id<=MAX_ID;
@@ -7,7 +7,12 @@ const fresh=():Bag=>({version:2,entries:[]});
 const slots=["clothing","armor","tool","weapon"] as const;
 export const emptyInventoryV2=(): InventoryV2=>({version:2,pages:{}});
 const at=(s:InventoryV2,id:number)=>s.pages[Math.floor(id/PAGE)]?.[id%PAGE];
-export function readBagV2(inv:InventoryV2,id:number):Bag {return validId(id)?structuredClone(at(inv,id)??fresh()):fresh();}
+export function readBagV2(inv:InventoryV2,id:number):Bag {
+  const b=validId(id)?at(inv,id):undefined;if(!b)return fresh();
+  const view:Bag={version:2,entries:b.entries.map(x=>({...x}))};
+  if(b.worn){const worn:NonNullable<Bag["worn"]>={};for(const slot of slots)if(b.worn[slot])worn[slot]={...b.worn[slot]!};view.worn=worn;}
+  return view;
+}
 function write(s:InventoryV2,id:number,b:Bag) {
   const page=Math.floor(id/PAGE), off=id%PAGE;
   if(b.entries.length||Object.keys(b.worn??{}).length){(s.pages[page]??={})[off]=b;return;}
@@ -19,6 +24,13 @@ export function issueBatchV2(inv:InventoryV2,id:number,ledger:ItemLedger,source:
   if(!part)return false;
   const next=creditBatch(old.entries,part.taken); if(!next||next.length>maxPocketRows||!ledger.consume(source,q))return false;
   write(inv,id,{...old,entries:next});return true;
+}
+export function movePocketV2(inv:InventoryV2,from:number,to:number,key:BatchKey,q:number,maxPocketRows=256):boolean {
+  if(!validId(from)||!validId(to)||from===to)return false;
+  const old=at(inv,from),dest=at(inv,to)??fresh();if(!old)return false;
+  const part=takeBatch(old.entries,key,q);if(!part)return false;
+  const entries=creditBatch(dest.entries,part.taken);if(!entries||entries.length>maxPocketRows)return false;
+  write(inv,from,{...old,entries:part.rows});write(inv,to,{...dest,entries});return true;
 }
 export function returnBatchV2(inv:InventoryV2,id:number,key:BatchKey,q:number,ledger:ItemLedger,to:string):boolean {
   if(!validId(id))return false;

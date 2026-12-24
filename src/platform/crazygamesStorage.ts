@@ -1,4 +1,6 @@
 import type { Storage } from "../sim/handler";
+import { saveNamespaceV5, type SaveStorage } from "../sim/saveNamespace";
+import type { SaveV5 } from "../sim/worldTypes";
 
 type CrazyData = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 const KEY = "rebirth.town";
@@ -6,9 +8,15 @@ const DATA_LIMIT = 1024 * 1024;
 
 // One compressed value keeps each town snapshot atomic and leaves room for mature settlements.
 export function crazyGamesStorage(data: CrazyData): Storage {
+  return compressedStorage(data,KEY);
+}
+export function crazyGamesStorageV5(data:CrazyData):SaveStorage<SaveV5> & {readLegacyRaw():string|null} {
+  return {...compressedStorage<SaveV5>(data,saveNamespaceV5("crazygames").portalKey,KEY),readLegacyRaw:()=>data.getItem(KEY)};
+}
+function compressedStorage<S>(data:CrazyData,key:string,retained?:string):SaveStorage<S> {
   return {
     async get() {
-      const encoded = data.getItem(KEY);
+      const encoded = data.getItem(key);
       if (encoded === null) return null;
       try {
         const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
@@ -26,13 +34,16 @@ export function crazyGamesStorage(data: CrazyData): Storage {
         binary += String.fromCharCode(...bytes.subarray(start, start + 8192));
       }
       const encoded = btoa(binary);
-      if (encoded.length + JSON.stringify({ [KEY]: "" }).length > DATA_LIMIT) {
+      const old=retained ? data.getItem(retained) : null;
+      const envelope:Record<string,string>={[key]:""};
+      if(retained && old!==null)envelope[retained]=old;
+      if (encoded.length + JSON.stringify(envelope).length > DATA_LIMIT) {
         throw new Error("Town save exceeds the CrazyGames Data limit");
       }
-      data.setItem(KEY, encoded);
+      data.setItem(key, encoded);
     },
     async clear() {
-      data.removeItem(KEY);
+      data.removeItem(key);
     },
   };
 }

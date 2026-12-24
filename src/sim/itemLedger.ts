@@ -1,3 +1,4 @@
+import { isEraId } from "./epochDefs";
 import type { Batch, BatchKey, ItemDef, ItemLedger, ItemLedgerState, ItemRegistry, OwnerCapacity, StackRef, StockView } from "./itemTypes";
 
 export const uint = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
@@ -7,15 +8,15 @@ export const rec = (v:unknown): v is Record<string,unknown> => !!v && typeof v =
 const own = <T>(o:Readonly<Record<string,T>>, k:string):T|undefined => Object.hasOwn(o,k) ? o[k] : undefined;
 export const sameBatch = (a:BatchKey,b:BatchKey) => a.itemId===b.itemId && a.state===b.state && a.quality===b.quality;
 export function validItemDef(d: ItemDef): boolean {
-  return !!d && cleanId(d.id) && cleanId(d.family) && cleanId(d.capacityGroup) &&
+  return !!d && !!d.names && [d.names.ru,d.names.en].every(n=>typeof n==="string"&&n.trim().length>0&&n.length<=120) && isEraId(d.era) && cleanId(d.id) && cleanId(d.family) && cleanId(d.capacityGroup) &&
     ["food","raw","intermediate","consumer","gear"].includes(d.category) && ["kg","m3","t","piece"].includes(d.unit) &&
-    positive(d.quantaPerUnit) && (d.unit !== "piece" || d.quantaPerUnit===1) &&
+    positive(d.quantaPerUnit) && (d.unit==="piece"?d.quantaPerUnit===1:d.quantaPerUnit>=1000) &&
     [d.cartLoadUnits,d.capacityPerUnit,d.massTonnesPerUnit].every(x=>Number.isFinite(x)&&x>0) && uint(d.basePriceMinor) &&
     (!d.slot || (d.category==="gear" && d.unit==="piece" && ["tool","clothing","armor","weapon"].includes(d.slot))) &&
     (!d.qualities || (!!d.slot && d.qualities.length>0 && d.qualities.every(x=>["normal","sturdy","masterwork"].includes(x))));
 }
 export function validBatch(value:unknown, registry: ItemRegistry): value is Batch {
-  if(!rec(value)||!cleanId(value.itemId)||!positive(value.q)) return false;
+  if(!rec(value)||!cleanId(value.itemId)||!positive(value.q)||Object.keys(value).some(k=>!["itemId","q","quality","state","serviceRemaining"].includes(k))) return false;
   const d=own(registry,value.itemId); if(!d || d.id!==value.itemId) return false;
   if(value.quality!==undefined && (!d.qualities || !d.qualities.some(q=>q===value.quality))) return false;
   if(d.qualities && value.quality===undefined) return false;
@@ -39,6 +40,12 @@ export function creditBatch(rows:readonly Batch[], batch:Batch): Batch[]|null {
   const old=next[i],q=old.q+batch.q,service=(old.serviceRemaining??0)+(batch.serviceRemaining??0);
   if(!uint(q)||!uint(service)||(old.serviceRemaining===undefined)!==(batch.serviceRemaining===undefined)) return null;
   next[i]={...old,q,...(old.serviceRemaining!==undefined && {serviceRemaining:service})}; return next;
+}
+// Integer rate numerator per time quantum; retain a bounded remainder instead of a fractional stock balance.
+export function accrueQuanta(numerator:number, elapsed:number, denominator:number, remainder=0):{q:number;remainder:number}|null {
+  if(!uint(numerator)||!uint(elapsed)||!positive(denominator)||!uint(remainder)||remainder>=denominator)return null;
+  const n=BigInt(numerator)*BigInt(elapsed)+BigInt(remainder),d=BigInt(denominator),q=Number(n/d);
+  return uint(q)?{q,remainder:Number(n%d)}:null;
 }
 export function emptyItemLedger(): ItemLedgerState {return {owners:{},reservations:{}};}
 export function createItemLedger(state:ItemLedgerState, registry:ItemRegistry, capacity:OwnerCapacity=()=>Infinity): ItemLedger {

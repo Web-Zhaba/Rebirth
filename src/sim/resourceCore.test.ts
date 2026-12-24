@@ -1,9 +1,15 @@
 import {describe,it,expect} from "vitest";
-import {createItemLedger,emptyItemLedger,validBatch} from "./itemLedger";
-import {emptyInventoryV2,readBagV2,issueBatchV2,returnBatchV2,equipV2,unequipV2,inheritBagV2,promoteBagsV2,validInventoryV2} from "./inventoryV2";
+import {createItemLedger,emptyItemLedger,validBatch,validItemDef,accrueQuanta} from "./itemLedger";
+import {emptyInventoryV2,readBagV2,movePocketV2,issueBatchV2,returnBatchV2,equipV2,unequipV2,inheritBagV2,promoteBagsV2,validInventoryV2} from "./inventoryV2";
 import {CORE_TEST_REGISTRY as reg,TEST_OWNER as owner} from "./resourceCore.fixture";
 const grain={itemId:"food.grain"},gear={itemId:"gear.tool.field.iron",quality:"sturdy",state:"used"} as const;
 describe("integer item transactions",()=>{
+ it("validates catalog units and keeps fractional production remainder independent of tick partition",()=>{
+   const def=reg["food.grain"];expect(validItemDef(def)).toBe(true);
+   for(const bad of [{...def,quantaPerUnit:1},{...def,era:6 as never},{...def,names:{ru:"",en:" "}}])expect(validItemDef(bad)).toBe(false);
+   const whole=accrueQuanta(7,123,31)!;let q=0,r=0;for(let i=0;i<123;i++){const a=accrueQuanta(7,1,31,r)!;q+=a.q;r=a.remainder;}
+   expect({q,remainder:r}).toEqual(whole);expect(accrueQuanta(Number.MAX_SAFE_INTEGER,2,1)).toBeNull();
+ });
  it("reserves without duplicating and leaves both ends untouched when full",()=>{
    const state=emptyItemLedger(), cargo="shipment.test", l=createItemLedger(state,reg,(id)=>id===cargo?0.25:10000);
    expect(l.putProduction(owner,{...grain,q:1000})).toBe(true);
@@ -42,6 +48,13 @@ describe("paged personal ownership",()=>{
    expect(unequipV2(i,id,"tool")).toBe(true);expect(equipV2(i,id,gear,"tool",reg)).toBe(true);
    expect(inheritBagV2(i,id,3)).toBe(true);expect(returnBatchV2(i,3,gear,2,l,owner)).toBe(true);
    expect(l.read(owner)).toEqual([{...gear,q:3,serviceRemaining:101}]);expect(i).toEqual(emptyInventoryV2());
+ });
+ it("does not share mutable bag/gear records with a queried view and can move a partial pocket",()=>{
+    const i=emptyInventoryV2(),l=createItemLedger(emptyItemLedger(),reg);l.putProduction(owner,{...gear,q:3,serviceRemaining:20});
+    expect(issueBatchV2(i,1,l,{...gear,owner},3)).toBe(true);expect(equipV2(i,1,gear,"tool",reg)).toBe(true);
+    const v=readBagV2(i,1);v.entries[0].q=102;v.worn!.tool!.serviceRemaining=200;
+    expect(readBagV2(i,1).entries[0].q).toBe(2);expect(readBagV2(i,1).worn!.tool!.serviceRemaining).toBe(6);
+    expect(movePocketV2(i,1,2,gear,2)).toBe(true);expect(readBagV2(i,2).entries[0].serviceRemaining).toBe(14);
  });
  it("allocates only occupied pages and maps ordinal to resident exactly once, refusing conflicts atomically",()=>{
    const a=emptyInventoryV2(),b=emptyInventoryV2(),l=createItemLedger(emptyItemLedger(),reg);l.putProduction(owner,{...grain,q:3});
