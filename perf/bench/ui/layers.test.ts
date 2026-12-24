@@ -47,13 +47,17 @@ interface Layer {
 
 async function layers(): Promise<Layer[]> {
   const land = await import("../../../src/view/layers/land");
+  const fields = (await import("../../../src/view/layers/fieldModels")).fieldModelItems();
+  const patches = (await import("../../../src/view/layers/fieldPatches")).fieldPatchItems;
   const city = await import("../../../src/view/layers/city");
   const roads = await import("../../../src/view/layers/roads");
   const buildings = await import("../../../src/view/layers/buildings");
   const traffic = await import("../../../src/view/layers/traffic");
   const ruins = await import("../../../src/view/layers/ruins");
   return [
-    { group: "land", name: "fields", read: () => land.fields.value },
+    { group: "land", name: "fieldModels", read: () => fields.value },
+    { group: "land", name: "fieldPatchItems", read: () => patches.value },
+    { group: "land", name: "fireScars", read: () => land.fireScars.value },
     { group: "land", name: "clearings", read: () => land.clearings.value },
     { group: "land", name: "clearingLabels", read: () => land.clearingLabels.value },
     { group: "city", name: "cityPoint", read: () => city.cityPoint.value },
