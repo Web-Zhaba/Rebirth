@@ -3,6 +3,7 @@ import type { Drawable, Engine } from "../engine";
 import type { RenderTarget } from "../gpu/device";
 import { createShader } from "../gpu/wgsl";
 import "../frame/frameUniforms";
+import "./atmosphere";
 import { MAX_LIGHT_STEPS, MAX_MARCH_STEPS } from "../../map/clouds/constants";
 import { FLASH_MAX } from "../../map/clouds/lightning";
 import { mixHex, PALETTE } from "../../ui/palette";

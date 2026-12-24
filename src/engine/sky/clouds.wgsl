@@ -1,5 +1,6 @@
 #include "frame"
 #include "weather"
+#include "atmosphere"
 
 // True finite-thickness orbital volume. Positions are sampled in the same
 // physical ECEF column/phase as map shadows; only height in the globe view is
@@ -95,18 +96,6 @@ fn profile(p: vec3f, c: OrbitalColumn, highQuality: bool, footprint: f32, half: 
   return VolumeSample(body, c.cirrus * iceGate, noise);
 }
 
-// Fraction of direct solar light left after geometrical eclipse by Earth. The
-// geometry is physical (unexaggerated), so taller clouds remain sunlit into
-// twilight, but never glow white on the night side.
-fn solarVisible(p: vec3f, lightRay: vec3f) -> f32 {
-  let o = cloudSpace(p);
-  let ray = normalize(cloudSpace(lightRay));
-  let b = dot(o, ray);
-  if (b >= 0.0) { return 1.0; }
-  let near = length(o - ray * b);
-  return smoothstep(-1600.0, 2600.0, near - CLOUD_A);
-}
-
 // Light path through a column plus a bounded neighboring-column estimate.
 // This reveals shaded sidewalls and tall turret shadows at low sun angles with
 // a fixed tiny lighting budget instead of nesting a long march at every sample.
@@ -123,7 +112,6 @@ fn cloudRadiance(p: vec3f, ray: vec3f, c: OrbitalColumn, neighbor: OrbitalColumn
   let up = normalize(p);
   let h = heightMetres(p);
   let solar = dot(up, frame.sun.xyz);
-  let sunVis = solarVisible(p, frame.sun.xyz);
   let day = smoothstep(-0.15, 0.12, solar);
   let lunarEl = dot(up, frame.moon.xyz);
   let lunar = frame.moon.w * frame.moon.w * smoothstep(-0.02, 0.24, lunarEl)
@@ -132,15 +120,23 @@ fn cloudRadiance(p: vec3f, ray: vec3f, c: OrbitalColumn, neighbor: OrbitalColumn
   let exposed = clamp(0.53 + (c.top - neighbor.top) / 2250.0 + (v.detail - 0.48) * 0.65, 0.06, 0.99);
   let phase = 0.86 + 0.14 * pow(max(dot(ray, frame.sun.xyz), 0.0), 5.0);
   let warm = 1.0 - smoothstep(0.015, 0.32, solar);
-  let sunTint = mix(vec3f(1.0, 0.52, 0.25), vec3f(1.0, 0.967, 0.906), 1.0 - warm);
+  var sunTint = mix(vec3f(1.0, 0.52, 0.25), vec3f(1.0, 0.967, 0.906), 1.0 - warm);
+  if (solar < 0.32) {
+    // Cloud RGB is in display space. Beer-Lambert extinction makes the
+    // low sunlight lose strength and blue wavelengths before Earth blocks it.
+    let mu = dot(normalize(cloudSpace(p)), normalize(cloudSpace(frame.sun.xyz)));
+    let beam = pow(orbitalSunTransmission(h, mu), vec3f(0.62));
+    let filtered = vec3f(1.0, 0.967, 0.906) * beam;
+    sunTint = mix(filtered, sunTint, smoothstep(0.12, 0.32, solar));
+  }
   let fill = mix(vec3f(0.18, 0.24, 0.34), vec3f(0.39, 0.47, 0.56), smoothstep(0.0, 0.45, solar));
   let diffuse = fill * day * (0.68 + 0.32 * exposed) * (0.80 + 0.20 * (1.0 - c.rainy));
-  let direct = sunTint * sunVis * light * phase * (0.43 + 0.33 * exposed);
+  let direct = sunTint * light * phase * (0.43 + 0.33 * exposed);
   // Cloud ice at higher altitude has a thin, bright edge.
   let ice = v.cirrus / max(0.001, v.density + v.cirrus);
   let reflected = (vec3f(0.045, 0.060, 0.085) + lunar * vec3f(0.15, 0.20, 0.28))
     * (0.62 + 0.38 * exposed) * (1.0 - 0.8 * day);
-  let colour = diffuse + direct + reflected + ice * 0.13 * sunVis * sunTint;
+  let colour = diffuse + direct + reflected + ice * 0.13 * sunTint;
   return min(vec3f(1.0), colour + glow * vec3f(0.56, 0.70, 1.0));
 }
 

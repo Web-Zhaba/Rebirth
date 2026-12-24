@@ -506,7 +506,14 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   }
 
   let alt = max(h, 0.0) * frame.params.x;
-  c = applyAir(c, GROUND_AIR * opticalDepth(range, frame.eye.w, alt), light);
+  // Only the orbital aerial perspective changes; the local ground's direct,
+  // ambient, reflected and cloud-shadow lighting remains exactly as before.
+  var airSource = vec3f(light);
+  let orbital = orbitalAirWeight();
+  if (orbital > 0.0) {
+    airSource = mix(airSource, orbitalAirSource(alt + 6000.0, solar), orbital);
+  }
+  c = applyAirRgb(c, GROUND_AIR * opticalDepth(range, frame.eye.w, alt), airSource);
   let cloudLight = cloudDim(cloudShade(v.rel, up, foot));
   var out = groundHaze(toneMap(c) * cloudLight, v.rel, up, light);
 

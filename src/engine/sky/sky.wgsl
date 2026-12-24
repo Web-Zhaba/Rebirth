@@ -183,21 +183,31 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   var c = SPACE;
   var od = 0.0;
   var light = 0.0;
+  let orbital = orbitalAirWeight();
+  var orbitalSource = vec3f(0.0);
   if (t1 > t0) {
     // March the in-atmosphere part of the ray: 12 steps are plenty for an exponential layer.
     let steps = 12;
     let dt = (t1 - t0) / f32(steps);
     for (var s = 0; s < steps; s++) {
       let p = o + d * (t0 + (f32(s) + 0.5) * dt);
-      od += airDensity(length(p) - ground) * dt;
+      let density = airDensity(length(p) - ground) * dt;
+      od += density;
+      if (orbital > 0.0) {
+        let scaled = vec3f(p.xy, p.z * (WGS_A / WGS_B));
+        let h = length(scaled) - WGS_A;
+        let mu = dot(normalize(scaled), normalize(vec3f(frame.sun.xy, frame.sun.z * (WGS_A / WGS_B))));
+        orbitalSource += orbitalAirSource(h, mu) * density;
+      }
     }
     light = sunLightAt(normalize(o + d * (0.5 * (t0 + t1))));
   }
+  let source = mix(vec3f(light), orbitalSource / max(od, 0.001), orbital);
   if (hit > 0.0) {
     let p = o + d * hit;
     let n = normalize(vec3f(p.xy, p.z * (WGS_A / WGS_B) * (WGS_A / WGS_B)));
     let sea = vec3f(0.015, 0.05, 0.11) * (frame.sun.w * max(dot(n, frame.sun.xyz), 0.0) + 0.2) * sunLightAt(n);
-    c = applyAir(sea, od, light);
+    c = applyAirRgb(sea, od, source);
   } else {
 
     let up = normalize(o);
@@ -206,7 +216,7 @@ fn fs(v: VsOut) -> @location(0) vec4f {
       * (1.0 - smoothstep(0.0, 0.24, storm)), weather.off1.w > 0.0 && weather.frontWind.w >= 1.0);
     // The catalogue is composed first; the shared cloud field occults it per ray.
     let t = exp(-(BETA + vec3f(HAZE)) * od);
-    let scatter = SKY_LIGHT * light * (vec3f(1.0) - t);
+    let scatter = SKY_LIGHT * source * (vec3f(1.0) - t);
     let low = 1.0 - smoothstep(1500.0, 16000.0, frame.eye.w);
     let local = low;
     // The solar disc spans about half a degree. Filter the rim over a pixel at any resolution.
