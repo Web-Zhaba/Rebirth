@@ -25,6 +25,7 @@ export interface Page {
   min: number;
   max: number;
   blocks: Float32Array; // 16 x 16 min/max pairs
+  drawRevision?: number; // sampled by the currently published GPU table
   lastUsed: number;
   lastCpuRead: number; // GPU visibility alone does not keep a CPU copy hot
   edges: Float32Array<ArrayBuffer>; // top row, bottom row, left column, right column (4 x 256), for patching neighbours
@@ -44,6 +45,7 @@ export class HeightPages {
   private free: number[] = [];
   private cpuCount = 0;
   frame = 0;
+  drawRevision = 0;
   uploads = 0;
   evictions = 0;
   exhausted = 0; // uploads deferred because every layer was in use
@@ -219,7 +221,7 @@ export class HeightPages {
     if (l !== undefined) return l;
     let victim: Page | null = null;
     for (const p of this.pages.values()) {
-      if (p.z <= PINNED_ZOOM || p.lastUsed >= this.frame || this.held.has(p.key)) continue;
+      if (p.drawRevision === this.drawRevision || p.z <= PINNED_ZOOM || p.lastUsed >= this.frame || this.held.has(p.key)) continue;
       if (!victim || p.lastUsed < victim.lastUsed) victim = p;
     }
     if (!victim) return -1;

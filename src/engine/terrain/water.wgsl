@@ -9,6 +9,7 @@
 
 const SHORE_PAD: f32 = ${SHORE_PAD};
 const WATER_EQUATOR: f32 = 40075016.7;
+const DRAPE_FINEST: u32 = ${DRAPE_FINEST}u;
 const WATER_PI: f32 = 3.14159265;
 
 fn waveAt(pos: vec3f, period: f32, foot: f32) -> vec4f {
@@ -74,7 +75,11 @@ fn shadeWater(rel: vec3f, up: vec3f, view: vec3f, foot: f32, light: f32, shadow:
     if (texelM < 40.0) {
       let reach = texelM * SHORE_PAD;
       shoreM = textureSampleLevel(shorePages, drapeSampler, duv, i32(drapeLayer), 0.0).r * reach;
-      let shallows = min(95.0, reach);
+      // Fixed metres at a given latitude, not a new shelf width at every drape LOD.
+      // Bound it by the distance represented in even the finest resident page.
+      let finestReach = SHORE_PAD * WATER_EQUATOR * max(length(up.xy), 0.001) /
+                        (f32(DRAPE_SIZE) * exp2(f32(DRAPE_FINEST)));
+      let shallows = min(95.0, finestReach);
       if (shoreM < shallows) {
         // Horizontal distance is a depth proxy, not bathymetry. Break up the shelf with a stationary field.
         bedTexture = waveAt(p.zxy + vec3f(31.0, 67.0, 17.0), 256.0, foot).a;

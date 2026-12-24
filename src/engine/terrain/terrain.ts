@@ -14,8 +14,10 @@ import { COVER_TABLE, coverIdOf } from "../../world/forestMix";
 import type { DrapeResponse } from "../bake/drapeWorker";
 import { demStream, TileStream } from "../stream/demStream";
 import { OVERLAY_LEVELS, type OverlayRaster } from "../overlay/overlayRaster";
-import { DrapePages, PINNED_ZOOM as DRAPE_PINNED_ZOOM, type DrapePage } from "./drapePages";
+import { DrapePages, type DrapePage } from "./drapePages";
 import { DEM_MAX_ZOOM, HeightPages, type Page } from "./heightPages";
+import { meshCover } from "./meshCover";
+import { DrapePlan } from "./drapePlan";
 import { morphBand } from "./morph";
 import { buildIndices, buildNodeVertices, CAP_NORTH, capFlags, GRID, NODE_FLOATS, nodeOrigin, poleLocal } from "./nodeMesh";
 import { DEFAULT_TAU, MAX_ZOOM, MERGE, NodeCache, projScale, selectNodes, type HeightRanges, type NodeInfo, type SelectView } from "./quadtree";
@@ -60,7 +62,6 @@ const VERTEX_BUILDS_PER_FRAME = 64; // 64 x 35 KB ~ 2.2 MB
 const UPLOADS_PER_FRAME = 4; // 4 x 266 KB height pages ~ 1 MB
 const DRAPE_UPLOADS_PER_FRAME = 4; // 4 x 256 KB drape pages ~ 1 MB: with the vertex builds inside the 4 MB/frame budget of section 6
 const DRAPE_LAYERS = 256; // 64 MB of rgba8 pages
-const DRAPE_OWN_SHARE = 0.75; // of the drape budget nodes may fill with their own tiles; the rest is for shared ancestors
 const HB_REBUILD = 1000; // m: rebuild a node's vertices when its base height is this far from its height range's middle
 const EVICT_BATCH = 32;
 const EQUATOR = 2 * Math.PI * 6378137;
@@ -102,9 +103,12 @@ export class Terrain {
   private rowDrape = -1;
   private rowOverlay = -1;
   private rowsComplete = false;
-  private byDistance: number[] = []; // selection indices, nearest first
+  private rowDemand = -1;
+  private readonly transitionZoom = new Map<number, number>();
+  private readonly wantHeight = new Map<number, number>();
+  private readonly wantDrape = new Map<number, number>();
   private drapeZoom = new Uint8Array(MAX_NODES); // per selection index: the drape page zoom it may want
-  private drapeGranted = new Set<number>();
+  private readonly drapePlan = new DrapePlan();
   private pipeline: GPURenderPipeline;
   private shadowPipeline: GPURenderPipeline;
   private readonly rowBounds = new Float64Array(MAX_NODES * 4); // per drawn row: bounding sphere centre (ECEF), radius
@@ -189,7 +193,7 @@ export class Terrain {
       ],
     });
     const wet = COVER_TABLE.flatMap((c, i) => (c.key.startsWith("wetland") ? [i + 1] : []));
-    const module = createShader(device, "terrain", terrainWgsl, { REGIONAL_LAYERS: REGION_PAGES, GRID, DRAPE_SIZE, WOOD: coverIdOf("wood", ""), WET_LO: Math.min(...wet), WET_HI: Math.max(...wet),
+    const module = createShader(device, "terrain", terrainWgsl, { REGIONAL_LAYERS: REGION_PAGES, GRID, DRAPE_SIZE, DRAPE_FINEST: DRAPE_MAX_ZOOM, WOOD: coverIdOf("wood", ""), WET_LO: Math.min(...wet), WET_HI: Math.max(...wet),
       ALPINE: linearVec3(C.fell), ROCK: linearVec3(C.rock), SNOW: linearVec3(C.ice), SHORE_PAD: SHORE_PAD.toFixed(1) });
     this.pipeline = device.createRenderPipeline({
       label: "terrain",
@@ -286,7 +290,7 @@ export class Terrain {
       visited = sel.visited;
       this.nextSplit = this.prevSplit;
       this.prevSplit = sel.split;
-      this.grantDrape(this.selected);
+      this.drapePlan.apply(this.selected, this.drape.budget, this.drapeZoom);
     }
     const k = projScale(sv);
     const band = morphBand(this.tau, MERGE, k);
@@ -310,18 +314,21 @@ export class Terrain {
 
     this.stream.beginFrame();
     this.drapeStream.beginFrame();
-    // A complete, unchanged table already resides on the GPU. Keep requests for held and
-    // pinned pages alive. Unresolved visible requests (including retry backoff) always walk the rows.
-    if (!depthChanged && this.rowsComplete && this.rowDrape === this.drape.version && this.rowOverlay === this.overlay.uvVersion) {
+    // The complete table already resides on the GPU. Replay unresolved demand without rewriting rows.
+    if (!depthChanged && this.rowsComplete && this.rowDrape === this.drape.version && this.rowOverlay === this.overlay.uvVersion && this.rowDemand === this.stream.demandRevision + this.drapeStream.demandRevision) {
       this.pumpStreams();
       this.stats.visited = 0;
+      this.stats.vertexBuilds = 0;
       this.stats.pending = this.stream.pending;
       this.stats.inFlight = this.stream.running;
       this.stats.deferredUploads = this.stream.decoded;
       this.stats.drapePending = this.drapeStream.pending;
       return;
     }
-    let missingDrape = false;
+    this.wantHeight.clear();
+    this.wantDrape.clear();
+    this.pages.drawRevision++;
+    this.drape.drawRevision++;
     let lastDrapeWant = -1;
     let lastDrapeAncestor = -1;
     let index = -1;
@@ -338,12 +345,37 @@ export class Terrain {
     const f = this.tableF;
     const u = this.tableU;
     const eye = v.eye;
-    for (const node of this.selected) {
+    // A fast pan may require more vertex uploads than one frame allows. Protect the current
+    // selection's slots first; if a leaf is still pending, draw its ready ancestor atomically.
+    const root = this.cache.get(0,0,0);
+    if(this.slotFor(root,true)>=SLOTS) builds++;
+    let absent=0;
+    for(const n of this.selected) if(this.slotFor(n,false)<0) absent++;
+    if(absent>VERTEX_BUILDS_PER_FRAME) {
+      // Establish regional stand-ins before spending all upload slots on individual children.
+      for(const n of this.selected){
+        if(builds>=8)break;
+        if(!this.slots.has(n.key)){
+          const coarse=n.parent?.parent?.parent;
+          if(coarse && this.slotFor(coarse,true)>=SLOTS)builds++;
+        }
+      }
+    }
+    let complete=true;
+    for(const n of this.selected) {
+      const slot=this.slotFor(n,builds<VERTEX_BUILDS_PER_FRAME);
+      if(slot>=SLOTS) builds++;
+      if(slot<0) complete=false;
+    }
+    const rows=complete ? this.selected : meshCover(this.selected, n=>this.slots.has(n.key));
+    if(!complete){
+      this.transitionZoom.clear();
+      for(let i=0;i<this.selected.length;i++)this.transitionZoom.set(this.selected[i].key,this.drapeZoom[i]);
+    }
+    for (const node of rows) {
       index++;
-      const slot = this.slotFor(node, builds < VERTEX_BUILDS_PER_FRAME);
-      if (slot < 0) continue;
-      if (slot >= SLOTS) builds++;
-      const s = slot % SLOTS;
+      const s = this.slotFor(node,false);
+      if(s<0)continue;
       // Height page: the node's own tile up to z11, then its z11 ancestor; parents stand in while it loads. A node
       // that is fully morphed (its error is below the band at its nearest point) shows only its parent's page, so it
       // asks for that one.
@@ -372,12 +404,12 @@ export class Terrain {
             const dx = node.center[0] - eye[0];
             const dy = node.center[1] - eye[1];
             const dz = node.center[2] - eye[2];
-            this.stream.want(want, pz + Math.min(0.99, Math.sqrt(dx * dx + dy * dy + dz * dz) / 4e7));
+            remember(this.wantHeight, want, pz + Math.min(0.99, Math.sqrt(dx * dx + dy * dy + dz * dz) / 4e7));
             // A coarser page three levels up arrives sooner and covers the wait.
-            if (pz >= 3) {
-              const az = pz - 3;
+            if (pz - (page?.z ?? 0) > 3) {
+              const az = Math.min(pz - 3, (page?.z ?? 0) + 4);
               const ak = tileKey(az, node.x >> (node.z - az), node.y >> (node.z - az));
-              if (ak !== lastAncestor && !this.pages.has(ak)) this.stream.want(ak, az);
+              if (ak !== lastAncestor && !this.pages.has(ak)) remember(this.wantHeight, ak, az);
               lastAncestor = ak;
             }
           }
@@ -386,6 +418,8 @@ export class Terrain {
       // The page the parent node would draw with: the morph target's heights come from it. From z12 down it is the
       // same z11 page.
       const parent = node.z > DEM_MAX_ZOOM ? page : node.z > 0 ? (this.pages.best(node.z - 1, node.x >> 1, node.y >> 1) ?? page) : page;
+      if (page) page.drawRevision = this.pages.drawRevision;
+      if (parent) parent.drawRevision = this.pages.drawRevision;
       const hb = this.slotHb[s];
       const o = count * NODE_STRIDE;
       const so = this.slotOrigin;
@@ -417,23 +451,25 @@ export class Terrain {
       u[o + 22] = node.z;
       // Drape page: the tile grantDrape gave the node (its own up to DRAPE_MAX_ZOOM, or a shared ancestor when far),
       // ancestors standing in while it bakes.
-      const dz = this.drapeZoom[index];
+      const dz = complete ? this.drapeZoom[index] : (this.transitionZoom.get(node.key) ?? Math.min(node.z,DRAPE_MAX_ZOOM));
       const dpage = this.drape.best(dz, node.x >> (node.z - dz), node.y >> (node.z - dz));
-      writePage(f, u, o + 24, o + 27, node, dpage);
+      // Keep already drawn detail while its newly negotiated replacement is in flight.
+      const display = !dpage || dpage.z < dz ? (this.drape.best(node.z,node.x,node.y) ?? dpage) : dpage;
+      if(display) display.drawRevision=this.drape.drawRevision;
+      writePage(f, u, o + 24, o + 27, node, display);
       for (let l = 0; l < OVERLAY_LEVELS; l++) this.overlay.nodeUv(l, node.z, node.x, node.y, f, o + 28 + l * 4);
       if (!dpage || dpage.z < dz) {
         const want = tileKey(dz, node.x >> (node.z - dz), node.y >> (node.z - dz));
         if (want !== lastDrapeWant && !this.drapeStream.isFailed(want)) {
-          missingDrape = true;
           lastDrapeWant = want;
           const dx = node.center[0] - eye[0];
           const dy = node.center[1] - eye[1];
           const dzz = node.center[2] - eye[2];
-          this.drapeStream.want(want, dz + Math.min(0.99, Math.sqrt(dx * dx + dy * dy + dzz * dzz) / 4e7));
-          if (dz >= 3) {
-            const az = dz - 3;
+          remember(this.wantDrape, want, dz + Math.min(0.99, Math.sqrt(dx * dx + dy * dy + dzz * dzz) / 4e7));
+          if (dz - (dpage?.z ?? 0) > 3) {
+            const az = Math.min(dz - 3, (dpage?.z ?? 0) + 4);
             const ak = tileKey(az, node.x >> (node.z - az), node.y >> (node.z - az));
-            if (ak !== lastDrapeAncestor && !this.drape.has(ak)) this.drapeStream.want(ak, az);
+            if (ak !== lastDrapeAncestor && !this.drape.has(ak)) remember(this.wantDrape, ak, az);
             lastDrapeAncestor = ak;
           }
         }
@@ -446,7 +482,10 @@ export class Terrain {
     }
     this.pumpStreams();
     if (depthChanged || builds || count !== this.drawCount) this.depthVersion++;
-    this.rowsComplete = !missing && !missingDrape && !builds && count === this.selected.length;
+    // Unresolved I/O is *demand*, not a geometry/material revision. Replay the wants
+    // during backoff without rewriting an identical GPU table on every animation frame.
+    this.rowsComplete = complete && !builds && count === this.selected.length;
+    this.rowDemand = this.stream.demandRevision + this.drapeStream.demandRevision;
     this.rowDrape = this.drape.version;
     this.rowOverlay = this.overlay.uvVersion;
     this.drawCount = count;
@@ -470,51 +509,20 @@ export class Terrain {
   }
 
   private pumpStreams(): void {
+    for(const [key,priority] of this.wantHeight) this.stream.want(key,priority);
+    for(const [key,priority] of this.wantDrape) this.drapeStream.want(key,priority);
     // The pinned coarse pages are always wanted: the fallback of last resort for any view.
     for (let z = 0; z <= 2; z++)
       for (let y = 0; y < 2 ** z; y++)
         for (let x = 0; x < 2 ** z; x++) {
           const key = tileKey(z, x, y);
-          if (!this.pages.has(key)) this.stream.want(key, -1);
-          if (!this.drape.has(key)) this.drapeStream.want(key, -1);
+          if (!this.pages.has(key)) this.stream.want(key, z === 0 ? -1 : 24);
+          if (!this.drape.has(key)) this.drapeStream.want(key, z === 0 ? -1 : 24);
         }
     // So are the pages held under seated meshes, wherever the camera is (HeightPages.hold).
     for (const key of this.pages.heldKeys()) if (!this.pages.has(key) && !this.stream.isFailed(key)) this.stream.want(key, -1);
     this.stream.pump();
     this.drapeStream.pump();
-  }
-
-  // Drape zoom per selected node, so a frame never wants more pages than the pool holds. A view along the ground
-  // selects hundreds of nodes out to the horizon, more than there are drape layers; asking each for its own tile made the
-  // pool evict pages on screen for ones that evicted them back, baking and uploading without end. Nearest first, a node
-  // gets its own tile while a share of the budget is left, then a coarser ancestor: the far rows, a few px tall each,
-  // share one page between many nodes.
-  private grantDrape(nodes: NodeInfo[]): void {
-    const budget = this.drape.budget;
-    const own = budget * DRAPE_OWN_SHARE;
-    if (nodes.length <= own) {
-      for (let i = 0; i < nodes.length; i++) this.drapeZoom[i] = Math.min(nodes[i].z, DRAPE_MAX_ZOOM);
-      return;
-    }
-    const order = this.byDistance;
-    order.length = nodes.length;
-    for (let i = 0; i < nodes.length; i++) order[i] = i;
-    order.sort((a, b) => nodes[a].dist - nodes[b].dist);
-    const granted = this.drapeGranted;
-    granted.clear();
-    for (const i of order) {
-      const node = nodes[i];
-      let dz = Math.min(node.z, DRAPE_MAX_ZOOM);
-      for (let first = true; dz > DRAPE_PINNED_ZOOM; dz--, first = false) {
-        const key = tileKey(dz, node.x >> (node.z - dz), node.y >> (node.z - dz));
-        if (granted.has(key)) break;
-        if (granted.size < (first ? own : budget)) {
-          granted.add(key);
-          break;
-        }
-      }
-      this.drapeZoom[i] = dz;
-    }
   }
 
   draw(pass: GPURenderPassEncoder): void {
@@ -619,4 +627,9 @@ function writePage(f: Float32Array, u: Uint32Array, o: number, layerAt: number, 
   f[o + 2] = sc;
   f[o + 3] = EQUATOR / (1 << page.z) / DEM_SIZE;
   u[layerAt] = page.layer;
+}
+
+function remember(wants:Map<number,number>,key:number,priority:number):void {
+  const prior=wants.get(key);
+  if(prior===undefined || priority<prior) wants.set(key,priority);
 }
