@@ -3,7 +3,7 @@ import { CLOUD_TILE_M, CLOUD_SHADOW_STRENGTH, LOW_CLOUD_M, HIGH_CLOUD_M } from "
 import { registerWgsl } from "../gpu/wgsl";
 import { NOISE_TILE_M, OVERCAST_MAX, SHADOW_HEIGHT_M, SHADOW_MAX, SUN_FULL_DEG, SUN_OFF_DEG } from "../../map/clouds/shadowMath";
 import { EARTH_RADIUS_M } from "../../map/clouds/sphere";
-import { BASE_SIZE, DETAIL_SIZE } from "../../map/clouds/noise3d";
+import { BASE_SIZE, DETAIL_SIZE, noiseMips } from "../../map/clouds/noise3d";
 import { PALETTE } from "../../ui/palette";
 import weatherWgsl from "./weather.wgsl?raw";
 
@@ -93,6 +93,7 @@ export interface WeatherLook {
   frontTime?: number; // seconds of visual motion
   frontDetail?: number; // -1 without noise, 0..2 by quality
   cloudOffset?: Vec3; // metres of accumulated wind displacement / tile
+  orbitalFade?: number; // one shared local-sky to orbital-volume crossfade
   cloudLocal?: [cover: number, type: number, rain: number, preview: number];
 }
 
@@ -133,9 +134,9 @@ export class WeatherGpu {
 
   constructor(private readonly device: GPUDevice) {
     this.buffer = device.createBuffer({ label: "weather", size: WEATHER_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.sampler = device.createSampler({ label: "weather", magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
+    this.sampler = device.createSampler({ label: "weather", magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
     const volume = (n: number, label: string) =>
-      device.createTexture({ label, size: [n, n, n], dimension: "3d", format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      device.createTexture({ label, size: [n, n, n], mipLevelCount: Math.log2(n) + 1, dimension: "3d", format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     this.base = volume(BASE_SIZE, "cloud base noise");
     this.detail = volume(DETAIL_SIZE, "cloud detail noise");
     this.cubes = [this.cube(1), this.cube(1)];
@@ -180,7 +181,10 @@ export class WeatherGpu {
   }
 
   writeNoise(base: ArrayBuffer, detail: ArrayBuffer): void {
-    const put = (t: GPUTexture, buf: ArrayBuffer, n: number) => this.device.queue.writeTexture({ texture: t }, buf, { bytesPerRow: n * 4, rowsPerImage: n }, [n, n, n]);
+    const put = (t: GPUTexture, buf: ArrayBuffer, n: number) => {
+      noiseMips(buf, n).forEach(({ size, bytes }, mipLevel) =>
+        this.device.queue.writeTexture({ texture: t, mipLevel }, bytes, { bytesPerRow: size * 4, rowsPerImage: size }, [size, size, size]));
+    };
     put(this.base, base, BASE_SIZE);
     put(this.detail, detail, DETAIL_SIZE);
     this.noiseReady = true;
@@ -213,7 +217,7 @@ export class WeatherGpu {
     d[63] = f?.fog ?? 0;
     const wind = f?.wind ?? l.rainWind;
     d.set([wind?.[0] ?? 0, wind?.[1] ?? 0, l.frontTime ?? 0, l.frontDetail ?? -1], 48);
-    d.set([...(l.cloudOffset ?? [0, 0, 0]), 0], 64);
+    d.set([...(l.cloudOffset ?? [0, 0, 0]), l.orbitalFade ?? 0], 64);
     d.set(l.cloudLocal ?? [-1, 0, 0, 0], 68);
     this.device.queue.writeBuffer(this.buffer, 0, d);
   }

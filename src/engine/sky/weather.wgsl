@@ -24,7 +24,7 @@ struct Weather {
   frontTint: vec4f, // display colour of distant air, +1 advancing / -1 clearing
   strikeBase: vec4f, // camera-relative metres, w = local strike
   strikeTop: vec4f,  // cloud endpoint in xyz, signed fog strength in w (negative for ice fog)
-  cloudOffset: vec4f, // integrated drift in world tiles
+  cloudOffset: vec4f, // xyz integrated drift in world tiles, w orbital volume fade
   cloudLocal: vec4f, // cloud cover, type, rain; w = global DEV preview
 };
 
@@ -154,6 +154,85 @@ fn cloudBody(shape: f32, threshold: f32, edge: f32) -> f32 {
     * (0.70 + 0.30 * smoothstep(threshold, threshold + 0.09, shape));
 }
 
+// Orbital column LOD of the very same ECEF weather field. Macro UV derives
+// from the metre-based wind phase, not a second animated noise clock. With
+// a 256-tile phase period every octave and the two-tile vortex lattice wrap.
+struct OrbitalColumn {
+  base: f32, top: f32, density: f32, mask: f32,
+  cirrus: f32, rainy: f32, convective: f32, relief: f32,
+  uv: vec3f,
+};
+
+fn orbitalLod(footprint: f32, frequency: f32) -> f32 {
+  return clamp(log2(max(1.0, footprint * frequency / (CLOUD_TILE * 128.0 / 64.0))), 0.0, 6.0);
+}
+fn orbitalRawUV(p: vec3f) -> vec3f {
+  return (normalize(cloudSpace(p)) * CLOUD_A / CLOUD_TILE - weather.cloudOffset.xyz) / 128.0;
+}
+fn orbitalUV(p: vec3f, rainy: f32, footprint: f32) -> vec3f {
+  let up = normalize(cloudSpace(p));
+  var q = orbitalRawUV(p);
+  // A continuous tangent-plane vortex warp, strongest in rainy weather. Edge
+  // fade closes each two-tile cell without seams. Curly frontal ribbons rather
+  // than injecting a new storm into the simulation.
+  let cell = fract(q * 0.5) - 0.5;
+  let tangent = cell - up * dot(cell, up);
+  let edge = 1.0 - smoothstep(0.30, 0.49, max(abs(cell.x), max(abs(cell.y), abs(cell.z))));
+  let turn = mix(-1.0, 1.0, smoothstep(-0.15, 0.15, up.z))
+    * (0.28 + 1.45 * rainy) * edge * (1.0 - smoothstep(0.04, 0.42, length(tangent)));
+  q += 2.0 * ((cos(turn) - 1.0) * tangent + sin(turn) * cross(up, tangent));
+  // Moderate low-frequency distortion breaks straight cloud boundaries.
+  let flow = textureSampleLevel(baseNoise, weatherSampler, q * 0.5 + vec3f(0.31, 0.53, 0.79), orbitalLod(footprint, 0.5));
+  return q + vec3f(flow.r - 0.72, flow.g - 0.48, flow.r - flow.g - 0.24) * 0.24;
+}
+
+fn orbitalColumn(p: vec3f, w: vec4f, footprint: f32) -> OrbitalColumn {
+  let rainy = smoothstep(0.02, 0.65, w.b);
+  let cover = clamp(max(w.r, 0.82 * rainy), 0.0, 1.0);
+  let cv = smoothstep(0.18, 0.73, mix(w.g, 0.96, rainy * 0.65));
+  // Distinct synoptic, mesoscale and cellular octaves: large curving banks
+  // contain smaller puffy edges, not a uniform sheet.
+  let uv = orbitalUV(p, rainy, footprint);
+  let wide = textureSampleLevel(baseNoise, weatherSampler, uv, orbitalLod(footprint, 1.0));
+  let mid = textureSampleLevel(baseNoise, weatherSampler, uv * 4.0 + vec3f(0.13, 0.32, 0.41), orbitalLod(footprint, 4.0));
+  let fine = textureSampleLevel(baseNoise, weatherSampler, mix(uv, orbitalRawUV(p), 0.62) * 10.0 + vec3f(0.43, 0.19, 0.27), orbitalLod(footprint, 10.0));
+  let fineWeight = 1.0 - smoothstep(5500.0, 26000.0, footprint);
+  let midWeight = 1.0 - smoothstep(18000.0, 90000.0, footprint);
+  let broad = 0.46 * wide.r + 0.34 * wide.g + 0.20 * wide.b;
+  let cells = mix(broad, 0.57 * mid.r + 0.30 * mid.g + 0.13 * mid.b, midWeight);
+  let billow = mix(cells, 0.46 * fine.r + 0.32 * fine.g + 0.22 * fine.b, fineWeight);
+  let shape = mix(0.61 * broad + 0.27 * cells + 0.12 * billow,
+                  0.45 * broad + 0.37 * cells + 0.18 * billow, cv);
+  let threshold = mix(0.76, 0.51, cover);
+  let mask = smoothstep(threshold - 0.022, threshold + 0.060, shape) * smoothstep(0.025, 0.20, cover);
+  let core = smoothstep(threshold + 0.015, threshold + 0.13, shape);
+  let deck = smoothstep(0.78, 0.98, cover);
+  let amount = mix(mask, 0.20 + 0.80 * mask, deck);
+  let relief = clamp(0.43 + 2.25 * (cells - 0.60) + 0.75 * (billow - 0.60) * fineWeight, 0.0, 1.0);
+  let bottom = 1150.0 + 300.0 * (wide.g - 0.48);
+  // Stratocumulus tops are low cauliflower relief, convection taller;
+  // precipitation grows broad anvil decks toward the tropopause.
+  let stratus = 1050.0 + 1700.0 * relief + 650.0 * core;
+  let tower = 1750.0 + 3800.0 * core + 1500.0 * relief + 3300.0 * rainy;
+  let thick = mix(stratus, tower, cv) * (0.28 + 0.72 * amount);
+  let density = amount * mix(0.77, 1.05, core) * (1.0 + 0.36 * rainy);
+  let hiUv = cloudFieldUV(p, true) / 128.0;
+  let ice = textureSampleLevel(baseNoise, weatherSampler, hiUv * 5.0 + vec3f(0.25, 0.22, 0.66), orbitalLod(footprint, 7.0));
+  let wisps = mix(0.22, smoothstep(0.49, 0.73, 0.68 * ice.r + 0.32 * ice.b), midWeight);
+  let cirrus = 0.33 * wisps * smoothstep(0.05, 0.30, cover)
+    * (1.0 - smoothstep(0.60, 0.98, cover)) * (1.0 - rainy);
+  return OrbitalColumn(bottom, min(11800.0, bottom + thick), density, amount,
+                       cirrus, rainy, cv, relief, uv);
+}
+
+// The map-scale filtered optical thickness is the vertical integral of this
+// same column profile, not an independent mask. Near ground/sky still resolves
+// the kilometre field at its true height.
+fn orbitalMass(c: OrbitalColumn) -> f32 {
+  return 0.00155 * (c.top - c.base) * c.density * 0.66;
+}
+
+
 fn cloudSample(origin: vec3f, ray: vec3f, high: bool, foot: f32, limit: f32) -> CloudSample {
   let height = select(LOW_CLOUD_M, HIGH_CLOUD_M, high);
   let t = cloudHit(origin, ray, height);
@@ -217,19 +296,13 @@ fn cloudSample(origin: vec3f, ray: vec3f, high: bool, foot: f32, limit: f32) -> 
     let localRegion = smoothstep(threshold - 0.12, threshold + 0.12, broad.r);
     var regionalMass = cover * (0.50 + 1.5 * cover) * mix(0.30, 1.7, localRegion);
     if (footprint > 2800.0) {
-      // Orbital pixels contain many thousand metre-scale cells. Resolve their
-      // aggregate distribution with a continental octave of the weather field,
-      // not undersampled fine noise. The cube still supplies the weather fronts.
-      let uvFar = cloudSpace(p) / 1400000.0;
-      let far0 = textureSampleLevel(baseNoise, weatherSampler, uvFar, 0.0);
-      let far1 = textureSampleLevel(baseNoise, weatherSampler, uvFar * 4.0, 0.0);
-      let aggregate = 0.70 * far0.r + 0.22 * far1.r + 0.08 * far0.b;
-      let globalRegion = smoothstep(threshold - 0.08, threshold + 0.08, aggregate);
-      let globalMass = mix(2.6 * globalRegion * smoothstep(0.035, 0.25, cover), 3.2, deck);
-      regionalMass = mix(regionalMass, globalMass, smoothstep(2800.0, 7000.0, footprint));
+      // The distant volume and distant sun-shadow LOD integrate the same
+      // physical column. Blend before the kilometre detail becomes subpixel.
+      let column = orbitalColumn(p, w, footprint);
+      regionalMass = mix(regionalMass, orbitalMass(column), smoothstep(2800.0, 7000.0, footprint));
     }
     mass = mix(regionalMass, detailMass, resolveDetail);
-    mass *= 1.0 + 1.45 * rainy;
+    mass *= 1.0 + 1.45 * rainy * (1.0 - smoothstep(2800.0, 7000.0, footprint));
   }
   return CloudSample(cloudOptical(mass, incidence), mass, typ, rainy, t, p, uv);
 }

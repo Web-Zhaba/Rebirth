@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { CUBE_SIZE, FADE_FROM, FADE_TO } from "./constants";
-import { cloudOpacity, FLASH_FRAME_MS, MARCH_CLOCK_MIN, needsMarch, PRESETS, smoothstep, targetSize, type MadeMarch } from "./cloudQuality";
+import { cloudOpacity, FLASH_FRAME_MS, MARCH_CLOCK_MIN, needsMarch, PRESETS, orbitalScale, initialOrbitalBudget, updateOrbitalBudget, smoothstep, targetSize, type MadeMarch } from "./cloudQuality";
 
 describe("presets", () => {
   it("match the plan table", () => {
-    expect(PRESETS.low).toEqual({ scale: 0.35, steps: 24, lightSteps: 3, detail: false });
-    expect(PRESETS.medium).toEqual({ scale: 0.5, steps: 48, lightSteps: 5, detail: true });
-    expect(PRESETS.high).toEqual({ scale: 0.75, steps: 80, lightSteps: 6, detail: true });
+    expect(PRESETS.low).toEqual({ scale: 0.32, steps: 14, lightSteps: 1, detail: false });
+    expect(PRESETS.medium).toEqual({ scale: 0.48, steps: 24, lightSteps: 2, detail: true });
+    expect(PRESETS.high).toEqual({ scale: 0.65, steps: 36, lightSteps: 2, detail: true });
     expect(CUBE_SIZE).toEqual({ low: 128, medium: 192, high: 192 });
   });
   it("scales the drawing buffer and never goes below one pixel", () => {
@@ -73,5 +73,26 @@ describe("needsMarch", () => {
     expect(needsMarch(flashing, { ...key, flash: true }, true, 1000 + FLASH_FRAME_MS)).toBe(true);
     expect(needsMarch(made, { ...key, flash: true }, true, 1000 + FLASH_FRAME_MS)).toBe(true);
     expect(needsMarch(flashing, key, false, 1001)).toBe(true);
+  });
+});
+
+describe("orbital quality budget", () => {
+  it("limits the work at 4K without downscaling a small view arbitrarily", () => {
+    const small = orbitalScale(800, 600, "medium");
+    expect(small).toBe(PRESETS.medium.scale);
+    const scale = orbitalScale(3840, 2160, "medium");
+    expect(3840 * 2160 * scale ** 2).toBeLessThanOrEqual(450001);
+    expect(orbitalScale(1440, 900, "medium", 0.64)).toBeLessThan(orbitalScale(1440, 900, "medium"));
+  });
+  it("reduces only after repeated slow samples and recovers gradually after a quiet period", () => {
+    let b = initialOrbitalBudget();
+    b = updateOrbitalBudget(b, 16, 0);
+    expect(b.factor).toBe(1);
+    b = updateOrbitalBudget(b, 1, 200);
+    b = updateOrbitalBudget(b, 14, 400);
+    b = updateOrbitalBudget(b, 13, 800);
+    expect(b.factor).toBeCloseTo(0.8);
+    expect(updateOrbitalBudget(b, 1, 4000).factor).toBeCloseTo(0.8);
+    expect(updateOrbitalBudget(b, 1, 9000).factor).toBeCloseTo(0.9);
   });
 });

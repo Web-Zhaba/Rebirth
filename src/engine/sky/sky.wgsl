@@ -250,7 +250,9 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     if (localNight > 0.0) {
       c = mix(c, nightAir(c, d, up), localNight);
     }
-    let cloud = cloudRay(o, d, pixel, 1e9);
+    // The orbital volume owns the limb when far out; avoid painting a flat deck behind it.
+    var cloud = vec4f(0.0);
+    if (weather.cloudOffset.w < 0.998) { cloud = cloudRay(o, d, pixel, 1e9) * (1.0 - weather.cloudOffset.w); }
     var display = toneMap(c) * (1.0 - cloud.a) + cloud.rgb;
     if (weather.front.x > 0.0 || weather.front.z > 0.0) {
       display = frontSky(display, d, normalize(o), angle2, disc, cloud.a);

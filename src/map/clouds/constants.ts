@@ -6,9 +6,9 @@ import type { CloudQuality } from "./settings";
 export const CUBE_SIZE: Record<CloudQuality, number> = { low: 128, medium: 192, high: 192 };
 
 // Real cloud layer, metres above sea level; the globe view stretches it by GLOBE_EXAGGERATION so the volume reads.
-export const CLOUD_BASE_M = 2000; // real 2 km; x4 on the globe leaves 8 km under the cloud for precipitation shafts
+export const CLOUD_BASE_M = 2000; // representative physical low deck; orbital volume is bounded separately
 export const CLOUD_TOP_M = 12000;
-export const GLOBE_EXAGGERATION = 4;
+export const GLOBE_EXAGGERATION = 3;
 
 // The volume is fully drawn below FADE_FROM and gone from FADE_TO up; the ground shadows take over from there.
 // The band is deliberately wide: over 2.5 zoom levels the deck thins out instead of switching off.
@@ -19,8 +19,8 @@ export const FADE_TO = 6.5;
 export const FADE_TAU_MS = 260;
 
 // Upper bounds of the ray-march loops (the presets choose within them).
-export const MAX_MARCH_STEPS = 80;
-export const MAX_LIGHT_STEPS = 6;
+export const MAX_MARCH_STEPS = 36;
+export const MAX_LIGHT_STEPS = 2;
 
 export const REBUILD_MIN = 30; // game minutes between two weather cubes
 

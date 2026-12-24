@@ -5,8 +5,9 @@ export const HIGH_CLOUD_M = 7600;
 export const CLOUD_TILE_M = 8192;
 export const CLOUD_SHADOW_STRENGTH = 0.62;
 
-// Every octave, including the sheared, twice-as-fast high sheet, repeats over 8 tiles.
-const PERIOD = 8 * CLOUD_TILE_M;
+// Common phase period for kilometre detail, continental octaves and 2-cell vortex lattice.
+export const CLOUD_WRAP_TILES = 256;
+const PERIOD = CLOUD_WRAP_TILES * CLOUD_TILE_M;
 
 // Real visual seconds, not the accelerated calendar. Clamp dt across an inactive
 // tab, and keep phase while motion is disabled. Wind inputs can change without a reset.
@@ -32,3 +33,16 @@ export function cloudHit(origin: Vec3, ray: Vec3, height: number): number {
 }
 
 export const cloudOptical = (mass: number, rayCos: number): number => 1 - Math.exp(-mass / Math.max(rayCos, 0.33));
+
+// CPU mirrors of the shader's orbital slab integration. A physical density
+// profile has finite extent even if one ray step spans both boundaries.
+export function smoothLayerShare(base0: number, base1: number, top0: number, top1: number, centre: number, half: number): number {
+  const integral = (a: number, b: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return (b - a) * t ** 3 * (1 - 0.5 * t) + Math.max(0, x - b);
+  };
+  if (half <= 0) return 0;
+  const lo = centre - half, hi = centre + half;
+  return Math.max(0, Math.min(1, (integral(base0, base1, hi) - integral(base0, base1, lo)
+    - integral(top0, top1, hi) + integral(top0, top1, lo)) / (2 * half)));
+}

@@ -12,10 +12,39 @@ export interface CloudPreset {
 }
 
 export const PRESETS: Record<CloudQuality, CloudPreset> = {
-  low: { scale: 0.35, steps: 24, lightSteps: 3, detail: false },
-  medium: { scale: 0.5, steps: 48, lightSteps: 5, detail: true },
-  high: { scale: 0.75, steps: 80, lightSteps: 6, detail: true },
+  low: { scale: 0.32, steps: 14, lightSteps: 1, detail: false },
+  medium: { scale: 0.48, steps: 24, lightSteps: 2, detail: true },
+  high: { scale: 0.65, steps: 36, lightSteps: 2, detail: true },
 };
+
+// Keep 4K/pixel-dense screens from multiplying the volume work. The chosen
+// quality is an upper bound; sustained GPU pressure may reduce target area.
+const ORBITAL_MAX_PIXELS: Record<CloudQuality, number> = { low: 210000, medium: 450000, high: 900000 };
+export function orbitalScale(width: number, height: number, quality: CloudQuality, factor = 1): number {
+  return Math.min(PRESETS[quality].scale * factor, Math.sqrt(ORBITAL_MAX_PIXELS[quality] / Math.max(1, width * height)));
+}
+
+export interface OrbitalBudget { factor: number; slow: number; lastSlow: number; changedAt: number }
+export const initialOrbitalBudget = (): OrbitalBudget => ({ factor: 1, slow: 0, lastSlow: -Infinity, changedAt: -Infinity });
+
+// Three expensive GPU frames within a second (even when cached frames are
+// cheap) reduce the orbital target. Recovery is deliberately much slower.
+// No target reallocations from a single transient upload, and no effect on
+// local terrain, sky, simulation or the player's saved graphics choice.
+export function updateOrbitalBudget(b: OrbitalBudget, gpuMs: number, now: number): OrbitalBudget {
+  if (!Number.isFinite(gpuMs)) return b;
+  if (gpuMs > 12) {
+    const slow = now - b.lastSlow <= 1200 ? b.slow + 1 : 1;
+    if (slow >= 3 && now - b.changedAt >= 1500 && b.factor > 0.60) {
+      return { factor: Math.max(0.60, b.factor * 0.80), slow: 0, lastSlow: now, changedAt: now };
+    }
+    return { ...b, slow, lastSlow: now };
+  }
+  if (gpuMs < 6 && b.factor < 1 && now - b.lastSlow >= 8000 && now - b.changedAt >= 8000) {
+    return { factor: Math.min(1, b.factor + 0.10), slow: 0, lastSlow: b.lastSlow, changedAt: now };
+  }
+  return b;
+}
 
 export function targetSize(width: number, height: number, scale: number): { width: number; height: number } {
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
@@ -46,6 +75,7 @@ export interface MarchKey {
   quality: CloudQuality;
   generation: number; // GL context generation
   flash: boolean; // a lightning flash was part of the picture
+  appearance?: string; // DEV preview override changes while time is frozen
 }
 
 export interface MadeMarch extends MarchKey {
@@ -63,7 +93,7 @@ const sameMatrix = (a: ArrayLike<number>, b: ArrayLike<number>) => {
 export function needsMarch(prev: MadeMarch | null, next: MarchKey, flashActive: boolean, nowMs: number): boolean {
   if (!prev) return true;
   if (prev.width !== next.width || prev.height !== next.height || prev.quality !== next.quality) return true;
-  if (prev.mix !== next.mix || prev.version !== next.version || prev.generation !== next.generation) return true;
+  if (prev.mix !== next.mix || prev.version !== next.version || prev.generation !== next.generation || prev.appearance !== next.appearance) return true;
   if (!sameMatrix(prev.matrix, next.matrix)) return true;
   if (Math.abs(next.clock - prev.clock) > MARCH_CLOCK_MIN) return true;
   if (flashActive) return nowMs - prev.at >= FLASH_FRAME_MS;

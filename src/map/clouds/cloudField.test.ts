@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { geodeticToEcef, enuAt, type Vec3 } from "../../engine/geo/ellipsoid";
-import { advectClouds, CLOUD_TILE_M, cloudHit, cloudOptical, HIGH_CLOUD_M, LOW_CLOUD_M } from "./cloudField";
+import { advectClouds, CLOUD_TILE_M, CLOUD_WRAP_TILES, cloudHit, cloudOptical, smoothLayerShare, HIGH_CLOUD_M, LOW_CLOUD_M } from "./cloudField";
 
 describe("shared cloud sheets", () => {
   it("uses the same absolute intersection for a camera and sunlight along one ray", () => {
@@ -39,11 +39,29 @@ describe("shared cloud sheets", () => {
     expect(a[0]).toBeCloseTo(b[0], 7);
     expect(a[1]).toBeCloseTo(b[1], 7);
     expect(advectClouds(a, [20, 1, 0], 1000, false)).toEqual(a);
-    expect(advectClouds([8 * CLOUD_TILE_M - 1, 0, 0], [20, 0, 0], 0.1, true)[0]).toBe(1);
+    expect(advectClouds([CLOUD_WRAP_TILES * CLOUD_TILE_M - 1, 0, 0], [20, 0, 0], 0.1, true)[0]).toBe(1);
   });
   it("keeps clear rays transparent, dense cores opaque and grazing edges soft", () => {
     expect(cloudOptical(0, 0.1)).toBe(0);
     expect(cloudOptical(3, 1)).toBeGreaterThan(0.9);
     expect(cloudOptical(0.3, 0.2)).toBeGreaterThan(cloudOptical(0.3, 1));
+  });
+});
+
+describe("finite orbital cloud thickness", () => {
+  it("integrates a thin cloud continuously even when a step is wider than its height", () => {
+    // Smooth-edged layer: 200m of solid interior and two 100m ramps = 300m optical height.
+    for (const step of [50, 125, 500, 1400]) {
+      let depth = 0;
+      for (let h=step/2; h<5000; h+=step)
+        depth += smoothLayerShare(1000, 1100, 1300, 1400, h, step / 2) * step;
+      expect(depth).toBeCloseTo(300, 6);
+    }
+    expect(smoothLayerShare(1000,1100,1300,1400,500,50)).toBe(0);
+    expect(smoothLayerShare(1000,1100,1300,1400,1200,40)).toBe(1);
+  });
+  it("the phase period also repeats at the macro scale and vortex lattice", () => {
+    expect(CLOUD_WRAP_TILES / 128 / 2).toBe(1);
+    expect(CLOUD_WRAP_TILES % 8).toBe(0);
   });
 });

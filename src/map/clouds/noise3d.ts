@@ -152,3 +152,31 @@ export const buildBaseNoise = (seed = 1): Uint8Array =>
 // 32^3 RGBA8, Worley fbm (3 octaves) starting at 2, 4 and 8 cells; A unused (255).
 export const buildDetailNoise = (seed = 2): Uint8Array =>
   buildVolume(DETAIL_SIZE, seed, [{ worley: 2 }, { worley: 4 }, { worley: 8 }, { worley: null }]);
+
+// CPU mip chain for the tiny periodic RGBA8 volumes. Texture filtering is
+// essential from orbit: a screen pixel can contain many noise voxels. Local
+// level-0 appearance remains byte-identical.
+export function noiseMips(base: ArrayBuffer, size: number): Array<{ size: number; bytes: Uint8Array<ArrayBuffer> }> {
+  if (size < 1 || (size & (size - 1)) !== 0 || base.byteLength !== size ** 3 * 4) {
+    throw new Error("Expected a complete power-of-two RGBA volume");
+  }
+  const levels = [{ size, bytes: new Uint8Array(base) }];
+  while (size > 1) {
+    const src = levels[levels.length - 1].bytes;
+    const n = size / 2;
+    const dst = new Uint8Array(n ** 3 * 4);
+    for (let z = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const o = 4 * (x + n * (y + n * z));
+      for (let c = 0; c < 4; c++) {
+        let sum = 0;
+        for (let dz = 0; dz < 2; dz++) for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+          sum += src[4 * (2 * x + dx + size * (2 * y + dy + size * (2 * z + dz))) + c];
+        }
+        dst[o + c] = Math.round(sum / 8);
+      }
+    }
+    levels.push({ size: n, bytes: dst });
+    size = n;
+  }
+  return levels;
+}

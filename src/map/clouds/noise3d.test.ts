@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { BASE_SIZE, buildBaseNoise, buildDetailNoise, DETAIL_SIZE } from "./noise3d";
+import { BASE_SIZE, buildBaseNoise, buildDetailNoise, DETAIL_SIZE, noiseMips } from "./noise3d";
 
 let base: Uint8Array;
 let detail: Uint8Array;
@@ -52,5 +52,16 @@ describe("noise volumes", () => {
   it("are deterministic and seeded", () => {
     expect(buildDetailNoise()).toEqual(detail);
     expect(buildDetailNoise(9)).not.toEqual(detail);
+  });
+});
+
+describe("orbital 3D mip filtering", () => {
+  it("preserves level zero and averages all 8 voxels per channel", () => {
+    const base = new Uint8Array(2 ** 3 * 4);
+    for (let i = 0; i < 8; i++) base.set([i * 10, 255 - i * 10, 100, i % 2 ? 255 : 0], i * 4);
+    const levels = noiseMips(base.buffer, 2);
+    expect(levels[0].bytes).toEqual(base);
+    expect(levels[1].size).toBe(1);
+    expect([...levels[1].bytes]).toEqual([35, 220, 100, 128]);
   });
 });

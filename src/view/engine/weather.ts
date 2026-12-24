@@ -6,8 +6,8 @@ import { Clouds } from "../../engine/sky/clouds";
 import { Fireflies } from "../../engine/scene/fireflies";
 import { Precip, PRECIP_MAX, RAIN_MAX, type PrecipAnchor } from "../../engine/scene/precip";
 import { requestCube, requestNoise } from "../../map/clouds/cloudData";
-import { smoothstep, cloudOpacity, MIN_OPACITY, needsMarch, PRESETS, targetSize, type MadeMarch } from "../../map/clouds/cloudQuality";
-import { CLOUD_BASE_M, CLOUD_TOP_M, CUBE_SIZE, FADE_TAU_MS, GLOBE_EXAGGERATION, interval, REBUILD_MIN } from "../../map/clouds/constants";
+import { smoothstep, cloudOpacity, MIN_OPACITY, needsMarch, PRESETS, orbitalScale, initialOrbitalBudget, updateOrbitalBudget, targetSize, type MadeMarch } from "../../map/clouds/cloudQuality";
+import { CLOUD_TOP_M, CUBE_SIZE, FADE_TAU_MS, GLOBE_EXAGGERATION, interval, REBUILD_MIN } from "../../map/clouds/constants";
 import { activeFlashes, FLASH_MAX } from "../../map/clouds/lightning";
 import { cloudQuality, cloudsOn, type CloudSite } from "../../map/clouds/settings";
 import { advectClouds, CLOUD_TILE_M } from "../../map/clouds/cloudField";
@@ -69,6 +69,8 @@ export interface EngineWeather {
 export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather {
   const gpu = engine.weather;
   const clouds = new Clouds(engine.device, engine.target, engine.frameU.layout, () => engine.frameU.bindGroup, gpu.detail);
+  let orbitalBudget = initialOrbitalBudget();
+  engine.onGpu(ms => { if (clouds.pass) orbitalBudget = updateOrbitalBudget(orbitalBudget, ms, performance.now()); });
   const precip = new Precip(engine.device, engine.target, engine.frameU.layout);
   const fireflies = new Fireflies(engine);
   const override: WeatherOverride = {};
@@ -295,7 +297,9 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
     const visualCloud = previewCloud || weather ? [
       channels.cloudCover ?? cloudLocal[0], channels.cloudType ?? cloudLocal[1], cloudLocal[2], previewCloud ? 1 : 0,
     ] as [number, number, number, number] : undefined;
+    const f = easeFade(clouded ? cloudOpacity(zoom) : 0, now);
     gpu.write({
+      orbitalFade: f > MIN_OPACITY ? f : 0,
       cloudOffset: offset.map(v => v / CLOUD_TILE_M) as Vec3,
       cloudLocal: visualCloud,
       strike,
@@ -370,7 +374,6 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
     } else precip.look = null;
 
     // The cloud volume: far globe views only.
-    const f = easeFade(clouded ? cloudOpacity(zoom) : 0, now);
     if (!c || !clouded || f <= MIN_OPACITY) {
       clouds.pass = null;
       made = null;
@@ -381,12 +384,14 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
     const sun: Vec3 = [sunE[1], sunE[2], sunE[0]];
     const cam: Vec3 = [view.eye[1] / WGS84_A, view.eye[2] / WGS84_B, view.eye[0] / WGS84_A];
     const flashCount = moving ? strikes(c.storms, cam, sun) : 0;
-    const size = targetSize(engine.canvas.width, engine.canvas.height, preset.scale);
+    const scale = orbitalScale(engine.canvas.width, engine.canvas.height, quality, orbitalBudget.factor);
+    const size = targetSize(engine.canvas.width, engine.canvas.height, scale);
     const key = {
       matrix: [...view.viewProj, ...view.eye],
       width: size.width,
       height: size.height,
-      clock: t + (channels.cloudTime ?? 0),
+      clock: t,
+      appearance: previewCloud || channels.cloudTime !== undefined ? [channels.cloudCover, channels.cloudType, channels.cloudTime, cloudRain].join("/") : undefined,
       mix: Math.round(c.mix * 32) / 32,
       version: gpu.version,
       quality,
@@ -394,18 +399,18 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
       flash: flashCount > 0,
     };
     // Reproject on every camera/weather change; at globe pixel footprints even a
-    // 25 m/s wind travels less than a pixel in 250 ms, so a stationary view can
+    // 25 m/s wind travels less than a pixel in 600 ms, so a stationary view can
     // reuse the coarse image briefly. Local sky and shadows are never cached.
-    const march = needsMarch(made, key, flashCount > 0, now) || (moving && !!made && now - made.at >= 250);
+    const march = needsMarch(made, key, flashCount > 0, now) || (moving && !!made && now - made.at >= 600);
     if (march) made = { ...key, matrix: Float64Array.from(key.matrix), at: now };
     clouds.pass = {
-      rBase: 1 + (CLOUD_BASE_M * GLOBE_EXAGGERATION) / WGS84_A,
+      rBase: 1 + (700 * GLOBE_EXAGGERATION) / WGS84_A,
       rTop: 1 + (CLOUD_TOP_M * GLOBE_EXAGGERATION) / WGS84_A,
       fade: f,
       steps: preset.steps,
       lightSteps: preset.lightSteps,
       detail: preset.detail,
-      scale: preset.scale,
+      scale,
       flashes,
       flashCount,
       march,
@@ -414,6 +419,6 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
 
   // The uniform writer goes first, so the cloud pass it decides is there for the clouds' own update.
   engine.drawables.push({ update, draw: () => {} }, precip, fireflies, clouds);
-  if (import.meta.env.DEV) Object.assign(window, { engineWeather: { override, clouds, precip, info: () => ({ slots: slots.map((s) => ({ k: s.k, loaded: s.loaded })), fade, marches: clouds.marches }) } });
+  if (import.meta.env.DEV) Object.assign(window, { engineWeather: { override, clouds, precip, info: () => ({ slots: slots.map((s) => ({ k: s.k, loaded: s.loaded })), fade, marches: clouds.marches, orbitalBudget: orbitalBudget.factor }) } });
   return { clouds, precip, override, snowOnTrees: () => snowOnTrees, rain: () => rain };
 }
