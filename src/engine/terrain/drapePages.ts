@@ -44,6 +44,7 @@ export class DrapePages {
   readonly layers: number;
   private pages = new Map<number, Resident>();
   private free: number[] = [];
+  private readonly anchors=new Set<number>(); // real source coverage retained for recent low-altitude visits
   frame = 0;
   drawRevision = 0;
   version = 0; // Bumped when the resident textures change.
@@ -76,8 +77,25 @@ export class DrapePages {
 
   // Pages above the pinned ones a frame may draw with. A frame that wants more than this evicts pages it is drawing for
   // ones that evict them back: the pool thrashes and never settles (terrain.ts budgets its wants to this).
+  private get anchorBudget():number {
+    return Math.min(32,Math.max(0,this.layers-PINNED_PAGES-SPARE-32));
+  }
+
   get budget(): number {
-    return this.layers - PINNED_PAGES - SPARE;
+    return this.layers - PINNED_PAGES - SPARE - this.anchorBudget;
+  }
+
+  // A small rolling set of known z12 source pages, separate from the current view's
+  // detailed LOD grants. Returning without network should show real land and water,
+  // not a continent-scale atlas just because the fine camera pages were evicted.
+  retainAnchors(keys:readonly number[]):void {
+    const cap=this.anchorBudget;
+    if(!cap)return;
+    for(const key of keys){
+      this.anchors.delete(key);
+      this.anchors.add(key);
+    }
+    while(this.anchors.size>cap)this.anchors.delete(this.anchors.values().next().value!);
   }
 
   get resident(): number {
@@ -144,7 +162,7 @@ export class DrapePages {
     if (l !== undefined) return l;
     let victim: Resident | null = null;
     for (const p of this.pages.values()) {
-      if (p.drawRevision === this.drawRevision || p.z <= PINNED_ZOOM || p.lastUsed >= this.frame) continue;
+      if (this.anchors.has(p.key) || p.drawRevision === this.drawRevision || p.z <= PINNED_ZOOM || p.lastUsed >= this.frame) continue;
       if (!victim || p.lastUsed < victim.lastUsed) victim = p;
     }
     if (!victim) return -1;

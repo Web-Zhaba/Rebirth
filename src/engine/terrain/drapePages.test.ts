@@ -34,3 +34,20 @@ describe("drape page residency", () => {
     }
   });
 });
+
+describe("recent source coverage",()=>{
+  it("keeps a visited z12 anchor independently from moving high-detail rows",()=>{
+    vi.stubGlobal("GPUTextureUsage",{TEXTURE_BINDING:4,COPY_DST:2});
+    try{
+      const device={createTexture:()=>({}),queue:{writeTexture:()=>{}}} as unknown as GPUDevice;
+      const pages=new DrapePages(device,128);
+      const rgba=new Uint8Array(DRAPE_SIZE**2*4),cover=new Uint8Array(DRAPE_SIZE**2),blocks=new Float32Array();
+      const p=(z:number,x:number)=>({key:tileKey(z,x,100),rgba,cover,blocks});
+      const anchor=p(12,9);pages.retainAnchors([anchor.key]);pages.upload([anchor]);
+      for(let x=0;x<180;x++){pages.frame++;pages.upload([p(15,x)]);}
+      expect(pages.has(anchor.key)).toBe(true);
+      expect(pages.best(12,9,100)?.key).toBe(anchor.key);
+      expect(pages.resident).toBeLessThanOrEqual(128);
+    }finally{vi.unstubAllGlobals();}
+  });
+});

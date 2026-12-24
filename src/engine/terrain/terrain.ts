@@ -1,8 +1,10 @@
+import { drapeChannels } from "./drapeChannels";
+import { HabitatPages } from "./habitatPages";
 import { coversTile, regionalSample, REGION_MESH_Z, REGION_PAGES, REGION_Z } from "../../world/relief/regional";
 import type { RenderTarget } from "../gpu/device";
 import type { CameraView } from "../camera/camera";
 import { ecefToGeodetic, geodeticToEcef, type Vec3 } from "../geo/ellipsoid";
-import { MAX_MERCATOR_LAT, tileKey } from "../geo/mercator";
+import { MAX_MERCATOR_LAT, tileAt, tileKey } from "../geo/mercator";
 import { createShader, registerWgsl } from "../gpu/wgsl";
 import { SHADOW_DEPTH, type ShadowMap } from "../shadow/shadowMap";
 import { DEM_SIZE } from "../bake/terrarium";
@@ -85,14 +87,10 @@ export interface TerrainStats {
 
 export class Terrain {
   readonly pages: HeightPages;
+  readonly habitat: HabitatPages;
   readonly stream = demStream(8);
   readonly drape: DrapePages;
-  readonly drapeStream = new TileStream<DrapeResponse, DrapePage>(
-    "drape",
-    () => new Worker(new URL("../bake/drapeWorker.ts", import.meta.url), { type: "module" }),
-    (key, r) => ({ key, rgba: r.rgba, cover: r.cover, blocks: r.blocks, shore: r.shore }),
-    6,
-  );
+  readonly drapeStream: TileStream<DrapeResponse,DrapePage>;
   private cache = new NodeCache();
   private prevSplit = new Set<number>();
   private nextSplit = new Set<number>();
@@ -105,6 +103,8 @@ export class Terrain {
   private rowsComplete = false;
   private rowDemand = -1;
   private readonly transitionZoom = new Map<number, number>();
+  private anchorKey=-1;
+  private anchorWants:number[]=[];
   private readonly wantHeight = new Map<number, number>();
   private readonly wantDrape = new Map<number, number>();
   private drapeZoom = new Uint8Array(MAX_NODES); // per selection index: the drape page zoom it may want
@@ -146,10 +146,14 @@ export class Terrain {
     frameLayers: number,
     private readonly overlay: OverlayRaster,
   ) {
+    const channels=drapeChannels(new Worker(new URL("../bake/drapeWorker.ts", import.meta.url), {type:"module"}));
+    this.drapeStream=new TileStream("drape",()=>channels[0],
+      (key,r)=>({key,rgba:r.rgba,cover:r.cover,blocks:r.blocks,shore:r.shore}),6);
     const overview = loadOverview();
     void this.stream.prefill(OVERVIEW_ZOOM, overview.then((pack) => pack?.heights ?? []));
     void this.drapeStream.prefill(OVERVIEW_ZOOM, overview.then((pack) => pack?.drapes ?? []));
     this.pages = new HeightPages(device, frameLayers);
+    this.habitat = new HabitatPages(device, frameLayers, channels[1]);
     this.drape = new DrapePages(device, Math.min(DRAPE_LAYERS, frameLayers));
     for (let i = SLOTS - 1; i >= 0; i--) this.freeSlots.push(i);
     const idx = buildIndices();
@@ -255,6 +259,23 @@ export class Terrain {
     if (drapeDeferred.length) this.drapeStream.putBack(drapeDeferred);
 
     const eyeGeo = ecefToGeodetic(v.eye);
+    if(v.eyeAboveGround<2_500){
+      const target=ecefToGeodetic(v.target),z=12,n=2**z,{x,y}=tileAt(target.lng,target.lat,z),key=tileKey(z,x,y);
+      if(key!==this.anchorKey){
+        this.anchorKey=key;
+        this.anchorWants=[];
+        for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
+          if(y+j<0||y+j>=n)continue;
+          this.anchorWants.push(tileKey(z,(x+i+n)%n,y+j));
+        }
+        // Keep the actual target last, so it remains when the bounded history shrinks.
+        this.anchorWants=this.anchorWants.filter(k=>k!==key).concat(key);
+        this.drape.retainAnchors(this.anchorWants);
+      }
+    } else {
+      this.anchorKey=-1;
+      this.anchorWants=[];
+    }
     const sv: SelectView = {
       eye: v.eye,
       eyeLat: eyeGeo.lat,
@@ -511,6 +532,7 @@ export class Terrain {
   private pumpStreams(): void {
     for(const [key,priority] of this.wantHeight) this.stream.want(key,priority);
     for(const [key,priority] of this.wantDrape) this.drapeStream.want(key,priority);
+    for(const key of this.anchorWants)if(!this.drape.has(key))this.drapeStream.want(key,5);
     // The pinned coarse pages are always wanted: the fallback of last resort for any view.
     for (let z = 0; z <= 2; z++)
       for (let y = 0; y < 2 ** z; y++)

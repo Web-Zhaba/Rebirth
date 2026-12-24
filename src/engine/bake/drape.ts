@@ -237,6 +237,31 @@ export function paintDrape(colour: Ctx, water: Ctx, src: DrapeSource, z: number,
   paddedWater?.restore();
 }
 
+// Water-only raster for independently streamed vegetation. Same polygon union, source
+// window and river width as paintDrape; avoids baking RGB, shore distance and biome colours.
+export function paintHabitatWater(water: Ctx, src: DrapeSource, z: number, x: number, y: number): void {
+  const { ox, oy, k } = pageWindow(src, z, x, y);
+  const waters = new Path2D(), rivers: Path2D[] = [];
+  for (const f of src.features) {
+    if (f.kind !== "water" && f.kind !== "river") continue;
+    const poly = f.kind === "water", path = poly ? waters : new Path2D();
+    for (const r of f.rings) {
+      path.moveTo((r[0] - ox) * k, (r[1] - oy) * k);
+      for (let i=2;i<r.length;i+=2) path.lineTo((r[i]-ox)*k,(r[i+1]-oy)*k);
+      if (poly) path.closePath();
+    }
+    if (!poly) rivers.push(path);
+  }
+  water.fillStyle="#000"; water.fillRect(0,0,DRAPE_SIZE,DRAPE_SIZE);
+  water.fillStyle="#fff"; water.fill(waters,"nonzero");
+  water.save();
+  water.strokeStyle="#fff";
+  water.lineWidth=Math.max(1,RIVER_M/pageMpp(z,y));
+  water.lineCap=water.lineJoin="round";
+  for (const river of rivers) water.stroke(river);
+  water.restore();
+}
+
 // The vegetation class id of every texel of page (z, x, y), row by row: a scanline fill of each landcover polygon
 // (even-odd, texel centres inside), where no earlier feature already claimed the texel; texels under water (the mask's
 // red at least half) stay 0.

@@ -20,8 +20,11 @@ export interface DemPage {
 
 const MAX_READY = 32; // decoded pages held back while the page pool is full
 
+// A worker or a request-ID-isolated lane on a shared worker.
+export type TileWorkerPort = Pick<Worker, "onmessage" | "onerror" | "postMessage" | "terminate">;
+
 export class TileStream<R extends BakeResponse, P extends { key: number }> {
-  private worker: Worker;
+  private worker: TileWorkerPort;
   private readonly sched: RequestScheduler;
   private ready: P[] = [];
   private readyKeys = new Set<number>();
@@ -37,7 +40,7 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
   // a successful answer into the page the caller uploads.
   constructor(
     private readonly label: string,
-    worker: () => Worker,
+    worker: () => TileWorkerPort,
     private readonly toPage: (key: number, r: Extract<R, { ok: true }>) => P,
     maxInFlight = 8,
   ) {

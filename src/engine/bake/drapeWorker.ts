@@ -1,34 +1,27 @@
+import { HttpError, source } from "./drapeSource";
 import { DrapeBakeCache } from "./drapeBakeCache";
-import { VectorTile } from "@mapbox/vector-tile";
-import { PbfReader } from "pbf";
 import { loadBiomeMap, type BiomeMap } from "../../world/biomes";
-import { TILE_TIMEOUT_MS } from "../../world/nature";
-import { vectorTileUrl } from "../../world/tiles";
-import { biomeBase, coverBlocks, DRAPE_SIZE, packDrape, paintDrape, parseSource, rasterCover, sourceOf, type DrapeSource } from "./drape";
+import { biomeBase, coverBlocks, DRAPE_SIZE, packDrape, paintHabitatWater, paintDrape, rasterCover, sourceOf } from "./drape";
 import { buildShoreDistance, SHORE_SIZE } from "./shoreDistance";
 
 // Drape bake job (bake/drape.ts): fetch the page's OpenMapTiles source tile (cached here: the 16 pages under a z12 tile
 // share it), paint the biome base, colour and water mask, rasterise the vegetation cover, hand the pixels back transferred. Same request protocol as the DEM worker.
 
-export type DrapeRequest = { type: "load"; id: number; z: number; x: number; y: number } | { type: "cancel"; id: number };
+export type DrapeRequest = { type: "load"; id: number; z: number; x: number; y: number; habitat?: boolean } | { type: "cancel"; id: number };
 
 export type DrapeResponse =
   | { id: number; ok: true; rgba: Uint8Array<ArrayBuffer>; cover: Uint8Array<ArrayBuffer>; shore?: Uint8Array<ArrayBuffer>; blocks: Float32Array<ArrayBuffer>; cached?: boolean; ms: number }
   | { id: number; ok: false; status: number; error: string };
 
+export type HabitatResponse =
+  | { id: number; ok: true; cover: Uint8Array<ArrayBuffer>; blocks: Float32Array<ArrayBuffer>; ms: number }
+  | { id: number; ok: false; status: number; error: string };
+
 const scope = self as unknown as {
   onmessage: ((e: MessageEvent<DrapeRequest>) => void) | null;
-  postMessage(msg: DrapeResponse, transfer?: Transferable[]): void;
+  postMessage(msg: DrapeResponse | HabitatResponse, transfer?: Transferable[]): void;
 };
 
-class HttpError extends Error {
-  constructor(readonly status: number) {
-    super(`HTTP ${status}`);
-  }
-}
-
-const SOURCES = 48;
-const sources = new Map<string, Promise<DrapeSource>>(); // insertion order = LRU order
 const baked = new DrapeBakeCache();
 const jobs = new Map<number, AbortController>();
 const colour = new OffscreenCanvas(DRAPE_SIZE, DRAPE_SIZE).getContext("2d", { willReadFrequently: true })!;
@@ -40,37 +33,14 @@ const biomes: Promise<BiomeMap | null> = loadBiomeMap().catch((err) => {
   return null;
 });
 
-// Shared by the pages under one source tile, so it is not aborted with any one job; a cancelled job just drops its page.
-function source(z: number, x: number, y: number): Promise<DrapeSource> {
-  const key = `${z}/${x}/${y}`;
-  let p = sources.get(key);
-  if (p) {
-    sources.delete(key);
-    sources.set(key, p);
-    return p;
-  }
-  p = (async () => {
-    const url = await vectorTileUrl(z, x, y);
-    const res = await fetch(url, { signal: AbortSignal.timeout(TILE_TIMEOUT_MS) });
-    // No tile (204/404): open ocean far from any coast. Reported as missing, so the ancestor page (which has the ocean
-    // polygon) stands in instead of a meadow-coloured sea.
-    if (res.status === 204) throw new HttpError(404);
-    if (!res.ok) throw new HttpError(res.status);
-    return parseSource(new VectorTile(new PbfReader(await res.arrayBuffer())));
-  })();
-  sources.set(key, p);
-  p.catch(() => sources.get(key) === p && sources.delete(key));
-  while (sources.size > SOURCES) sources.delete(sources.keys().next().value!);
-  return p;
-}
-
 scope.onmessage = (e: MessageEvent<DrapeRequest>) => {
   const m = e.data;
   if (m.type === "cancel") {
     jobs.get(m.id)?.abort();
     return;
   }
-  void load(m.id, m.z, m.x, m.y);
+  if(m.habitat) void habitat(m.id,m.z,m.x,m.y);
+  else void load(m.id, m.z, m.x, m.y);
 };
 
 async function load(id: number, z: number, x: number, y: number): Promise<void> {
@@ -109,4 +79,22 @@ async function load(id: number, z: number, x: number, y: number): Promise<void> 
   } finally {
     jobs.delete(id);
   }
+}
+
+// Both logical lanes use the same parsed OpenMapTiles tile cache. A habitat job
+// deliberately skips the colour/shore bake; it reserves only one 8-bit layer.
+async function habitat(id:number,z:number,x:number,y:number):Promise<void> {
+  const start=performance.now(),abort=new AbortController();
+  jobs.set(id,abort);
+  try {
+    const s=sourceOf(z,x,y);
+    const src=await source(s.z,s.x,s.y);
+    if(abort.signal.aborted)throw new DOMException("aborted","AbortError");
+    paintHabitatWater(water,src,z,x,y);
+    const cover=rasterCover(src,z,x,y,water.getImageData(0,0,DRAPE_SIZE,DRAPE_SIZE).data);
+    const blocks=coverBlocks(cover);
+    scope.postMessage({id,ok:true,cover,blocks,ms:performance.now()-start},[cover.buffer,blocks.buffer]);
+  } catch(err) {
+    scope.postMessage({id,ok:false,status:abort.signal.aborted?-1:err instanceof HttpError?err.status:0,error:String(err)});
+  } finally { jobs.delete(id); }
 }
