@@ -7,7 +7,7 @@ import { nodePath, treeFrom, type Net } from "./walkNet";
 
 const LIMIT = 10;
 const ROAD_GATE_M = 350;
-const GAP_M = 28;
+const EXACT_M = 1e-6;
 const GRID = 40;
 const POINTS_PER_SECTION = 300;
 const between = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -58,7 +58,7 @@ export function regionalLevel(a: number, b: number): RegionalLink["level"] {
   return development >= 200 ? "stone" : hub >= 200 || development >= 100 ? "dirt" : "path";
 }
 
-// Candidate-only metadata, in local metres. Strip it after certifying the invented attachments;
+// Candidate-only metadata, in local metres. Strip it after certifying the terminal attachments;
 // never serialize these preliminary links in place of established roads.
 export type MappedCandidate = RegionalLink & { pendingGround?: [Point, Point][] };
 
@@ -68,18 +68,14 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
   const points: Point[] = [];
   const coords = new Map<string, number>();
   const bridges = new Set<string>();
-  const invented = new Set<string>();
   const edgeKey = (a: number, b: number) => a < b ? `${a}:${b}` : `${b}:${a}`;
   const parent: number[] = [];
   const ground: [number, number][] = [];
-  const node = (at: Point, exact = false): number => {
-    // Half-metre quantization reunites duplicate points across a tile seam, not separate riverbanks.
-    let key = `${Math.round(at[0] * 2)}:${Math.round(at[1] * 2)}`;
-    let found = coords.get(key);
-    // Survey gates and projections must not snap silently over even a tiny unknown strip.
-    if (exact && found !== undefined && between(points[found], at) > 1e-6) {
-      key = `exact:${at[0]}:${at[1]}`; found = coords.get(key);
-    }
+  const node = (at: Point, privateBridge?: string, projection?: number): number => {
+    // Only numerical noise is snapped. Even a sub-metre gap is an invented attachment,
+    // and must go through the same terrain and water checks as larger repairs.
+    const key = `${privateBridge ? "bridge:"+privateBridge+":" : projection!==undefined ? "projection:"+projection+":" : ""}${Math.round(at[0] * 1e6)}:${Math.round(at[1] * 1e6)}`;
+    const found = coords.get(key);
     if (found !== undefined) return found;
     const id = points.push(at) - 1;
     coords.set(key, id);
@@ -90,24 +86,26 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
     while (i !== parent[i]) { parent[i] = parent[parent[i]]; i = parent[i]; }
     return i;
   };
-  const edge = (a: number, b: number, added = false): void => {
+  const edge = (a: number, b: number): void => {
     if (a === b) return;
     const aa = net.adj.get(a) ?? [];
     if (aa.some(([id]) => id === b)) return;
-    if (added) invented.add(edgeKey(a,b));
     const distance = between(points[a], points[b]);
     const bb = net.adj.get(b) ?? [];
     aa.push([b, distance]); bb.push([a, distance]);
     net.adj.set(a, aa); net.adj.set(b, bb);
-    parent[root(a)] = root(b);
+    parent[root(b)] = root(a);
   };
-  const bridgeNodes = new Set<number>();
+  const privateBridgeNodes = new Set<number>();
   for (const w of ways) {
-    const a = node(frame.toLocal(...w.from)), b = node(frame.toLocal(...w.to));
+    const a = node(frame.toLocal(...w.from),w.bridgeInteriorFrom?(w.bridgeId??"legacy"):undefined),
+      b = node(frame.toLocal(...w.to),w.bridgeInteriorTo?(w.bridgeId??"legacy"):undefined);
     if (a === b) continue;
     if (w.bridge) {
-      bridges.add(edgeKey(a, b)); bridgeNodes.add(a); bridgeNodes.add(b);
-    } else ground.push([a, b]);
+      bridges.add(edgeKey(a, b));
+      if(w.bridgeInteriorFrom)privateBridgeNodes.add(a);
+      if(w.bridgeInteriorTo)privateBridgeNodes.add(b);
+    } else if (!(net.adj.get(a) ?? []).some(([id]) => id === b)) ground.push([a, b]);
     edge(a, b);
   }
   const grid = new Map<string, Set<number>>();
@@ -130,53 +128,96 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
       const [a, b] = ground[i], p = points[a], q = points[b];
       const dx = q[0] - p[0], dy = q[1] - p[1];
       const t = Math.max(0, Math.min(1, ((at[0] - p[0]) * dx + (at[1] - p[1]) * dy) / (dx * dx + dy * dy)));
-      const foot: Point = [p[0] + t * dx, p[1] + t * dy], d = between(at, foot);
-      return d <= limit ? [{ a, b, foot, d }] : [];
+      const foot: Point = t === 0 ? p : t === 1 ? q : [p[0] + t * dx, p[1] + t * dy], d = between(at, foot);
+      return d <= limit ? [{ i, a, b, t, foot, d }] : [];
     }).sort((a, b) => a.d - b.d);
   };
-  const connect = (from: number, on: ReturnType<typeof nearby>[number]): void => {
-    const to = node(on.foot, true);
-    edge(on.a, to); edge(to, on.b); edge(from, to, true);
+  // Multiple projections on the same road must be traversable in their real order.
+  // Connecting each one only to the original endpoints forces a backtracking detour.
+  const cuts = new Map<number, { t: number; id: number }[]>();
+  const detach = (a: number, b: number) => {
+    net.adj.set(a, net.adj.get(a)!.filter(([id]) => id !== b));
+    net.adj.set(b, net.adj.get(b)!.filter(([id]) => id !== a));
   };
-  // Vector simplification can leave short gaps in a mapped junction. Rejoin only
-  // dry, known pieces; never attach to the interior of a bridge or invent a river crossing.
-  const originalNodes = points.length;
-  for (let i = 0; i < originalNodes; i++) {
-    if (bridgeNodes.has(i) || net.adj.get(i)?.length !== 1) continue;
-    const at = points[i];
-    const nearest = nearby(at, GAP_M).find((p) => root(p.a) !== root(i) && dry(at, p.foot));
-    if (nearest) connect(i, nearest);
+  type Projection = ReturnType<typeof nearby>[number];
+  const project = (on: Projection, pin?:number):number => {
+    if(on.t===0)return on.a;
+    if(on.t===1)return on.b;
+    const row = cuts.get(on.i) ?? [{t: 0, id: on.a}, {t: 1, id: on.b}];
+    const existing=row.find(c=>between(points[c.id],on.foot)<=EXACT_M);
+    if(existing)return existing.id;
+    const to=pin??node(on.foot,undefined,on.i);
+    const index=row.findIndex(c=>c.t>on.t);
+    const before=row[index-1].id,after=row[index].id;
+    detach(before,after);
+    edge(before,to);edge(to,after);
+    row.splice(index,0,{t:on.t,id:to});
+    cuts.set(on.i,row);
+    return to;
+  };
+  // Only an exact source T (or exact shared vertex) is an existing road junction.
+  // Near but separate road ends are NOT repaired into a 'mapped' route, even on dry land.
+  // No projection onto the interior of a bridge is possible; only its genuine bank vertices join.
+  const originalNodes=points.length;
+  for(let i=0;i<originalNodes;i++){
+    if(privateBridgeNodes.has(i)||net.adj.get(i)?.length!==1)continue;
+    const on=nearby(points[i],EXACT_M).find(p=>root(p.a)!==root(i));
+    if(on)edge(i,project(on,i));
   }
 
-  const terminals = neighbors.flatMap((n) => {
-    const at = frame.toLocal(n.lng, n.lat), gate = node(at,true);
-    let joined = 0;
-    for (const nearest of nearby(at, ROAD_GATE_M)) {
-      if (root(nearest.a) === root(gate)) { if (!joined) joined++; continue; }
-      if (nearest.d > 1e-6 && !dry(at, nearest.foot)) continue;
-      connect(gate, nearest);
-      if (++joined >= 3) break;
+  type Terminal={n:Neighbor;at:Point;node:number;d:number;component:number};
+  const groups=new Map<number,Terminal[]>();
+  for(const n of neighbors){
+    const at=frame.toLocal(n.lng,n.lat),accesses=new Map<number,Projection>();
+    for(const on of nearby(at,ROAD_GATE_M)){
+      const component=root(on.a);
+      if(accesses.has(component)||on.d>EXACT_M&&!dry(at,on.foot))continue;
+      accesses.set(component,on);
     }
-    return joined ? [{ n, node: gate }] : [];
-  });
+    for(const on of accesses.values()){
+      const node=project(on),component=root(node),group=groups.get(component)??[];
+      group.push({n,at,node,d:on.d,component});groups.set(component,group);
+    }
+  }
+  // An entrance is only a final spur, never an intermediate route edge. Assign each settlement
+  // to a single mapped component; favor components serving the most as-yet unassigned places.
+  const chosen=new Map<string,Terminal>();
+  const components=[...groups.entries()];
+  while(components.length){
+    const ranked=components.map(([id,list],i)=>({id,i,places:list.filter(t=>!chosen.has(t.n.id))}))
+      .filter(c=>c.places.length>=2)
+      .sort((a,b)=>b.places.length-a.places.length||
+        a.places.reduce((d,t)=>d+t.d,0)-b.places.reduce((d,t)=>d+t.d,0)||a.id-b.id);
+    const best=ranked[0];
+    if(!best)break;
+    components.splice(best.i,1);
+    for(const t of best.places)chosen.set(t.n.id,t);
+  }
+  const terminals=neighbors.flatMap(n=>chosen.has(n.id)?[chosen.get(n.id)!]:[]);
   const out: MappedCandidate[] = [];
   const roots: typeof terminals = [];
   for (const target of terminals) {
     // Connect to the nearest already surveyed road settlement; leave disconnected components separate.
     const tree = treeFrom(net, [[target.node, 0]], 2 * REGION_RADIUS_M);
-    const closest = roots.filter((r) => !!tree.dist.get(r.node)).sort((a, b) => tree.dist.get(a.node)! - tree.dist.get(b.node)!)[0];
+    const closest = roots.filter(r=>r.component===target.component&&tree.dist.has(r.node))
+      .sort((a,b)=>tree.dist.get(a.node)!+a.d-tree.dist.get(b.node)!-b.d)[0];
     if (closest) {
       const path = nodePath(tree, closest.node);
-      if (path && path.length > 1) {
+      if (path && (path.length>1||target.d>EXACT_M||closest.d>EXACT_M)) {
         const runs: { bridge: boolean; xy: Point[] }[] = [];
         const pendingGround: [Point,Point][] = [];
-        for (let i = 1; i < path.length; i++) {
-          const key=edgeKey(path[i-1],path[i]);
-          if (invented.has(key)) pendingGround.push([points[path[i-1]],points[path[i]]]);
-          const bridge = bridges.has(key);
-          const last = runs.at(-1);
-          if (!last || last.bridge !== bridge || last.xy.length >= POINTS_PER_SECTION) runs.push({ bridge, xy: [points[path[i - 1]], points[path[i]]] });
-          else last.xy.push(points[path[i]]);
+        const append=(a:Point,b:Point,bridge=false)=>{
+          if(between(a,b)<=EXACT_M)return;
+          const last=runs.at(-1);
+          if(!last||last.bridge!==bridge||last.xy.length>=POINTS_PER_SECTION)runs.push({bridge,xy:[a,b]});
+          else last.xy.push(b);
+        };
+        if(target.d>EXACT_M){
+          pendingGround.push([target.at,points[target.node]]);append(target.at,points[target.node]);
+        }
+        for(let i=1;i<path.length;i++)append(points[path[i-1]],points[path[i]],bridges.has(edgeKey(path[i-1],path[i])));
+        if(closest.d>EXACT_M){
+          pendingGround.push([points[closest.node],closest.at]);append(points[closest.node],closest.at);
         }
         const geo = (p: Point): Point => {
           const [lng, lat] = frame.toLngLat(...p);

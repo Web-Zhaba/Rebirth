@@ -36,7 +36,7 @@ const legKey=(a:Point,b:Point)=>[a.join(","),b.join(",")].sort().join(":");
 
 // Refine only the actual new spur(s) on a selected route, never its entire mapped geometry.
 // No fine tiles, a lake, a river or an occupied lot => that provisional join is not a road.
-async function certifyMapped(candidates:MappedCandidate[], plain:RegionalLink[], map:HydroSurvey, sample:Sample,
+async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], plain:RegionalLink[], map:HydroSurvey, sample:Sample,
   reserved:Reserved, signal:AbortSignal, retry?:RetryMapped):Promise<RegionalLink[]> {
   if(candidates===plain || !map.refineCrossing)return plain;
   const denied=new Set<string>();
@@ -53,14 +53,36 @@ async function certifyMapped(candidates:MappedCandidate[], plain:RegionalLink[],
     for(const [k,v] of add)checked.set(k,v);
     return true;
   });
-  if(!checked.size)return plain;
+  if(!checked.size && (!retry || !denied.size))return plain;
   let strict:Crossing;
-  try { strict=await map.refineCrossing([...checked.values()]); } catch { return plain; }
-  const out:RegionalLink[]=[],proof=new Map<string,boolean>();
+  // A reserved first-choice spur may leave no tile requests. Still try the other mapped access.
+  if(checked.size){
+    try { strict=await map.refineCrossing([...checked.values()]); } catch { return plain; }
+  } else strict=()=>({kind:"blocked"});
+  const out:RegionalLink[]=[],proof=new Map<string,boolean>(),gateAccess=new Map<string,Point>();
+  const frame=makeFrame(origin.lat,origin.lng),near=(a:Point,b:Point)=>Math.hypot(a[0]-b[0],a[1]-b[1])<1e-5;
+  // A retry must not turn a successfully surveyed gate into a new junction between unrelated
+  // mapped components. The same actual OSM entrance is positive evidence of continuity.
+  const entrance=(l:MappedCandidate,from:boolean):Point=>{
+    const gate=frame.toLocal(...(from?l.sections[0].points[0]:l.sections.at(-1)!.points.at(-1)!));
+    for(const [a,b] of l.pendingGround??[]){
+      if(near(a,gate))return b;
+      if(near(b,gate))return a;
+    }
+    return gate;
+  };
+  const sameAccess=(l:MappedCandidate)=>{
+    const a=gateAccess.get(l.from),b=gateAccess.get(l.to);
+    return (!a||near(a,entrance(l,true)))&&(!b||near(b,entrance(l,false)));
+  };
+  const accept=(candidate:MappedCandidate,link:RegionalLink)=>{
+    gateAccess.set(link.from,entrance(candidate,true));gateAccess.set(link.to,entrance(candidate,false));out.push(link);
+  };
   async function certify(routes:MappedCandidate[]){
     for(const candidate of routes){
       if(signal.aborted)return plain;
-      if(!candidate.pendingGround){out.push(candidate);continue;}
+      if(!sameAccess(candidate))continue;
+      if(!candidate.pendingGround){accept(candidate,candidate);continue;}
       const {pendingGround,...link}=candidate;
       let valid=true;
       for(const [a,b] of pendingGround){
@@ -73,24 +95,35 @@ async function certifyMapped(candidates:MappedCandidate[], plain:RegionalLink[],
         }
         if(!proof.get(key)){denied.add(leg);valid=false;}
       }
-      if(valid)out.push(link);
+      if(valid)accept(candidate,link);
     }
   }
   await certify(eligible);
-  // One alternate OSM path before inventing a long detour. The same detailed tiles, probe cap
-  // and clock apply. Nothing is fetched for a rejected or uncovered second choice.
+  // One alternate OSM path before inventing a long detour. Reuse detailed tiles; the same
+  // shared probe cap and clock apply if a different terminal approach needs a new tile.
   if(retry && denied.size && !signal.aborted){
     const graph=components(out);
-    const alt=retry((a,b)=>!denied.has(legKey(a,b))).filter(l=>!graph.connected(l.from,l.to));
+    const alt=retry((a,b)=>!denied.has(legKey(a,b))).filter(l=>!graph.connected(l.from,l.to)&&sameAccess(l));
     const first=out.length;
+    // A genuinely different alternate entrance can be outside the first tile corridor.
+    // Reuse cached fine tiles and refine only when that corridor did not prove the new approach.
+    const extra = new Map<string,[Point,Point]>();
+    for(const l of alt)for(const [a,b] of l.pendingGround??[]){
+      const key=legKey(a,b);
+      if(!checked.has(key)&&checked.size+extra.size<MAX_APPROACHES&&!reserved(a,b,l.level)&&strict(a,b,l.level).kind!=="land")
+        extra.set(key,[a,b]);
+    }
+    if(extra.size){
+      try { strict=await map.refineCrossing([...extra.values()]); } catch { /* the previous positive proof remains valid */ }
+    }
     await certify(alt);
     return keepRegionalLinks(out.slice(0,first),out.slice(first));
   }
   return out;
 }
 
-// Existing OSM routes are authoritative. Only fill otherwise disconnected pairs and only on a
-// new regional survey. Gates stay in the neighbour coordinates, so haul and barter use these exact paths.
+// Existing OSM routes are authoritative. Fill disconnected pairs only during generation or
+// completion of an unfinished survey. Exact gates serve haul and barter.
 async function fillWithinBudget(origin:RegionOrigin, neighbors:readonly Neighbor[], known:RegionalLink[], map:HydroSurvey, sample:Sample,
   reserved:(a:Point,b:Point,level:RegionalLink["level"])=>boolean, signal:AbortSignal) {
   if(!map.crossing||!map.refineCrossing)return known;
@@ -120,15 +153,17 @@ async function fillWithinBudget(origin:RegionOrigin, neighbors:readonly Neighbor
 // One wall-clock limit for the entire extra survey, including unavailable remote DEMs.
 // Keep mapped roads only on timeout rather than saving a timing-dependent prefix of the network.
 export async function fillRegionalGaps(origin:RegionOrigin, neighbors:readonly Neighbor[], known:MappedCandidate[], map:HydroSurvey, sample:Sample,
-  reserved:Reserved, generate=true, retry?:RetryMapped) {
+  reserved:Reserved, generate=true, retry?:RetryMapped, saved:RegionalLink[]=[], budgetMs=6000) {
   const cancel=new AbortController();
-  let safe:RegionalLink[]=known.some(l=>l.pendingGround)?known.filter(l=>!l.pendingGround):known;
+  const plain:RegionalLink[]=known.some(l=>l.pendingGround)?known.filter(l=>!l.pendingGround):known;
+  let safe:RegionalLink[]=saved.length?keepRegionalLinks(saved,plain):plain;
   let timer:ReturnType<typeof setTimeout>|undefined;
   const timeout=new Promise<RegionalLink[]>(resolve=>{
-    timer=setTimeout(()=>{cancel.abort();resolve(safe);},6000);
+    timer=setTimeout(()=>{cancel.abort();resolve(safe);},Math.max(0,Math.min(6000,budgetMs)));
   });
   const survey=async()=>{
-    safe=await certifyMapped(known,safe,map,sample,reserved,cancel.signal,retry);
+    const certified=await certifyMapped(origin,known,plain,map,sample,reserved,cancel.signal,retry);
+    safe=saved.length?keepRegionalLinks(saved,certified):certified;
     if(!generate||cancel.signal.aborted)return safe;
     return fillWithinBudget(origin,neighbors,safe,map,sample,reserved,cancel.signal);
   };

@@ -1,10 +1,11 @@
 import type { VectorTile, VectorTileLayer } from "@mapbox/vector-tile";
 import { makeFrame } from "./frame";
 import { regionalSurveyCrossings } from "./regionalSurveyCrossings";
+import { isBridgeableRiver } from "./regionalCrossing";
 export type { CrossProbe } from "./regionalCrossing";
 import { lngLatToTile, metersPerPixel, locate, tileToLngLat } from "./mercator";
 import { landAt, pointInRings } from "./landcover";
-import { NATURE_MAXZOOM, isNatureWater, isNatureWaterway, localizedMapName } from "./nature";
+import { NATURE_MAXZOOM, WATERWAY_ZOOM, isNatureWater, localizedMapName } from "./nature";
 import { getLandTile, loadVector } from "./tiles";
 
 export type Point = [number, number];
@@ -18,6 +19,10 @@ export interface MapRoad {
   from: Point;
   to: Point;
   bridge: boolean;
+  // Bridge deck vertices are not ground-level junctions.
+  bridgeInteriorFrom?: true;
+  bridgeInteriorTo?: true;
+  bridgeId?: string; // identity of one positively surveyed complete deck, not a save field
 }
 type Coord = Pick<Tile, "x" | "y">;
 interface Tile { x: number; y: number; data: VectorTile }
@@ -46,13 +51,12 @@ function area(origin: Origin, z: number, limit: number): Coord[] {
 }
 
 // A failed/absent tile is always unknown, not ocean and not dry. The survey runs after the game opens.
-async function tiles(origin: Origin, z: number, limit: number): Promise<{ tiles: Tile[]; complete: boolean }> {
-  const pts = area(origin, z, limit);
+async function fetchTiles(z:number,pts:readonly Coord[],timeout=CAP_TIME):Promise<{tiles:Tile[];complete:boolean}>{
   let queue = 0, expired = false, fetched = 0;
   const data = new Array<Tile | undefined>(pts.length);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cutoff = new Promise<void>((resolve) => {
-    timer = setTimeout(() => { expired = true; resolve(); }, CAP_TIME);
+    timer = setTimeout(() => { expired = true; resolve(); }, timeout);
   });
   const lane = async () => {
     while (!expired && queue < pts.length) {
@@ -61,7 +65,7 @@ async function tiles(origin: Origin, z: number, limit: number): Promise<{ tiles:
       try {
         const vt = await loadVector(z, p.x, p.y);
         if (!expired) {
-          if (vt) data[k] = { ...p, data: vt };
+          if (vt && Object.keys(vt.layers).length) data[k] = { ...p, data: vt };
           fetched++;
         }
       } catch { /* no proof in this tile */ }
@@ -70,6 +74,33 @@ async function tiles(origin: Origin, z: number, limit: number): Promise<{ tiles:
   try { await Promise.race([Promise.all(Array.from({ length: 8 }, lane)), cutoff]); }
   finally { clearTimeout(timer); }
   return { tiles: data.filter((t): t is Tile => !!t), complete: fetched === pts.length && data.some(Boolean) };
+}
+
+const tiles=(origin:Origin,z:number,limit:number)=>fetchTiles(z,area(origin,z,limit));
+const DETAIL_ROAD_BUDGET=64, DETAIL_ROAD_TIME=3000;
+export function detailedRoadTileCoords(frame:ReturnType<typeof makeFrame>,pairs:readonly [Point,Point][],budget=DETAIL_ROAD_BUDGET):Coord[]{
+  const n=2**WATERWAY_ZOOM,all=new Map<string,Coord>();
+  for(const [a,b] of pairs){
+    if(Math.hypot(a[0]-b[0],a[1]-b[1])>24000)continue;
+    const p=lngLatToTile(...frame.toLngLat(...a),WATERWAY_ZOOM),q=lngLatToTile(...frame.toLngLat(...b),WATERWAY_ZOOM);
+    const count=Math.max(1,Math.ceil(Math.max(Math.abs(q.x-p.x),Math.abs(q.y-p.y))*2));
+    if(count>budget*2)continue;
+    const core:Coord[]=[],seen=new Set<string>();
+    for(let i=0;i<=count;i++){
+      const x=Math.floor(p.x+(q.x-p.x)*i/count),y=Math.floor(p.y+(q.y-p.y)*i/count),key=x+":"+y;
+      if(!seen.has(key)){seen.add(key);core.push({x,y});}
+    }
+    const add=new Map<string,Coord>();
+    for(const {x,y} of core)for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
+      const xx=((x+dx)%n+n)%n,yy=y+dy,key=xx+":"+yy;
+      if(yy>=0&&yy<n&&!all.has(key))add.set(key,{x:xx,y:yy});
+    }
+    // Never spend the whole budget on a partial pair. Its missing corridor is not evidence.
+    if(all.size+add.size>budget)continue;
+    for(const [key,c] of add)all.set(key,c);
+    if(all.size>=budget)break;
+  }
+  return [...all.values()];
 }
 
 const ROAD_CLASSES = new Set(["motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service", "track", "path"]);
@@ -100,7 +131,7 @@ function places(t: Tile): MapSettlement[] {
 type Line = Point[];
 interface Water { kind: string; rings: Line[]; flat: number[][]; box: [number, number, number, number] }
 type RiverPart = [Point, Point];
-interface Hydro { areas: Water[]; rivers: RiverPart[] }
+interface Hydro { areas: Water[]; rivers: RiverPart[]; barriers?: RiverPart[] }
 type Hit = { along: number; across: number; parallel?: true };
 
 function crossing(a: Point, b: Point, c: Point, d: Point): Hit | null {
@@ -130,7 +161,7 @@ function intersects(a: Point, b: Point, poly: Water): boolean {
 }
 
 export function drySegment(a: Point, b: Point, hydro: Hydro): boolean {
-  return !hydro.areas.some((poly) => intersects(a, b, poly)) && !hydro.rivers.some(([c, d]) => crossing(a, b, c, d));
+  return !hydro.areas.some((poly) => intersects(a, b, poly)) && !hydro.rivers.some(([c, d]) => crossing(a, b, c, d)) && !(hydro.barriers??[]).some(([c,d])=>crossing(a,b,c,d));
 }
 
 // An OSM bridge is necessary but not sufficient. The full crossing has to end on both dry banks,
@@ -142,6 +173,7 @@ export function riverBridge(line: Line, hydro: Hydro, metresPerUnit: number): bo
   for (let i = 1; i < line.length; i++) {
     const a = line[i - 1], b = line[i];
     length += Math.hypot(b[0] - a[0], b[1] - a[1]) * metresPerUnit;
+    if(hydro.barriers?.some(([c,d])=>crossing(a,b,c,d)))return false;
     for (const p of hydro.areas) {
       if (!intersects(a, b, p)) continue;
       if (p.kind !== "river") return false;
@@ -169,7 +201,7 @@ function geometry(layer: VectorTileLayer, i: number, extent: number): Line[] {
 }
 
 function riverData(tile: Tile, extent: number): Hydro {
-  const areas: Water[] = [], rivers: RiverPart[] = [];
+  const areas: Water[] = [], rivers: RiverPart[] = [], barriers: RiverPart[] = [];
   const water = tile.data.layers.water;
   if (water) for (let i = 0; i < water.length; i++) {
     const f = water.feature(i);
@@ -180,15 +212,18 @@ function riverData(tile: Tile, extent: number): Hydro {
       box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y);
       box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
     }
-    areas.push({ kind: String(f.properties.class), rings, flat: rings.map((p) => p.flat()), box });
+    areas.push({ kind: isBridgeableRiver(f.properties,true)?"river":"barrier", rings, flat: rings.map((p) => p.flat()), box });
   }
   const waterways = tile.data.layers.waterway;
   if (waterways) for (let i = 0; i < waterways.length; i++) {
     const f = waterways.feature(i);
-    if (f.type !== 2 || !isNatureWaterway(f.properties)) continue;
-    for (const line of geometry(waterways, i, extent)) for (let j = 1; j < line.length; j++) rivers.push([line[j - 1], line[j]]);
+    if(f.type!==2 || f.properties.brunnel==="tunnel" || f.properties.tunnel==="yes")continue;
+    // Canals, ditches and watercourses of uncertain semantics are still barriers;
+    // only positively identified rivers/streams can authorize a river bridge.
+    const dest=isBridgeableRiver(f.properties,false)?rivers:barriers;
+    for(const line of geometry(waterways,i,extent))for(let j=1;j<line.length;j++)dest.push([line[j-1],line[j]]);
   }
-  return { areas, rivers };
+  return {areas,rivers,barriers};
 }
 
 // A tile's feature buffer cannot pass for a loaded neighboring tile.
@@ -206,22 +241,50 @@ function clip(a: Point, b: Point, size: number): [Point, Point] | undefined {
 }
 
 const SCALE = 4096;
-function roads(tile: Tile, hydro: Hydro): MapRoad[] {
+// Keep an actually measured source segment across its tile seam if the adjacent core
+// is loaded and supplies positive land evidence. No line is drawn between unrelated
+// endpoints, and an unloaded neighbor cannot be replaced by the feature buffer.
+export function surveyedTilePieces(a:Point,b:Point,size:number,accept:(dx:number,dy:number,p:Point,q:Point)=>boolean){
+  const out:{dx:number;dy:number;segment:[Point,Point]}[]=[];
+  for(let dx=Math.max(-1,Math.floor(Math.min(a[0],b[0])/size));dx<=Math.min(1,Math.floor(Math.max(a[0],b[0])/size));dx++)
+    for(let dy=Math.max(-1,Math.floor(Math.min(a[1],b[1])/size));dy<=Math.min(1,Math.floor(Math.max(a[1],b[1])/size));dy++){
+      const segment=clip([a[0]-dx*size,a[1]-dy*size],[b[0]-dx*size,b[1]-dy*size],size);
+      if(segment&&accept(dx,dy,...segment))out.push({dx,dy,segment});
+    }
+  return out;
+}
+export function mappedTransportUsable(p:Record<string,unknown>):boolean{
+  return ROAD_CLASSES.has(String(p.class))&&p.brunnel!=="tunnel"&&p.tunnel!=="yes"&&
+    p.subclass!=="ferry"&&p.subclass!=="construction"&&p.subclass!=="proposed"&&p.subclass!=="platform"&&
+    !["no","private"].includes(String(p.access));
+}
+const coordKey=(x:number,y:number,z=ROAD_ZOOM)=>`${((x%2**z)+2**z)%2**z}:${y}`;
+function roads(tile:Tile,hydros:ReadonlyMap<string,Hydro>,z=ROAD_ZOOM):MapRoad[]{
+  const hydro=hydros.get(coordKey(tile.x,tile.y,z))!;
   const layer = tile.data.layers.transportation;
   if (!layer) return [];
   const out: MapRoad[] = [];
-  const [, lat] = toGeo(ROAD_ZOOM, tile, SCALE, [SCALE / 2, SCALE / 2]);
-  const unit = metersPerPixel(lat, ROAD_ZOOM) * 256 / SCALE;
+  const [, lat] = toGeo(z, tile, SCALE, [SCALE / 2, SCALE / 2]);
+  const unit = metersPerPixel(lat, z) * 256 / SCALE;
   for (let i = 0; i < layer.length; i++) {
     const f = layer.feature(i);
-    if (f.type !== 2 || !ROAD_CLASSES.has(String(f.properties.class)) || f.properties.brunnel === "tunnel" || f.properties.subclass === "ferry") continue;
+    if(f.type!==2||!mappedTransportUsable(f.properties))continue;
     const bridge = f.properties.brunnel === "bridge";
-    for (const line of geometry(layer, i, SCALE)) {
+    for(const [lineIndex,line] of geometry(layer,i,SCALE).entries()){
       if (bridge && (!line.every((p) => core(p, SCALE)) || !riverBridge(line, hydro, unit))) continue;
-      for (let j = 1; j < line.length; j++) {
-        const segment = clip(line[j - 1], line[j], SCALE);
-        if (segment && (bridge || drySegment(...segment, hydro))) {
-          out.push({ from: toGeo(ROAD_ZOOM, tile, SCALE, segment[0]), to: toGeo(ROAD_ZOOM, tile, SCALE, segment[1]), bridge });
+      for(let j=1;j<line.length;j++){
+        if(bridge){
+          // The full tagged river deck was validated above; preserve its private interior nodes.
+          out.push({from:toGeo(z,tile,SCALE,line[j-1]),to:toGeo(z,tile,SCALE,line[j]),bridge:true,bridgeId:`${z}:${tile.x}:${tile.y}:${i}:${lineIndex}`,
+            ...(j>1&&{bridgeInteriorFrom:true as const}),...(j<line.length-1&&{bridgeInteriorTo:true as const})});
+          continue;
+        }
+        for(const {dx,dy,segment} of surveyedTilePieces(line[j-1],line[j],SCALE,(dx,dy,a,b)=>{
+          const h=hydros.get(coordKey(tile.x+dx,tile.y+dy,z));
+          return !!h&&drySegment(a,b,h);
+        })){
+          const t={...tile,x:tile.x+dx,y:tile.y+dy};
+          out.push({from:toGeo(z,t,SCALE,segment[0]),to:toGeo(z,t,SCALE,segment[1]),bridge:false});
         }
       }
     }
@@ -240,11 +303,8 @@ export async function surveyMapRegion(origin: Origin) {
   const [named, transport] = await Promise.all([tiles(origin, PLACE_ZOOM, PLACE_TILES), tiles(origin, ROAD_ZOOM, ROAD_TILES)]);
   const frame = makeFrame(origin.lat, origin.lng);
   const hydros = new Map<string, Hydro>();
-  const ways = transport.tiles.flatMap((t) => {
-    const h = riverData(t, SCALE);
-    hydros.set(`${t.x}:${t.y}`, h);
-    return roads(t, h);
-  });
+  for(const t of transport.tiles)hydros.set(coordKey(t.x,t.y),riverData(t,SCALE));
+  const ways=transport.tiles.flatMap(t=>roads(t,hydros));
   const dry = (a: Point, b: Point): boolean => {
     const p = lngLatToTile(...frame.toLngLat(...a), ROAD_ZOOM);
     const q = lngLatToTile(...frame.toLngLat(...b), ROAD_ZOOM);
@@ -261,6 +321,15 @@ export async function surveyMapRegion(origin: Origin) {
     }
     return checked;
   };
-  return { places: named.tiles.flatMap(places), ways, dry, complete: named.complete && transport.complete,
-    ...regionalSurveyCrossings(frame, ROAD_ZOOM, transport.tiles) };
+  const hydrology=regionalSurveyCrossings(frame,ROAD_ZOOM,transport.tiles);
+  const refineRoads=async(pairs:readonly [Point,Point][]):Promise<MapRoad[]>=>{
+    const coords=detailedRoadTileCoords(frame,pairs);
+    if(!coords.length)return [];
+    const detail=await fetchTiles(WATERWAY_ZOOM,coords,DETAIL_ROAD_TIME),h=new Map<string,Hydro>();
+    for(const t of detail.tiles)h.set(coordKey(t.x,t.y,WATERWAY_ZOOM),riverData(t,SCALE));
+    hydrology.includeFineTiles(detail.tiles);
+    return detail.tiles.flatMap(t=>roads(t,h,WATERWAY_ZOOM));
+  };
+  return { places: named.tiles.flatMap(places), ways, dry, complete: named.complete && transport.complete,refineRoads,
+    ...hydrology };
 }

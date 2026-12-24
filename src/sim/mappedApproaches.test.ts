@@ -25,14 +25,14 @@ describe("only new attachments to the real road need a fine survey",()=>{
   expect(ok).toHaveLength(1);expect(ok[0]).not.toHaveProperty("pendingGround");
   expect(ok[0].sections).toEqual(known[0].sections);
  });
- it("a 20 m inferred OSM seam needs dry detailed evidence; no river bridge or guessed dry tile is allowed",async()=>{
+ it("a 20 m gap between different real ways is not an existing road, even with perfectly dry terrain",async()=>{
   const known=buildRegionLinks(origin,neighbors,[road(8000,11990),road(12010,16000)],dry);
-  expect(known).toHaveLength(1);
+  expect(known).toEqual([]);
   const make=(refineCrossing?:()=>Promise<Crossing>)=>fillRegionalGaps(origin,neighbors,known,{dry,crossing:land,refineCrossing},flat,free,false);
   expect(await make(async()=>(a,b)=>({kind:"bridge",entry:a,exit:b}))).toEqual([]);
   expect(await make(async()=>{throw Error("tile missing")})).toEqual([]);
   expect(await make()).toEqual([]);
-  expect(await make(async()=>land)).toHaveLength(1);
+  expect(await make(async()=>land)).toEqual([]);
  });
  it("tries an existing alternative dry access with the same fine tiles, without inventing a replacement road",async()=>{
   // The straight access to the first OSM segment is wet. A second surveyed branch has a dry approach.

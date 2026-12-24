@@ -47,10 +47,10 @@ describe("regional topography", () => {
     expect(max[0].sections[2].points).toHaveLength(3);
   });
 
-  it("rejoins a short surveyed gap, but cannot use the same gap when ground data is unavailable", () => {
+  it("never invents a short interior gap between otherwise disconnected real roads", () => {
     const neighbors = [site("a", [1000, 0]), site("b", [3000, 0])];
     const roads = [way([1000, 0], [1800, 0]), way([1820, 0], [3000, 0])];
-    expect(buildRegionLinks(origin, neighbors, roads, () => true)).toHaveLength(1);
+    expect(buildRegionLinks(origin, neighbors, roads, () => true)).toEqual([]);
     expect(buildRegionLinks(origin, neighbors, roads, () => false)).toEqual([]);
   });
 

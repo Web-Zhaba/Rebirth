@@ -87,7 +87,7 @@ export function regionalSurveyCrossings(frame:Frame,baseZoom:number,tiles:Tile[]
     const pending=new Map<string,[number,number]>();
     const gather=(pad:number)=>{
       for(const line of lines)for(let i=1;i<line.length;i++)covered(frame,fine.z,line[i-1],line[i],pad,(x,y)=>{
-        const k=KEY(x,y);if(!tried.has(k)&&pending.size+tried.size<FINE_TILE_BUDGET)pending.set(k,[x,y]);
+        const k=KEY(x,y);if(!fine.tiles.has(k)&&!tried.has(k)&&pending.size+tried.size<FINE_TILE_BUDGET)pending.set(k,[x,y]);
         return pending.size+tried.size<FINE_TILE_BUDGET;
       });
     };
@@ -104,5 +104,8 @@ export function regionalSurveyCrossings(frame:Frame,baseZoom:number,tiles:Tile[]
     finally{open=false;clearTimeout(timer);}
     return strict;
   };
-  return {crossing, refineCrossing};
+  // Detailed transport corridors have already obtained these exact high-zoom tiles.
+  // Reuse them without spending the separate generated-road fetch budget a second time.
+  const includeFineTiles=(tiles:readonly Tile[])=>{for(const t of tiles)fine.tiles.set(KEY(t.x,t.y),t);};
+  return {crossing, refineCrossing,includeFineTiles};
 }
