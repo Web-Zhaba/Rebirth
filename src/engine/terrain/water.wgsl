@@ -105,7 +105,29 @@ fn shadeWater(rel: vec3f, up: vec3f, view: vec3f, foot: f32, light: f32, shadow:
   let tilt = broad.rgb * 0.15 + swell.zxy * mix(0.11, 0.24, packet) +
     vec3f(-chop.x, chop.z, chop.y) * 0.19 * (1.0 - smoothstep(1.5, 5.0, foot));
   let detail = (1.0 - smoothstep(13.0, 48.0, foot)) * mix(1.0, 0.38, exposedBed) * (1.0 + 0.37 * roughWater);
-  let n = normalize(up - (tilt - up * dot(up, tilt)) * detail);
+  var n = normalize(up - (tilt - up * dot(up, tilt)) * detail);
+  var breakerFoam = 0.0;
+  if (coast > 0.0 && shoreM < 23.0 && foot < 1.5 && light > 0.0) {
+    // The four neighbours in the distance page give the local offshore direction (drape y points south).
+    // Only the lighting normal tilts: the real shoreline and the water height stay where they are.
+    let g = textureGather(0, shorePages, drapeSampler, duv, i32(drapeLayer));
+    let grad = vec2f(g.y + g.z - g.x - g.w, g.z + g.w - g.x - g.y) * (0.5 * SHORE_PAD);
+    let east = normalize(vec3f(-up.y, up.x, 0.0));
+    let offshore = (east * grad.x + cross(up, east) * grad.y) * inverseSqrt(max(dot(grad, grad), 1.0));
+    let reach = smoothstep(0.5, 2.2, shoreM) * (1.0 - smoothstep(8.0, 23.0, shoreM));
+    let shape = reach * coast * (1.0 - smoothstep(0.28, 1.5, foot));
+    // The front slows at the bank. Cross-chop bends its tips, and low packets pass without breaking.
+    let phase = fract(shoreM * 0.087 + 0.35 * sqrt(shoreM + 0.25) + t * 0.18 +
+      1.62 * (broad.a - 0.5) + 1.05 * (swell.a - 0.5) + 0.14 * (chop.a - 0.5));
+    let angle = phase * (2.0 * WATER_PI);
+    let energy = smoothstep(0.30, 0.68, 0.40 * broad.a + 0.60 * swell.a);
+    // A steeper sunward or skyward face, not a second white stripe.
+    n = normalize(n - offshore * (0.09 + 0.23 * energy) * cos(angle) * (0.75 + 0.25 * sin(angle)) * shape);
+    let lace = smoothstep(0.32, 0.68, 0.75 * chop.a + 0.25 * swell.a);
+    let width = mix(0.035, 0.16, energy * lace);
+    let cap = 1.0 - smoothstep(width * 0.25, width, abs(phase - 0.25));
+    breakerFoam = shape * light * smoothstep(0.32, 0.77, energy) * lace * cap * 0.56;
+  }
   let fresnel = waterFresnel(dot(n, view));
   let reflected = waterSky(rel, up, reflect(-view, n), light);
   let roughness = mix(0.078, 0.17, max(packet * 0.5, smoothstep(1.6, 18.0, foot))) + roughWater * 0.042;
@@ -134,19 +156,7 @@ fn shadeWater(rel: vec3f, up: vec3f, view: vec3f, foot: f32, light: f32, shadow:
     colour += vec3f(0.46, 0.64, 0.96) * reflectedKey(n, view, frame.moon.xyz, moon * 0.13, roughness * 1.18);
   }
   if (coast > 0.0 && foot < 4.0) {
-    // Incoming wavelets bunch up in the shallows; the metres-to-shore field makes them turn with the bank.
-    // Reuse the existing wave packets to split each crest into short, uneven runs, not a row of parallel white lines.
-    if (light > 0.0 && shoreM < 23.0 && foot < 1.5) {
-      let phase = shoreM * 0.15 + t * 0.22 + 0.65 * (broad.a - 0.5) + 0.38 * (swell.a - 0.5);
-      let front = 1.0 - abs(fract(phase) * 2.0 - 1.0);
-      let packetHeight = 0.58 * swell.a + 0.42 * broad.a;
-      let reach = smoothstep(0.7, 3.2, shoreM) * (1.0 - smoothstep(7.0, 23.0, shoreM));
-      let strength = reach * coast * light * (1.0 - smoothstep(0.25, 1.5, foot)) * smoothstep(0.34, 0.65, packetHeight);
-      let flecks = smoothstep(0.27, 0.72, chop.a);
-      let crown = smoothstep(0.65, 0.95, front) * (0.11 + 0.29 * flecks);
-      colour *= 1.0 - 0.15 * strength * smoothstep(0.22, 0.70, front);
-      colour = mix(colour, vec3f(0.46, 0.58, 0.55) * mix(0.56, 1.0, shadow), crown * strength);
-    }
+    colour = mix(colour, vec3f(0.47, 0.59, 0.56) * mix(0.56, 1.0, shadow), breakerFoam);
     // Broken swash, displaced by the long waves; no continuous outline around the shore.
     let surge = max(0.0, shoreM + (swell.a - 0.5) * 3.5);
     let broken = smoothstep(0.44, 0.68, swell.a * 0.70 + chop.a * 0.30 + roughWater * 0.09);
