@@ -2,8 +2,7 @@ import { calendar, DAYS_PER_SEASON } from "../sim/clock";
 import { TREE_COLORS } from "../ui/palette";
 import { Mesh, revolve, rgb, type Model, type P3, type RGB } from "./modelGeometry";
 import { TREE_HEIGHT, TREE_KINDS, type TreeKind } from "../world/trees";
-import { deciduousSprays } from "./deciduousSprays";
-import { needleBoughs } from "./needleBoughs";
+import { fullCrown } from "./fullCrown";
 import { SHAPES, TREE_LOOK, type Branch } from "./treeShapes";
 
 // One tree of each kind, 1 m tall, on the shared mesh of modelGeometry.ts; the forest (engine/scene/treeAtlas.ts) scales, turns
@@ -125,13 +124,12 @@ export function buildTree(kind: TreeKind, lod: 0 | 2 = 0, decorated = true): Tre
   else if (kind === "boulder") boulder(mesh);
   else {
     const sh = SHAPES[kind];
-    const trunk = needles && (kind === "pine" || kind === "conifer") ? [...sh.trunk, [0.003, 0.95] as [number, number]] : sh.trunk;
+    const trunk = needles ? [...sh.trunk, [0.003, 0.95] as [number, number], [0, 1] as [number, number]] : sh.trunk;
     if (trunk.length) revolve(mesh, 0, 0, 0, trunk, rgb(sh.bark), 5);
     for (const limb of sh.branches ?? []) branch(mesh, limb, rgb(sh.bark));
     trunkVerts = mesh.m.positions.length / 3;
     if (kind === "palm") fronds(mesh, leaf);
-    if (deciduous) trunkVerts = deciduousSprays(mesh,kind === "birch", rgb(sh.bark).map(v=>v*.59) as RGB,leaf);
-    else if (needles) needleBoughs(mesh, kind, leaf);
+    if (deciduous || needles) fullCrown(mesh, kind, leaf);
     else for (const c of sh.crowns) revolve(mesh, c.at[0], c.at[1], c.z, c.prof, leaf, 7);
   }
   const n = mesh.m.positions.length / 3;
