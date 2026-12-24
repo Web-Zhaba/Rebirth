@@ -2,6 +2,8 @@ import { calendar, DAYS_PER_SEASON } from "../sim/clock";
 import { TREE_COLORS } from "../ui/palette";
 import { Mesh, revolve, rgb, type Model, type P3, type RGB } from "./modelGeometry";
 import { TREE_HEIGHT, TREE_KINDS, type TreeKind } from "../world/trees";
+import { deciduousSprays } from "./deciduousSprays";
+import { needleBoughs } from "./needleBoughs";
 import { SHAPES, TREE_LOOK, type Branch } from "./treeShapes";
 
 // One tree of each kind, 1 m tall, on the shared mesh of modelGeometry.ts; the forest (engine/scene/treeAtlas.ts) scales, turns
@@ -11,6 +13,7 @@ import { SHAPES, TREE_LOOK, type Branch } from "./treeShapes";
 
 export interface TreeModel extends Model {
   crown: number[]; // per vertex
+  resourceShape?: TreeModel; // unchanged mesh for axe/crosshair picking; only decorated species need one
 }
 
 export const leafOf = (kind: TreeKind): string => TREE_LOOK[kind].leaf;
@@ -104,7 +107,9 @@ function fronds(mesh: Mesh, color: RGB): void {
   }
 }
 
-export function buildTree(kind: TreeKind, lod: 0 | 2 = 0): TreeModel {
+export function buildTree(kind: TreeKind, lod: 0 | 2 = 0, decorated = true): TreeModel {
+  const needles = decorated && lod === 0 && (kind === "pine" || kind === "hemlock" || kind === "larch" || kind === "conifer");
+  const deciduous = decorated && lod === 0 && (kind === "birch" || kind === "broadleaf");
   const mesh = new Mesh({ cx: 0, cy: 0, ux: 1, uy: 0, len: 0, wid: 0 });
   const leaf = rgb(leafOf(kind));
   let trunkVerts = 0;
@@ -120,14 +125,17 @@ export function buildTree(kind: TreeKind, lod: 0 | 2 = 0): TreeModel {
   else if (kind === "boulder") boulder(mesh);
   else {
     const sh = SHAPES[kind];
-    if (sh.trunk.length) revolve(mesh, 0, 0, 0, sh.trunk, rgb(sh.bark), 5);
+    const trunk = needles && (kind === "pine" || kind === "conifer") ? [...sh.trunk, [0.003, 0.95] as [number, number]] : sh.trunk;
+    if (trunk.length) revolve(mesh, 0, 0, 0, trunk, rgb(sh.bark), 5);
     for (const limb of sh.branches ?? []) branch(mesh, limb, rgb(sh.bark));
     trunkVerts = mesh.m.positions.length / 3;
     if (kind === "palm") fronds(mesh, leaf);
-    for (const c of sh.crowns) revolve(mesh, c.at[0], c.at[1], c.z, c.prof, leaf, 7);
+    if (deciduous) trunkVerts = deciduousSprays(mesh,kind === "birch", rgb(sh.bark).map(v=>v*.59) as RGB,leaf);
+    else if (needles) needleBoughs(mesh, kind, leaf);
+    else for (const c of sh.crowns) revolve(mesh, c.at[0], c.at[1], c.z, c.prof, leaf, 7);
   }
   const n = mesh.m.positions.length / 3;
-  return { ...mesh.m, crown: Array.from({ length: n }, (_, i) => (i < trunkVerts || i >= headsFrom ? 0 : 1)) };
+  return { ...mesh.m, ...(needles || deciduous ? { resourceShape: buildTree(kind, lod, false) } : {}), crown: Array.from({ length: n }, (_, i) => (i < trunkVerts || i >= headsFrom ? 0 : 1)) };
 }
 
 // Reeds at a point of the year: last year's straw in early spring, green over the summer, drying through the autumn

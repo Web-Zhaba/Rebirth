@@ -2,6 +2,7 @@
 #include "weather"
 #include "shadow"
 #include "light"
+#include "needleSpray"
 
 // The forest's trees and small details (scene/forest.ts), drawn from the scatter's instances (forestScatter.wgsl):
 // near ones as their models, far ones as impostors facing the camera (scene/treeAtlas.ts), both lit, recoloured with the
@@ -101,6 +102,7 @@ struct MeshOut {
   @location(4) h: f32,
   @location(5) cloud: f32, // cloud shadow at the tree (sky/weather.wgsl cloudShade)
   @location(6) world: vec3f, // camera-relative
+  @location(7) spray: vec2f,
 };
 
 // A model vertex placed: crown thinned when bare, turned, scaled, swayed, camera-relative.
@@ -120,7 +122,7 @@ fn meshWorld(pos: vec3f, crown: f32, inst: Inst) -> vec3f {
 }
 
 @vertex
-fn meshVs(@location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) col: vec3f, @location(3) crown: f32, inst: Inst) -> MeshOut {
+fn meshVs(@location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) col: vec3f, @location(3) crown: f32, @location(6) spray: vec2f, inst: Inst) -> MeshOut {
   let world = meshWorld(pos, crown, inst);
   let s = inst.a.w;
   let c = cos(inst.b.x);
@@ -133,15 +135,21 @@ fn meshVs(@location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) col: ve
   o.p = pos * s + inst.b.y * 17.0;
   o.info = vec4f(inst.b.w, inst.b.y, inst.b.z, crown);
   o.h = pos.z;
+  o.spray = spray;
   o.cloud = cloudShade(inst.a.xyz, forest.u.xyz, 0.0);
   return o;
 }
 
 // The sun's shadow map pass (shadow/shadowMap.ts): the near models cast, from last frame's instances moved to this
 // frame's eye.
+struct BoughShadow { @builtin(position) pos: vec4f, @location(0) spray: vec2f };
 @vertex
-fn meshShadowVs(@location(0) pos: vec3f, @location(3) crown: f32, inst: Inst) -> @builtin(position) vec4f {
-  return frame.shadowCast * vec4f(meshWorld(pos, crown, inst) + forest.shift.xyz, 1.0);
+fn meshShadowVs(@location(0) pos: vec3f, @location(3) crown: f32, @location(6) spray: vec2f, inst: Inst) -> BoughShadow {
+  return BoughShadow(frame.shadowCast * vec4f(meshWorld(pos, crown, inst) + forest.shift.xyz, 1.0), spray);
+}
+@fragment
+fn meshShadowFs(s: BoughShadow) {
+  if (s.spray.x >= 0.0 && needleCoverage(s.spray) < 0.0) { discard; }
 }
 
 @fragment
@@ -149,6 +157,7 @@ fn meshFs(v: MeshOut) -> @location(0) vec4f {
   let foot = length(fwidth(v.p));
   let kind = u32(v.info.x + 0.5);
   let bare = forest.kinds[kind].w;
+  if (v.spray.x >= 0.0 && needleCoverage(v.spray) < 0.0) { discard; }
   if (v.info.w > 0.5 && bare > 0.01 && cell(v.p * 2.2) < bare * 0.7) {
     discard;
   }

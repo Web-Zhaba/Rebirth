@@ -3,6 +3,8 @@
 // height in the tree and the crown flag (`data`), so the forest shader lights, recolours and snows a baked tree like a
 // real one. Then the mip chain, a box filter level by level.
 
+#include "needleSpray"
+
 struct Bake {
   right: vec4f, // view right (tree metres)
   up: vec4f,    // view up
@@ -18,10 +20,11 @@ struct VsOut {
   @location(1) n: vec3f,
   @location(2) h: f32,
   @location(3) crown: f32,
+  @location(4) spray: vec2f,
 };
 
 @vertex
-fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) c: vec3f, @location(3) crown: f32) -> VsOut {
+fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) c: vec3f, @location(3) crown: f32, @location(6) spray: vec2f) -> VsOut {
   let d = p - bake.mid.xyz;
   let r = bake.mid.w;
   var o: VsOut;
@@ -30,6 +33,7 @@ fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) c: vec3f, @loca
   o.n = vec3f(dot(n, bake.right.xyz), dot(n, bake.up.xyz), -dot(n, bake.fwd.xyz));
   o.h = p.z;
   o.crown = crown;
+  o.spray = spray;
   return o;
 }
 
@@ -40,6 +44,7 @@ struct Targets {
 
 @fragment
 fn fs(v: VsOut) -> Targets {
+  if (v.spray.x >= 0.0 && needleCoverage(v.spray) < 0.0) { discard; }
   var n = normalize(v.n);
   if (n.z < 0.0) {
     n = -n; // the inside of an open crown, seen through its rim

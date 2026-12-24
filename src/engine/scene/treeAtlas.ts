@@ -1,4 +1,6 @@
-import { createShader } from "../gpu/wgsl";
+import { createShader, registerWgsl } from "../gpu/wgsl";
+import needleSpray from "./needleSpray.wgsl?raw";
+registerWgsl("needleSpray", needleSpray);
 import treeAtlasWgsl from "./treeAtlas.wgsl?raw";
 
 // The forest's models on the GPU (scene/forest.ts): every kind's tree, 1 m tall, in one vertex and index buffer, and
@@ -6,7 +8,7 @@ import treeAtlasWgsl from "./treeAtlas.wgsl?raw";
 // IMPOSTOR_STEP * (IMPOSTOR_VIEWS - 1) degrees above (the old treeImpostor.ts on WebGPU), a layer per kind, with mips.
 // Baked at about twice the size a far tree is ever drawn: the mipmaps smooth the edges.
 
-export const TREE_VERTEX_FLOATS = 10; // position 3, normal 3, colour 3, crown 1
+export const TREE_VERTEX_FLOATS = 12; // position 3, normal 3, colour 3, crown 1, needle-spray UV 2
 export const IMPOSTOR_VIEWS = 4;
 export const IMPOSTOR_STEP = 25; // degrees of elevation between the views
 const CELL = 128; // px per view
@@ -17,6 +19,8 @@ export interface TreeModelData {
   normals: readonly number[];
   colors: readonly number[];
   indices: readonly number[];
+  facade?: readonly number[];
+  resourceShape?: TreeModelData;
   crown: readonly number[]; // per vertex: 1 foliage, 0 trunk
 }
 
@@ -44,6 +48,9 @@ export function uploadTreeMeshes(device: GPUDevice, models: readonly TreeModelDa
         v[o + 6 + c] = m.colors[k * 3 + c];
       }
       v[o + 9] = m.crown[k];
+      const tagged = m.facade?.[k*4+3] === -42;
+      v[o + 10] = tagged ? m.facade![k*4] : -1;
+      v[o + 11] = tagged ? m.facade![k*4+1] : 0;
     }
     idx.set(m.indices, fi);
     ranges.push({ firstIndex: fi, count: m.indices.length, baseVertex: bv });
@@ -64,6 +71,7 @@ export const TREE_VERTEX_LAYOUT: GPUVertexBufferLayout = {
     { shaderLocation: 1, offset: 12, format: "float32x3" },
     { shaderLocation: 2, offset: 24, format: "float32x3" },
     { shaderLocation: 3, offset: 36, format: "float32" },
+    { shaderLocation: 6, offset: 40, format: "float32x2" },
   ],
 };
 

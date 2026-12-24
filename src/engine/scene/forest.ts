@@ -26,7 +26,7 @@ import { TREE_SCATTER_PAD, treeScatterUv } from "./forestScatterPosition";
 import { budgetWeight, keepAt, SCATTER_ZOOM, thinReach, tileFrame, tileMargin, vegetationReach, type TileFrame } from "./forestTiles";
 import forestWgsl from "./forest.wgsl?raw";
 import scatterWgsl from "./forestScatter.wgsl?raw";
-import { bakeTreeAtlas, IMPOSTOR_STEP, IMPOSTOR_VIEWS, TREE_VERTEX_LAYOUT, uploadTreeMeshes, type TreeAtlas, type TreeMeshes, type TreeModelData } from "./treeAtlas";
+import { bakeTreeAtlas, impostorRadius, IMPOSTOR_STEP, IMPOSTOR_VIEWS, TREE_VERTEX_LAYOUT, uploadTreeMeshes, type TreeAtlas, type TreeMeshes, type TreeModelData } from "./treeAtlas";
 
 // The forest on the GPU: trees, bushes, reeds and boulders grown on demand by a compute
 // pass (forestScatter.wgsl) from the cover pages (bake/drape.ts rasterCover), the height pages and the game's mask,
@@ -347,6 +347,7 @@ export class Forest implements Drawable {
   private maskEpoch = 0; // bumped by setMask: a new mask is new job data
   shadowVersion = 0; // bumped when the instances the shadow pass draws changed (Drawable.shadowVersion)
 
+  private readonly resourceRadii: number[];
   constructor(
     private readonly device: GPUDevice,
     target: RenderTarget,
@@ -357,6 +358,7 @@ export class Forest implements Drawable {
     kinds: readonly ForestKind[],
   ) {
     this.kinds = kinds;
+    this.resourceRadii = models.map(m => impostorRadius(m.resourceShape ?? m));
     this.timer = device.features.has("timestamp-query") ? new GpuTimer(device) : null;
     this.meshes = uploadTreeMeshes(device, models);
     this.atlas = bakeTreeAtlas(device, this.meshes, models, kinds.map((k) => k.leaf));
@@ -429,6 +431,7 @@ export class Forest implements Drawable {
       label: "forest shadow",
       layout,
       vertex: { module, entryPoint: "meshShadowVs", buffers: [TREE_VERTEX_LAYOUT, instanceLayout] },
+      fragment: { module, entryPoint: "meshShadowFs", targets: [] },
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: SHADOW_DEPTH,
     });
@@ -623,8 +626,8 @@ export class Forest implements Drawable {
       const dist = rayTreeSurface([ox, oy, dot(delta, up)], ray, {
         height: m.height, turn: m.rotation, bare: look.kinds[m.kind].bare,
         sway: [look.windDir[0] * bend, look.windDir[1] * bend],
-        radius: this.atlas.radius[m.kind],
-      }, this.models[m.kind], best?.dist ?? reach);
+        radius: this.resourceRadii[m.kind],
+      }, this.models[m.kind].resourceShape ?? this.models[m.kind], best?.dist ?? reach);
       if (dist !== undefined) best = { ...tree, dist };
     }
     return best?.mesh?.woodland ? best : undefined;

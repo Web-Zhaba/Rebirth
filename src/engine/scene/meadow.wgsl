@@ -159,7 +159,10 @@ fn scatterRoot(job: Job, cell: vec2u, up: vec3f, texelsPerMetre: vec2f, snowline
     let upness = smoothstep(0.5, 0.8, inverseSqrt(1.0 + slopeDrawn * slopeDrawn));
     // Two 12-bit values fit exactly in an f32, keeping each instance at 32 bytes.
     let packed = floor(random(seed ^ 7u) * 4096.0) * 4096.0 + round(upness * 4095.0);
-    instances[index * 2u + 1u] = vec4f(land.rgb * tint, packed);
+    // Dry grass/bracken in openings between trees. Recolour the grass that was already here, never add roots.
+    let bracken = select(0.0, smoothstep(0.29, 0.79, lush) * (0.44 + 0.20 * random(seed ^ 7u)), woodland);
+    let base = mix(land.rgb * tint, vec3f(0.33, 0.20, 0.088), bracken);
+    instances[index * 2u + 1u] = vec4f(base, packed);
   }
 }
 

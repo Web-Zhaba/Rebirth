@@ -243,6 +243,27 @@ fn ruts(f: vec4f, ay: f32) -> f32 {
   return 0.14 * (1.0 - smoothstep(0.18, 0.38 + ay, r));
 }
 
+// Embedded shale and needle litter on surveyed woodland trails. Two offset rows of split rock, not separate
+// geometry. Axis and patch colour stay anchored in metres; distant surfaces drop the fine detail.
+fn forestTread(c: vec3f, xy: vec2f, f: vec4f, px: f32, woods: f32) -> vec3f {
+  let band = vnoise(xy * 0.31);
+  let verge = clamp(abs(f.y)*2.0/max(abs(f.z),0.01),0.0,1.0);
+  let raw = c * mix(vec3f(0.83,0.70,0.55),vec3f(0.68,0.59,0.46),verge);
+  var soil = raw * (0.91 + 0.21*band);
+  if (px < 0.3) {
+    // Exposed rock follows irregular strata, not a row of regularly spaced cobbles.
+    let warp = vnoise(xy*1.1 + vec2f(3.2,-4.5));
+    let q = vec2f(0.84*xy.x+0.54*xy.y,-0.54*xy.x+0.84*xy.y)*vec2f(2.1,5.4) + warp*1.7;
+    let slab = 0.72*vnoise(q) + 0.28*vnoise(q*2.7 + vec2f(0.8,-1.7));
+    let cut = mix(0.71,0.42,smoothstep(0.30,0.71,band));
+    let rock = smoothstep(cut-0.032,cut+0.042+px*0.7,slab)*(1.0-smoothstep(0.08,0.30,px));
+    let lip = smoothstep(cut,cut+.13,slab) - smoothstep(cut+.10,cut+.30,slab);
+    let stone = vec3f(.47,.431,.365)*(0.82+.24*warp+.26*lip);
+    soil = mix(soil,stone,rock);
+  }
+  return mix(c,soil,woods);
+}
+
 // Coursed fieldstone / rubble masonry for plinths and stair cheeks; flat stone surfaces use fine grain.
 fn masonry(s: f32, z: f32, xy: vec2f, n: vec3f, aw: f32, az: f32, axy: f32) -> f32 {
   if (abs(n.z) >= 0.5) {
@@ -387,6 +408,15 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   }
   if (isRoad) {
     col = road(v.c, code, v.f, z, v.xy, aw, ay, az, axy);
+    let woods = clamp(4.0*(v.f.w-f32(surface)),0.0,1.0);
+    if (woods > 0.001 && (code == 30 || code == 31)) {
+      let verge = abs(v.f.y)*2.0 / max(abs(v.f.z),0.01);
+      if (v.f.z > 0.0 && verge > 0.74 && axy < 0.4) {
+        let wear = vnoise(v.xy*4.3)*0.075 + vnoise(v.xy*1.1)*0.065;
+        if (verge > mix(1.0,0.85+wear,woods)) { discard; }
+      }
+      col = forestTread(col,v.xy,v.f,axy,woods);
+    }
     if ((code == 30 || code == 31 || code == 35 || code == 37) && axy < 0.5) {
       // Earth continues across junction aprons, regardless of each road's direction.
       let dirt = vnoise(v.xy * 1.35) - 0.5;
