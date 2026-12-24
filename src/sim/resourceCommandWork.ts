@@ -64,8 +64,8 @@ const gates:Pair[]=[
   ["Электрификация, механизированное производство, генерация и работники у исправных машин","Electrification, mechanized output, generation and workers at serviced machines"],
 ];
 const entryGate=(era:number):Pair=>[
-  gates[era-2][0]+"; ≥ 95% сытых, "+(era<=3?7:10)+" дней подряд",
-  gates[era-2][1]+"; ≥ 95% fed, "+(era<=3?7:10)+" consecutive days"
+  gates[era-2][0]+"; \u2265 95% сытых, "+(era<=3?7:10)+" дней подряд",
+  gates[era-2][1]+"; \u2265 95% fed, "+(era<=3?7:10)+" consecutive days"
 ];
 function nextGate(era:number,days:number):Pair{
  const [ru,en]=entryGate(era+1),suffix=" · "+days+"/"+(era<3?7:10);

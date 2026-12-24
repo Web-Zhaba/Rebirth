@@ -42,7 +42,7 @@ export function AboutDialog() {
       <h3 class="about-sub">{L("Благодарности и лицензии", "Credits and licenses")}</h3>
       <ul class="about-list">
         <li>
-          {L("Дальние маршруты: © участники OpenStreetMap (ODbL 1.0); федеральные данные NBI/USGS.", "Long-distance routes: © OpenStreetMap contributors (ODbL 1.0); NBI/USGS federal data.")}
+          {L("Дальние маршруты: \u00a9 участники OpenStreetMap (ODbL 1.0); федеральные данные NBI/USGS.", "Long-distance routes: \u00a9 OpenStreetMap contributors (ODbL 1.0); NBI/USGS federal data.")}
           {" "}<a href="./data/official-corridors/lakes.v1.json" download>{L("Данные маршрута", "Route data")}</a>
           {" · "}<a href="./data/official-corridors/NOTICE.md" download>{L("Лицензия и источники", "License and sources")}</a>
         </li>
