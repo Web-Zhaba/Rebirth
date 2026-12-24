@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {advanceResourceTo,createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceSavePolicy,resourceTownRead,resourceGameView} from "./resourceRuntime";
+import {advanceResourceTo,createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceSavePolicy,resourceTownRead,resourceTownSummary,resourceGameView} from "./resourceRuntime";
 import {parseSaveV5} from "./saveV5";
 import {factionForNumber} from "./worldCanon";
 import {foundingPreview} from "./worldSeed";
@@ -64,6 +64,8 @@ describe("Resource V5 actual town + canonical domain",()=>{
    expect(moneySupply(v.world.money)).toBe(moneySupply(base.money));
    expect(Object.hasOwn(save.sim.body,"stock")).toBe(false);expect(Object.hasOwn(save.sim.body,"stores")).toBe(false);
    expect(resourceTownRead(v).stock.rows.find(b=>b.itemId==="food.grain")?.q).toBe(2400000);
+   const read=resourceTownRead(v),summary=resourceTownSummary(v);
+   expect(summary).toEqual({foodDays:read.foodDays,treasuryMinor:read.treasuryMinor});expect(Object.keys(summary).sort()).toEqual(["foodDays","treasuryMinor"]);
    const serialized=JSON.parse(JSON.stringify(save));
    expect(parseSaveV5(serialized,resourceSavePolicy)).not.toBeNull();
    const restored=restoreResourceGame(serialized,now+1000)!;

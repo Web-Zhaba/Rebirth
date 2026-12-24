@@ -7,6 +7,7 @@ export type ResourceRequest =
  | {kind:"preview";factionId:string;lngLat:LngLat}
  | {kind:"found";request:FoundRequest;confirmed:boolean;now:number}
  | {kind:"town"}
+ | {kind:"summary"}
  | {kind:"atlas";bounds:Bounds;lod:number}
  | {kind:"market";partnerId?:string}
  | {kind:"quote"|"dispatch";order:Order}

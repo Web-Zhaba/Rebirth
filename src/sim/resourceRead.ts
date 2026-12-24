@@ -2,6 +2,7 @@ import type {Batch,BatchKey,Bag,QualityId,SlotId,StockView} from "../sim/itemTyp
 import type {LngLat,WorldView} from "../sim/worldTypes";
 export type Pair=readonly [string,string];
 export interface SupplyChoice {itemId:string;available:boolean;maxQty:number;priceMinor:number;sequence:number;reason?:Pair}
+export interface ResourceSummary {foodDays:number|null;treasuryMinor:number}
 export type Reply={ok:true}|{ok:false;reason:string};
 export type Bounds=readonly [number,number,number,number];
 export interface Realm {id:string;number:number;name:Pair;leader:Pair;region:Pair;symbol:Pair;policy:Pair;color:string;

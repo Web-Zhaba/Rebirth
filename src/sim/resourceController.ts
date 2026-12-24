@@ -11,7 +11,7 @@ import {isFlagDesign} from "./heraldry";
 import {surveyFoundSite,surveyCanonicalRegion,canonicalCorridorCandidates,surveyAggregateCorridor,validAggregateCorridor,type CertifiedAggregateCorridor} from "./canonRegionSurvey";
 import {foundingPreview} from "./worldSeed";
 import {cellsInBounds} from "./worldTerritory";
-import {createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceGameView,rebaseResourceView,syncLocalWorld,resourceTownRead,advanceResourceTo,advanceResourceStep,acceptResourceSurvey,type ResourceRuntime} from "./resourceRuntime";
+import {createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceGameView,rebaseResourceView,syncLocalWorld,resourceTownRead,resourceTownSummary,advanceResourceTo,advanceResourceStep,acceptResourceSurvey,type ResourceRuntime} from "./resourceRuntime";
 import {resourceMarketRead,quoteResourceOrder,dispatchResourceOrder,recallResourceOrder,resourceDiplomacyRead,offerResourceTreaty,decideResourceTreaty,type ResourceMarketRuntime} from "./resourceMarketRuntime";
 import type {Region} from "./region";
 import type {Pace} from "./clock";
@@ -163,6 +163,7 @@ export class ResourceController {
     if(!this.game||!view)return {data:failed("no-settlement")};
     const r=this.rebase(view);
     if(req.kind==="town")return {data:resourceTownRead(r)};
+    if(req.kind==="summary")return {data:resourceTownSummary(r)};
     if(req.kind==="market")return {data:resourceMarketRead(r,req.partnerId)};
     if(req.kind==="quote")return {data:quoteResourceOrder(r,req.order)};
     if(req.kind==="diplomacy")return {data:resourceDiplomacyRead(r)};

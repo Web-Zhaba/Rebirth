@@ -22,7 +22,7 @@ import { storePoints } from "./storage";
 import type { City, SimState, RoadHouses, Stock } from "./types";
 import type { Region } from "./region";
 import type { WeatherState } from "./weather";
-import type { TownRead } from "./resourceRead";
+import type { TownRead, ResourceSummary } from "./resourceRead";
 import { freeQ } from "./resourceNeeds";
 import { foodPerDay } from "./people";
 import { needsStats } from "./needs";
@@ -168,12 +168,25 @@ export function createResourceGame(request:FoundRequest,now:number,survey:Worker
   const runtime:ResourceRuntime={city,world,home:{...home,stock:displayStock(p,home),stores:{},inventory:undefined,region},player:p,region,details:{}};
   return parseSaveV5(packResourceGame(runtime),resourceSavePolicy)?{ok:true,runtime}:{ok:false,reason:"invalid-founding-state"};
 }
+function summaryFromFood(r:ResourceRuntime,foodQ:number):ResourceSummary{
+  const needs=foodPerDay(r.home.residents,r.home.gameMinutes,r.home.levers,r.home.weather)*1000;
+  return {foodDays:needs?foodQ/needs:null,treasuryMinor:r.world.money.balances[tradeAccount(r.player.settlementId)]??0};
+}
+/** Collapsed top bar: only the two displayed values. Do not construct global
+ * markers, geographic access distances, full stock list or household views. */
+export function resourceTownSummary(r:ResourceRuntime):ResourceSummary{
+  const ledger=r.player.ledger,prefix=r.player.settlementId+"/store/";let food=0;
+  for(const p of storePoints(r.home.buildings)){
+    const owner=prefix+p.id;for(const b of ledger.owners[owner]??[])if(ITEM_REGISTRY[b.itemId].category==="food")food+=freeQ(ledger,owner,b);
+  }
+  return summaryFromFood(r,food);
+}
 export function resourceTownRead(r:ResourceRuntime):TownRead {
   const a=siteAccess(r.player,r.home),owners=a.stores.map(s=>s.owner),ledger=r.player.ledger;
   const stock=createItemLedger(ledger,ITEM_REGISTRY,a.capacity).stockTotals(owners);
   const items=owners.flatMap(owner=>(ledger.owners[owner]??[]).map(b=>({owner,b})));
   const food=items.reduce((n,{owner,b})=>n+(ITEM_REGISTRY[b.itemId].category==="food"?freeQ(ledger,owner,b):0),0);
-  const needs=foodPerDay(r.home.residents,r.home.gameMinutes,r.home.levers,r.home.weather)*1000;
+  const summary=summaryFromFood(r,food);
   const groups:{id:string;name:Pair;unit:Pair}[]=[
     {id:"food",name:["Еда","Food"],unit:["кг","kg"]},
     {id:"wood",name:["Древесина","Timber"],unit:["м³","m³"]},
@@ -186,7 +199,7 @@ export function resourceTownRead(r:ResourceRuntime):TownRead {
   const health=needsStats(r.home.residents,r.home.households,r.home.gameMinutes),pct=Math.round(health.work*100);
   const household:Pair=[`Сытость ${Math.round(health.avg.food)}%; тепло ${Math.round(health.avg.warmth)}%`,`Satiety ${Math.round(health.avg.food)}%; warmth ${Math.round(health.avg.warmth)}%`];
   return {world:worldSummary(r.world),stock:{...stock,truncated:stock.truncated||items.length>stockDetails.length},
-    treasuryMinor:r.world.money.balances[tradeAccount(r.player.settlementId)]??0,foodDays:needs?food/needs:null,
+    ...summary,
     incoming:firmInbound(r.world,r.player.settlementId),era:r.home.progress.era,supply,stockDetails,household,work:[`${pct}% рабочей готовности`,`${pct}% work readiness`]};
 }
 interface QuietRegion {settlements:ResourceRuntime["world"]["settlements"];playerId:string;lng:number;lat:number;view:Region}
