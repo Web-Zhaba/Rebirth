@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { Handler } from "./handler";
 import { worldRegion } from "./worldSampler";
 import { startNeighborEconomy } from "./neighborEconomy";
@@ -74,4 +74,14 @@ it("the actual regional survey feeds mapped streets to a new village and leaves 
  expect(Object.values(local.roads.nodes).some(node=>Math.hypot(node.x-q[0],node.y-q[1])<.01)).toBe(true);
  expect(availablePartnerMarkets(local).length).toBeGreaterThan(0);
  expect(r.neighbors.slice(1).map(n=>[n.population,n.local,n.economy?.specialty])).toEqual([[400,undefined,"farm"],[400,undefined,"farm"]]);
+});
+
+// Release fixture-only modules before reusing this worker for unrelated tests.
+afterAll(() => {
+  vi.doUnmock("../world/neighborMap");
+  vi.doUnmock("../world/regionalTiles");
+  vi.doUnmock("../world/biomeMap");
+  vi.doUnmock("../world/terrain");
+  vi.doUnmock("../world/landcover");
+  vi.resetModules();
 });

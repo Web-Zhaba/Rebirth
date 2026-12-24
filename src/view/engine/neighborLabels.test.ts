@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
 import type { Engine } from "../../engine/engine";
 import { geodeticToEcef } from "../../engine/geo/ellipsoid";
 import { state } from "../../simClient";
@@ -33,3 +33,9 @@ it("places living villages as passive atlas text, even without historical tiles"
   expect(label.style.display).toBe("none");
 });
 
+// Release fixture-only modules before reusing this worker for unrelated tests.
+afterAll(() => {
+  vi.doUnmock("../../simClient");
+  vi.doUnmock("../placeNames");
+  vi.resetModules();
+});

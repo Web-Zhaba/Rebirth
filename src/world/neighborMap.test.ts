@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { neighborMapAt } from "./neighborMap";
 import { loadOldWorld } from "./oldworld";
 
@@ -22,4 +22,10 @@ it("shares measured roads and rings per footprint and retries a missing historic
   expect(mock.mock.lastCall?.[1][0].r).toBe(1024);
   await neighborMapAt(84, 0, 28, 1800);
   expect(mock.mock.lastCall![1][0].r).toBeLessThan(600);
+});
+
+// Release fixture-only modules before reusing this worker for unrelated tests.
+afterAll(() => {
+  vi.doUnmock("./oldworld");
+  vi.resetModules();
 });

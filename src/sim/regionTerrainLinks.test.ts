@@ -1,4 +1,4 @@
-import {expect,it,vi} from "vitest";
+import {afterAll,expect,it,vi} from "vitest";
 import {makeFrame} from "../world/frame";
 import {Handler} from "./handler";
 import {worldRegion} from "./worldSampler";
@@ -30,4 +30,11 @@ it("the player founding command surveys gaps, and reload never recalculates thos
  const r=handler();await r.handle({t:"load",now:city.foundedAt+1,legacy:null});await r.idle();
  expect(spy.surveys).toBe(1);expect(spy.fine).toBe(2);
  expect(file!.sim.region!.links!.map(l=>l.sections)).toEqual(region.links!.map(l=>l.sections));
+});
+
+// Release fixture-only modules before reusing this worker for unrelated tests.
+afterAll(() => {
+  vi.doUnmock("../world/regionalTiles");
+  vi.doUnmock("../world/terrain");
+  vi.resetModules();
 });
