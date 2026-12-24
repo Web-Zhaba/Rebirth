@@ -154,8 +154,15 @@ function savedRegionalLinks(raw: unknown, sites: Set<string>): RegionalLink[] | 
       sections.push({ bridge: s.bridge, points });
     }
     if (link.sections.length !== sections.length) continue;
+    const generated = link.source === "generated";
+    // Never resurrect disconnected generated pieces as an operational route. Legacy reads are unchanged.
+    if (generated && sections.some((s, i) => {
+      if (!i) return false;
+      const p = sections[i-1].points.at(-1)!, q = s.points[0];
+      return Math.abs(p[1]-q[1]) > 1e-8 || Math.abs((p[0]-q[0])-360*Math.round((p[0]-q[0])/360)) > 1e-8;
+    })) continue;
     pairs.add(pair);
-    links.push({ from: link.from, to: link.to, level: link.level, sections });
+    links.push({ from: link.from, to: link.to, level: link.level, sections, ...(generated && {source: "generated" as const}) });
   }
   return links;
 }

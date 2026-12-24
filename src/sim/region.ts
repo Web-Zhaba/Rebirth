@@ -32,6 +32,7 @@ export interface Neighbor {
 }
 
 export interface RegionalLink {
+  source?: "generated"; // positively surveyed new alignment; absent on legacy/mapped ways
   from: string;
   to: string;
   level: "path" | "dirt" | "stone";

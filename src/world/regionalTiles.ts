@@ -1,5 +1,7 @@
 import type { VectorTile, VectorTileLayer } from "@mapbox/vector-tile";
 import { makeFrame } from "./frame";
+import { regionalSurveyCrossings } from "./regionalSurveyCrossings";
+export type { CrossProbe } from "./regionalCrossing";
 import { lngLatToTile, metersPerPixel, locate, tileToLngLat } from "./mercator";
 import { landAt, pointInRings } from "./landcover";
 import { NATURE_MAXZOOM, isNatureWater, isNatureWaterway, localizedMapName } from "./nature";
@@ -259,5 +261,6 @@ export async function surveyMapRegion(origin: Origin) {
     }
     return checked;
   };
-  return { places: named.tiles.flatMap(places), ways, dry, complete: named.complete && transport.complete };
+  return { places: named.tiles.flatMap(places), ways, dry, complete: named.complete && transport.complete,
+    ...regionalSurveyCrossings(frame, ROAD_ZOOM, transport.tiles) };
 }

@@ -1,6 +1,7 @@
 import { computed } from "@preact/signals";
 import type { FeatureCollection } from "geojson";
 import { state } from "../../simClient";
+import { regionalBridgeKind } from "../../roadStandards";
 
 const links = computed(() => state.value?.region?.links);
 
@@ -17,7 +18,7 @@ export const regionalRoadLines = computed<FeatureCollection>(() => ({
   type: "FeatureCollection",
   features: (links.value ?? []).flatMap((l) => l.sections.map((s) => ({
     type: "Feature" as const,
-    properties: { level: l.level, bridge: s.bridge, from: l.from, to: l.to },
+    properties: { level: l.level, bridge: s.bridge, ...(s.bridge && l.source === "generated" && {model: regionalBridgeKind(l.level)}), from: l.from, to: l.to },
     geometry: { type: "LineString" as const, coordinates: unwrap(s.points) },
   }))),
 }));

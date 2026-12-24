@@ -1,4 +1,5 @@
 import type { Land } from "../world/landcover";
+import { BRIDGE_SPANS } from "../roadStandards";
 import { makeIdentityCache } from "./memo";
 import { bridgeSpanBonus } from "./tech";
 import type { ProgressState, RoadEdge, RoadGraph, RoadKind, RoadUpgrade, Stock } from "./types";
@@ -24,7 +25,7 @@ export const ROAD_KINDS: Record<RoadKind, RoadSpec> = {
 };
 
 // Longest span in metres a bridge kind covers before any technology.
-export const BASE_SPAN: Partial<Record<RoadKind, number>> = { footbridge: 25, bridge: 30, stonebridge: 60 };
+export const BASE_SPAN: Partial<Record<RoadKind, number>> = BRIDGE_SPANS;
 export type Spans = Partial<Record<RoadKind, number>>;
 
 // Span limits of every bridge kind with the researched techs added (a missing `progress` means no techs).

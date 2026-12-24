@@ -83,8 +83,8 @@ export const GAME_LAYERS: OverlayLayer[] = [
   { source: "camp", maxMpp: mppAtZoom(14), style: { kind: "fill", color: PALETTE.warn, opacity: 0.12 } },
   { source: "camp", maxMpp: mppAtZoom(14), style: { kind: "line", color: PALETTE.warn, widthPx: 1.5, dash: [3, 2] } },
   // Regional roads are a surveyed map layer. Only the player's separate roads can carry its trade.
-  { source: "regional-roads", maxMpp: 220, style: { kind: "line", color: "#4e3526", widthPx: (p) => p.bridge ? 5 : p.level === "stone" ? 5 : p.level === "dirt" ? 4 : 3, opacity: 0.86 } },
-  { source: "regional-roads", maxMpp: 220, style: { kind: "line", color: (p) => p.bridge ? "#fde1a1" : p.level === "stone" ? "#e4cbad" : p.level === "dirt" ? "#d3a872" : "#b79573", widthPx: (p) => p.bridge ? 3 : p.level === "stone" ? 3 : p.level === "dirt" ? 2 : 1, opacity: 0.95 } },
+  { source: "regional-roads", maxMpp: 220, style: { kind: "line", color: "#4e3526", widthPx: (p) => p.model === "footbridge" ? 3 : p.model === "bridge" ? 4 : p.bridge ? 5 : p.level === "stone" ? 5 : p.level === "dirt" ? 4 : 3, opacity: 0.86 } },
+  { source: "regional-roads", maxMpp: 220, style: { kind: "line", color: (p) => p.model === "stonebridge" ? "#ded6c9" : p.model === "bridge" ? "#d7af80" : p.bridge ? "#fde1a1" : p.level === "stone" ? "#e4cbad" : p.level === "dirt" ? "#d3a872" : "#b79573", widthPx: (p) => p.model === "footbridge" ? 1 : p.model === "bridge" ? 2 : p.bridge ? 3 : p.level === "stone" ? 3 : p.level === "dirt" ? 2 : 1, opacity: 0.95 } },
   // Roads under construction as lines; built ones are 3D ribbons only (models.ts).
   { source: "roads", style: { kind: "line", color: roadColour, widthM: width, widthPx: 1, opacity: (p) => (p.state === "active" ? 0.7 : 0.4), dash: [2, 2], filter: (p) => p.state === "active" || p.state === "waiting" } },
   { source: "roads", style: { kind: "line", color: PALETTE.bad, widthM: width, widthPx: 3, opacity: 0.8, dash: [2, 1.5], filter: is("cut") } },
