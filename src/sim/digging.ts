@@ -139,7 +139,7 @@ export function streetOf(s: Pick<SimState, "finds">, foundationId: string): { id
 // Every finished dig: the site goes, the foundation is dug, its stone goes to the stock (the camp takes what fits; the
 // rest is counted as found and lies there). A unique old building opens with a discovery; a typical one with a short
 // notice; an ordinary house quietly. Driven by the state, so admin finishing works too.
-export function completeExcavations(s: SimState): SimState {
+export function completeExcavations(s: SimState,physicalStone?:(at:[number,number],tonnes:number)=>void): SimState {
   const done = Object.values(s.buildings).filter((b) => isExcavation(b) && b.state === "active");
   if (done.length === 0) return s;
   const buildings = { ...s.buildings };
@@ -157,7 +157,8 @@ export function completeExcavations(s: SimState): SimState {
     if (i === undefined || !foundations[i].ghost) continue;
     const { ghost: _g, ...f } = foundations[i];
     foundations[i] = f;
-    stone += salvagedStone(f.area);
+    const salvaged=salvagedStone(f.area);
+    if(physicalStone)physicalStone([b.lot.cx,b.lot.cy],salvaged);else stone+=salvaged;
     const tier = tierOf(f, ctx);
     const at: [number, number] = [b.lot.cx, b.lot.cy];
     const domain = siteDomain(f.cls);

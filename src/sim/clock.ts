@@ -1,5 +1,9 @@
 import {advanceCaravans} from "./caravans";
 import { neighborTick } from "./neighborEconomy";
+import type { ResourceTown } from "./resourceTown";
+import { displayStock, eveningResourceWork, siteAccess, townPhysicalPorts } from "./resourceLocal";
+import { batchOf, creditAvailable } from "./resourceEvents";
+import { tickResourceKnowledge } from "./resourceCampaign";
 import { recordChronicle, withChronicle } from "./chronicle";
 import { govStep, recordDay, seatActive } from "./government";
 import { dailyServices, refreshServices } from "./coverage";
@@ -105,7 +109,11 @@ function retireDigs(s: SimState): SimState {
   return refreshServices(syncPeople({ ...s, buildings, finds, events }));
 }
 
-export function step(s: SimState, sleeping = false): SimState {
+export function step(s: SimState, sleeping = false, resource?: ResourceTown): SimState {
+  // V5 uses the common town rules but owns only integer batches. These scalar
+  // values are transient read projections; no old ledger or store sync runs.
+  const region = resource ? s.region : undefined;
+  if(resource) s={...s,stock:displayStock(resource,s),stores:{},inventory:undefined};
   const hour = calendar(s.gameMinutes).hour;
   const working = isWorkHour(hour, s.levers);
   const buckets = s.weather.fire ? planBuckets(s) : [];
@@ -140,42 +148,55 @@ export function step(s: SimState, sleeping = false): SimState {
     const bf = buildFactor(s.weather) * buildSpeedMul(s.progress) * adminFactor(s); // rain, cold and storms cut the hours and the crew; so does an overloaded administration
     const hand = (BASE_TICK * bf * crewEfficiency(s)) / 60; // person-hours of one builder in a tick
     const hours = builderCount(s) * hand;
-    const r = toloka ? { roads: s.roads, left: hours, stock: s.stock } : spendOnRoads(s.roads, hours, s.stock, hand);
-    const roadStock = r.stock ?? s.stock; // stone the roads took when work on them started
+    const physical=resource?townPhysicalPorts(resource,s):undefined;
+    const r = toloka ? { roads: s.roads, left: hours, stock: s.stock } : spendOnRoads(s.roads, hours, resource?undefined:s.stock, hand,physical?.chargeStone);
+    const roadStock = resource?displayStock(resource,s):r.stock ?? s.stock; // stone the roads took when work on them started
     roads = r.roads;
     buildings = releaseSites(buildings, roads); // a site whose road got built is worked on from now
     const lever = { priority: s.levers.priority, focus: toloka ? s.levers.toloka!.site : null };
     const crew = CREW * hand; // person-hours of one crew in a tick
-    const first = clearingsFirst(s.stock);
-    const ledger = new Ledger({ ...s, stock: roadStock }); // sites fetch their materials from the nearest stores
-    const paid = payMaterials(buildings, roadStock, r.left, crew, s.clearings, first, lever, ledger);
+    const first = clearingsFirst(roadStock);
+    const ledger = resource?undefined:new Ledger({ ...s, stock: roadStock });
+    const paid = payMaterials(buildings, roadStock, r.left, crew, s.clearings, first, lever, ledger,resource?{resources:resource,town:{...s,roads,buildings}}:undefined);
     clearUse = allocateClearings(paid.buildings, s.clearings, r.left, crew, first, lever);
     const budget = { left: r.left };
     buildings = advanceBuildings(paid.buildings, r.left, crew, s.clearings, first, lever, budget);
     for (const used of clearUse.values()) budget.left -= used;
     repairHours = budget.left;
     stock = paid.stock;
-    stores = ledger.stores;
+    stores = ledger?.stores??{};
     events = reportShortages(s.buildings, paid.buildings, roadStock, events, s.gameMinutes);
     events = reportBuilt(s.buildings, buildings, events, s.gameMinutes);
   }
-  let cur: SimState = advanceClearings({ ...s, roads, buildings, stock, stores, events }, clearUse);
+  let cur: SimState = advanceClearings({ ...s, roads, buildings, stock, stores, events }, clearUse,resource?townPhysicalPorts(resource,{...s,roads,buildings}).creditWood:undefined);
+  if(resource)cur={...cur,stock:displayStock(resource,cur),stores:{}};
   let response: number | ReadonlyMap<number, number> = 0;
   if (working) {
     const scales = productionScales(s);
     if (cur.weather.fire) response = fireCrewHoursByBuilding(cur, BASE_TICK / 60, scales);
-    cur = produceStep(cur, BASE_TICK / 60, scales);
-  } else if (isEvening(hour, s.levers)) cur = eveningStep(cur, BASE_TICK / 60);
+    cur = produceStep(cur, BASE_TICK / 60, scales,resource);
+  } else if (isEvening(hour, s.levers)) cur = eveningStep(cur, BASE_TICK / 60,resource?q=>eveningResourceWork(resource,cur,q):undefined);
   if (s.residents !== roster) {
     cur = { ...cur, residents: roster };
     s = { ...s, residents: roster };
   }
-  if (repairHours > 1e-8) cur = repairBuildings(cur, repairHours);
-  cur = completeRestorations(completeExcavations(retireDigs(cur)));
+  if (repairHours > 1e-8) cur = repairBuildings(cur, repairHours,resource?townPhysicalPorts(resource,cur).repair:undefined);
+  cur = completeRestorations(completeExcavations(retireDigs(cur),resource?(at,stone)=>{creditAvailable(siteAccess(resource,cur,at),batchOf("raw.stone",Math.round(stone*1000)));}:undefined));
+  if(resource)cur={...cur,stock:displayStock(resource,cur),stores:{},region};
   const withWeather = weatherStep({ ...cur, gameMinutes: s.gameMinutes + BASE_TICK });
   const outdoors = withWeather.wildlife?.length ? wildlifeOutdoorTargets(withWeather) : [];
   const sampled = wildlifeStep(wildlifeFightStep(withWeather, BASE_TICK, outdoors), outdoors);
-  let next = researchStep(advanceDustOffer(cur.weather, incidentStep(sampled, response, buckets)), BASE_TICK);
+  let next = advanceDustOffer(cur.weather, incidentStep(sampled, response, buckets));
+  if(resource){
+    // Wildlife incidents can retire residents outside the midnight household
+    // loop. Settle only those owners, without losing or duplicating gear.
+    const physical=townPhysicalPorts(resource,next);
+    for(const id of Object.keys(withWeather.residents).map(Number))if(!next.residents[id]){
+      const old=withWeather.residents[id],heir=withWeather.households[old.household]?.members.find(p=>p!==id&&!!next.residents[p])??null;
+      physical.estate(id,heir,"death");
+    }
+    next=tickResourceKnowledge(resource,next,BASE_TICK);
+  }else next=researchStep(next,BASE_TICK);
   if (import.meta.env.DEV && next.fp?.active) next = stepFirstPerson(next, BASE_TICK, sleeping);
   // New roads and workplaces open jobs immediately, including existing workplaces reached for the first time.
   if (finishedRoadsChanged(s.roads, cur.roads) || (cur.buildings !== s.buildings && Object.values(cur.buildings).some((b) => b.state === "active" && s.buildings[b.id]?.state !== "active" && isWorkplace(b)))) {
@@ -183,16 +204,25 @@ export function step(s: SimState, sleeping = false): SimState {
   }
   if (calendar(next.gameMinutes).hour === EVENING.to && hour !== EVENING.to) next = { ...next, summary: daySummary(next) }; // a tick crossed 22:00
   // Spread regional work over the same deterministic in-game ticks before trade.
-  if(next.region)next={...next,region:neighborTick(next.region,next)};
-  if(next.region?.caravans?.length)next=advanceCaravans(next,s.gameMinutes);
+  if(!resource&&next.region)next={...next,region:neighborTick(next.region,next)};
+  if(!resource&&next.region?.caravans?.length)next=advanceCaravans(next,s.gameMinutes);
   const midnight = dayOf(next.gameMinutes) !== dayOf(s.gameMinutes);
   if (!midnight && next.households !== s.households) next = resettleShelterJobs(next);
   if (midnight) {
     next = weatherBuildings(next);
-    next = syncFirstPerson(eraStep(museumDaily(restoreStreets(recognise(dailyServices(dailyStep(dailyEconomy(next))))))));
+    if(resource){
+      const econ=dailyEconomy(next,resource),physical=townPhysicalPorts(resource,econ);
+      next=syncFirstPerson(museumDaily(restoreStreets(recognise(dailyServices(dailyStep(econ,{estate:physical.estate,suppliedCare:resource.economy.activity.care>0},physical.provisions))))));
+    }else next = syncFirstPerson(eraStep(museumDaily(restoreStreets(recognise(dailyServices(dailyStep(dailyEconomy(next))))))));
   }
   if (midnight || (!next.gov && seatActive(next.buildings))) next = governStep(next); // the town hall opens the government at once
   // whatever moved on the stock alone this tick (roads, trade, arrivals, gifts) is taken into the stores
+  if(resource){
+    const physical=townPhysicalPorts(resource,next);
+    const result=settleLevers(immigrationStep(next,BASE_TICK,physical.provisions));
+    resource.gameMinutes=result.gameMinutes;
+    return recordChronicle(s,{...result,stock:displayStock(resource,result),stores:{},inventory:undefined,region});
+  }
   return recordChronicle(s, settleStores(settleLevers(immigrationStep(next, BASE_TICK))));
 }
 
