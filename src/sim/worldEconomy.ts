@@ -109,6 +109,33 @@ function eligibleCrewHours(work:WorkContext,recipe:RecipeDef,amount:number,carry
  for(const [g,d] of delta)if(d>0)cycles=Math.min(cycles,Math.max(0,Math.floor((cap(store,g)-(occupancy.get(g)??0))/d+1e-8)));
  return Math.max(0,Math.min(amount,cycles*recipe.laborHours-carry));
 }
+// Find the least actually staffed centihours that can finish viable work at B's real tool
+// rates, not assuming every raw shift hour gives one effective hour. All trial wear is detached;
+// only one authoritative B result is committed. A 50% uncovered shift may use twice the raw
+// time, but no more than its staffed allocation; a faster specialist never wastes service.
+function aggregateToolHours(work:WorkContext,recipe:RecipeDef,amount:number,carry:number,purpose:ToolPurpose,publicTools:ReturnType<typeof emptyInventoryV2>){
+ const limit=Math.floor(amount*100);if(limit<=0||recipe.era>work.era||recipe.unlock&&!work.techs.includes(recipe.unlock))return 0;
+ const probe=(service:number)=>{
+  const state:ItemLedgerState={owners:{...work.state.owners},reservations:work.state.reservations};
+  return {state,service,...toolWork(state,work.stores,publicTools,1,purpose,service)};
+ };
+ const full=probe(limit),target=eligibleCrewHours({...work,hours:full.effectiveHours},recipe,full.effectiveHours,carry);
+ if(target<=0)return 0;
+ const publish=(p:ReturnType<typeof probe>)=>{work.state.owners=p.state.owners;return p.effectiveHours;};
+ if(full.effectiveHours<=target+1e-9)return publish(full);
+ let lo=1,hi=limit,best=full;
+ const guess=Math.max(1,Math.min(limit-1,Math.ceil(limit*target/full.effectiveHours-1e-8)));
+ const fitted=probe(guess);
+ if(fitted.effectiveHours+1e-9>=target){
+  // Every centihour contributes at least half a centihour of effective work.
+  if(fitted.effectiveHours-target<.005-1e-9)return publish(fitted);
+  best=fitted;hi=guess;
+ }else lo=guess+1;
+ while(lo<hi){const mid=lo+Math.floor((hi-lo)/2),p=probe(mid);
+  if(p.effectiveHours+1e-9>=target){best=p;hi=mid;}else lo=mid+1;
+ }
+ return publish(best.service===lo?best:probe(lo));
+}
 function produceAggregate(w:MarketWorld,id:string,h:Hub|undefined,o:DayOptions,capacity?:OwnerCapacity){
  const n=w.settlements[id];if(n.mode!=="aggregate")return w;
  const store=marketStore(id),state:ItemLedgerState={owners:{[store]:n.batches},reservations:{}};
@@ -121,12 +148,7 @@ function produceAggregate(w:MarketWorld,id:string,h:Hub|undefined,o:DayOptions,c
   const work:WorkContext={state,stores:[store],capacity,era:n.eraId,techs:h?.techs??[],role:recipe.role,season:o.season,hours:amount,mode:job.mode,
    carryHours:prev,sourceCycles:sources,machineService:machine,powerAvailable:power};
   const purpose:ToolPurpose|undefined=recipe.role==="harvest"?"field":recipe.role==="saw"||recipe.role==="smith"?"workshop":undefined;
-  if(purpose){
-   const rawWork=eligibleCrewHours(work,recipe,amount,prev);
-   const service=Math.min(Math.floor(amount*100),Math.ceil(rawWork*100-1e-8));
-   // B consumes the exact shared service used on viable work; the empty temporary bag never becomes a resident.
-   work.hours=service>0?toolWork(state,[store],publicTools,1,purpose,service).effectiveHours:0;
-  }
+  if(purpose)work.hours=aggregateToolHours(work,recipe,amount,prev,purpose,publicTools);
   const r=runRecipe(work,recipe);
   // A staffed work interval cannot be spent twice; carry is scoped to this work/recipe.
   hours-=amount;machine-=r.machineWear;power-=r.powerUsed;

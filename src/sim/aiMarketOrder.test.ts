@@ -70,6 +70,21 @@ describe("unassisted AI offers on bounded test topology (not real-route evidence
   const needs=demandFor(context(loaded),A,work,0);expect(needs.find(x=>x.ids.includes(tool.itemId))?.shortage).toBe(1);
   expect(moneySupply(loaded.money)).toBe(moneySupply(w.money));expect(Object.hasOwn(loaded.settlements[A],"inventory")).toBe(false);
  });
+ it("uncovered staffed hours complete available crop at B's 50% rate; exhausted source/cap does not wear extra tools",()=>{
+  const base=start(),n=base.settlements[A];if(n.mode!=="aggregate")throw Error("fixture");
+  const tool=batchOf("gear.tool.field.simple",1),w={...base,settlements:{...base.settlements,[A]:{...n,batches:[...n.batches,tool]}}};
+  const field:Hub={role:"supplies",suppliers:[],hours:25,works:[{recipeId:"grain",hours:25}],sourceCycles:{harvest:20}};
+  const options={...day,hubs:{[A]:field}};
+  const bare=advanceWorldDay(context(base),options).world,full=advanceWorldDay(context(w),options).world;
+  // 20 kg × .625 effective hours = 12.5 effective hours. The vacant-tool crew
+  // has 25 real hours at 50%; equipped crew spends 12.5 real hours, not its entire shift.
+  expect(stock(bare,A,"food.grain")).toBe(113000);expect(stock(full,A,"food.grain")).toBe(113000);
+  const remaining=(x:MarketWorld)=>(x.settlements[A] as Extract<WorldSettlement,{mode:"aggregate"}>).batches.find(b=>b.itemId===tool.itemId)?.serviceRemaining;
+  expect(remaining(full)).toBe(tool.serviceRemaining!-1250);
+  const ctx=context(w),noCapacity={...ctx,ports:{...ctx.ports,[A]:{...ctx.ports[A],capacity:(_o:string,g:string)=>g==="food"?100:1000}}};
+  const held=advanceWorldDay(noCapacity,options).world;
+  expect(stock(held,A,"food.grain")).toBe(93000);expect(remaining(held)).toBe(tool.serviceRemaining);
+ });
  it("does not wear aggregate tools when the actual recipe is locked by B knowledge",()=>{
   const base=start(),n=base.settlements[A];if(n.mode!=="aggregate")throw Error("fixture");
   const tool=batchOf("gear.tool.workshop.simple",2),w={...base,settlements:{...base.settlements,[A]:{...n,batches:[...n.batches,tool,batchOf("raw.logs",1000),batchOf("raw.stone",1000)]}}};
