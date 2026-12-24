@@ -162,3 +162,15 @@ it("does not award one historical through line for disconnected or merely crossi
   const c=addRoad(emptyRoads(),[[0,-10],[0,10]],"dirt",1,[5]);if(!c.ok)throw Error(c.reason);for(const e of Object.values(c.graph.edges))e.done=e.labor;
   expect(lineCovered([[[-5,0],[5,0]]],c.graph)).toBe(0);
 });
+it("requires a genuine source T to be connected, but preserves an independently surveyed near miss",()=>{
+  const build=(g:RoadGraph,pts:Pt[]):RoadGraph=>{
+    const r=addRoad(g,pts,"path",1,[1],"restore");if(!r.ok)throw Error(r.reason);
+    return {...r.graph,edges:Object.fromEntries(Object.values(r.graph.edges).map(e=>[e.id,{...e,done:e.labor}]))};
+  };
+  const main:Pt[]=[[0,0],[100,0]],branch:Pt[]=[[50,0],[50,100]];
+  const g=build(emptyRoads(),main),separate=build(g,[[50,1],[50,100]]);
+  expect(lineCovered([main,branch],separate)).toBeCloseTo(.5);
+  expect(lineCovered([main,[[50,.004],[50,100]]],separate)).toBeCloseTo(.5,3);
+  expect(lineCovered([main,[[50,.01],[50,100]]],separate)).toBeCloseTo(1);
+  expect(lineCovered([main,branch],build(g,branch))).toBeCloseTo(1);
+});

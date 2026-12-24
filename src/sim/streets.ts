@@ -105,6 +105,31 @@ function components(){
   const root=(id:number):number=>{let n=id;while(p.has(n)&&p.get(n)!==n)n=p.get(n)!;p.set(id,n);return n;};
   return {root,join:(a:number,b:number)=>{p.set(root(b),root(a));}};
 }
+// Source geometry changes only when the street is discovered further, not when
+// its paving progresses. Index endpoints in the same 24m cells and use the
+// same 5mm source T seam as historicalRoads, never the road coverage radius.
+const sourceGroups=makeIdentityCache((lines:readonly Pt[][])=>{
+  const source=components(),vertices=new Map<string,number>(),ends=new Map<string,{p:Pt;line:number}[]>(),cell=24,seam=.005;
+  const bucket=(x:number,y:number)=>`${Math.floor(x/cell)},${Math.floor(y/cell)}`;
+  lines.forEach((l,i)=>{
+    for(const [x,y] of l){const key=`${Math.round(x*1000)},${Math.round(y*1000)}`,old=vertices.get(key);if(old!==undefined)source.join(old,i);else vertices.set(key,i);}
+    if(l.length<2)return;
+    for(const p of [l[0],l[l.length-1]]){const k=bucket(...p),list=ends.get(k),e={p,line:i};if(list)list.push(e);else ends.set(k,[e]);}
+  });
+  lines.forEach((l,i)=>{
+    for(let j=1;j<l.length;j++){
+      const a=l[j-1],b=l[j],dx=b[0]-a[0],dy=b[1]-a[1],l2=dx*dx+dy*dy;if(!l2)continue;
+      const x0=Math.floor((Math.min(a[0],b[0])-seam)/cell),x1=Math.floor((Math.max(a[0],b[0])+seam)/cell),y0=Math.floor((Math.min(a[1],b[1])-seam)/cell),y1=Math.floor((Math.max(a[1],b[1])+seam)/cell);
+      if((x1-x0+1)*(y1-y0+1)>4096)continue;
+      for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)for(const e of ends.get(`${x},${y}`)??[]){
+        if(e.line===i||source.root(e.line)===source.root(i))continue;
+        const t=((e.p[0]-a[0])*dx+(e.p[1]-a[1])*dy)/l2;
+        if(t>1e-6&&t<1-1e-6&&Math.hypot(e.p[0]-a[0]-dx*t,e.p[1]-a[1]-dy*t)<=seam)source.join(i,e.line);
+      }
+    }
+  });
+  return lines.map((_,i)=>source.root(i));
+});
 // The award still needs 80% of the revealed street and its houses. But length,
 // not number of dense OSM vertices, determines that share. Perpendicular
 // crossings or separate road components are not a restored through road.
@@ -119,14 +144,11 @@ const builtStreets=makeIdentityCache((roads:RoadGraph)=>{
 });
 function buildCovered(lines: readonly Pt[][], roads: RoadGraph): number {
   const built=builtStreets(roads);if(!built.length)return 0;
-  // Multiple clipped pieces of one revealed line may meet at actual source
-  // vertices. Respect those joins but don't require paving through unexcavated gaps.
-  const source=components(),vertices=new Map<string,number>();
-  lines.forEach((l,i)=>{for(const [x,y] of l){const key=`${Math.round(x*1000)},${Math.round(y*1000)}`,old=vertices.get(key);if(old!==undefined)source.join(old,i);else vertices.set(key,i);}});
+  const groups=sourceGroups(lines);
   const shares=new Map<number,Map<number,number>>();
   let metres=0;
   for(let n=0;n<lines.length;n++){
-    const l=lines[n],group=source.root(n);
+    const l=lines[n],group=groups[n];
     let hit=shares.get(group);if(!hit)shares.set(group,hit=new Map());
     for(let i=1;i<l.length;i++){
       const [ax,ay]=l[i-1],[bx,by]=l[i],dx=bx-ax,dy=by-ay,len=Math.hypot(dx,dy);if(!len)continue;
