@@ -1,5 +1,6 @@
 import { createContext, type ComponentChildren } from "preact";
 import { useContext, useLayoutEffect, useRef } from "preact/hooks";
+import { dossierLayout } from "./notebookDossierModel";
 
 type Side = "left" | "right";
 export interface Layout {
@@ -7,36 +8,36 @@ export interface Layout {
   single: boolean;
   left: number;
   right: number;
-  galleryPages: number;
+  dossierPhotos?: number;
   chronicle: boolean;
   measure?: (side: Side, columns: number) => void;
 }
 
-export const BookLayout = createContext<Layout>({ index: 0, single: false, left: 1, right: 1, galleryPages: 0, chronicle: false });
+export const BookLayout = createContext<Layout>({ index: 0, single: false, left: 1, right: 1, chronicle: false });
 
-export const PHOTOS_PER_PAGE = 2;
-
-export function contentSpreadCount(layout: Layout) {
+function contentSpreadCount(layout: Layout) {
   const { left, right, single, chronicle } = layout;
   if (chronicle) return single ? left : Math.ceil(left / 2);
   return single ? left + right : Math.max(left, right);
 }
 
 export function spreadCount(layout: Layout) {
-  return contentSpreadCount(layout) + Math.ceil(layout.galleryPages / (layout.single ? 1 : 2));
+  return layout.dossierPhotos === undefined ? contentSpreadCount(layout) :
+    dossierLayout(layout.right, layout.dossierPhotos, layout.single).spreads;
 }
 
 // CSS column fragmentation measures the actual type, images, translated text and paper size.
 // The window clips whole columns. No page is a scrolling container, even when tabbing through links.
-export function Leaf({ side, header, children, blankAfterEnd, covered }: {
-  side: Side; header?: ComponentChildren; children: ComponentChildren; blankAfterEnd?: boolean; covered?: boolean;
+export function Leaf({ side, header, children, covered, columnIndex, measureSide }: {
+  side: Side; header?: ComponentChildren; children: ComponentChildren; covered?: boolean;
+  columnIndex?: number; measureSide?: Side | null;
 }) {
   const flow = useRef<HTMLDivElement>(null);
   const { index, single, left, right, chronicle, measure } = useContext(BookLayout);
   const isLeft = side === "left";
-  const hidden = single && (chronicle ? !isLeft : isLeft !== (index < left));
-  const column = chronicle ? (single ? index : index * 2 + (isLeft ? 0 : 1)) :
-    Math.min(blankAfterEnd ? Infinity : (isLeft ? left : right) - 1, Math.max(0, index - (single && !isLeft ? left : 0)));
+  const hidden = columnIndex === undefined && single && (chronicle ? !isLeft : isLeft !== (index < left));
+  const column = columnIndex ?? (chronicle ? (single ? index : index * 2 + (isLeft ? 0 : 1)) :
+    Math.min((isLeft ? left : right) - 1, Math.max(0, index - (single && !isLeft ? left : 0))));
 
   useLayoutEffect(() => {
     const node = flow.current!;
@@ -47,7 +48,7 @@ export function Leaf({ side, header, children, blankAfterEnd, covered }: {
       const gap = parseFloat(style.columnGap);
       const stride = width + gap;
       const n = Math.max(1, Math.round((node.scrollWidth + gap) / stride));
-      measure?.(side, n);
+      if (measureSide !== null) measure?.(measureSide ?? side, n);
       for (const control of node.querySelectorAll<HTMLElement>("button,a")) {
         let x = 0;
         for (let box: HTMLElement | null = control; box && box !== node; box = box.offsetParent as HTMLElement | null)

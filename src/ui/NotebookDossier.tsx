@@ -1,3 +1,4 @@
+import { Fragment } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
 import { L } from "../i18n";
 import { externalLinksAllowed } from "../platform";
@@ -5,7 +6,8 @@ import { loadWikiHistory, type WikiHistory } from "../world/wikiHistory";
 import { articleMapTarget } from "./articleMapModel";
 import { Photo, type OpenPhoto, type OpenPhotoAlbum } from "./HeritagePhotos";
 import { Icon } from "./Icon";
-import { BookLayout, Compass, contentSpreadCount, Leaf, PHOTOS_PER_PAGE } from "./NotebookLeaf";
+import { BookLayout, Compass, Leaf } from "./NotebookLeaf";
+import { dossierLayout, dossierLeaf } from "./notebookDossierModel";
 import type { HeritagePhoto } from "../heritagePhoto";
 import type { BookData } from "./NotebookPages";
 import { RestoredSketch } from "./RestoredSketch";
@@ -92,21 +94,14 @@ function Plan({ place }: { place: NotebookPlace }) {
   </figure>;
 }
 
-function Gallery({ photos, index, single, onZoom }: {
-  photos: readonly HeritagePhoto[]; index: number; single: boolean; onZoom: OpenPhoto;
+function Gallery({ side, photos, onZoom }: {
+  side: "left" | "right"; photos: readonly HeritagePhoto[]; onZoom: OpenPhoto;
 }) {
-  const sides = single ? ["left"] as const : ["left", "right"] as const;
-  const capacity = sides.length * PHOTOS_PER_PAGE;
-  const spreadPhotos = photos.slice(index * capacity, (index + 1) * capacity);
-  const photosPerSide = Math.ceil(spreadPhotos.length / sides.length);
-  return <>{sides.map((side, i) => {
-    return <section class={"book-leaf book-" + side} key={side}>
-      <div class="book-content book-gallery">
-        {spreadPhotos.slice(i * photosPerSide, (i + 1) * photosPerSide).map(photo =>
-          <div class="book-print" key={photo.url}><Photo photo={photo} onZoom={onZoom} eager /></div>)}
-      </div>
-    </section>;
-  })}</>;
+  return <section class={"book-leaf book-" + side}>
+    <div class="book-content book-gallery">
+      {photos.map(photo => <div class="book-print" key={photo.url}><Photo photo={photo} onZoom={onZoom} eager /></div>)}
+    </div>
+  </section>;
 }
 
 export function Dossier({ place, onMap, onItem, previous, onZoom }: BookData & {
@@ -117,8 +112,7 @@ export function Dossier({ place, onMap, onItem, previous, onZoom }: BookData & {
   const [failed, setFailed] = useState(false);
   const { cover, gallery } = notebookPhotos(externalLinksAllowed ? a.photos : undefined);
   const layout = useContext(BookLayout);
-  const galleryIndex = layout.index - contentSpreadCount(layout);
-  const inGallery = galleryIndex >= 0;
+  const pages = dossierLayout(layout.right, gallery.length, layout.single);
   const withImage = externalLinksAllowed && !cover;
   useEffect(() => {
     let active = true;
@@ -142,37 +136,50 @@ export function Dossier({ place, onMap, onItem, previous, onZoom }: BookData & {
   const restored = site?.state === "restored";
   const map = () => { if (target) onMap(target); };
 
-  return <>
-    <Leaf side="left" blankAfterEnd covered={inGallery}>
+  const title = <section class="book-leaf book-left">
+    <div class="book-content book-title-page">
       <h2 class="book-place" id={!previous ? articleDomId(a.id) : undefined}>{place.title}</h2>
-      {primary ? <div class="book-print"><Photo key={primary.url} photo={primary} onZoom={openPhoto} eager /></div> :
-        !(restored && building) && <Plan place={place} />}
-      {restored && <div class="book-restored">
-        {building && <RestoredSketch site={site} building={building} />}
-        <span class="book-stamp">{L("Восстановлено", "Restored")}</span>
-      </div>}
+      <div class="book-title-illustrations">
+        {primary ? <div class="book-print"><Photo key={primary.url} photo={primary} onZoom={openPhoto} eager /></div> :
+          !(restored && building) && <Plan place={place} />}
+        {restored && <div class="book-restored">
+          {building && <RestoredSketch site={site} building={building} />}
+          <span class="book-stamp">{L("Восстановлено", "Restored")}</span>
+        </div>}
+      </div>
       {site?.state === "restoring" && <div class="book-date">{L("Идёт восстановление", "Restoration in progress")}</div>}
       {site?.state === "lost" && <div class="book-date">{L("Здание утрачено", "Building lost")}</div>}
       {target && <button class="book-locate book-link" onClick={map}>
         <Icon name="locate" size={18} /> {L("Показать на карте", "Show on map")}
         <small>{target[1].toFixed(5)}° &nbsp; {target[0].toFixed(5)}°</small>
       </button>}
-    </Leaf>
-    <Leaf side="right" blankAfterEnd covered={inGallery}>
-      <div class="book-date">{formatDate(place.at)}</div>
-      {a.extract && <p class="book-description">{a.extract}</p>}
-      <Facts data={data} place={place} />
-      {data === undefined && <div class="book-note" role="status">{L("Поиск в архиве…", "Searching the archive…")}</div>}
-      {failed && <div class="book-note" role="status">{L("Архив пока недоступен.", "Archive unavailable.")}</div>}
-      <div class="book-sources">
-        {externalLinksAllowed ? <a href={a.url} target="_blank" rel="noopener noreferrer" lang={a.lang}>{L("Википедия", "Wikipedia")}</a> : L("Википедия", "Wikipedia")} · CC BY-SA 4.0
-        {data && <> · {externalLinksAllowed ? <a href={data.source} target="_blank" rel="noopener noreferrer">{L("Викиданные", "Wikidata")}</a> : L("Викиданные", "Wikidata")}</>}
-        {site && <> · OpenStreetMap</>}
-      </div>
-      {place.items.length > 0 && <><h3>{L("Находки", "Finds")}</h3>
-        {place.items.map(row => <ObjectRecord key={row.id} row={row} onItem={onItem} />)}
-      </>}
-    </Leaf>
-    {inGallery && <Gallery photos={gallery} index={galleryIndex} single={layout.single} onZoom={openPhoto} />}
-  </>;
+    </div>
+  </section>;
+  const sides = layout.single ? ["left"] as const : ["left", "right"] as const;
+  return <>{sides.map((side, slot) => {
+    const leaf = dossierLeaf(pages, layout.index * sides.length + slot);
+    // Keep an identical measuring text flow in each slot even when displaying a title or a photo.
+    // The last slot measures once; the other tracks the same column width without publishing a count.
+    return <Fragment key={side}>
+      {leaf.kind === "title" && title}
+      <Leaf side={side} columnIndex={leaf.kind === "text" ? leaf.column : 0} covered={leaf.kind !== "text"}
+        measureSide={slot === sides.length - 1 ? "right" : null}>
+          <div class="book-date">{formatDate(place.at)}</div>
+          {a.extract && <p class="book-description">{a.extract}</p>}
+          <Facts data={data} place={place} />
+          {data === undefined && <div class="book-note" role="status">{L("Поиск в архиве…", "Searching the archive…")}</div>}
+          {failed && <div class="book-note" role="status">{L("Архив пока недоступен.", "Archive unavailable.")}</div>}
+          <div class="book-sources">
+            {externalLinksAllowed ? <a href={a.url} target="_blank" rel="noopener noreferrer" lang={a.lang}>{L("Википедия", "Wikipedia")}</a> : L("Википедия", "Wikipedia")} · CC BY-SA 4.0
+            {data && <> · {externalLinksAllowed ? <a href={data.source} target="_blank" rel="noopener noreferrer">{L("Викиданные", "Wikidata")}</a> : L("Викиданные", "Wikidata")}</>}
+            {site && <> · OpenStreetMap</>}
+          </div>
+          {place.items.length > 0 && <><h3>{L("Находки", "Finds")}</h3>
+            {place.items.map(row => <ObjectRecord key={row.id} row={row} onItem={onItem} />)}
+          </>}
+      </Leaf>
+      {leaf.kind === "gallery" && <Gallery side={side}
+        photos={gallery.slice(leaf.start, leaf.start + leaf.count)} onZoom={openPhoto} />}
+    </Fragment>;
+  })}</>;
 }

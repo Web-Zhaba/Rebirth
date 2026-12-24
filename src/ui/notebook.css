@@ -226,9 +226,37 @@
 .book-rose { text-align: center; margin: 2em auto; opacity: .7; }
 .book-dialog button.book-locate { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: .44em; margin: .7em auto; }
 .book-locate small { font-size: .8em; }
-.book-print + .book-restored .restored-sketch { max-height: 17dvh; }
-.book-print:has(+ .book-restored) { break-after: avoid; }
-.book-print:has(+ .book-restored) img { max-height: 19dvh; }
+/* Title illustrations must share the measured paper space, not compete for whole
+   multicolumn fragments. The text starts on the next logical leaf. */
+.book-title-page { display: flex; flex-direction: column; }
+.book-title-page > :not(.book-title-illustrations) { flex-shrink: 0; }
+.book-title-page h2.book-place { margin-bottom: .35em; }
+.book-title-illustrations {
+  flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr);
+  gap: clamp(.3em, 1dvh, .7em);
+}
+.book-title-illustrations .book-print { width: 100%; padding: 0 .25em; min-height: 0; container-type: size; }
+.book-title-illustrations .heritage-photo { display: grid; height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr) auto; justify-items: center; }
+.book-title-illustrations .heritage-photo-link { grid-template-rows: 1fr; align-items: center; }
+.book-dialog .book-title-illustrations button.heritage-photo-zoom {
+  display: grid; place-items: center; width: 100%; max-width: 100%; height: 100%;
+  min-height: 0; padding: .3em .55em; container-type: size;
+  background: none; box-shadow: none; transform: none;
+}
+.book-title-illustrations .heritage-photo-zoom::before,
+.book-title-illustrations .heritage-photo-zoom::after { content: none; }
+.book-title-illustrations .book-print figure img {
+  max-height: 100cqb; border: .38em solid #faf6ea; border-bottom-width: .54em;
+  transform: rotate(-1.6deg); box-shadow: 1px 3px 5px #312c2061;
+}
+.book-title-illustrations figcaption { margin-top: .12em; max-height: max(2em, 50cqb); overflow: auto; }
+.book-title-illustrations .book-restored { grid-template-rows: minmax(0, 1fr) auto; min-height: 0; padding: 0; }
+.book-title-illustrations .book-restored .restored-sketch { max-height: 100%; min-height: 0; object-fit: contain; }
+.book-title-illustrations .book-stamp { margin-block: 0; }
+.book-title-illustrations .book-plan { min-height: 0; height: 100%; width: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto; margin: 0; }
+.book-title-illustrations .book-plan svg { height: 100%; min-height: 0; }
+.book-title-illustrations .book-rose { align-self: center; }
+.book-dialog .book-title-page button.book-locate { margin: .45em auto 0; }
 @media (max-width: 760px), (max-aspect-ratio: 1/1) {
   .book-stage { width: min(calc(100vw - 42px), 600px); height: calc(100dvh - 100px); }
   .book-tabs { left: 0; right: auto; gap: var(--sp-2); }
