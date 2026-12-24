@@ -1,4 +1,5 @@
-import type { NeighborBuildPolicy } from './neighborCollision';
+import { atOutcrop, reserveStone, rockSurvey } from "./neighborIndustry";
+import {playerBuildPolicy,playerLandMask,type NeighborBuildPolicy} from './neighborCollision';
 import { NEIGHBOR_BUILD,starterBuildings,starterStaff } from "../buildings/neighborStrategy";
 import { BUILDINGS, homesOf } from "./buildings";
 import { step, BASE_TICK } from "./clock";
@@ -48,10 +49,11 @@ async function placeStarter(s:SimState,template:string,at:(p:Point)=>Promise<Ter
   return s;
 }
 
-function place(s:SimState,template:string,site:Site=NONE,finished=false,policy?:NeighborBuildPolicy):SimState {
+function place(s:SimState,template:string,site:Site=NONE,finished=false,policy?:NeighborBuildPolicy,admit?:(x:number,y:number)=>boolean):SimState {
   const t=BUILDINGS[template]; if(!t||lockReason(s,t.id))return s;
   for(const c of s.zones.cells){
     if(c.depth!==0||c.block||!canPlace(s,t,c.edge,c.side,c.i,site).ok)continue;
+    if(admit){const lot=previewBuilding(t,c).lot;if(!admit(lot.cx,lot.cy))continue;}
     if(policy?.building(previewBuilding(t,c).footprint))continue;
     let next=placeBuilding(s,t,c.edge,c.side,c.i,site);
     if(finished){const b=next.buildings[s.nextBuildingId]; next={...next,buildings:{...next.buildings,[b.id]:{...b,state:"active",done:b.labor,paid:true}}};}
@@ -62,15 +64,16 @@ function place(s:SimState,template:string,site:Site=NONE,finished=false,policy?:
 
 // Survey only the next extension; do not mutate a live local city or rebuild its roster.
 // A missing tile/elevation means retry later, not a proven impossible site.
-export async function retryNeighborExpansion(local:Pick<SimState,"roads"|"zones">,sample:Sample):Promise<{plan?:NeighborExpansion;terrain:SimState["zones"]["terrain"];complete:boolean}>{
+export async function retryNeighborExpansion(local:Pick<SimState,"roads"|"zones">,sample:Sample,heading?:{from:Point;to:Point}):Promise<{plan?:NeighborExpansion;terrain:SimState["zones"]["terrain"];complete:boolean}>{
   const terrain={...local.zones.terrain};
   const roads=local.roads;
   const edge=Object.values(roads.edges).filter(e=>e.done>=e.labor).sort((a,b)=>Math.max(Math.hypot(roads.nodes[b.a].x,roads.nodes[b.a].y),Math.hypot(roads.nodes[b.b].x,roads.nodes[b.b].y))-Math.max(Math.hypot(roads.nodes[a.a].x,roads.nodes[a.a].y),Math.hypot(roads.nodes[a.b].x,roads.nodes[a.b].y)))[0];
   if(!edge)return {terrain,complete:true};
   const a=roads.nodes[edge.a],b=roads.nodes[edge.b];
   const [near,far]=Math.hypot(a.x,a.y)<Math.hypot(b.x,b.y)?[a,b]:[b,a];
-  const dx=(far.x-near.x)/edge.length,dy=(far.y-near.y)/edge.length;
-  const end:Point=[far.x,far.y],ext:Point=[far.x+dx*96,far.y+dy*96];
+  const end:Point=heading?.from??[far.x,far.y];
+  const ext:Point=heading?.to??[far.x+(far.x-near.x)/edge.length*96,far.y+(far.y-near.y)/edge.length*96];
+  const dx=(ext[0]-end[0])/96,dy=(ext[1]-end[1])/96;
   let complete=true;
   const cache=new Map<string,Promise<TerrainInfo & {elevation?:number}|null>>();
   function at(p:Point){
@@ -79,7 +82,7 @@ export async function retryNeighborExpansion(local:Pick<SimState,"roads"|"zones"
     if(!req){req=sample(...p).catch(()=>{complete=false;return null;});cache.set(key,req);}
     return req;
   }
-  const measures=await Promise.all(Array.from({length:25},(_,i)=>at([far.x+dx*i*4,far.y+dy*i*4])));
+  const measures=await Promise.all(Array.from({length:25},(_,i)=>at([end[0]+dx*i*4,end[1]+dy*i*4])));
   if(measures.some(t=>!t||typeof t.elevation!=="number"||!Number.isFinite(t.elevation)))return {terrain,complete:false};
   const samples=measures as (TerrainInfo&{elevation:number})[];
   if(!samples.every(safe))return {terrain,complete};
@@ -197,35 +200,56 @@ export async function buildNeighborLocal(n:Neighbor,sample:Sample,onExpansion?:(
   if(unavailable)throw new Error("Neighbor terrain survey unavailable");
 }
 
-function expand(s:SimState,plan?:NeighborExpansion,policy?:NeighborBuildPolicy):SimState{
+function tryStreet(s:SimState,plan?:NeighborExpansion,policy?:NeighborBuildPolicy):SimState{
   if(!plan||Object.values(s.roads.edges).some(e=>e.done<e.labor))return s;
   const nodes=Object.values(s.roads.nodes);
   const close=(p:Point)=>nodes.some(n=>Math.hypot(n.x-p[0],n.y-p[1])<0.1);
   if(!close(plan.from)||close(plan.to))return s; // already used, or anchor no longer available
   const road=addRoad(s.roads,[plan.from,plan.to],"dirt",1,[plan.labor]);
   if(!road.ok||policy?.roads(road.graph,road.added))return s;
+  const own=playerBuildPolicy([0,0],{lng:0,lat:0},()=>playerLandMask(s));
+  if(own.roads(road.graph,road.added))return s;
   const zones={...s.zones,cells:regenerateCells(road.graph,s.zones.fields,s.zones.terrain),rev:s.zones.rev+1};
   if(!zones.cells.some(c=>road.added.includes(c.edge)&&c.depth===0&&!c.block))return s;
   return {...s,roads:road.graph,zones};
+}
+function expand(s:SimState,plan?:NeighborExpansion,policy?:NeighborBuildPolicy):SimState{
+  if(!plan)return s;
+  for(const candidate of [plan,...(plan.alternatives??[])]){
+    const next=tryStreet(s,candidate,policy);if(next!==s)return next;
+  }
+  return s;
 }
 function wanted(s:SimState,template:string,plan?:NeighborExpansion,policy?:NeighborBuildPolicy):SimState{
   const placed=place(s,template,NONE,false,policy);
   return placed===s?expand(s,plan,policy):placed;
 }
 function decide(s:SimState,plan?:NeighborExpansion,policy?:NeighborBuildPolicy):SimState{
+  const people=Object.keys(s.residents).length;
+  const rock=rockSurvey(s.zones.terrain), wantsStone=rock.length>0 && s.stock.stone<reserveStone(people);
   if(!s.progress.research.active){
-    const people=Object.keys(s.residents).length;
-    const preferred=[...(s.stock.stone<10?["stonework"]:[]),...(people>=90?["governance"]:[]),"stockkeeping","stonework","housing","guildwork","governance","fairs"];
+    const preferred=[...(wantsStone?["stonework"]:[]),...(people>=90?["governance"]:[]),"stockkeeping","stonework","housing","guildwork","governance","fairs"];
     const available=TECHS.filter(t=>!startBlocker(s.progress,t)&&t.id!=="fishing"); // no surveyed shoreline yet
     const t=preferred.map(id=>available.find(t=>t.id===id)).find(Boolean)??available[0];
     if(t){const r=startResearch(s,t.id);if(r.ok)s=r.sim;}
   }
   if(Object.values(s.buildings).some(b=>b.state!=="active")||Object.values(s.roads.edges).some(e=>e.done<e.labor))return s;
-  const people=Object.keys(s.residents).length;
   const gardens=Object.values(s.buildings).filter(b=>b.template===NEIGHBOR_BUILD.garden).length;
   if(s.stock.food<people*3&&gardens<Math.ceil(people/10)){
     const more=wanted(s,NEIGHBOR_BUILD.garden,plan,policy);
     if(more!==s)return more;
+  }
+  const quarry=Object.values(s.buildings).find(b=>b.template==="quarry");
+  if(wantsStone && !quarry && s.progress.techs.includes("stonework") && s.stock.logs>=7 && s.stock.planks>=1){
+    const planned=place(s,"quarry",NONE,false,policy,(x,y)=>atOutcrop(rock,x,y));
+    if(planned===s && plan && [plan,...(plan.alternatives??[])].some(c=>atOutcrop(rock,c.to[0],c.to[1]))){
+      const extension=expand(s,plan,policy);if(extension!==s)return extension;
+    }
+    if(planned!==s) return rebalanceJobs({...planned,levers:{...planned.levers,jobs:{...planned.levers.jobs,materials:3}}});
+  }
+  // Existing shared stores accept the first deliveries. Expand only once the real camp approaches capacity.
+  if(quarry && s.stock.stone>=45 && !Object.values(s.buildings).some(b=>b.template==="stoneyard")){
+    const store=wanted(s,"stoneyard",plan,policy);if(store!==s)return store;
   }
   if(!vacantHouses(s.buildings,s.households).length)return wanted(s,NEIGHBOR_BUILD.house,plan,policy);
   if(!Object.values(s.buildings).some(b=>b.template===NEIGHBOR_BUILD.sawmill)&&s.stock.logs>0)return wanted(s,NEIGHBOR_BUILD.sawmill,plan,policy);

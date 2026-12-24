@@ -3,10 +3,14 @@ import { nextRandom } from "./rng";
 import { SPECIALTIES, startNeighborEconomy, type NeighborEconomy } from "./neighborEconomy";
 import type { City, SimState } from "./types";
 
-export interface NeighborExpansion {
+export interface NeighborStreet {
   from: [number,number];
   to: [number,number];
   labor: number; // cost calculated from surveyed terrain and real road rules
+}
+
+export interface NeighborExpansion extends NeighborStreet {
+  alternatives?: NeighborStreet[]; // verified alternatives from the same road-graph survey
 }
 
 export interface Neighbor {
@@ -20,6 +24,7 @@ export interface Neighbor {
   expansion?: NeighborExpansion; // optional pre-surveyed continuation, not a road yet
   local?: SimState; // authoritative local city; never contains its own region
   scene?: { buildings: SimState["buildings"]; roads: SimState["roads"]; techs: string[]; activeTech: string|null };
+  surveyedStreets?: number; // count of completed local roads at last complete frontier survey
   surveyedExpansion?: true; // final terrain verdict; missing data is retried on load
   surveyedLocal?: true; // attempted verified placement, even when no valid site exists
   mapped?: true; // the real place's OpenStreetMap name and coordinates

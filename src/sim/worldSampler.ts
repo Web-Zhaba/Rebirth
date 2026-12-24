@@ -4,8 +4,9 @@ import { forestGrid, landAt } from "../world/landcover";
 import { biomeAtLocation } from "../world/biomeMap";
 import { terrainAt } from "../world/terrain";
 import { playerBuildPolicy, playerLandMask } from "./neighborCollision";
+import { finishedStreets, needsStreetSurvey, surveyStreets } from "./neighborDistrict";
 import { BUILDINGS } from "./buildings";
-import { buildNeighborLocal, neighborSite, retryNeighborExpansion } from "./neighborLocal";
+import { buildNeighborLocal, neighborSite } from "./neighborLocal";
 import { makeRegion, type RegionSurvey } from "./region";
 import { buildRegionLinks, selectPlaces } from "./regionNetwork";
 import { knownSettlementLand, surveyMapRegion } from "../world/regionalTiles";
@@ -32,8 +33,11 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
     // A verified mapped community can be below sea level; an invented point must not fall offshore.
     return valid && (!fallback || terrain.elevation > 1) && terrain.slope <= 25;
   };
+  let neighbors=existing?.neighbors.slice()??[],links=existing?.links,replace=false;
+  // Renew only local frontier samples when existing regional geography is already complete.
+  if(!(existing?.networkVersion===2 && links!==undefined && neighbors.every(n=>n.local||n.surveyedLocal))){
   const map = await surveyMapRegion(origin);
-  const neighbors = await selectPlaces(origin, map.places, existing?.neighbors ?? [], land);
+  neighbors = await selectPlaces(origin, map.places, existing?.neighbors ?? [], land);
   if (neighbors.length < 3) {
     const fallback = await makeRegion(origin, (lng, lat) => land(lng, lat, true)).catch(() => undefined);
     const frame = makeFrame(origin.lat, origin.lng);
@@ -50,11 +54,12 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
   if (!neighbors.length && !map.complete) throw new Error("Regional tiles unavailable");
   const freshLinks = buildRegionLinks(origin, neighbors, map.ways, map.dry);
   // A partial map is not evidence that an established road disappeared.
-  const replace = map.complete && (freshLinks.length > 0 || !existing?.links?.length);
-  const links = replace ? freshLinks : existing?.links ?? (freshLinks.length ? freshLinks : undefined);
+  replace = map.complete && (freshLinks.length > 0 || !existing?.links?.length);
+  links = replace ? freshLinks : existing?.links ?? (freshLinks.length ? freshLinks : undefined);
+  }
   for (let i=0; i<neighbors.length; i++) {
     const n=neighbors[i];
-    if (n.local?.weather.site && n.local.wildland && (n.expansion || n.surveyedExpansion)) continue;
+    if (n.local?.weather.site && n.local.wildland && !needsStreetSurvey(n)) continue;
     if (!n.local && n.surveyedLocal && (n.population<14 || n.population>100)) continue;
     if (!n.local && (n.population<14 || n.population>100)) {
       neighbors[i]={...n,surveyedLocal:true}; continue;
@@ -67,6 +72,7 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
     };
     try {
       let local=n.local;
+      const policy=home?playerBuildPolicy([origin.lng,origin.lat],n,()=>mask??=playerLandMask(home)):undefined;
       if (!local?.weather.site || !local.wildland) {
         const [elev,biome,wildland]=await Promise.all([worldElevation(n.lng,n.lat),worldBiome(n.lng,n.lat),local?.wildland??worldWoodland(frame)]);
         const weather={lat:n.lat,lng:n.lng,elev,biome,seed:seedOf(origin.foundedAt),phase:n.lat<0?.5:0};
@@ -84,12 +90,12 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
           local={...local,buildings};
         }
         local=local?{...local,weather:local.weather.site?local.weather:startWeather(weather,local.gameMinutes),wildland}
-          :await buildNeighborLocal(n,sample,undefined,{weather,wildland,gameMinutes},home?playerBuildPolicy([origin.lng,origin.lat],n,()=>mask??=playerLandMask(home)):undefined);
+          :await buildNeighborLocal(n,sample,undefined,{weather,wildland,gameMinutes},policy);
       }
       if (!local) { neighbors[i]={...n,surveyedLocal:true}; continue; }
-      const result=(n.expansion || n.surveyedExpansion)?undefined:await retryNeighborExpansion(local,sample);
+      const result=await surveyStreets(n,local,sample,policy);
       if(result?.complete && result.plan) local={...local,zones:{...local.zones,terrain:{...local.zones.terrain,...result.terrain}}};
-      neighbors[i]={...n,local,surveyedLocal:true,...(result?.complete && {surveyedExpansion:true}),...(result?.complete && result.plan && {expansion:result.plan}),
+      neighbors[i]={...n,local,surveyedLocal:true,...(result.complete && {surveyedExpansion:true,surveyedStreets:finishedStreets(local),expansion:result.plan}),
         population:Object.keys(local.residents).length,economy:{specialty:n.economy!.specialty,stock:local.stock}};
     } catch { /* Preserve the live town and any earlier roads. Retry on the next load. */ }
   }

@@ -93,10 +93,19 @@ export function savedRegion(raw: unknown, city?: RegionOrigin): Region | undefin
       const parsed=parseSave({version:4,city:{name:name[0].trim().slice(0,40),lat,lng,foundedAt:1},sim:local},Math.max(1,Number(local.realTime)||1));
       if(parsed){neighbor.local=parsed.sim;neighbor.population=Object.keys(parsed.sim.residents).length;neighbor.economy.stock=parsed.sim.stock;} else delete neighbor.surveyedLocal;
     }
-    if(neighbor.local&&isRecord(n.expansion)){
-      const {from,to,labor}=n.expansion;
-      if(isPoint(from)&&isPoint(to)&&[...from,...to].every(v=>Math.abs(v)<2000)&&Math.abs(Math.hypot(from[0]-to[0],from[1]-to[1])-96)<.01&&isNum(labor)&&labor>0&&labor<=10000)
-        neighbor.expansion={from,to,labor};
+    if(neighbor.local && nonNegInt(n.surveyedStreets) && Number(n.surveyedStreets)<=1000)neighbor.surveyedStreets=Number(n.surveyedStreets);
+    if(neighbor.local && isRecord(n.expansion)){
+      const readStreet=(raw:unknown)=>{
+        if(!isRecord(raw))return;
+        const {from,to,labor}=raw;
+        if(isPoint(from)&&isPoint(to)&&[...from,...to].every(v=>Math.abs(v)<2000)&&Math.abs(Math.hypot(from[0]-to[0],from[1]-to[1])-96)<.01&&isNum(labor)&&labor>0&&labor<=10000)
+          return {from,to,labor};
+      };
+      const main=readStreet(n.expansion);
+      if(main){
+        const alternatives=Array.isArray(n.expansion.alternatives)?n.expansion.alternatives.slice(0,6).flatMap(a=>readStreet(a)??[]):[];
+        neighbor.expansion={...main,...(alternatives.length&&{alternatives})};
+      }
     }
     neighbors.push(neighbor);
   }
