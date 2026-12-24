@@ -8,6 +8,7 @@ import type { FoundRequest, LocalResourceState, SaveV5 } from "./worldTypes";
 import { parseCity, isNum } from "./saveChecks";
 import { parseRoads, parseZones, parseBuildings, parsePeople, validFreshBodyExtras, parseFirstPerson } from "./save";
 import { restoreCanonicalRegionGeometry,validAggregateCorridors,type CertifiedAggregateCorridor } from "./canonRegionSurvey";
+import { verifiedMappedAggregateProof,type ApprovedMappedAggregateCorridor } from "./aggregateMappedProof";
 import { rec, createItemLedger, emptyItemLedger, uint } from "./itemLedger";
 import { ITEM_REGISTRY } from "./goods";
 import { foundResourceEconomy, emptyResourceEconomy, type ResourceTown } from "./resourceTown";
@@ -45,7 +46,7 @@ export interface ResourceGameSave extends SaveV5 {
   sim:ResourceTownSave & {details?:Record<string,ResourceTownDetail>;regional?:ResourceRegionalSave};
   world:MarketWorld;
 }
-export type ResourceRegionalSave=Pick<Region,"origin"|"homeTerminal"|"homeAccess"|"links"|"networkVersion">&{aggregateCorridors?:readonly CertifiedAggregateCorridor[];corridorCursor?:number;lastCorridorDay?:number};
+export type ResourceRegionalSave=Pick<Region,"origin"|"homeTerminal"|"homeAccess"|"links"|"networkVersion">&{aggregateCorridors?:readonly CertifiedAggregateCorridor[];officialMappedCorridors?:readonly ApprovedMappedAggregateCorridor[];corridorCursor?:number;lastCorridorDay?:number};
 export interface DetailRuntime {town:SimState;resource:ResourceTown}
 export interface ResourceRuntime {
   city:City;
@@ -55,6 +56,7 @@ export interface ResourceRuntime {
   details:Record<string,DetailRuntime>;
   region?:Region;
   aggregateCorridors?:readonly CertifiedAggregateCorridor[];
+  officialMappedCorridors?:readonly ApprovedMappedAggregateCorridor[];
   corridorCursor?:number;
   lastCorridorDay?:number;
   roadHouses?:RoadHouses[];
@@ -107,10 +109,15 @@ function validLocal(s:Readonly<Record<string,unknown>>,w:Readonly<Record<string,
   // No hidden legacy holdings in a nested regional record. Canonical identities
   // are rebuilt; only certified link geometry is retained in this payload.
   if(s.regional!==undefined){
-    const r=s.regional;if(!rec(r)||Object.keys(r).some(k=>!["origin","links","networkVersion","homeTerminal","homeAccess","aggregateCorridors","corridorCursor","lastCorridorDay"].includes(k)))return false;
+    const r=s.regional;if(!rec(r)||Object.keys(r).some(k=>!["origin","links","networkVersion","homeTerminal","homeAccess","aggregateCorridors","officialMappedCorridors","corridorCursor","lastCorridorDay"].includes(k)))return false;
     const pos=local.lngLat as [number,number],origin={lng:pos[0],lat:pos[1],foundedAt:b.realTime},world=w as unknown as MarketWorld;
     if(!restoreCanonicalRegionGeometry(world,origin,r))return false;
     if(r.aggregateCorridors!==undefined&&!validAggregateCorridors(world,r.aggregateCorridors))return false;
+    if(r.officialMappedCorridors!==undefined){
+      if(!Array.isArray(r.officialMappedCorridors)||r.officialMappedCorridors.length>128||
+        !r.officialMappedCorridors.every(p=>verifiedMappedAggregateProof(world,p))||
+        new Set(r.officialMappedCorridors.map(p=>p.id)).size!==r.officialMappedCorridors.length)return false;
+    }
     if(r.corridorCursor!==undefined&&!uint(r.corridorCursor)||r.lastCorridorDay!==undefined&&(!uint(r.lastCorridorDay)||r.lastCorridorDay>Number(w.day)))return false;
   }
   return true;
@@ -142,8 +149,8 @@ export function packResourceGame(r:ResourceRuntime):ResourceGameSave {
     details[ref]={...payload(d.town,d.resource),revision:n.revision};
   }
   return {version:5,city:r.city,sim:{...payload(r.home,r.player),...(Object.keys(details).length&&{details}),
-    ...(r.region&&{regional:{origin:r.region.origin??[r.city.lng,r.city.lat],links:r.region.links,networkVersion:r.region.networkVersion,homeAccess:r.region.homeAccess,homeTerminal:r.region.homeTerminal,
-      aggregateCorridors:r.aggregateCorridors,corridorCursor:r.corridorCursor,lastCorridorDay:r.lastCorridorDay}})},
+    ...((r.region||r.officialMappedCorridors?.length)&&{regional:{origin:r.region?.origin??[r.city.lng,r.city.lat],links:r.region?.links,networkVersion:r.region?.networkVersion,homeAccess:r.region?.homeAccess,homeTerminal:r.region?.homeTerminal,
+      aggregateCorridors:r.aggregateCorridors,...(r.officialMappedCorridors&&{officialMappedCorridors:r.officialMappedCorridors}),corridorCursor:r.corridorCursor,lastCorridorDay:r.lastCorridorDay}})},
     world:r.world,...(r.roadHouses?.length&&{roadHouses:r.roadHouses})};
 }
 export function restoreResourceGame(raw:unknown,now:number):ResourceRuntime|null {
@@ -152,7 +159,7 @@ export function restoreResourceGame(raw:unknown,now:number):ResourceRuntime|null
   const region=parsed.sim.regional?restoreCanonicalRegionGeometry(parsed.world,parsed.city,parsed.sim.regional):canonicalRegion(parsed.world,parsed.city);if(!region)return null;
   const p=live(parsed.sim,now,region),details:Record<string,DetailRuntime>={};
   for(const [ref,d] of Object.entries(parsed.sim.details??{}))details[ref]=live(d,now);
-  return {city:parsed.city,home:p.town,player:p.resource,world:parsed.world,details,region,aggregateCorridors:parsed.sim.regional?.aggregateCorridors,corridorCursor:parsed.sim.regional?.corridorCursor,lastCorridorDay:parsed.sim.regional?.lastCorridorDay,roadHouses:parsed.roadHouses};
+  return {city:parsed.city,home:p.town,player:p.resource,world:parsed.world,details,region,aggregateCorridors:parsed.sim.regional?.aggregateCorridors,officialMappedCorridors:parsed.sim.regional?.officialMappedCorridors,corridorCursor:parsed.sim.regional?.corridorCursor,lastCorridorDay:parsed.sim.regional?.lastCorridorDay,roadHouses:parsed.roadHouses};
 }
 export function createResourceGame(request:FoundRequest,now:number,survey:WorkerSiteSurvey|null,weather?:WeatherState):
   {ok:true;runtime:ResourceRuntime}|{ok:false;reason:string} {

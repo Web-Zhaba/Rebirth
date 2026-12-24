@@ -37,6 +37,7 @@ function installV5Adapter(legacy=false){
       finally{foundPending.value=false;}
     },
     town:()=>resourceCall({kind:"town"}),
+    summary:()=>resourceCall({kind:"summary"}),
     atlas:(bounds,lod)=>resourceCall({kind:"atlas",bounds,lod}),
     market:partnerId=>resourceCall({kind:"market",partnerId}),
     quote:order=>resourceCall({kind:"quote",order}),

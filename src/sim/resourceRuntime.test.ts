@@ -79,6 +79,8 @@ describe("Resource V5 actual town + canonical domain",()=>{
      const broken=structuredClone(serialized);broken.sim.body[key as string]=value;
      expect(parseSaveV5(broken,resourceSavePolicy),String(key)).toBeNull();
    }
+   const invented=structuredClone(serialized);invented.sim.regional.officialMappedCorridors=[{kind:"official-mapped-aggregate-v1",id:"fake",open:true,aggregateOnly:true}];
+   expect(parseSaveV5(invented,resourceSavePolicy)).toBeNull();
    const bad=structuredClone(serialized);bad.sim.body.residents=null;
    expect(restoreResourceGame(bad,now)).toBeNull();
    const misowned=structuredClone(serialized);misowned.sim.ledger.owners[id+"/store/999"]=[{itemId:"raw.logs",q:1}];

@@ -9,6 +9,7 @@ import {parseCity} from "./saveChecks";
 import {seatActive} from "./government";
 import {isFlagDesign} from "./heraldry";
 import {surveyFoundSite,surveyCanonicalRegion,canonicalCorridorCandidates,surveyAggregateCorridor,validAggregateCorridor,type CertifiedAggregateCorridor} from "./canonRegionSurvey";
+import {VERIFIED_MAPPED_AGGREGATE_PROOFS,availableMappedAggregateProof,type ApprovedMappedAggregateCorridor} from "./aggregateMappedProof";
 import {foundingPreview} from "./worldSeed";
 import {cellsInBounds} from "./worldTerritory";
 import {createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceGameView,rebaseResourceView,syncLocalWorld,resourceTownRead,resourceTownSummary,advanceResourceTo,advanceResourceStep,acceptResourceSurvey,type ResourceRuntime} from "./resourceRuntime";
@@ -96,20 +97,32 @@ export class ResourceController {
   survey(view:SaveV4):Promise<Region>{
     const r=this.rebase(view);return this.surveyRegion(r.world,r.city,r.home,r.region);
   }
+  private missingOfficial(r:ResourceRuntime):ApprovedMappedAggregateCorridor|undefined{
+    if((r.officialMappedCorridors?.length??0)>=128)return;
+    return VERIFIED_MAPPED_AGGREGATE_PROOFS.find(p=>!r.officialMappedCorridors?.some(v=>v.id===p.id)&&availableMappedAggregateProof(r.world,p));
+  }
   corridorDue(view:SaveV4):boolean{
     const r=this.rebase(view);
-    return (r.aggregateCorridors?.length??0)<128&&(r.lastCorridorDay===undefined||r.world.day-r.lastCorridorDay>=7);
+    return !!this.missingOfficial(r)||(r.aggregateCorridors?.length??0)<128&&(r.lastCorridorDay===undefined||r.world.day-r.lastCorridorDay>=7);
   }
-  async probeCorridor(view:SaveV4):Promise<{day:number;next:number;proof?:CertifiedAggregateCorridor}>{
-    const r=this.rebase(view),all=canonicalCorridorCandidates(r.world).filter(c=>!r.aggregateCorridors?.some(p=>p.id===c.id));
+  async probeCorridor(view:SaveV4):Promise<{day:number;next:number;proof?:CertifiedAggregateCorridor;official?:ApprovedMappedAggregateCorridor}>{
+    const r=this.rebase(view),official=this.missingOfficial(r);
+    // Historical existing-road evidence is already surveyed and pinned. Register
+    // it through the same durable transaction, before expensive ordinary probes.
+    if(official)return {day:r.world.day,next:r.corridorCursor??0,official};
+    const all=canonicalCorridorCandidates(r.world).filter(c=>!r.aggregateCorridors?.some(p=>p.id===c.id));
     const i=all.length?(r.corridorCursor??0)%all.length:0,c=all[i];
     return {day:r.world.day,next:i+1,...(c&&{proof:await this.surveyAggregate(r.world,c.a,c.b)})};
   }
-  async acceptCorridor(view:SaveV4,r:{day:number;next:number;proof?:CertifiedAggregateCorridor}):Promise<SaveV4>{
+  async acceptCorridor(view:SaveV4,r:{day:number;next:number;proof?:CertifiedAggregateCorridor;official?:ApprovedMappedAggregateCorridor}):Promise<SaveV4>{
     const base=this.rebase(view),proof=r.proof,old=base.aggregateCorridors??[];
     const accepted=!!proof&&validAggregateCorridor(base.world,proof)&&!old.some(p=>p.id===proof.id);
-    const candidate={...base,corridorCursor:r.next,lastCorridorDay:r.day,aggregateCorridors:accepted?[...old,proof!]:old};
-    await this.session.put(packResourceGame(candidate));return this.update(candidate,accepted);
+    const official=r.official,previous=base.officialMappedCorridors??[];
+    const registered=!!official&&previous.length<128&&availableMappedAggregateProof(base.world,official)&&!previous.some(p=>p.id===official.id);
+    // Keep official-only geometry out of Region and the 3D/foot-route renderer.
+    const candidate={...base,corridorCursor:r.next,lastCorridorDay:r.day,aggregateCorridors:accepted?[...old,proof!]:old,
+      ...(registered&&{officialMappedCorridors:[...previous,official!]})};
+    await this.session.put(packResourceGame(candidate));return this.update(candidate,accepted||registered);
   }
   async acceptSurvey(view:SaveV4,result:Region):Promise<SaveV4>{
     const base=this.rebase(view),candidate=acceptResourceSurvey(base,result);
