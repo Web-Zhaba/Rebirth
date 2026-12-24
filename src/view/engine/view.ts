@@ -35,6 +35,9 @@ export function createEngineView(
     return [e.clientX - r.left, e.clientY - r.top];
   };
 
+  // Every tool gets the same native pointermove. Share its ground hit (even a sky miss), never one from another move.
+  const moveHits = new WeakMap<MouseEvent, ReturnType<Engine["pick"]>>();
+
   // Markers: DOM over the canvas, repositioned every frame. Being DOM, the ground cannot cover them: one behind a hill
   // is hidden by its line of sight, as labels are. Game chrome, so screenshot mode hides the layer (layout.css).
   const layer = document.createElement("div");
@@ -108,7 +111,11 @@ export function createEngineView(
       const dispatch = (e: MouseEvent, pressType: string | null = null): void => {
         if (engine.state.eyeAnchor) return; // map tools and picking stay inactive during first-person mode
         const point = local(e);
-        const g = engine.pick(point[0], point[1]);
+        let g = type === "pointermove" ? moveHits.get(e) : undefined;
+        if (g === undefined) {
+          g = engine.pick(point[0], point[1]);
+          if (type === "pointermove") moveHits.set(e, g);
+        }
         if (!g) return; // game tools only act on the planet, never on the sky
         const pointer = e as PointerEvent;
         const hasPointer = typeof pointer.pointerId === "number";
