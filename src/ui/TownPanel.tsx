@@ -1,3 +1,4 @@
+import { techOf } from "../sim/tech";
 import { signal } from "@preact/signals";
 import type { View } from "../view/view";
 import { atLeastAsClose, CLOSE_UP_MPP, TOWN_START_MPP, TOWN_VIEW_MPP } from "../view/scale";
@@ -307,6 +308,7 @@ function Neighbors({ city, view }: { city: City; view: View }) {
             <div class="orders-row" key={n.id}>
               <div>
                 <strong>{L(...n.name)}</strong>
+                {n.scene && <div class="people-note">{L(`Построек: ${Object.keys(n.scene.buildings).length} · технологий: ${n.scene.techs.length}`, `Buildings: ${Object.keys(n.scene.buildings).length} · technologies: ${n.scene.techs.length}`)}{n.scene.activeTech && ` · ${L("Изучают", "Researching")}: ${techOf(n.scene.activeTech)?.name ?? n.scene.activeTech}`}</div>}
                 <div class="people-note">{n.form === "monarchy" ? L("Монархия", "Monarchy") : L("Республика", "Republic")}{L(` · жителей: ${n.population}`, ` · population: ${n.population}`)}</div>
               </div>
               <Button aria-label={L(`На карте: ${n.name[0]}`, `On the map: ${n.name[1]}`)} onClick={() => flyToTownLocation(view, n.lng, n.lat)}>{L("На карте", "On the map")}</Button>

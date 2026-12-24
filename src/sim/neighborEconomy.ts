@@ -1,3 +1,4 @@
+import { advanceNeighborTick } from "./neighborLocal";
 import { byGood, STOCK_KEYS } from "./goods";
 import type { Neighbor, Region } from "./region";
 import type { Stock } from "./types";
@@ -32,11 +33,22 @@ export function offers(n: Neighbor, economy: NeighborEconomy): { buys: Stock; se
   };
 }
 
+export function neighborTick(region:Region):Region {
+  if(!region.neighbors.some(n=>n.local))return region;
+  const neighbors=region.neighbors.map(n=>{
+    if(!n.local||!n.economy)return n;
+    const local=advanceNeighborTick(n.local,n.expansion);
+    return {...n,local,population:Object.keys(local.residents).length,economy:{...n.economy,stock:local.stock}};
+  });
+  return {...region,neighbors};
+}
+
 // A day's local production and consumption are separate from transport. No exchange creates stock.
 export function neighborDay(region: Region): Region {
   let changed = false;
   const neighbors = region.neighbors.map((n) => {
     const e = n.economy;
+    if(n.local)return n; // physical stores already advanced this tick
     if (!e) return n;
     const stock = { ...e.stock };
     for (const g of STOCK_KEYS) {

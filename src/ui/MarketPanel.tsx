@@ -364,7 +364,7 @@ function Ledger({ s, v, orders, workers }: { s: Stall; v: MarketView; orders: Tr
         </select>
       </label>
       {!partners.length && <Note>{L("Соседние поселения ещё не найдены.", "No neighboring settlements have been found yet.")}</Note>}
-      {partner && <Note tone={route ? undefined : "warn"}>{route ? L(`Рынок связан дорогой: ${num(route.metres / 1000)} км.`, `Connected to the market: ${num(route.metres / 1000)} km by road.`) : L("До поселения нет непрерывной дороги от рынка. Заказ будет ждать готового пути.", "There is no continuous road from the market to the settlement. The order will wait for a finished route.")}</Note>}
+      {partner && <Note tone={route ? undefined : "warn"}>{route ? L(`Рынок связан дорогой: ${num(route.metres / 1000)} км.`, `Connected to the market: ${num(route.metres / 1000)} km by road.`) : L("Нет маршрута от рынка. Закончите подъезд в пределах 4 м от сухопутного участка региональной дороги или от самого поселения.", "No route from the market. Finish a feeder within 4 m of a land section of a regional road, or reach the settlement directly.")}</Note>}
       {!s.order?.partnerId && s.order && <Note>{L("Старый заказ не торгует без выбранного партнёра.", "This old order cannot trade until you choose a partner.")}</Note>}
       {s.order?.partnerId && !order && <Note>{L("Текущий заказ не изменится, пока вы не выберете товары.", "The existing order stays active until you select goods.")}</Note>}
       <div class="mk-rate">

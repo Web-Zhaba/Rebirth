@@ -1,3 +1,5 @@
+import { marketTraders } from "./production";
+import { Ledger } from "./storage";
 import type { Stock } from "./types";
 import { byGood, GOOD_INFO, STOCK_KEYS } from "./goods";
 import type { StoreGroup } from "./buildings";
@@ -44,7 +46,7 @@ export const TRADE = {
 
 export const STALL_NAME_MAX = 32; // characters of a stall name
 
-export const routeWork = (route: LandTradeRoute): number => 1 + route.metres / 10_000;
+export const routeWork = (route: LandTradeRoute): number => 1 + (route.haulMetres ?? route.metres) / 10_000;
 
 export const TRADE_EPS = 1e-6; // same resolution as the store ledger
 export const tradePair = (o: Pick<TradeOrder, "partnerId" | "give" | "get">): string => `${o.partnerId ?? ""}:${o.give}>${o.get}`;
@@ -78,6 +80,7 @@ export function tradeDay(stock: Stock, region: Region, orders: readonly TradeOrd
   const neighbors = [...region.neighbors];
   const swaps: TradeSwap[] = [];
   const markets: number[] = [];
+  const partnerPoints=new Map<string,number>();
   for (const o of orders) {
     if (!o.partnerId) continue;
     const i = neighbors.findIndex((n) => n.id === o.partnerId);
@@ -93,12 +96,17 @@ export function tradeDay(stock: Stock, region: Region, orders: readonly TradeOrd
       if (o.until !== undefined) gave = Math.min(gave, (o.until - out[o.get]) / rate);
       // Conservatively require room before each shipment, even for an exchange within one storage group.
       gave = Math.min(gave, room[getGroup] / rate);
+      const ledger=n.local ? new Ledger(n.local) : null;
+      const available = n.local ? (partnerPoints.get(n.id) ?? TRADE.perWorker*marketTraders(n.local)) : Infinity;
+      if(ledger) gave=Math.min(gave,ledger.roomFor(o.give),ledger.stock[o.get]/rate,available/TRADE.value[o.give]);
       const got = gave * rate;
       if (gave <= TRADE_EPS || got <= TRADE_EPS) continue;
+      if(ledger && (ledger.take(o.get,got,[0,0]).taken+TRADE_EPS<got || ledger.put(o.give,gave,[0,0]).stored+TRADE_EPS<gave)) continue;
       out[o.give] -= gave;
       out[o.get] += got;
       const held = { ...n.economy.stock, [o.give]: n.economy.stock[o.give] + gave, [o.get]: n.economy.stock[o.get] - got };
-      neighbors[i] = { ...n, economy: { ...n.economy, stock: held } };
+      neighbors[i] = { ...n, ...(n.local && ledger && {local:{...n.local,stock:ledger.stock,stores:ledger.stores}}), economy: { ...n.economy, stock: ledger?.stock ?? held } };
+      if(n.local) partnerPoints.set(n.id,Math.max(0,available-gave*TRADE.value[o.give]));
       points.set(route.market, Math.max(0, capacity - gave * price));
       room[getGroup] -= got;
       room[giveGroup] += gave;

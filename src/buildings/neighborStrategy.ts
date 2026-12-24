@@ -1,0 +1,24 @@
+import { RULES } from "./rules";
+import type { Building } from "../sim/types";
+
+export const NEIGHBOR_BUILD = {
+  house: RULES.izba.id,
+  garden: RULES.garden.id,
+  sawmill: RULES.sawpit.id,
+} as const;
+
+// A village's prehistory and initial workforce are a building strategy, not
+// a second building registry. All later work uses the ordinary sim rules.
+export function starterBuildings(specialty:string|undefined,forest:number,population:number):string[]{
+  const out:string[]=["barn","warehouse","market","well"];
+  if(forest>=0.1)out.push("woodcutter");
+  if(forest>=0.2&&specialty==="farm")out.push("forager");
+  for(let i=0;i<Math.ceil(population/16);i++)out.push("garden");
+  if(specialty==="crafts")out.push("pottery");
+  return out;
+}
+export function starterStaff(b:Building,population:number):number|undefined {
+  if(b.template==="market")return Math.min(RULES.market.crew,Math.max(1,Math.floor(population/14)));
+  if(b.template==="garden")return Math.min(RULES.garden.crew,4);
+  if(b.template==="woodcutter")return Math.min(RULES.woodcutter.crew,2);
+}

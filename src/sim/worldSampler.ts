@@ -1,7 +1,8 @@
 import { forestGrid, landAt } from "../world/landcover";
 import { biomeAtLocation } from "../world/biomeMap";
 import { terrainAt } from "../world/terrain";
-import { makeRegion, type RegionSurvey } from "./region";
+import { buildNeighborLocal } from "./neighborLocal";
+import { makeRegion, type NeighborExpansion, type RegionSurvey } from "./region";
 import { buildRegionLinks, selectPlaces } from "./regionNetwork";
 import { knownSettlementLand, surveyMapRegion } from "../world/regionalTiles";
 import { makeFrame } from "../world/frame";
@@ -43,5 +44,20 @@ export const worldRegion: RegionSurvey = async (origin, existing) => {
   }
   if (!neighbors.length && !map.complete) throw new Error("Regional tiles unavailable");
   const links = buildRegionLinks(origin, neighbors, map.ways, map.dry);
+  // Limit concurrent terrain requests; the worker continues playing during survey.
+  for(let i=0;i<neighbors.length;i++){
+    const n=neighbors[i];
+    if(n.local||n.surveyedLocal)continue;
+    const frame=makeFrame(n.lat,n.lng);
+    try {
+      let expansion:NeighborExpansion|undefined;
+      const local=await buildNeighborLocal(n,async(x,y)=>{
+        const [lng,lat]=frame.toLngLat(x,y);
+        const [land,t]=await Promise.all([landAt(lng,lat),terrainAt(lng,lat)]);
+        return {land,slope:t.slope,elevation:t.elevation};
+      },plan=>{expansion=plan;});
+      neighbors[i]={...n,surveyedLocal:true,...(local&&{local,...(expansion&&{expansion}),population:Object.keys(local.residents).length,economy:{specialty:n.economy!.specialty,stock:local.stock}})};
+    } catch { /* Transient survey failure: keep the old profile and retry on load. */ }
+  }
   return { neighbors, ...(neighbors.length && { origin: [origin.lng, origin.lat] }), ...((map.complete || links.length > 0) && { links }) };
 };

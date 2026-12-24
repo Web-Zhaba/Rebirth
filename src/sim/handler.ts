@@ -14,6 +14,8 @@ import { jobReport } from "./jobReport";
 import { digInfos } from "./excavation";
 import { computeLife, lifeLayoutChanged } from "./life";
 import { snapshotDelta, type Posted } from "./delta";
+import { regionView } from "./regionView";
+import { withStock } from "./storage";
 import type { RegionSurvey } from "./region";
 import { emptyGrowth, reconcile, seedOf } from "./growth";
 import { freeHomes, isWorkplace, peopleStats, queryBuilding, queryResident, rebalanceJobs, resettleShelterJobs, syncPeople } from "./people";
@@ -60,6 +62,7 @@ const errorText = (e: unknown): string => (e instanceof Error ? (e.stack ?? e.me
 // What the main thread sees: aggregates instead of individual residents.
 export function toSnapshot(sim: SimState): SimSnapshot {
   const { zones: _z, chronicle: _c, residents: _r, households: _h, nextPersonId: _p, nextHouseholdId: _n, prod: _pr, finds: _f, articles: _a, fp: _fp, hunting: _hu, wildlifeTaken: _wt, wildlifeHealth: _wh, wildlifeDefense: _wd, wildlifePlayerStrike: _ws, ...rest } = sim;
+  if (sim.region) rest.region = regionView(sim.region,sim.gameMinutes);
   const fire = sim.weather.fire;
   if (fire) {
     const evacuees = evacuationOrders(sim);
@@ -182,12 +185,18 @@ export class Handler {
     const city = this.save?.city;
     const survey = this.regionSurvey;
     const existing = this.save?.sim.region;
-    if (!city || !survey || (existing && (!this.upgradeRegion || existing.links !== undefined)) || this.regionTask) return;
+    if (!city || !survey || (existing && (!this.upgradeRegion || (existing.links !== undefined && existing.neighbors.every(n=>n.local || n.surveyedLocal)))) || this.regionTask) return;
     // A slow survey cannot resurrect a reset city or replace a market's stock after it has traded.
     const task = Promise.resolve().then(() => survey(city, existing)).catch(() => undefined).then(async (region) => {
       if (!region || this.regionTask !== task || !this.save) return;
       const live = new Map(this.save.sim.region?.neighbors.map((n) => [n.id, n]));
-      const neighbors = region.neighbors.map((n) => live.get(n.id) ?? n);
+      const neighbors = region.neighbors.map((n) => {
+        const previous = live.get(n.id);
+        if (!previous) return n;
+        if (previous.local || !n.local) return {...n,...previous};
+        const stock = previous.economy?.stock ?? n.local.stock;
+        return {...n, economy:{...n.economy!,stock}, local:withStock(n.local,stock)};
+      });
       this.save = { ...this.save, sim: { ...this.save.sim, region: { ...region, neighbors } } };
       this.postSnapshot();
       await this.persist(this.save);

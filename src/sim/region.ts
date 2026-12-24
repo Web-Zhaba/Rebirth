@@ -1,7 +1,13 @@
 import type { Form } from "./government";
 import { nextRandom } from "./rng";
 import { SPECIALTIES, startNeighborEconomy, type NeighborEconomy } from "./neighborEconomy";
-import type { City } from "./types";
+import type { City, SimState } from "./types";
+
+export interface NeighborExpansion {
+  from: [number,number];
+  to: [number,number];
+  labor: number; // cost calculated from surveyed terrain and real road rules
+}
 
 export interface Neighbor {
   id: string;
@@ -11,6 +17,10 @@ export interface Neighbor {
   population: number;
   form: Form;
   economy?: NeighborEconomy;
+  expansion?: NeighborExpansion; // optional pre-surveyed continuation, not a road yet
+  local?: SimState; // authoritative local city; never contains its own region
+  scene?: { buildings: SimState["buildings"]; roads: SimState["roads"]; techs: string[]; activeTech: string|null };
+  surveyedLocal?: true; // attempted verified placement, even when no valid site exists
   mapped?: true; // the real place's OpenStreetMap name and coordinates
 }
 
@@ -23,7 +33,7 @@ export interface RegionalLink {
 
 export interface Region {
   neighbors: Neighbor[];
-  links?: RegionalLink[]; // map-only intersettlement roads; not part of the player's RoadGraph
+  links?: RegionalLink[]; // existing intersettlement routes; finished local feeder roads can join them
   origin?: [lng: number, lat: number]; // player city's geographic anchor for the local road graph
 }
 

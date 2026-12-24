@@ -1,3 +1,4 @@
+import { parseSave } from "./save";
 import { emptyGrowth, seedOf } from "./growth";
 import { MIN_DURABILITY } from "./buildings";
 import { SERVICE } from "./services";
@@ -85,6 +86,17 @@ export function savedRegion(raw: unknown, city?: RegionOrigin): Region | undefin
       const units = stock[g];
       return isNum(units) && units >= 0 && units <= 1e9 ? units : 0;
     }) : startNeighborEconomy(neighbor, specialty).stock };
+    if(n.surveyedLocal===true)neighbor.surveyedLocal=true;
+    if(isRecord(n.local)){
+      const local={...n.local};delete local.region;
+      const parsed=parseSave({version:4,city:{name:name[0].trim().slice(0,40),lat,lng,foundedAt:1},sim:local},Math.max(1,Number(local.realTime)||1));
+      if(parsed){neighbor.local=parsed.sim;neighbor.population=Object.keys(parsed.sim.residents).length;neighbor.economy.stock=parsed.sim.stock;} else delete neighbor.surveyedLocal;
+    }
+    if(neighbor.local&&isRecord(n.expansion)){
+      const {from,to,labor}=n.expansion;
+      if(isPoint(from)&&isPoint(to)&&[...from,...to].every(v=>Math.abs(v)<2000)&&Math.abs(Math.hypot(from[0]-to[0],from[1]-to[1])-96)<.01&&isNum(labor)&&labor>0&&labor<=10000)
+        neighbor.expansion={from,to,labor};
+    }
     neighbors.push(neighbor);
   }
   if (!neighbors.length && raw.neighbors.length) return;

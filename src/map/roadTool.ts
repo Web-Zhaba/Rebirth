@@ -13,6 +13,9 @@ import type { Street } from "../world/oldworld";
 import { samplePathProfile } from "../world/profile";
 import { etaText } from "./buildCost";
 import { needsRoadDemolishConfirm } from "../ui/actionModel";
+import { makeRegionalJunctions } from "./regionalJunction";
+import type { RegionalLink } from "../sim/region";
+import type { Frame } from "../world/frame";
 import { arcPath, snapAngle, type Pt } from "./curve";
 import { restoreMissingPieces } from "./roadRestoreModel";
 import { flash, isRoadTool, roadHousesCmd, roadKindOf, ROAD_MAX_MPP, roadMode, setSpacePan, syncPan, tool, type RoadTool } from "./tools";
@@ -139,6 +142,7 @@ interface Aim {
   old: OldRef | null;
   guide: boolean;
   name?: string;
+  regional?: string;
   deg: number | null; // the locked direction in degrees, null when the angle is free
 }
 
@@ -232,9 +236,22 @@ export function attachRoadTool(view: View): void {
   };
 
   // Existing road nodes and edges first; when none is near, the revealed old streets (vertices, then segments).
-  const resolve = (g: NonNullable<typeof roads.value>, p: { x: number; y: number }, tol: number): { snap: Snap; guide: boolean; name?: string; old: OldRef | null } => {
+  let regionCache: { links: RegionalLink[]; frame: Frame; sites: string; find: ReturnType<typeof makeRegionalJunctions> } | undefined;
+  const regional = (p: { x:number; y:number },tol:number) => {
+    const r=state.peek()?.region, f=frame.peek();
+    if(!r?.links?.length || !f)return null;
+    const sites=r.neighbors.map(n=>`${n.id}:${n.lng}:${n.lat}`).join(";");
+    if(regionCache?.links!==r.links || regionCache.frame!==f || regionCache.sites!==sites)regionCache={links:r.links,frame:f,sites,find:makeRegionalJunctions(r,f)};
+    const hit=regionCache.find(p.x,p.y,Math.min(tol,24));
+    if(!hit)return null;
+    const count=r.neighbors.filter(n=>hit.ids.includes(n.id)&&n.economy).length;
+    return {snap:{x:hit.x,y:hit.y,kind:"free" as const},guide:true,old:null,regional:L(` · Подъезд к региону: ${count} торговых партнёров в сети`, ` · Regional feeder: ${count} partners on network`)};
+  };
+  const resolve = (g: NonNullable<typeof roads.value>, p: { x: number; y: number }, tol: number): { snap: Snap; guide: boolean; name?: string; regional?: string; old: OldRef | null } => {
     const snap = snapPoint(g, p, tol);
     if (snap.kind !== "free") return { snap, guide: true, old: null };
+    const junction=regional(p,tol);
+    if(junction)return junction;
     const old = snapToOldStreets(p, oldWorld.value?.streets ?? [], tol);
     if (!old) return { snap, guide: false, old: null };
     const ref = old.id !== undefined && old.cls !== undefined ? { id: old.id, cls: old.cls, bridge: old.bridge === true } : null;
@@ -317,7 +334,7 @@ export function attachRoadTool(view: View): void {
 
   const aim = (e: ViewPointer, ctx: NonNullable<ReturnType<typeof context>>, anchor: Snap | null): Aim => {
     const r = resolve(ctx.g, { x: ctx.x, y: ctx.y }, ctx.tol);
-    if (!anchor || !shiftOn(e)) return { snap: r.snap, old: r.old, guide: r.guide, name: r.name, deg: null };
+    if (!anchor || !shiftOn(e)) return { snap: r.snap, old: r.old, guide: r.guide, name: r.name, regional: r.regional, deg: null };
     const a = snapAngle([anchor.x, anchor.y], [ctx.x, ctx.y], ANGLE_STEP_DEG);
     return { snap: { x: a.x, y: a.y, kind: "free" }, old: null, guide: false, deg: a.deg };
   };
@@ -752,7 +769,7 @@ export function attachRoadTool(view: View): void {
         clearUpgrade(); // a drag from a road lays a new one off it
         const a = aim(e, ctx, anchor);
         angleHint = a.deg === null ? "" : `${a.deg}°`;
-        streetHint = "";
+        streetHint = a.regional ?? "";
         setSnap(a.snap, a.guide);
         showPath([[anchor.x, anchor.y], [a.snap.x, a.snap.y]], sameOldStreet(startOld, a.old));
         return;
@@ -760,7 +777,7 @@ export function attachRoadTool(view: View): void {
     }
     const a = aim(e, ctx, start);
     angleHint = a.deg === null ? "" : `${a.deg}°`;
-    streetHint = a.name && a.old ? L(` · по старой улице ${a.name}`, ` · along the old street ${a.name}`) : "";
+    streetHint = a.regional ?? (a.name && a.old ? L(` · по старой улице ${a.name}`, ` · along the old street ${a.name}`) : "");
     if (!start) {
       // Over a road of a lesser kind of its sort: it lights up, and a click rebuilds it.
       const k = drawT();
