@@ -3,12 +3,14 @@ import type {ItemRegistry,QualityId} from "../sim/itemTypes";
 import type {FoundRequest,LngLat} from "../sim/worldTypes";
 import type {Realm,Preview,Reply,TownRead,Bounds,AtlasCell,MarketRead,Order,Quote,DiplomacyRead,TreatyOffer,BagRead,GearOp,WorkRead,TechRead} from "../sim/resourceRead";
 export type * from "../sim/resourceRead";
+export type SupplyChoice={itemId:string;available:boolean;maxQty:number;priceMinor:number;sequence:number;reason?:import("../sim/resourceRead").Pair};
 export interface ResourcePort {
  readonly roster:readonly Realm[];readonly registry:ItemRegistry;
  /** Increment on a relevant world change, never for a camera frame. */ readonly revision:ReadonlySignal<number>;readonly atlasRevision?:ReadonlySignal<number>;
  preview(factionId:string,lngLat:LngLat):Promise<Preview>;found(request:FoundRequest):Promise<Reply>;
  town():Promise<TownRead>;atlas?(bounds:Bounds,lod:number):Promise<readonly AtlasCell[]>;
  market?(partnerId?:string):Promise<MarketRead>;quote?(order:Order):Promise<Quote>;dispatch?(order:Order):Promise<Reply>;recall?(id:string):Promise<Reply>;
+ supply?():Promise<readonly SupplyChoice[]>;requisition?(itemId:string,q:number,sequence:number):Promise<Reply>;
  diplomacy?():Promise<DiplomacyRead>;offer?(proposal:TreatyOffer):Promise<Reply>;decide?(id:string,accept:boolean):Promise<Reply>;
  bag?(residentId:number):Promise<BagRead>;gear?(op:GearOp):Promise<Reply>;
  workplace?(id:number):Promise<WorkRead|null>;setWork?(id:number,recipeId:string,quality?:QualityId,mode?:string):Promise<Reply>;

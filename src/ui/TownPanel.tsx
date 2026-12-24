@@ -1,4 +1,5 @@
 import {Diplomacy} from "./ResourceInspectors";
+import {ResourceSupply} from "./ResourceSupply";
 import {RealmPicker} from "./RealmPicker";
 import {resourcePort} from "./resourcePort";
 import {useState} from "preact/hooks";
@@ -416,7 +417,7 @@ export function TownPanel({ city, view }: { city: City; view: View }) {
         {tab.value === "work" && <WorkTab city={city} view={view} />}
         {tab.value === "services" && <ServicesTab />}
         {tab.value === "events" && <EventsTab view={view} />}
-        {tab.value === "places" && <>{port?<><RealmPicker port={port} view={view} value={realm} choose={setRealm} post/>{port.market&&Object.values(state.value?.buildings??{}).some(b=>b.state==="active"&&BUILDINGS[b.template]?.trades)&&<Button onClick={openMarket}>{L("Открыть рынок","Open the market")}</Button>}<Diplomacy port={port}/></>:<Neighbors city={city} view={view} />}<PlacesTab /></>}
+        {tab.value === "places" && <>{port?<><RealmPicker port={port} view={view} value={realm} choose={setRealm} post/>{port.market&&Object.values(state.value?.buildings??{}).some(b=>b.state==="active"&&BUILDINGS[b.template]?.trades)&&<Button onClick={openMarket}>{L("Открыть рынок","Open the market")}</Button>}<Diplomacy port={port}/><ResourceSupply port={port}/></>:<Neighbors city={city} view={view} />}<PlacesTab /></>}
       </div>
     </aside>
   );
