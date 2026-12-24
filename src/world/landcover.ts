@@ -106,7 +106,7 @@ function rasterPolygon(grid: Uint8Array, side: number, xs: Axis, ys: Axis, exten
 
 // One background survey for fire and optional wildlife/forage habitats. No DEM reads or per-cell
 // promises. At very high latitudes cap the footprint to at most 4 × 4 river tiles.
-export async function forestGrid(frame: Frame, side: number, step: number, forageHabitat = false): Promise<Uint8Array> {
+export async function forestGrid(frame: Frame, side: number, step: number, forageHabitat = false, strict = false): Promise<Uint8Array> {
   const grid = new Uint8Array(side * side);
   const [, lat] = frame.toLngLat(0, 0);
   if (Math.abs(lat) >= 85.051128) return grid;

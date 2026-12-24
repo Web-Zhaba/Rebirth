@@ -65,6 +65,8 @@ export interface Region {
   neighbors: Neighbor[];
   links?: RegionalLink[]; // existing intersettlement routes; finished local feeder roads can join them
   networkVersion?: 2; // surveyed junction-preserving geometry
+  homeAccess?: [lng:number,lat:number]; // V5 surveyed mapped road entrance, not a free feeder
+  homeTerminal?: string; // V5 only, actual charter ID. No equivalent second town in neighbors.
   origin?: [lng: number, lat: number]; // player city's geographic anchor for the local road graph
 }
 

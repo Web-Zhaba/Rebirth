@@ -1,0 +1,87 @@
+import {describe,it,expect} from "vitest";
+import {makeWorld,includeIndependentCommunities,canonicalRegion,applyFoundingGeography} from "./worldSeed";
+import {CANON_VERSION,type LngLat} from "./worldTypes";
+import {planCanonicalLocal,type LocalSurveyInputs} from "./canonLocalSurvey";
+import {restoreCanonicalRegionGeometry,canonicalCorridorCandidates,validAggregateCorridor,validAggregateCorridors,surveyAggregateCorridor} from "./canonRegionSurvey";
+import {marketGateRoutes,landTradeRoutes} from "./tradeRoutes";
+import {localTradeRoute} from "./worldMarketRoutes";
+import {buildRegionLinks} from "./regionNetwork";
+import {storeRoom} from "./buildings";
+import {distanceKm} from "./canon/earth";
+import {makeFrame} from "../world/frame";
+import {emptyRoads} from "./roads";
+import type {Region} from "./region";
+
+const id="community.masonry.01";
+const w=includeIndependentCommunities(makeWorld()),town=w.settlements[id],p=town.lngLat;
+const o:LngLat=[p[0]-.06,p[1]];
+const n=canonicalRegion(w,{lng:o[0],lat:o[1]}).neighbors.find(n=>n.id===id)!;
+const environment={weather:{lng:n.lng,lat:n.lat,elev:140,biome:"broadleaf" as const,seed:42,phase:0},gameMinutes:7200};
+const dry:LocalSurveyInputs={sample:async()=>({land:"forest",slope:0,elevation:140}),environment};
+describe("canonical local candidates",()=>{
+  it("plans deterministic geometry, actual housing, storage and staffed market without ever minting V4 or V5 ownership",async()=>{
+    const s=await planCanonicalLocal(n,town,dry);
+    expect(s).toBeDefined();
+    if(!s)throw Error("No usable local candidate");
+    expect(Object.keys(s.residents)).toHaveLength(town.population);
+    expect(Object.values(s.households).every(h=>h.home!==null&&s.buildings[h.home])).toBe(true);
+    expect(s.gameMinutes).toBe(7200);expect(s.region).toBeUndefined();
+    expect(Object.values(s.stock).every(q=>q===0)).toBe(true);
+    expect(Object.values(s.stores).every(st=>Object.values(st).every(q=>q===0))).toBe(true);
+    expect(marketGateRoutes(s).length).toBeGreaterThan(0);
+    for(const g of ["food","wood","stone","goods"] as const)expect(Object.values(s.buildings).reduce((a,b)=>a+(storeRoom(b)[g]??0),0)).toBeGreaterThan(0);
+    expect(await planCanonicalLocal(n,town,dry)).toEqual(s);
+    expect(town.mode).toBe("aggregate");
+  },20000);
+  it("keeps unavailable, flooded, large and already-materialized centers aggregate, never a partial roster",async()=>{
+    expect(await planCanonicalLocal(n,town,{...dry,sample:async()=>({land:"water",slope:0,elevation:0})})).toBeUndefined();
+    expect(await planCanonicalLocal(n,town,{...dry,sample:async()=>{throw Error("no DEM")}})).toBeUndefined();
+    expect(await planCanonicalLocal({...n,population:300},{...town,population:300},dry)).toBeUndefined();
+    expect(await planCanonicalLocal(n,town,{...dry,cancelled:()=>true})).toBeUndefined();
+  });
+  it("accepts a surveyed home link only via both actual market roads; graph reload cannot teleport or add a new town",async()=>{
+    const local=await planCanonicalLocal(n,town,dry);if(!local)throw Error("No local target");
+    const result=applyFoundingGeography(w,{name:"Test",lngLat:o,factionId:"faction.masonry",clientNonce:"test",canonVersion:CANON_VERSION},{lngLat:o,dry:true});
+    if(!result.allowed)throw Error(result.reason);
+    const world=result.world,homeId=world.playerSettlementId,homeTown={...town,id:homeId,lngLat:o},homeMarker={...n,id:homeId,lng:o[0],lat:o[1]};
+    const home=await planCanonicalLocal(homeMarker,homeTown,dry);if(!home)throw Error("No home test geometry");
+    const origin={lng:o[0],lat:o[1],foundedAt:1},frame=makeFrame(o[1],o[0]);
+    // Fixed synthetic measured road fixture. The real map decoder and hydrology have independent regression tests.
+    const roads=[{from:[...o] as [number,number],to:[...p] as [number,number],bridge:false}];
+    const mapped=buildRegionLinks(origin,[homeMarker,n],roads,()=>true);
+    expect(mapped).toHaveLength(1);expect(mapped[0].pendingGround).toBeUndefined();
+    const geometry={origin:o,homeTerminal:homeId,links:mapped,networkVersion:2};
+    const packed=JSON.parse(JSON.stringify(geometry));
+    const restored=restoreCanonicalRegionGeometry(world,origin,packed);
+    expect(restored).not.toBeNull();if(!restored)throw Error("No valid graph");
+    expect(restored.neighbors.some(n=>n.id===homeId)).toBe(false);
+    const region:Region={...restored,neighbors:restored.neighbors.map(x=>x.id===id?{...x,local}:x)};
+    const hmarket=marketGateRoutes(home)[0].market,tmarket=marketGateRoutes(local)[0].market;
+    const terminals={[homeId]:{regionId:"$home",market:hmarket},[id]:{regionId:id,market:tmarket}};
+    const route=localTradeRoute(region,home,terminals)(homeId,id);
+    expect(route?.kind).toBe("road");
+    expect(route?.metres).toBeGreaterThan(Math.hypot(...frame.toLocal(...p)));
+    expect(localTradeRoute(region,home,terminals)(homeId,id,route)).toEqual(route);
+    const closed={...region,links:[]};expect(localTradeRoute(closed,home,terminals)(homeId,id,route)).toBeUndefined();
+    expect(landTradeRoutes({...home,region}).has(homeId)).toBe(false);
+    expect(localTradeRoute(region,{...home,roads:emptyRoads()},terminals)(homeId,id,route)).toBeUndefined();
+    const offset=frame.toLngLat(20,0), shifted=structuredClone(mapped);
+    for(const l of shifted)if(l.from===homeId)l.sections[0].points[0]=offset;else l.sections.at(-1)!.points[l.sections.at(-1)!.points.length-1]=offset;
+    expect(restoreCanonicalRegionGeometry(world,origin,{...geometry,homeAccess:offset,links:shifted})?.homeAccess).toEqual(offset);
+    expect(restoreCanonicalRegionGeometry(world,origin,{...geometry,homeAccess:frame.toLngLat(2000,0),links:shifted})).toBeNull();
+    expect(restoreCanonicalRegionGeometry(world,origin,{...geometry,homeTerminal:"settlement.fiction"})).toBeNull();
+    expect(restoreCanonicalRegionGeometry(world,origin,{...geometry,links:[{...mapped[0],source:"generated"}]})).toBeNull();
+    const split=structuredClone(mapped);split[0].sections[0].points[0]=[0,0];
+    expect(restoreCanonicalRegionGeometry(world,origin,{...geometry,links:split})).toBeNull();
+    expect(restoreCanonicalRegionGeometry(world,origin,{...geometry,neighbors:region.neighbors})).toBeNull();
+  },20000);
+  it("only exposes bounded mapped-country corridor evidence; forged distances/IDs/sources reject on reload",async()=>{
+    const [c]=canonicalCorridorCandidates(w);expect(c.km).toBeLessThanOrEqual(65);
+    const a=w.settlements[c.a],b=w.settlements[c.b],km=distanceKm(a.lngLat,b.lngLat);
+    const x={...c,metres:Math.ceil(km*1000),open:true,link:{from:c.a,to:c.b,level:"path",sections:[{bridge:false,points:[a.lngLat,b.lngLat]}]}};
+    expect(validAggregateCorridor(w,x)).toBe(true);expect(validAggregateCorridors(w,JSON.parse(JSON.stringify([x])))).toBe(true);
+    expect(validAggregateCorridor(w,{...x,metres:5})).toBe(false);expect(validAggregateCorridors(w,[x,x])).toBe(false);
+    expect(validAggregateCorridor(w,{...x,link:{...x.link,source:"generated"}})).toBe(false);
+    expect(await surveyAggregateCorridor(w,"settlement.lakes.01","settlement.jade.01")).toBeUndefined();
+  });
+});

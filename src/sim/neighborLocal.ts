@@ -9,6 +9,7 @@ import { createFounders, rebalanceJobs, syncPeople, vacantHouses } from "./peopl
 import { startResearch, startBlocker } from "./research";
 import { addRoad } from "./roads";
 import { withStock } from "./storage";
+import { zeroStock } from "./goods";
 import { TECHS, lockReason } from "./tech";
 import {marketGateRoutes} from "./tradeRoutes";
 import { DAY_MIN } from "./time";
@@ -198,7 +199,7 @@ export async function retryNeighborExpansion(local:Pick<SimState,"roads"|"zones"
 
 // A surveyed seed settlement. Starting buildings and technologies describe past development;
 // normal construction and research rules are used for everything built afterwards.
-export async function buildNeighborLocal(n:Neighbor,sample:Sample,onExpansion?:(plan:NeighborExpansion)=>void,environment?:NeighborEnvironment,policy?:NeighborBuildPolicy,map?:NeighborLayoutMap):Promise<SimState|undefined>{
+export async function buildNeighborLocal(n:Neighbor,sample:Sample,onExpansion?:(plan:NeighborExpansion)=>void,environment?:NeighborEnvironment,policy?:NeighborBuildPolicy,map?:NeighborLayoutMap,geometry?:{additionalStores:readonly string[];cancelled:()=>boolean}):Promise<SimState|undefined>{
   if(n.local)return n.local;
   // Do not truncate larger aggregate populations or relocate a live saved town.
   if(n.population<14 || n.population>100)return;
@@ -214,6 +215,7 @@ export async function buildNeighborLocal(n:Neighbor,sample:Sample,onExpansion?:(
   };
   let bestMapped:{s:SimState;expansion?:NeighborExpansion;score:number}|undefined;
   for await(const r of neighborRoadLayouts(n,once,policy,map)){
+    if(geometry?.cancelled())return;
     if(!r.source&&bestMapped)break;
     const anchors=r.mapped?foundationAnchors(map):undefined;
     const terrain:SimState["zones"]["terrain"]={};
@@ -244,6 +246,7 @@ export async function buildNeighborLocal(n:Neighbor,sample:Sample,onExpansion?:(
     }
     const zones={...emptyZones(),terrain,cells:regenerateCells(r.graph,[],terrain)};
     let s:SimState={realTime:1,gameMinutes:0,roads:r.graph,zones,...emptyGrowth(seed)};
+    if(geometry)s={...s,stock:zeroStock(),stores:{}};
     // Seed existing population as complete families with unique identities,
     // preserving the aggregate population exactly or declining migration.
     while(Object.keys(s.residents).length<n.population){
@@ -275,13 +278,16 @@ export async function buildNeighborLocal(n:Neighbor,sample:Sample,onExpansion?:(
     const specialty=n.economy?.specialty;
     // Basic subsistence plus differing workshops. No artificial output: each building
     // must employ residents and run through production recipes.
-    for(const id of starterBuildings(specialty,1,n.population))s=await placeStarter(s,id,at,policy,anchors);
+    for(const id of [...(geometry?.additionalStores??[]),...starterBuildings(specialty,1,n.population)])s=await placeStarter(s,id,at,policy,anchors);
     for(let i=0;i<Object.keys(s.households).length+2;i++)s=anchors?await placeMappedHouse(s,at,anchors,policy):place(s,NEIGHBOR_BUILD.house,NONE,true,policy);
     if(!Object.values(s.buildings).some(b=>BUILDINGS[b.template]?.trades)||!Object.values(s.buildings).some(b=>homesOf(b)>0))continue;
     const homes=vacantHouses(s.buildings,s.households);
     if(homes.length<Object.keys(s.households).length)continue;
     for(const h of Object.values(s.households))h.home=homes.shift()!;
-    s=withStock(s,n.economy?.stock??s.stock);
+    if(geometry){
+      if(geometry.cancelled()||geometry.additionalStores.some(id=>!Object.values(s.buildings).some(b=>b.template===id&&b.state==="active")))continue;
+      // Survey previews carry only empty compatibility fields. G will promote actual batches once.
+    }else s=withStock(s,n.economy?.stock??s.stock);
     // Keep an artel and food economy available before the exchange market.
     s.levers={...s.levers,jobs:{...s.levers.jobs,food:3,trade:3,build:3}};
     for(const b of Object.values(s.buildings)){

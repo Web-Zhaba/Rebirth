@@ -23,10 +23,10 @@ function haul(region: Region, frame: ReturnType<typeof makeFrame>, net: ReturnTy
   if (!region.links?.length) return null;
   let cache = haulCache.get(region.links);
   if (!cache) { cache = new WeakMap(); haulCache.set(region.links,cache); }
-  const key = region.origin + ":" + region.neighbors.map(n=>[n.id,n.lng,n.lat].join(",")).join(";");
+  const key = region.homeTerminal + ":" + region.homeAccess + ":" + region.origin + ":" + region.neighbors.map(n=>[n.id,n.lng,n.lat].join(",")).join(";");
   const cached = cache.get(net);
   if (cached?.key === key) return cached.plan;
-  const plan = regionalHaul(region.links,region.neighbors,frame,net);
+  const plan = regionalHaul(region.links,region.neighbors,frame,net,region.homeTerminal,region.homeAccess);
   cache.set(net,{key,plan});return plan;
 }
 
@@ -83,6 +83,7 @@ export function landTradeRoutes(s: Pick<SimState, "region" | "roads" | "building
       direct.set(id,{metres,haulMetres:metres});
     }
     for(const [id, reach] of network?.(tree,start.off,direct) ?? direct){
+      if(id===s.region.homeTerminal)continue;
       const routes = out.get(id) ?? [];
       routes.push({ mode: "land", market: b.id, ...reach });
       out.set(id, routes);

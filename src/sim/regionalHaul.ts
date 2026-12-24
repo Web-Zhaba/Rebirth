@@ -24,8 +24,9 @@ const box = (lines: Line[]): Box => {
 
 // Only explicit shared vertices connect different surveyed paths. Their
 // geometric crossings don't. Bridge interiors are private to the surveyed run.
-export function regionalHaul(links: RegionalLink[], neighbors: Neighbor[], frame: Frame, net: Net) {
+export function regionalHaul(links: RegionalLink[], neighbors: Neighbor[], frame: Frame, net: Net, homeTerminal?:string,homeAccess?:XY) {
   const pos=new Map(neighbors.map(n=>[n.id,frame.toLocal(n.lng,n.lat)]));
+  if(homeTerminal&&!pos.has(homeTerminal))pos.set(homeTerminal,homeAccess?frame.toLocal(...homeAccess):[0,0]);
   const adjacency:Edge[][]=[], lines:Line[]=[];
   const coordinates=new Map<string,number>(), terminals=new Map<string,number>();
   const positions:XY[]=[];
