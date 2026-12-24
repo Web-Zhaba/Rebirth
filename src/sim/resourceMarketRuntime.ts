@@ -21,6 +21,7 @@ import {RECIPE_BY_ID} from "./resourceRecipes";
 import {CANON_NODES,INDEPENDENT_NODES,CANON_FACTIONS,factionCard} from "./worldCanon";
 import {recalculateAffectedCells} from "./worldTerritory";
 import {regionalAdjacency,validAggregateCorridors,type CertifiedAggregateCorridor} from "./canonRegionSurvey";
+import {verifiedMappedAggregateProof,type ApprovedMappedAggregateCorridor} from "./aggregateMappedProof";
 import {tradeAccess,relation,offerTreaty,decideTreaty} from "./politics";
 import {calendar,dayOf} from "./time";
 import type {Order,Quote,MarketRead,DiplomacyRead,TreatyOffer,Pair} from "./resourceRead";
@@ -29,6 +30,7 @@ export interface ResourceMarketRuntime {
  world:MarketWorld;home:SimState;player:ResourceTown;
  details:Record<string,{town:SimState;resource:ResourceTown}>;region?:Region;
  aggregateCorridors?:readonly CertifiedAggregateCorridor[];
+ officialMappedCorridors?:readonly ApprovedMappedAggregateCorridor[];
 }
 type Change={ok:true;runtime:ResourceMarketRuntime;id:string}|{ok:false;reason:string};
 const invalid=(reason:string):{ok:false;reason:string}=>({ok:false,reason});
@@ -80,13 +82,25 @@ function regionFor(r:ResourceMarketRuntime){
 }
 interface Prepared {ctx:MarketContext;hubs:Record<string,Hub>;season:0|1|2|3}
 const corridorChecks=new WeakMap<readonly CertifiedAggregateCorridor[],{coords:string;ok:boolean}>();
-function aggregateEdges(r:ResourceMarketRuntime):TradeEdge[]{
+const officialChecks=new WeakMap<readonly ApprovedMappedAggregateCorridor[],{coords:string;ok:boolean}>();
+function mappedAggregateEdges(r:ResourceMarketRuntime):TradeEdge[]{
  const rows=r.aggregateCorridors;if(!rows||!Array.isArray(rows)||rows.length>128)return [];
  const coords=rows.map(c=>[c?.a,r.world.settlements[c?.a]?.lngLat,c?.b,r.world.settlements[c?.b]?.lngLat]).map(x=>JSON.stringify(x)).join("/");
  const prior=corridorChecks.get(rows),ok=prior?.coords===coords?prior.ok:validAggregateCorridors(r.world,rows);
  if(!prior||prior.coords!==coords)corridorChecks.set(rows,{coords,ok});
  if(!ok)return [];
  return rows.filter(x=>r.world.settlements[x.a].mode==="aggregate"&&r.world.settlements[x.b].mode==="aggregate").map(x=>({id:x.id,a:x.a,b:x.b,open:x.open,metres:x.metres}));
+}
+function aggregateEdges(r:ResourceMarketRuntime):TradeEdge[]{
+ const rows=r.officialMappedCorridors,edges=mappedAggregateEdges(r);
+ if(rows&&Array.isArray(rows)&&rows.length<=128){
+  const coords=rows.map(c=>[c?.a,r.world.settlements[c?.a]?.lngLat,c?.b,r.world.settlements[c?.b]?.lngLat]).map(v=>JSON.stringify(v)).join("/");
+  const prior=officialChecks.get(rows),ok=prior?.coords===coords?prior.ok:new Set(rows.map(c=>c?.id)).size===rows.length&&rows.every(c=>verifiedMappedAggregateProof(r.world,c));
+  if(!prior||prior.coords!==coords)officialChecks.set(rows,{coords,ok});
+  if(ok)for(const p of rows)if(r.world.settlements[p.a].mode==="aggregate"&&r.world.settlements[p.b].mode==="aggregate")edges.push({id:"official:"+p.id,a:p.a,b:p.b,metres:p.metres,open:true});
+ }
+ // These approved deck proofs are aggregate-only; never feed their geometry to the local router or renderer.
+ return edges;
 }
 function prepare(input:ResourceMarketRuntime,minute=input.home.gameMinutes,planning=true):Prepared {
  const w=input.world,pid=playerId(input),region=regionFor(input),ports=aggregatePorts(w),locals:Record<string,LocalMarket>={},staff=new Map<string,number[]>(),edges:TradeEdge[]=[];
