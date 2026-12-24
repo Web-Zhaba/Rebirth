@@ -19,6 +19,8 @@ import {resettleShelterJobs} from "./people";
 import {rec} from "./itemLedger";
 import {forkResourceTown} from "./resourceDraft";
 import {resourceShelters,physicalStyle} from "./resourceStyle";
+import {resourceSupplyRead,requisitionTownIssue} from "./resourceIssue";
+import {displayStock} from "./resourceLocal";
 import {stageResourceCommand,resourceBagRead,resourceWorkRead,resourceTechRead,type ResourceDirectCommand} from "./resourceCommands";
 
 type Reply={ok:true}|{ok:false;reason:string};
@@ -164,6 +166,15 @@ export class ResourceController {
     if(req.kind==="market")return {data:resourceMarketRead(r,req.partnerId)};
     if(req.kind==="quote")return {data:quoteResourceOrder(r,req.order)};
     if(req.kind==="diplomacy")return {data:resourceDiplomacyRead(r)};
+    if(req.kind==="supply")return {data:resourceSupplyRead(r.player,r.home,r.world)};
+    if(req.kind==="requisition"){
+      const staged=requisitionTownIssue(r.player,r.home,r.world,req.itemId,req.q,req.sequence);
+      if(!staged.ok)return {data:staged};
+      const next={...r,player:staged.resource,world:staged.world,home:{...r.home,stock:displayStock(staged.resource,r.home)}};
+      // Publish neither stock nor funds if the validated candidate fails durable storage.
+      try{await this.session.put(packResourceGame(next));}catch{return {data:failed("save-failed")};}
+      return {data:{ok:true},view:this.update(next)};
+    }
     if(req.kind==="bag")return {data:resourceBagRead(r.player,r.home,req.id)};
     if(req.kind==="workplace")return {data:resourceWorkRead(r.player,r.home,req.id)};
     if(req.kind==="technology")return {data:resourceTechRead(r.player,r.home)};

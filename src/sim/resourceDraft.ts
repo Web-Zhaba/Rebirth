@@ -9,7 +9,7 @@ function forkEconomy(e:ResourceTownEconomy):ResourceTownEconomy {
   const work:ResourceTownEconomy["work"]={};
   for(const id in e.work)work[id]={...e.work[id]};
   const out={...e,work,machineHours:{...e.machineHours},power:{...e.power,suppliedBy:{...e.power.suppliedBy}},
-    activity:{...e.activity},rotCarry:{...e.rotCarry},serviceCarry:{...e.serviceCarry},eraStreak:{...e.eraStreak}};
+    activity:{...e.activity},rotCarry:{...e.rotCarry},serviceCarry:{...e.serviceCarry},eraStreak:{...e.eraStreak},...(e.issue&&{issue:{...e.issue}})};
   for(const key of Object.keys(e) as (keyof ResourceTownEconomy)[]){
     const value=e[key];
     if(value!==null&&typeof value==="object"&&out[key]===value)Object.assign(out,{[key]:structuredClone(value)});

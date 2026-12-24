@@ -29,8 +29,8 @@ import {siteAccess} from "./resourceLocal";
 import {BUILDINGS} from "./buildings";
 import {dayOf} from "./time";
 import {L} from "../i18n";
-import type {Pair} from "./resourceRead";
-export interface SupplyChoice {itemId:string;available:boolean;maxQty:number;priceMinor:number;sequence:number;reason?:Pair}
+import type {SupplyChoice,Pair} from "./resourceRead";
+export type {SupplyChoice} from "./resourceRead";
 function institution(t:ResourceTown,s:SimState,w:MarketWorld){
   const node=w.settlements[t.settlementId],owner=node?.ownerId&&w.factions[node.ownerId],from=tradeAccount(t.settlementId);
   const day=dayOf(s.gameMinutes),count=Object.values(s.residents).reduce((n,r)=>{const b=r.job&&s.buildings[r.job];return n+Number(!!b&&b.state==="active"&&!!BUILDINGS[b.template]?.seat);},0);

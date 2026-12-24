@@ -11,6 +11,8 @@ export type ResourceRequest =
  | {kind:"market";partnerId?:string}
  | {kind:"quote"|"dispatch";order:Order}
  | {kind:"recall";id:string}
+ | {kind:"supply"}
+ | {kind:"requisition";itemId:string;q:number;sequence:number}
  | {kind:"diplomacy"}
  | {kind:"offer";offer:TreatyOffer}
  | {kind:"decide";id:string;accept:boolean}

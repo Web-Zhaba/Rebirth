@@ -1,9 +1,8 @@
 import {signal,type ReadonlySignal} from "@preact/signals";
 import type {ItemRegistry,QualityId} from "../sim/itemTypes";
 import type {FoundRequest,LngLat} from "../sim/worldTypes";
-import type {Realm,Preview,Reply,TownRead,Bounds,AtlasCell,MarketRead,Order,Quote,DiplomacyRead,TreatyOffer,BagRead,GearOp,WorkRead,TechRead} from "../sim/resourceRead";
+import type {Realm,Preview,Reply,TownRead,Bounds,AtlasCell,MarketRead,Order,Quote,DiplomacyRead,TreatyOffer,BagRead,GearOp,WorkRead,TechRead,SupplyChoice} from "../sim/resourceRead";
 export type * from "../sim/resourceRead";
-export type SupplyChoice={itemId:string;available:boolean;maxQty:number;priceMinor:number;sequence:number;reason?:import("../sim/resourceRead").Pair};
 export interface ResourcePort {
  readonly roster:readonly Realm[];readonly registry:ItemRegistry;
  /** Increment on a relevant world change, never for a camera frame. */ readonly revision:ReadonlySignal<number>;readonly atlasRevision?:ReadonlySignal<number>;

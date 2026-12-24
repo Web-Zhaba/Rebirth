@@ -55,11 +55,11 @@ describe("sparse resource draft COW",()=>{
   const base=initial(),e=base.economy;
   e.work["7"]={recipe:"stone",quality:"normal",mode:"hand",carryHours:.25};
   e.machineHours["7"]=50;e.power.suppliedBy["7"]=1;e.power.remaining=4;e.activity.deliveries=2;
-  e.rotCarry["old"]=.1;e.serviceCarry["work"]=.2;e.eraStreak.days=3;
+  e.rotCarry["old"]=.1;e.serviceCarry["work"]=.2;e.eraStreak.days=3;e.issue={day:0,used:1};
   const before=JSON.stringify(e),fork=forkResourceTown(base).economy,reference=structuredClone(e);
   expect(fork).toEqual(reference);
   fork.work["7"].carryHours=.8;fork.machineHours["7"]=45;fork.power.suppliedBy["7"]=3;fork.power.remaining=12;
-  fork.activity.deliveries=8;fork.rotCarry.old=.4;fork.serviceCarry.work=.6;fork.eraStreak.days=4;
+  fork.activity.deliveries=8;fork.rotCarry.old=.4;fork.serviceCarry.work=.6;fork.eraStreak.days=4;fork.issue!.used=2;
   expect(JSON.stringify(e)).toBe(before);
  });
 
