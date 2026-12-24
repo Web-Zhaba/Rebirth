@@ -101,6 +101,40 @@ fn highVeil(colour: vec3f, ray: vec3f, up: vec3f, cover: f32, solar: f32, occult
   return mix(colour, vec3f(0.90, 0.92, 0.95), 0.59 * wisps * amount * (1.0 - occult));
 }
 
+// Deep-night airlight and broken cloud seen from below. Composite in linear light
+// after the real celestial field: the same opacity hides stars and the lunar disc.
+fn nightAir(celestialLight: vec3f, ray: vec3f, up: vec3f, cover: f32) -> vec3f {
+  let el = max(0.0, dot(ray, up));
+  let horizon = 1.0 / (1.0 + 4.0 * el);
+  let lunar = frame.moon.w * frame.moon.w * smoothstep(-0.02, 0.30, dot(up, frame.moon.xyz));
+  let facing = max(0.0, dot(ray, frame.moon.xyz));
+  let fill = 0.24 + lunar * (0.67 + 0.65 * facing * facing * facing);
+  let air = celestialLight + fill * (vec3f(0.0016, 0.0055, 0.021)
+    + vec3f(0.006, 0.064, 0.094) * horizon * horizon);
+  if (cover < 0.11) { return air; }
+
+  // A thick cloud deck: blend towards its nearer face on grazing rays, so
+  // distant billows do not collapse into horizontal stripes. No ray march.
+  let height = max(500.0, 4800.0 - frame.eye.w);
+  let path = (1.7 * height) / (0.16 + el + sqrt(el * el + 0.065));
+  let p = (frame.eye.xyz + ray * path) * 0.000074 - weather.wind.w * vec3f(0.039, 0.022, 0.0);
+  let broad = textureSampleLevel(baseNoise, weatherSampler, p, 0.0).g;
+  let detail = textureSampleLevel(baseNoise, weatherSampler,
+    p * 3.7 + vec3f(broad * 0.43, -broad * 0.22, broad * 0.16), 0.0);
+  let n = 0.57 * broad + 0.24 * detail.g + 0.12 * detail.b + 0.07 * detail.a;
+  let threshold = mix(0.83, 0.29, cover);
+  let depth = smoothstep(threshold - 0.07, threshold + 0.082, n);
+  let opaque = mix(depth, 1.0, smoothstep(0.84, 0.995, cover));
+  let body = mix(0.65 * opaque + 0.17 * cover, opaque, smoothstep(0.0, 0.11, el)) * smoothstep(0.11, 0.27, cover);
+  let adjacent = textureSampleLevel(baseNoise, weatherSampler, p + frame.moon.xyz * 0.055, 0.0).g;
+  let relief = clamp(0.14 + (broad - adjacent) * 2.5 + (detail.g - 0.48) * 0.76, 0.0, 0.67);
+  let edge = (1.0 - depth) * 0.49 + relief;
+  let light = lunar * (0.36 + 0.64 * facing) * edge;
+  let cloud = vec3f(0.0012, 0.0034, 0.0092) * (0.72 + 0.82 * horizon)
+            + vec3f(0.0085, 0.055, 0.098) * light;
+  return mix(air, cloud, body);
+}
+
 // A nearby front on a shallow dome. The same tiled volume already resident for
 // cloud shadows gives it billowing edges. No local ray march or offscreen pass.
 fn frontSky(clear: vec3f, ray: vec3f, up: vec3f, angle2: f32, disc: f32) -> vec3f {
@@ -235,7 +269,12 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     c = applyAir(sea, od, light);
   } else {
     let cover = skyCover();
-    let grey = smoothstep(0.45, 0.95, cover) * (1.0 - smoothstep(2500.0, 12000.0, frame.eye.w));
+    let up = normalize(o);
+    let storm = max(max(weather.front.w, weather.shadow.w), abs(weather.strikeTop.w));
+    let localNight = select(0.0, deepNight(dot(up, frame.sun.xyz)) * (1.0 - smoothstep(2100.0, 4200.0, frame.eye.w))
+      * (1.0 - smoothstep(0.0, 0.24, storm)), weather.off1.w > 0.0 && weather.frontWind.w >= 1.0);
+    // The local night deck resolves gaps per ray instead of greying every star equally.
+    let grey = smoothstep(0.45, 0.95, cover) * (1.0 - smoothstep(2500.0, 12000.0, frame.eye.w)) * (1.0 - localNight);
     let t = exp(-(BETA + vec3f(HAZE)) * od);
     let scatter = SKY_LIGHT * light * (vec3f(1.0) - t);
     let low = 1.0 - smoothstep(1500.0, 16000.0, frame.eye.w);
@@ -246,7 +285,6 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     c = SPACE * t + mix(scatter, skyScatter(d, normalize(o), scatter, light, angle2), local);
     // Twilight, cloud and atmospheric extinction hide the more delicate highlights. Above the air the
     // celestial sphere stays visible even on the sunlit side of Earth, away from the glare.
-    let up = normalize(o);
     let dark = 1.0 - smoothstep(-0.25, 0.015, dot(up, frame.sun.xyz));
     let night = 1.0 - smoothstep(0.0, 0.38, light);
     let glow = vec3f(0.003, 0.007, 0.017) * (1.0 - t) * night * low;
@@ -264,7 +302,7 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     if (starVisibility > 0.001 && celestial.settings.y > 0.0) {
       let extinction = mix(t * t, mix(t, vec3f(t.r), 0.7), low);
       let lunarBloom = 1.0 - 0.65 * celestial.moonSun.w * moonVisible / (1.0 + 95.0 * moonDist * moonDist);
-      c += starField(d, pixel) * extinction * (starVisibility * lunarBloom);
+      c += starField(d, pixel) * extinction * (starVisibility * lunarBloom * (1.0 + 0.52 * localNight));
     }
     if (celestial.meteorHead.w > 0.0 && dark > 0.12 && low > 0.0) {
       let clearNight = clear * clear * (1.0 - clamp(max(weather.front.w, weather.shadow.w), 0.0, 1.0));
@@ -283,6 +321,9 @@ fn fs(v: VsOut) -> @location(0) vec4f {
       // Keep the cloud deck cool and independent of the solar glow.
       let lum = dot(SPACE * t + scatter + glow, vec3f(0.3, 0.59, 0.11));
       c = mix(c, vec3f(lum) * vec3f(0.9, 0.94, 1.0) * 0.85, 0.85 * grey);
+    }
+    if (localNight > 0.0) {
+      c = mix(c, nightAir(c, d, up, cover), localNight);
     }
     var display = highVeil(toneMap(c), d, up, cover, dot(up, frame.sun.xyz), max(disc, moon.a));
     if (weather.front.w > 0.0 || weather.shadow.w > 0.0) {
