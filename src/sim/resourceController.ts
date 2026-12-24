@@ -100,12 +100,15 @@ export class ResourceController {
   }
   async acceptCorridor(view:SaveV4,r:{day:number;next:number;proof?:CertifiedAggregateCorridor}):Promise<SaveV4>{
     const base=this.rebase(view),proof=r.proof,old=base.aggregateCorridors??[];
-    const candidate={...base,corridorCursor:r.next,lastCorridorDay:r.day,aggregateCorridors:proof&&validAggregateCorridor(base.world,proof)&&!old.some(p=>p.id===proof.id)?[...old,proof]:old};
-    await this.session.put(packResourceGame(candidate));return this.update(candidate);
+    const accepted=!!proof&&validAggregateCorridor(base.world,proof)&&!old.some(p=>p.id===proof.id);
+    const candidate={...base,corridorCursor:r.next,lastCorridorDay:r.day,aggregateCorridors:accepted?[...old,proof!]:old};
+    await this.session.put(packResourceGame(candidate));return this.update(candidate,accepted);
   }
   async acceptSurvey(view:SaveV4,result:Region):Promise<SaveV4>{
-    const candidate=acceptResourceSurvey(this.rebase(view),result);
-    await this.session.put(packResourceGame(candidate));return this.update(candidate);
+    const base=this.rebase(view),candidate=acceptResourceSurvey(base,result);
+    const changed=candidate.world!==base.world||JSON.stringify(candidate.region?.links)!==JSON.stringify(base.region?.links)||
+      JSON.stringify(candidate.region?.homeAccess)!==JSON.stringify(base.region?.homeAccess);
+    await this.session.put(packResourceGame(candidate));return this.update(candidate,changed);
   }
   private stage(base:ResourceRuntime,cmd:Cmd|ResourceDirectCommand,fpEnabled=false):{ok:true;runtime:ResourceRuntime;result:Extract<CmdOutcome,{ok:true}>}|{ok:false;reason:string}{
     let advanced=base;
