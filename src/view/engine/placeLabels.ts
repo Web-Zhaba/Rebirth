@@ -32,6 +32,9 @@ export function attachPlaceLabels(engine: Engine, container: HTMLElement): void 
   container.append(layer);
 
   const tiles = new Map<string, Place[] | Promise<void>>(); // insertion order = LRU order
+  const retries = new Map<string,{delay:number; at:number}>();
+  let loading = 0;
+  let online = navigator.onLine;
   let shown: string[] = []; // tile keys whose names are drawn
   // Only the names placed lately have nodes: a trip out to the planet and back met thousands, and restyling every one of
   // them each frame stalled the page's style and layout for a tenth of a second at a time.
@@ -57,20 +60,34 @@ export function attachPlaceLabels(engine: Engine, container: HTMLElement): void 
     );
 
   const load = (z: number, x: number, y: number, key: string) => {
-    const p = read(z, x, y)
-      .then((out) => void tiles.set(key, out))
-      .catch(() => void tiles.delete(key)); // asked for again next frame
-    tiles.set(key, p);
-    while (tiles.size > CACHE) {
-      const old = tiles.keys().next().value!;
-      if (shown.includes(old)) break;
-      tiles.delete(old);
+    if (!online || loading >= 6 || (retries.get(key)?.at ?? 0) > performance.now()) return;
+    if (tiles.size >= CACHE) {
+      // Preserve the last complete visible set and pending work; skip protected entries
+      // rather than letting an old visible tile stop all eviction.
+      let victim: string | undefined;
+      for (const [k,v] of tiles) if (Array.isArray(v) && !shown.includes(k)) { victim = k; break; }
+      if (victim === undefined) return;
+      tiles.delete(victim);
     }
+    loading++;
+    const p = read(z, x, y)
+      .then((out) => { retries.delete(key); tiles.set(key,out); })
+      .catch(() => {
+        tiles.delete(key);
+        const delay = Math.min(30000, 2 * (retries.get(key)?.delay ?? 500));
+        retries.set(key, {delay, at:performance.now()+delay});
+        if(retries.size > CACHE) retries.delete(retries.keys().next().value!);
+      }).finally(() => { loading--; });
+    tiles.set(key,p);
   };
 
   // The tiles the view wants; the ones drawn switch over only once all of them are in, so names do not blink while
   // the zoom changes.
   const want = (showSettlements: boolean): string[] => {
+    if (online !== navigator.onLine) {
+      online = navigator.onLine;
+      if (online) retries.clear();
+    }
     const s = engine.state;
     const mpp = engine.metersPerPixel();
     const z = labelTileZoom(mpp, s.lat);
