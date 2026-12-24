@@ -205,7 +205,7 @@ export class WeatherGpu {
     } else d.fill(0, 56);
     d[63] = f?.fog ?? 0;
     const wind = f?.wind ?? l.rainWind;
-    if (wind) d.set([...wind, l.frontTime ?? 0, l.frontDetail ?? -1], 48);
+    d.set([wind?.[0] ?? 0, wind?.[1] ?? 0, l.frontTime ?? 0, l.frontDetail ?? -1], 48);
     this.device.queue.writeBuffer(this.buffer, 0, d);
   }
 

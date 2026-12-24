@@ -12,13 +12,12 @@
 const WGS_A = 6378137.0;
 const WGS_B = 6356752.314245;
 const ATMO_TOP = 100000.0;
-// How grey the sky is from the eye: the cloud cover over it while it is below the deck.
-fn overcast() -> f32 {
+// Forecast cover above the eye; off or missing clouds also disable the high veil.
+fn skyCover() -> f32 {
   if (weather.off1.w <= 0.0) {
     return 0.0;
   }
-  let cover = weatherAt(normalize(frame.eye.xyz)).r;
-  return smoothstep(0.45, 0.95, cover) * (1.0 - smoothstep(2500.0, 12000.0, frame.eye.w));
+  return weatherAt(normalize(frame.eye.xyz)).r;
 }
 
 struct VsOut {
@@ -82,6 +81,24 @@ fn skyScatter(d: vec3f, up: vec3f, scatter: vec3f, light: f32, angle2: f32) -> v
   let belt = (1.0 - nearHorizon) * horizon;
   let colour = vec3f(0.18, 0.048, 0.015) * nearHorizon + vec3f(0.15, 0.035, 0.078) * belt;
   return sky + tint * (glow * light) + colour * (afterglow * (0.19 + 0.81 * sunward * sunward));
+}
+
+// A thin high veil seen from below. Reuse the cloud volume and forecast: no
+// layer at all in clear air, a storm, on low quality or above the local sky.
+fn highVeil(colour: vec3f, ray: vec3f, up: vec3f, cover: f32, solar: f32, occult: f32) -> vec3f {
+  let el = dot(ray, up);
+  let broken = smoothstep(0.06, 0.30, cover) * (1.0 - smoothstep(0.52, 0.83, cover));
+  let amount = broken * smoothstep(0.025, 0.13, el) * (1.0 - smoothstep(2600.0, 6200.0, frame.eye.w))
+    * smoothstep(0.08, 0.45, solar) * (1.0 - smoothstep(0.0, 0.25, max(max(weather.shadow.w, weather.front.w), abs(weather.strikeTop.w))));
+  if (amount <= 0.001 || weather.frontWind.w < 1.0) { return colour; }
+  // Sample a shallow dome in earth-fixed coordinates. Zonal stretch makes
+  // broad streaks narrow towards the horizon without swimming on camera turns.
+  let p = frame.eye.xyz * 0.000036 + ray * (0.28 / (0.08 + max(0.0, el)));
+  let uv = vec3f(p.xy * 0.60, p.z * 2.45 + p.x * 0.34) - weather.wind.w * vec3f(0.018, 0.011, 0.0);
+  let n = textureSampleLevel(baseNoise, weatherSampler, uv, 0.0);
+  let thread = textureSampleLevel(baseNoise, weatherSampler, uv * vec3f(2.4, 2.4, 5.3) + vec3f(0.0, 0.0, n.g * 0.57), 0.0);
+  let wisps = smoothstep(0.42, 0.68, n.g * 0.78 + n.b * 0.22) * smoothstep(0.27, 0.63, thread.g * 0.8 + thread.b * 0.2);
+  return mix(colour, vec3f(0.90, 0.92, 0.95), 0.59 * wisps * amount * (1.0 - occult));
 }
 
 // A nearby front on a shallow dome. The same tiled volume already resident for
@@ -217,7 +234,8 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     let sea = vec3f(0.015, 0.05, 0.11) * (frame.sun.w * max(dot(n, frame.sun.xyz), 0.0) + 0.2) * sunLightAt(n);
     c = applyAir(sea, od, light);
   } else {
-    let grey = overcast();
+    let cover = skyCover();
+    let grey = smoothstep(0.45, 0.95, cover) * (1.0 - smoothstep(2500.0, 12000.0, frame.eye.w));
     let t = exp(-(BETA + vec3f(HAZE)) * od);
     let scatter = SKY_LIGHT * light * (vec3f(1.0) - t);
     let low = 1.0 - smoothstep(1500.0, 16000.0, frame.eye.w);
@@ -266,7 +284,7 @@ fn fs(v: VsOut) -> @location(0) vec4f {
       let lum = dot(SPACE * t + scatter + glow, vec3f(0.3, 0.59, 0.11));
       c = mix(c, vec3f(lum) * vec3f(0.9, 0.94, 1.0) * 0.85, 0.85 * grey);
     }
-    var display = toneMap(c);
+    var display = highVeil(toneMap(c), d, up, cover, dot(up, frame.sun.xyz), max(disc, moon.a));
     if (weather.front.w > 0.0 || weather.shadow.w > 0.0) {
       display = frontSky(display, d, normalize(o), angle2, disc);
     }
