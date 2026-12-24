@@ -10,6 +10,7 @@ import { pruneFieldWork } from "./fields";
 import { emptyGrowth, seedOf } from "./growth";
 import { parseProgress } from "./research";
 import { MAX_TRADE_SLOTS, migrateProgress } from "./tech";
+import { savedFireDepotRadius } from "./saveMigrations";
 import { emptyLevers, type Levers } from "./levers";
 import { migrateText } from "./legacyText";
 import { parseGov, parseHistory } from "./government";
@@ -258,6 +259,7 @@ function parseBuildings(v: unknown, nextId: unknown): Record<number, Building> |
     if (isNum(raw.hand) && raw.hand > 0) out[id].hand = raw.hand;
     if (isNum(raw.haul) && raw.haul > 0) out[id].haul = raw.haul;
     if (recipeOf(out[id].template)?.ripens && isNum(raw.ripe)) out[id].ripe = raw.ripe; // planted trees
+    if (BUILDINGS[raw.template]?.fireDepot) out[id].fireRadius = savedFireDepotRadius(raw.fireRadius);
     if (nonNegInt(raw.staff)) out[id].staff = Math.min(raw.staff, 99); // hiring limit of a workplace
     const up = raw.upgrade;
     if (up !== undefined && raw.state === "active" && isRecord(up) && isNum(up.labor) && up.labor > 0 && isNum(up.done) && up.done >= 0 && up.done <= up.labor) {

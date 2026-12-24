@@ -2,6 +2,7 @@ import {readCaravans,readCaravanLog} from "./caravanTypes";
 import { parseSave } from "./save";
 import { emptyGrowth, seedOf } from "./growth";
 import { MIN_DURABILITY } from "./buildings";
+import { FIRE_DEPOT_RADIUS, validFireDepotRadius } from "./fireDepotRadius";
 import { SERVICE } from "./services";
 import { dayOf, DAY_MIN, YEAR_MIN, YEAR_SCALE } from "./time";
 import { emptyRoads } from "./roads";
@@ -27,6 +28,11 @@ export function savedShelter(raw: unknown): TemporaryShelter | undefined {
   if (Math.max(Math.abs(raw.x), Math.abs(raw.y)) > 1e6 || Math.abs(raw.angle) > Math.PI * 2) return;
   if (raw.kind !== "tent" && raw.kind !== "leanTo") return;
   return { x: raw.x, y: raw.y, angle: raw.angle, kind: raw.kind };
+}
+
+// v4 additive migration: depots without a valid saved radius use the default.
+export function savedFireDepotRadius(raw: unknown): number {
+  return validFireDepotRadius(raw) ? raw : FIRE_DEPOT_RADIUS.default;
 }
 
 // Legacy buildings have full durability. Reject values inconsistent with the

@@ -46,6 +46,7 @@ export type Cmd =
   | { type: "callToloka"; key: number }
   | { type: "setSchedule"; strada: boolean }
   | { type: "setFireResponse"; on: boolean }
+  | { type: "setFireDepotRadius"; id: number; radius: number }
   | { type: "setFirePriority"; id: number | null } // first claim on water for the current incident
   | { type: "setRations"; rations: Rations }
   | { type: "setAdultSchool"; on: boolean }

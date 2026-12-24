@@ -1,6 +1,7 @@
 import { GOOD_NAMES, GOODS_UPGRADE, needsAt, zeroStock } from "../sim/goods";
 import { useEffect, useState } from "preact/hooks";
 import { BUCKETS } from "../sim/bucketCrew";
+import { FireDepotControl } from "./FireDepotControl";
 import { fireMaterial } from "../sim/fireSpread";
 import { maintenanceCost, siteMaterials } from "../sim/maintenanceCost";
 import { BUILDINGS, MIN_DURABILITY, floorArea, isFarm, homesOf, houseCapacity, JOB_NAMES, materialsOf, maxLevel, STORE_GROUPS, type JobGroup, type Materials, type StoreGroup, upgradable } from "../sim/buildings";
@@ -454,6 +455,7 @@ export function BuildingPanel({ view }: { view?: View }) {
           )}
         </Section>
       )}
+      {t.fireDepot && <FireDepotControl b={b} />}
       {b.foundationId && (
         <Section>
           {b.asItWas && <Restored b={b} site={site} />}

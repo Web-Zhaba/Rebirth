@@ -166,6 +166,7 @@ export interface Building {
   streak: number; // days in a row a house met the upgrade conditions
   upgrade?: Upgrade; // the next level (or floor) in progress; the building stays active meanwhile
   radius?: number; // dig site: revealed radius in m
+  fireRadius?: number; // fire depot: maximum response walking distance in m
   staff?: number; // hiring limit of a workplace, 0..jobs; absent = all jobs
   hand?: number; // person-hours of hand-made materials added to the labor when it was paid
   haul?: number; // person-hours of carting its materials from the stores, added to the labor when it was paid

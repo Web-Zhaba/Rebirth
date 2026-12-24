@@ -18,6 +18,7 @@ import { canPlace, canPlaceOnFoundation, placeOnFoundation, placeBuilding, recon
 import { burningStructures, rebalanceJobs, syncPeople } from "./people";
 import { pruneFieldWork } from "./fields";
 import { dispatchBuckets } from "./bucketCrew";
+import { fireDepotRadius, validFireDepotRadius } from "./fireDepotRadius";
 import { L } from "../i18n";
 import type { Cmd } from "./protocol";
 import { addRoad, effectiveSpans, finishedRoadsChanged, removeEdge, ROAD_KINDS, spanReason, upgradeRoads } from "./roads";
@@ -165,6 +166,13 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
     if (!r.ok) return { ok: false, reason: r.reason };
     if (Object.values(r.sim.buildings).some(b=>!sim.buildings[b.id]&&foreignPolygon(sim.region,b.footprint))) return {ok:false,reason:FOREIGN_BLOCK()};
     return { ok: true, sim: r.sim };
+  } else if (cmd.type === "setFireDepotRadius") {
+    const b = sim.buildings[cmd.id];
+    if (!Number.isInteger(cmd.id) || !b || !BUILDINGS[b.template]?.fireDepot || !validFireDepotRadius(cmd.radius)) {
+      return { ok: false, reason: L("Недопустимый радиус пожарного депо", "Invalid fire depot radius") };
+    }
+    if (fireDepotRadius(b) === cmd.radius) return { ok: true, sim, unchanged: true };
+    return { ok: true, sim: dispatchBuckets({ ...sim, buildings: { ...sim.buildings, [b.id]: { ...b, fireRadius: cmd.radius } } }) };
   } else if (cmd.type === "setFireResponse") {
     if (typeof cmd.on !== "boolean") return { ok: false, reason: L("Некорректный режим тушения", "Invalid fire response setting") };
     if ((sim.weather.fireResponse !== false) === cmd.on) return { ok: true, sim, unchanged: true };

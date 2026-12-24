@@ -1,6 +1,8 @@
 import { computed, effect, signal, type ReadonlySignal } from "@preact/signals";
 import type { Feature, FeatureCollection } from "geojson";
 import { reachSegments } from "../../sim/coverage";
+import { BUILDINGS } from "../../sim/buildings";
+import { fireDepotRadius } from "../../sim/fireDepotRadius";
 import { lotFront } from "../../sim/people";
 import { isService, SERVICES } from "../../sim/services";
 import { buildings, frame, roads } from "../../simClient";
@@ -36,7 +38,10 @@ export function attachServiceReach(): void {
     let selectedService: string | null = null;
     if (!target && !active) {
       const b = selected.value;
-      if (b && b.state === "active" && isService(b.template)) {
+      if (b && BUILDINGS[b.template]?.fireDepot) {
+        const [x, y] = lotFront(b);
+        radiusTarget = { x, y, radius: fireDepotRadius(b), color: PALETTE.bad };
+      } else if (b && b.state === "active" && isService(b.template)) {
         const [x, y] = lotFront(b);
         target = { x, y, range: SERVICES[b.template].reach, color: SERVICES[b.template].color };
         selectedService = b.template;
