@@ -110,6 +110,17 @@ Everything about one building lives in `src/buildings/<id>/`, where `<id>` is it
 | `model.ts` | Its 3D model: `build(c)` on the shared kit (`map/townKit.ts`) and forms (`map/townForms.ts`), or `whole(...)` for a model made elsewhere (the temple), plus its smoke and how it sits on the ground. | main thread | `buildings/models.ts` (`MODELS`) |
 | `ui.ts` | Its inspector icon, its kind's label on a group tool, or its own build-bar tool: icon, map colour, purpose, site, reach, placing hint (`BuildingUi` in `buildings/uiKit.ts`). | main thread | `buildings/ui.ts` (`UI`) |
 
+Walkable dwelling interiors are enabled in building rules. The pure room plan in `buildings/interior.ts` uses the real
+footprint and the same facade choice as the external door. The worker validates the door and fixture reach; the first-person
+view draws the private room independently of the outdoor globe. Reloads return the avatar to the doorstep.
+
+A household without a permanent building can have its own temporary shelter (`sim/shelters.ts`). The worker spreads
+new shelters along surveyed verges of finished roads, or around the founding camp if no verge is ready. It keeps safe
+saved sites, moves conflicting ones when streets, buildings or fields need the land, and removes a shelter when its
+family moves into a house. Both hiring and visual trips use its door, facing the street at roadside sites. The shelter is never a `Building`, and it adds no immigrant
+capacity or job-attraction bonus. Clusters of shelters lower the mood of nearby housed families. The client draws only
+the compact shelter sites from the snapshot.
+
 An open-air workplace registers crew positions in `model.ts` with `c.workSpot(u, v, facing, height)` beside the
 props they work with. Spots are used in registration order. They follow the model's rotation and ground seating,
 including the height of a deck. The worker sends only the building ID and crew index with the visual rest data.
@@ -154,7 +165,9 @@ Held to short allowlists by the boundary tests (`buildings/boundaries.test.ts`, 
   `view/layers/buildings.ts` also reads the repeat-click rule of `ui/inputModel.ts`.
 - The sim worker reads pure data leaves only: `map/life` (the trip types), `map/geometryClip` (the heraldry flag clip),
   `world/landcover`, `world/terrain` and `world/frame`. Town weather also reads `world/biomeMap` to look up the
-  town on the bundled map and `world/biomeCatalog` for its climate and stable save key. Its tests may assert
+  town on the bundled map and `world/biomeCatalog` for its climate and stable save key.
+  The region survey reads `world/regionalTiles`, a data-only decoder for the existing OpenFreeMap tiles.
+  The wildlife simulation reads `world/wildlifeCatalog`, the shared pure catalog of species and biome pairs. Its tests may assert
   through the UI's pure view models.
 - `ui/` talks to the view's root modules (`view/view.ts`, `scale`, `selection`...), never to `engine/` or the view's
   implementation folders (`view/engine/`, `view/layers/`): the pointer-picked ids and the field draft live in

@@ -73,4 +73,4 @@ function smithy(c: Ctx): void {
   smithYard(c, yard, street, eaves, roofC, brick);
 }
 
-export const smithyModel: TownModel = { build: smithy, smoke: "furnace" };
+export const smithyModel: TownModel = { build: smithy, smoke: "furnace", seat: "terrace" };

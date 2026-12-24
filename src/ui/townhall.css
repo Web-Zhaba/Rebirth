@@ -393,13 +393,31 @@ button.th-form:focus-visible {
 
 /* ---- «Приказы»: four charters on bark ---- */
 
+.th-orders-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+  margin: 0 var(--sp-1) var(--sp-4);
+  color: var(--frame-text);
+}
+
+.th-orders-head .mk-section-title {
+  font-size: var(--fs-xl);
+}
+
+.th-orders-head p {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
 .th-charters {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: var(--sp-5);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
   align-items: stretch;
-  align-content: start;
-  padding: var(--sp-2) var(--sp-1);
+  padding-inline: var(--sp-1);
 }
 
 .th-charter {
@@ -407,181 +425,144 @@ button.th-form:focus-visible {
   isolation: isolate;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
-  min-height: 300px;
-  padding: var(--sp-4) var(--sp-4) var(--sp-4);
+  gap: var(--sp-2);
+  box-sizing: border-box;
+  min-height: 220px;
+  padding: 14px var(--sp-4);
   color: var(--ink);
   transform: rotate(var(--tilt, 0deg));
   filter: drop-shadow(0 10px 16px rgba(12, 16, 10, 0.45));
-  animation: th-lay 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.th-charter:nth-child(2) {
-  animation-delay: 40ms;
-}
-
-.th-charter:nth-child(3) {
-  animation-delay: 80ms;
-}
-
-.th-charter:nth-child(4) {
-  animation-delay: 120ms;
-}
-
-@media (min-width: 880px) {
+@media (min-width: 721px) {
   .th-charters {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: var(--sp-4);
-  }
-}
-
-@keyframes th-lay {
-  from {
-    opacity: 0;
-    transform: translateY(10px) rotate(var(--tilt, 0deg));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 .th-charter-title {
   margin: 0;
-  padding-bottom: var(--sp-3);
-  font-family: var(--font-display);
-  font-size: var(--fs-lg);
-  font-weight: 800;
-  line-height: 1.15;
-  background: linear-gradient(var(--ink), var(--ink)) bottom / 100% 2px no-repeat;
+  padding-bottom: var(--sp-2);
+  font: 800 19px/1.15 var(--font-display);
+  background: var(--lenticel) bottom / 100% 1px no-repeat;
 }
 
 .th-charter-text {
+  max-width: 52ch;
   margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--fs-md);
-  line-height: 1.45;
+  font: 400 var(--fs-md)/var(--lh-body) var(--font-body);
   color: var(--ink-2);
 }
 
-/* the foot: who signed it, and the one action, to seal or to cancel */
+.th-charter.is-on .th-charter-text {
+  padding-inline-end: var(--sp-4);
+}
+
 .th-charter-foot {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--sp-3);
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
   margin-top: auto;
-  padding-top: var(--sp-3);
+  padding-top: var(--sp-2);
   background: var(--lenticel) top / 100% 1px no-repeat;
 }
 
-.th-sign,
-.th-hint {
-  min-height: 1.4em;
-  padding-right: 84px;
-  font-family: var(--font-display);
+.th-sign {
+  color: var(--pencil);
   font-size: var(--fs-sm);
 }
 
-.th-sign {
-  font-style: italic;
-  color: var(--pencil);
-}
-
-/* what a click will do, in place of the signature while the sheet is pointed at */
-.th-hint {
-  display: none;
-  font-weight: 600;
+.th-charter.is-on .th-sign {
   color: var(--ink);
 }
 
-.th-hit {
-  display: none;
+.th-charter .th-action {
+  min-height: 42px;
+  padding: 6px var(--sp-3);
+  font: 700 var(--fs-sm)/1.2 var(--font-body);
 }
 
-/* the pale seal is never shown without a pointer */
+.th-charter .th-action:focus-visible,
+.th-plot:focus-visible {
+  outline: 3px solid var(--info);
+  outline-offset: 2px;
+}
+
+.th-charter .th-seal {
+  right: 16px;
+  bottom: 67px;
+  width: 62px;
+  height: 62px;
+  border-color: var(--warn);
+  color: var(--warn-text);
+  font-size: 9px;
+  pointer-events: none;
+}
+
 .th-seal.is-ghost {
   opacity: 0;
   animation: none;
 }
 
-/* the seal struck through with two strokes of tar: what lifting it will do */
 .th-strike {
   position: absolute;
   inset: -8px;
   background:
-    linear-gradient(45deg, transparent calc(50% - 2px), var(--ink) calc(50% - 2px) calc(50% + 2px), transparent calc(50% + 2px)),
-    linear-gradient(-45deg, transparent calc(50% - 2px), var(--ink) calc(50% - 2px) calc(50% + 2px), transparent calc(50% + 2px));
+    linear-gradient(45deg, transparent calc(50% - 2px), var(--ink) calc(50% - 2px), var(--ink) calc(50% + 2px), transparent calc(50% + 2px)),
+    linear-gradient(-45deg, transparent calc(50% - 2px), var(--ink) calc(50% - 2px), var(--ink) calc(50% + 2px), transparent calc(50% + 2px));
   opacity: 0;
-  transition: opacity 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* With a mouse the sheet itself is the control: the button at the foot goes, the seal sits by the signature. */
+.th-charter:has(.th-action:focus-visible) .th-seal.is-ghost {
+  opacity: .37;
+}
+
+.th-charter.is-on:has(.th-action:focus-visible) .th-strike {
+  opacity: .72;
+}
+
 @media (hover: hover) and (pointer: fine) {
-  .th-touch {
-    display: none;
+  .th-charter:has(.th-action:hover) .th-seal.is-ghost {
+    opacity: .37;
   }
 
-  .th-hit {
-    display: block;
-    position: absolute;
-    inset: 0;
-    z-index: 2;
-    padding: 0;
-    background: none;
-    border: 0;
-    cursor: pointer;
+  .th-charter.is-on:has(.th-action:hover) .th-strike {
+    opacity: .72;
   }
+}
 
-  /* the global button hover fill would cover the sheet */
-  .th-charter .th-hit:hover:not(:disabled) {
-    background: none;
+@media (prefers-reduced-motion: no-preference) {
+  .th-seal.is-ghost,
+  .th-strike {
+    transition: opacity 120ms var(--ease-out);
   }
+}
 
-  .th-hit:focus-visible {
-    outline: 2px solid var(--paper-raised);
-    outline-offset: 5px;
-  }
-
+@media (max-width: 720px) {
   .th-charter {
-    transition:
-      transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
-      filter 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    min-height: 185px;
   }
 
-  .th-charter:hover,
-  .th-charter:has(.th-hit:focus-visible) {
-    transform: rotate(var(--tilt, 0deg)) translateY(-4px);
-    filter: drop-shadow(0 16px 22px rgba(12, 16, 10, 0.5));
+  .th-charter-foot {
+    order: 2;
   }
 
-  .th-charter .th-seal {
-    bottom: 14px;
+  .th-charter.is-on .th-seal {
+    position: relative;
+    right: auto;
+    bottom: auto;
+    align-self: end;
+    order: 1;
+    width: 44px;
+    height: 44px;
+    font-size: 7px;
+    margin: -1px 3px 1px 0;
   }
 
-  .th-charter:hover .th-sign,
-  .th-charter:has(.th-hit:focus-visible) .th-sign {
+  .th-charter .th-seal.is-ghost {
     display: none;
-  }
-
-  .th-charter:hover .th-hint,
-  .th-charter:has(.th-hit:focus-visible) .th-hint {
-    display: block;
-  }
-
-  .th-seal.is-ghost {
-    transition: opacity 160ms cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  .th-charter:hover .th-seal.is-ghost,
-  .th-charter:has(.th-hit:focus-visible) .th-seal.is-ghost {
-    opacity: 0.35;
-  }
-
-  .th-charter.is-on:hover .th-seal,
-  .th-charter.is-on:has(.th-hit:focus-visible) .th-seal {
-    opacity: 0.55;
-  }
-
-  .th-charter.is-on:hover .th-strike,
-  .th-charter.is-on:has(.th-hit:focus-visible) .th-strike {
-    opacity: 0.85;
   }
 }
 
@@ -605,7 +586,7 @@ button.th-form:focus-visible {
   text-align: center;
   background: radial-gradient(circle, rgba(192, 122, 34, 0.2), rgba(192, 122, 34, 0.06) 70%);
   transform: rotate(-14deg);
-  animation: th-stamp 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: th-stamp 200ms var(--ease-out) both;
 }
 
 .th-seal::after {
@@ -620,7 +601,7 @@ button.th-form:focus-visible {
 @keyframes th-stamp {
   from {
     opacity: 0;
-    transform: rotate(-14deg) scale(1.4);
+    transform: rotate(-14deg) scale(1.18);
   }
 }
 
@@ -907,7 +888,6 @@ button.th-form:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .th-charter,
   .th-report,
   .th-seal {
     animation: none;
@@ -920,4 +900,16 @@ button.th-form:focus-visible {
   button.th-form:hover {
     transform: none;
   }
+}
+
+
+.th-record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+.th-record-actions .btn {
+  min-height: 36px;
 }

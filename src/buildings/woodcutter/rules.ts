@@ -33,4 +33,5 @@ export const woodcutter: BuildingRules = {
   },
   openGround: true, // never on an old foundation
   outdoors: true, // worked in the open: the workers show on the plot
+  fieldWork: "forestry", // fells and replants forest coupes within reach
 };

@@ -1,6 +1,22 @@
 import { DAYS_PER_SEASON, YEAR_DAYS } from "../sim/time";
 import { describe, expect, it } from "vitest";
-import { findsToEntries, formatDate, newestFirst, unseenCount } from "./notebookLogic";
+import { findsToEntries, formatDate, newestFirst, notebookPhotos, unseenCount } from "./notebookLogic";
+import type { HeritagePhoto } from "../heritagePhoto";
+
+describe("notebook photos", () => {
+  const wiki: HeritagePhoto = { source: "wikipedia", url: "wiki", thumbnail: "wiki.jpg", title: "Main photo" };
+  const archive: HeritagePhoto = { source: "pastvu", url: "pastvu", thumbnail: "pastvu.jpg", title: "Archive photo" };
+
+  it("reserves the Wikipedia image for the first page without duplicating it in the gallery", () => {
+    expect(notebookPhotos([archive, wiki])).toEqual({ cover: wiki, gallery: [archive] });
+    expect(notebookPhotos([wiki]).gallery).toEqual([]);
+  });
+
+  it("keeps all saved photos in the gallery when a Wikipedia preview is unavailable", () => {
+    const link = { ...wiki, thumbnail: "" };
+    expect(notebookPhotos([link, archive])).toEqual({ cover: undefined, gallery: [link, archive] });
+  });
+});
 
 describe("newestFirst", () => {
   it("sorts by time descending without mutating, later items first on ties", () => {

@@ -242,6 +242,13 @@ button.link:focus-visible {
   box-shadow: var(--shadow-hard-sm);
   font-size: 12px;
 }
+.road-label.is-bad, .road-label.is-pending {
+  white-space: pre-line;
+  max-width: min(280px, 72vw);
+  border-inline-start-width: 3px;
+}
+.road-label.is-bad { border-inline-start-color: var(--bad); }
+.road-label.is-pending { border-inline-start-color: var(--warn); }
 
 
 

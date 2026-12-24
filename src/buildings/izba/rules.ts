@@ -5,6 +5,7 @@ export const izba: BuildingRules = {
   id: "izba",
   name: L("Дом", "House"),
   zone: "res",
+  interior: "dwelling",
   group: null,
   lot: { w: 2, d: 3 },
   size: { along: 8, deep: 9, height: 5 },

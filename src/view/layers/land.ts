@@ -1,10 +1,11 @@
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import type { Feature, FeatureCollection, GeoJsonProperties } from "geojson";
+import { unit } from "../../map/life";
 import { isCleared } from "../../sim/clearing";
 import { fieldCentroid } from "../../sim/fields";
 import type { ClientState } from "../../sim/types";
 import { pointInPolygon } from "../../sim/zones";
-import { frame, state, zones } from "../../simClient";
+import { frame, state } from "../../simClient";
 import type { Frame } from "../../world/frame";
 import { fieldDraft, selectedBuilding, selectedClearing } from "../selection";
 import { tool } from "../../map/tools";
@@ -23,10 +24,33 @@ const closed = (pts: [number, number][], f: Frame): [number, number][] => {
   return [...ring, ring[0]];
 };
 
-export const fields: ReadonlySignal<FeatureCollection> = computed(() => {
-  const z = zones.value;
+// Burn marks share the terrain overlay. Rebuild only on changes to the scar
+// or a recovery stage, never on a change of flame intensity or a camera move.
+const scarKey = computed(() => {
+  let key = "";
+  for (const p of state.value?.fieldPatches ?? []) {
+    if (p.burned) key += `${p.x},${p.y},${Math.floor(p.progress * 5)};`;
+  }
+  return key;
+});
+export const fireScars: ReadonlySignal<FeatureCollection> = computed(() => {
   const f = frame.value;
-  return z && f ? collection(z.fields.map((fl) => polygon(closed(fl.pts, f), { id: fl.id }))) : EMPTY;
+  if (!f || !scarKey.value) return EMPTY;
+  const marks: Feature[] = [];
+  for (const p of state.peek()?.fieldPatches ?? []) {
+    if (!p.burned) continue;
+    const ring: [number, number][] = [];
+    const seed = Math.imul(p.x, 73856093) ^ p.y;
+    const x = p.x + (unit(seed, 12) - 0.5) * p.r;
+    const y = p.y + (unit(seed, 13) - 0.5) * p.r;
+    for (let j = 0; j < 9; j++) {
+      const a = (j + unit(seed, 10)) * Math.PI * 2 / 9;
+      const r = p.r * (1.32 + 1.0 * unit(seed, j));
+      ring.push([x + Math.cos(a) * r, y + Math.sin(a) * r]);
+    }
+    marks.push(polygon(closed(ring, f), { ash: (0.28 + unit(seed, 11) * 0.20) * (1 - p.progress) }));
+  }
+  return collection(marks);
 });
 
 // Clearings (`done`: cleared, drawn as meadow; otherwise an outline) and the percent labels of unfinished ones.

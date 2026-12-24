@@ -3,11 +3,12 @@ import { selectedBuilding, selectedClearing } from "../view/selection";
 import { selectedSite } from "../map/heritageSpots";
 import { tool } from "../map/tools";
 import { cancelUiState } from "./inputModel";
+import { fpActive } from "./firstPersonStore";
 
 // The right-hand slot holds one panel at a time: the inspector of the selected
 // building or clearing, the town panel, the notebook, the science panel, the museum, the market, the town hall or an old
-// building to restore.
-export type RightPanel = "inspector" | "town" | "notebook" | "tech" | "museum" | "market" | "townhall" | "heritage";
+// building to restore. The top-bar menu also owns this slot while open.
+export type RightPanel = "inspector" | "town" | "notebook" | "tech" | "museum" | "market" | "townhall" | "heritage" | "menu";
 
 export const rightPanel = signal<RightPanel | null>(null);
 
@@ -51,7 +52,7 @@ effect(() => {
 // An open dialog owns Escape and is left to the dialog component.
 if (typeof window !== "undefined") {
   window.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (fpActive.peek() || e.key !== "Escape" || e.defaultPrevented) return;
     const next = cancelUiState(
       {
         tool: tool.peek(),

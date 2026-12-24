@@ -8,7 +8,7 @@ import { TOWN_COLORS } from "../../ui/palette";
 function well(c: Ctx): void {
   const r = clamp(Math.min(c.hl, c.hw) * 0.55, 0.45, 0.8);
   const stone = pick(c, TOWN_COLORS.stone), wood = pick(c, TOWN_COLORS.planks);
-  revolve(c.mesh, 0, 0, 0, [[r, 0], [r, 0.8], [r * 0.8, 0.8]], stone, 12);
+  revolve(c.mesh, 0, 0, 0, [[r, 0], [r, 0.8], [r * 0.8, 0.8], [r * 0.8, 0.6]], stone, 12);
   revolve(c.mesh, 0, 0, 0.6, [[r * 0.8, 0], [0, 0]], pick(c, TOWN_COLORS.water), 12);
   prism(c.mesh, rect(-r - 0.1, -0.05, r + 0.1, 0.05), 1.6, 1.7, wood, wood); // the windlass
   const hl = r + 0.4, hw = 0.6, eaves = 2;
@@ -19,4 +19,4 @@ function well(c: Ctx): void {
   if (tris) roofSurface(c.mesh, tris, eaves, roof, pick(c, TOWN_COLORS.shingle), ROOF_FAC);
 }
 
-export const wellModel: TownModel = { build: well };
+export const wellModel: TownModel = { build: well, seat: "piles" };

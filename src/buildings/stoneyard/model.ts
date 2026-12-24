@@ -11,7 +11,7 @@ function stoneYard(c: Ctx): void {
   const { L, D } = F;
   const stone = pick(c, TOWN_COLORS.stone), wood = pick(c, TOWN_COLORS.planks);
   const floor = shade(stone, 1.15), wc = shade(stone, 0.95);
-  prism(c.mesh, c.uv, 0, 0.05, floor, floor);
+  prism(c.mesh, c.uv, 0, 0.05, floor, floor, PATTERN.masonry);
   // the wall: both sides and the back, the street side with a gate between two piers
   const e = L / 2 - 0.15, t = 0.45, wh = 0.85;
   const wall = (s0: number, s1: number, d0: number, d1: number, h = wh) => slabIn(c, F, s0, s1, d0, d1, 0, h, wc, shade(wc, 1.12), PATTERN.house);
@@ -70,4 +70,4 @@ function stoneYard(c: Ctx): void {
   for (const o of [-0.3, 0.3]) slabIn(c, F, cs + 1.85, cs + 1.95, cd + o - 0.05, cd + o + 0.05, 0, 0.5, wood, wood);
 }
 
-export const stoneyardModel: TownModel = { build: stoneYard };
+export const stoneyardModel: TownModel = { build: stoneYard, seat: "terrace" };

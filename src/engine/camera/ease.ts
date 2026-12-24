@@ -36,4 +36,11 @@ export function bezier(x1: number, y1: number, x2: number, y2: number): (t: numb
 }
 
 export const easeFly = bezier(0.25, 0.1, 0.25, 1);
+export const easeDescent = bezier(0.42, 0, 0.50, 1);
 export const easeOutCubic = (t: number): number => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
+
+// Keep the map readable from above, then reveal relief while there is still room below the camera.
+export function descentPitch(progress: number): number {
+  const k = Math.max(0, Math.min(1, (progress - 0.22) / 0.66));
+  return k * k * (3 - 2 * k);
+}

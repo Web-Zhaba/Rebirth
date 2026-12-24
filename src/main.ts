@@ -9,7 +9,7 @@ import { attachRoadTool } from "./map/roadTool";
 import { attachLandTool } from "./map/landTool";
 import { previewClock, previewNow, previewWeather } from "./map/seasonPreview";
 import * as simClient from "./simClient";
-import { city, frame, state, gameClock, gameMinPerSec, gameNow, lifeTrips, load, loaded, loadFailure, setSpeed, speed } from "./simClient";
+import { buildings, city, frame, state, gameClock, gameMinPerSec, gameNow, lifeTrips, load, loaded, loadFailure, roads, setSpeed, speed } from "./simClient";
 import type { Speed } from "./sim/clock";
 import { platform } from "./platform";
 import { soundMutedByPlatform, soundPaused } from "./ui/sound";
@@ -18,12 +18,14 @@ import type { View } from "./view/view";
 import { TOWN_START_MPP } from "./view/scale";
 import { displayedRests } from "./view/workSpots";
 import { attachArticleMarkers } from "./view/layers/articleMarkers";
+import { attachNeighborMarkers } from "./view/layers/neighborMarkers";
 import { attachBadges } from "./view/layers/badges";
 import { attachBuildingPick } from "./view/layers/buildings";
 import { attachServiceReach } from "./view/layers/reach";
 import { attachSitePick } from "./view/layers/ruins";
 import { attachClearingPick } from "./view/layers/land";
 import { App } from "./ui/App";
+import { flyToTownLocation, openTownPlaces } from "./ui/TownPanel";
 import { followResidentById } from "./ui/follow";
 import { lang } from "./i18n";
 import { LANDMARK_LABELS } from "./ui/semanticModel";
@@ -86,7 +88,8 @@ const engineMount = await tryMountEngineView({
   weather: weatherNow,
   cloudSite,
   debug3dModels: import.meta.env.DEV && localStorage.getItem("debug3dModels") === "1",
-  life: { trips: lifeTrips, rests: displayedRests, gameMinutes: gameClock, gameMinPerSec, frame, onWalker: followResidentById },
+  life: { trips: lifeTrips, rests: displayedRests, gameMinutes: gameClock, gameMinPerSec, frame, roads, onWalker: followResidentById },
+  ...(import.meta.env.DEV && { fp: { frame, buildings, roads } }),
 });
 if (engineMount) start(engineMount.view);
 // Without the engine the page explains why; the portal still has to drop its loader to show that.
@@ -99,6 +102,10 @@ function start(view: View): void {
   attachBuildingPick(view);
   attachBadges(view); // HTML badges above the buildings that need a look
   attachArticleMarkers(view); // the notebook's Wikipedia entries where they belong
+  attachNeighborMarkers(view, (neighbor) => {
+    flyToTownLocation(view, neighbor.lng, neighbor.lat);
+    openTownPlaces();
+  });
   attachServiceReach(); // what a service reaches, and its coverage overlay while one is selected
   attachRoadTool(view);
   attachLandTool(view);

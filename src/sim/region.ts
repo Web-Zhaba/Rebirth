@@ -1,0 +1,73 @@
+import type { Form } from "./government";
+import { nextRandom } from "./rng";
+import { SPECIALTIES, startNeighborEconomy, type NeighborEconomy } from "./neighborEconomy";
+import type { City } from "./types";
+
+export interface Neighbor {
+  id: string;
+  name: [ru: string, en: string];
+  lng: number;
+  lat: number;
+  population: number;
+  form: Form;
+  economy?: NeighborEconomy;
+  mapped?: true; // the real place's OpenStreetMap name and coordinates
+}
+
+export interface RegionalLink {
+  from: string;
+  to: string;
+  level: "path" | "dirt" | "stone";
+  sections: { bridge: boolean; points: [lng: number, lat: number][] }[];
+}
+
+export interface Region {
+  neighbors: Neighbor[];
+  links?: RegionalLink[]; // map-only intersettlement roads; not part of the player's RoadGraph
+  origin?: [lng: number, lat: number]; // player city's geographic anchor for the local road graph
+}
+
+export type RegionOrigin = Pick<City, "lng" | "lat" | "foundedAt">;
+export type RegionSurvey = (origin: RegionOrigin, existing?: Region) => Promise<Region>;
+
+export const REGION_LIMIT = 64;
+export const REGION_LAT_LIMIT = 85;
+const EARTH_KM = 6371;
+const RAD = Math.PI / 180;
+const NEIGHBORS = [
+  { name: ["Берёзовый Лог", "Birch Hollow"], form: "monarchy", population: 28 },
+  { name: ["Старый Перевоз", "Old Crossing"], form: "republic", population: 90 },
+  { name: ["Вольные Холмы", "Free Hills"], form: "republic", population: 180 },
+] satisfies Pick<Neighbor, "name" | "form" | "population">[];
+
+function destination(lng: number, lat: number, heading: number, km: number): [lng: number, lat: number] {
+  const phi = lat * RAD;
+  const arc = km / EARTH_KM;
+  const sin = Math.sin(phi) * Math.cos(arc) + Math.cos(phi) * Math.sin(arc) * Math.cos(heading);
+  const outLat = Math.asin(Math.max(-1, Math.min(1, sin)));
+  const outLng = lng + Math.atan2(Math.sin(heading) * Math.sin(arc) * Math.cos(phi), Math.cos(arc) - Math.sin(phi) * Math.sin(outLat)) / RAD;
+  return [((outLng + 540) % 360) - 180, outLat / RAD];
+}
+
+// Regional identity uses its own seed and geographic coordinates, not the home city's frame or simulation RNG.
+export async function makeRegion(origin: RegionOrigin, isLand: (lng: number, lat: number) => boolean | Promise<boolean>): Promise<Region> {
+  const [offset] = nextRandom((Math.floor(origin.foundedAt) ^ 0x72656769) >>> 0);
+  // Probe nearest first, with just enough concurrent samples to fill the remaining slots.
+  // Data loss among these candidates is not water: reject rather than save an inaccurate region.
+  const distances = [8, 10, 12, 14, 17, 20, 23, 26, 29];
+  const neighbors: Neighbor[] = [];
+  for (let first = 0; first < distances.length && neighbors.length < NEIGHBORS.length;) {
+    const sites = distances.slice(first, first + NEIGHBORS.length - neighbors.length)
+      .map((km, j) => destination(origin.lng, origin.lat, offset * Math.PI * 2 + (first + j) * 2.4, km));
+    const usable = await Promise.all(sites.map(async ([lng, lat]) => Math.abs(lat) < REGION_LAT_LIMIT && isLand(lng, lat)));
+    for (const [j, [lng, lat]] of sites.entries()) {
+      if (!usable[j]) continue;
+      const profile = NEIGHBORS[neighbors.length];
+      const neighbor: Neighbor = { ...profile, name: [...profile.name], id: `neighbor-${first + j + 1}`, lng, lat };
+      neighbor.economy = startNeighborEconomy(neighbor, SPECIALTIES[neighbors.length]);
+      neighbors.push(neighbor);
+    }
+    first += sites.length;
+  }
+  return { neighbors, ...(neighbors.length > 0 && { origin: [origin.lng, origin.lat] }) };
+}

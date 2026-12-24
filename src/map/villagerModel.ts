@@ -8,8 +8,8 @@ import { rgb, rng, type RGB } from "./modelGeometry";
 // what writeVillager() writes. Pure maths. Units: metres of the figure, feet on y = 0, facing +z.
 
 export type Vec3 = [number, number, number];
-export type Action = "idle" | "walk" | "work" | "carry" | "sleep";
-export const ACTIONS: readonly Action[] = ["idle", "walk", "work", "carry", "sleep"];
+export type Action = "idle" | "walk" | "work" | "carry" | "sleep" | "row" | "pull";
+export const ACTIONS: readonly Action[] = ["idle", "walk", "work", "carry", "sleep", "row", "pull"];
 export type Sex = "m" | "f";
 export type HairStyle = "bald" | "cap" | "long" | "bun";
 export type Hat = "none" | "brim" | "cloth" | "scarf"; // a brimmed straw hat, a cloth cap, a headscarf
@@ -58,7 +58,9 @@ const WAIST = 0.8; // trousers below, shirt above: a straight belt line
 const SHOULDER_Y = 1.3;
 const SHOULDER_X = BODY_R + 0.035;
 const NECK_TOP = 1.5;
-const HEAD_Y = 1.6;
+export const HEAD_Y = 1.6;
+export const FP_EYE_Y = 1.56;
+export const FP_EYE_FORWARD = 0.09;
 const ARM_LEN = 0.36; // shoulder to the hand's centre
 const HIP_X = 0.1;
 const ANKLE_Y = 0.07;
@@ -399,6 +401,21 @@ export function poseOf(rig: Rig, action: Action, time: number): Affine[] {
       bob = 0;
       lying = true;
       break;
+    case "row": {
+      // Feet remain planted on the boat floorboard; arms pull rhythmically on the oars.
+      const pull = Math.sin(time * 2.6);
+      head = rotX(0.08 + 0.06 * pull);
+      arms = [mul(rotX(-0.95 + 0.35 * pull), rotZ(0.18)), mul(rotX(-0.95 + 0.35 * pull), rotZ(-0.18))];
+      bob = 0;
+      break;
+    }
+    case "pull":
+      // Striding forward while reaching both hands back to hold a cart's front crossbar.
+      feet = [stride(w), stride(w + Math.PI)];
+      head = rotX(0.08);
+      arms = [rotX(0.6), rotX(0.6)];
+      bob += walkBob;
+      break;
   }
 
   const b: Vec3 = [0, bob, 0];
@@ -419,6 +436,138 @@ export function poseOf(rig: Rig, action: Action, time: number): Affine[] {
   return parts.map((p) => compose(down, p));
 }
 
+export type BucketStage = "fill" | "carry" | "throw" | "return";
+
+const ease = (lo: number, hi: number, t: number) => {
+  const u = Math.max(0, Math.min(1, (t - lo) / (hi - lo)));
+  return u * u * (3 - 2 * u);
+};
+
+// A bucket swings around the midpoint of the two hands. The shoulder rig
+// bends with the upper body, keeping both hands on the rim through the cast.
+function bucketGesture(stage: BucketStage, p: number, bob: number) {
+  const dip = stage === "fill" ? ease(0, 0.33, p) - ease(0.47, 0.84, p) : 0;
+  const windup = stage === "throw" ? ease(0, 0.18, p) - ease(0.18, 0.37, p) : 0;
+  const cast = stage === "throw" ? ease(0.19, 0.42, p) - ease(0.53, 0.84, p) : 0;
+  const tilt = stage === "throw" ? ease(0.31, 0.49, p) - ease(0.62, 0.82, p) : 0;
+  const empty = stage === "return" ? 1 : stage === "fill" ? 1 - ease(0, 0.3, p)
+    : stage === "throw" ? ease(0.65, 0.86, p) : 0;
+  const lean = 0.72 * dip + 0.26 * cast - 0.14 * windup;
+  const body = turned(rotX(lean), [0, WAIST, 0], [0, bob, 0]);
+  const arm = -1.2 + 0.18 * empty + 0.38 * windup - 1.29 * cast;
+  const tiltAngle = -0.56 * dip - 0.15 * windup + 1.32 * tilt + 0.12 * empty;
+  const reach = ARM_LEN * Math.cos(0.26);
+  const hands: Vec3 = [0, SHOULDER_Y - reach * Math.cos(arm), -reach * Math.sin(arm)];
+  const centre: Vec3 = [0, 1.15, 0.33];
+  const bucket = compose(body, turned(rotX(tiltAngle - lean), centre, [0, hands[1] - centre[1], hands[2] - centre[2]]));
+  return { body, arm, bucket, lean };
+}
+
+// The last transform is the pail. orient() rotates it together with the rig;
+// writeVillager() visits only the original eight body parts.
+export function bucketPose(rig: Rig, stage: BucketStage, progress: number, time: number): Affine[] {
+  const walking = stage === "carry" || stage === "return";
+  const parts = poseOf(rig, walking ? "carry" : "idle", walking ? time : 0);
+  const { body, arm, bucket, lean } = bucketGesture(stage, progress, parts[PART.torso].t[1]);
+  parts[PART.torso] = body;
+  parts[PART.head] = compose(body, turned(rotX(-0.45 * lean), HEAD_PIVOT, ZERO));
+  parts[PART.armL] = compose(body, turned(mul(rotX(arm), rotZ(0.26)), ARM_PIVOT[0], ZERO));
+  parts[PART.armR] = compose(body, turned(mul(rotX(arm), rotZ(-0.26)), ARM_PIVOT[1], ZERO));
+  parts.push(bucket);
+  return parts;
+}
+
+function lip(transform: Affine): Vec3 {
+  const p = apply(transform.m, [0, 1.29, 0.48]);
+  return [p[0] + transform.t[0], p[1] + transform.t[1], p[2] + transform.t[2]];
+}
+const castLip = lip(bucketGesture("throw", 0.46, 0).bucket);
+
+export function bucketLip(transform: Affine, at: Vec3, scale: number): Vec3 {
+  const p = lip(transform);
+  return [at[0] + scale * p[0], at[1] + scale * p[1], at[2] + scale * p[2]];
+}
+
+export function bucketRelease(at: Vec3, dir: [number, number], scale: number): Vec3 {
+  return [at[0] + scale * dir[0] * castLip[2], at[1] + scale * dir[1] * castLip[2], at[2] + scale * castLip[1]];
+}
+
+export interface FirstPersonBodyInput {
+  time: number;
+  walkPhase: number;
+  moving: boolean;
+  sprinting: boolean;
+  forwardDir: number; // -1..1
+  strafeDir: number; // -1..1
+  working: boolean;
+  workPhase: number;
+}
+
+export function firstPersonEyeOffset(scale: number, elevationDeg: number): { forward: number; height: number } {
+  const downRad = (Math.max(0, -elevationDeg) * Math.PI) / 180;
+  return {
+    forward: (FP_EYE_FORWARD + 0.05 * Math.sin(downRad)) * scale,
+    height: (FP_EYE_Y - 0.035 * (1 - Math.cos(downRad))) * scale,
+  };
+}
+
+// First-person body pose in figure metres: head stays neutral (skipped on draw), legs stride cleanly with walkPhase,
+// and arms/hands bias slightly forward so shoulders, torso, arms, legs, and feet read naturally when looking down.
+export function firstPersonPose(_rig: Rig, input: FirstPersonBodyInput): Affine[] {
+  const breath = 0.005 * Math.sin((2 * Math.PI * input.time) / 3);
+  const walkBob = input.moving ? (0.012 * (1 - Math.cos(2 * input.walkPhase))) / 2 : 0;
+  const bob = breath + walkBob;
+  const dir = input.forwardDir < -0.1 ? -1 : 1;
+  const strideLen = input.sprinting ? 0.23 : 0.18;
+  const liftH = input.sprinting ? 0.065 : 0.05;
+
+  let feet: [Vec3, Vec3] = [ZERO, ZERO];
+  if (input.moving) {
+    const s0 = Math.sin(input.walkPhase);
+    const c0 = Math.cos(input.walkPhase);
+    const s1 = Math.sin(input.walkPhase + Math.PI);
+    const c1 = Math.cos(input.walkPhase + Math.PI);
+    const latAmp = 0.045 * input.strafeDir;
+    feet = [
+      [latAmp * s0, liftH * Math.max(0, c0), dir * strideLen * s0],
+      [latAmp * s1, liftH * Math.max(0, c1), dir * strideLen * s1],
+    ];
+  }
+
+  let arms: [Mat, Mat];
+  let armOffset: Vec3;
+  if (input.working) {
+    const swing = -1.55 + 0.45 * Math.sin(input.workPhase);
+    arms = [mul(rotZ(0.14), rotX(swing)), mul(rotZ(-0.14), rotX(swing))];
+    armOffset = [0, bob + 0.04, 0.08];
+  } else if (input.sprinting) {
+    const sw = Math.sin(input.walkPhase);
+    arms = [mul(rotZ(0.12), rotX(-0.85 + 0.65 * sw)), mul(rotZ(-0.12), rotX(-0.85 - 0.65 * sw))];
+    armOffset = [0, bob + 0.04, 0.07];
+  } else if (input.moving) {
+    const sw = Math.sin(input.walkPhase);
+    arms = [mul(rotZ(0.06), rotX(-0.35 + 0.65 * sw)), mul(rotZ(-0.06), rotX(-0.35 - 0.65 * sw))];
+    armOffset = [0, bob + 0.02, 0.04];
+  } else {
+    const sway = 0.05 + 0.025 * Math.sin(1.2 * input.time);
+    arms = [mul(rotZ(sway), rotX(-0.35)), mul(rotZ(-sway), rotX(-0.35))];
+    armOffset = [0, bob, 0.03];
+  }
+
+  const b: Vec3 = [0, bob, 0];
+  const legAngle = (fz: number) => -Math.asin(Math.max(-0.95, Math.min(0.95, fz / (HIP_Y - ANKLE_Y))));
+  return [
+    turned(I3, HEAD_PIVOT, b),
+    turned(I3, ZERO, b),
+    turned(arms[0], ARM_PIVOT[0], armOffset),
+    turned(arms[1], ARM_PIVOT[1], armOffset),
+    turned(I3, ZERO, feet[0]),
+    turned(I3, ZERO, feet[1]),
+    turned(rotX(legAngle(feet[0][2])), HIP_PIVOT[0], b),
+    turned(rotX(legAngle(feet[1][2])), HIP_PIVOT[1], b),
+  ];
+}
+
 // The pose turned into the town's east/north/up frame: the figure stands up along z and faces the horizontal direction
 // (dx, dy), a unit vector. Poses, and so their vertices, are in the figure's own frame (y up, facing +z) otherwise.
 export function orient(pose: Affine[], dx: number, dy: number): Affine[] {
@@ -427,11 +576,12 @@ export function orient(pose: Affine[], dx: number, dy: number): Affine[] {
 }
 
 // Writes the figure's vertices at `origin` (metres) into `out` from float index `at`. Returns the next index.
-export function writeVillager(rig: Rig, pose: Affine[], origin: Vec3, out: Float32Array, at: number): number {
+export function writeVillager(rig: Rig, pose: Affine[], origin: Vec3, out: Float32Array, at: number, skipParts = 0): number {
   const s = rig.look.scale;
   const d = rig.data;
   let o = at;
   for (let k = 0; k < rig.parts.length; k++) {
+    if ((skipParts & (1 << k)) !== 0) continue;
     const { m, t } = pose[k];
     const { start, count } = rig.parts[k];
     for (let i = start * 9, end = (start + count) * 9; i < end; i += 9) {

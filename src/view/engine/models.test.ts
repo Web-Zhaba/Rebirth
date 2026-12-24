@@ -13,17 +13,24 @@ import { attachModels } from "./models";
 
 vi.mock("../../simClient", async () => {
   const { signal } = await import("@preact/signals");
-  return { frame: signal(null), lifeRests: signal([]) };
+  return { frame: signal(null), lifeRests: signal([]), state: signal(null), fpView: signal(null) };
 });
 vi.mock("../layers/buildings", async () => ({ buildingItems: (await import("@preact/signals")).signal([]) }));
+vi.mock("../layers/fieldModels", async () => {
+  const { signal } = await import("@preact/signals");
+  return { fieldModelItems: () => signal([]) };
+});
+vi.mock("../layers/fieldPatches", async () => ({ fieldPatchItems: (await import("@preact/signals")).signal([]) }));
 vi.mock("../layers/roads", async () => ({ roadItems: (await import("@preact/signals")).signal([]) }));
 vi.mock("../layers/ruins", async () => ({ ruinWallPieces: (await import("@preact/signals")).signal([]) }));
 vi.mock("../../engine/scene/townMesh", () => ({
   TOWN_VERTEX_FLOATS: 15,
+  FOOT_VERTEX_FLOATS: 6,
   TownMesh: class {
     setOrigin() {}
     setRoads = vi.fn();
     setBuildings = vi.fn();
+    patchBuilding = vi.fn();
     toLocal = () => [0, 0, 1];
   },
 }));
@@ -33,6 +40,7 @@ it("uploads only the changed model group and rebuilds both after the origin chan
   let draw!: (now: number) => void;
   const engine = {
     frameU: {},
+    state: { distance: 83 },
     drawables: [],
     terrain: { pages: { hold() {}, release() {}, has: () => true } },
     groundAt: () => 0,
@@ -90,6 +98,39 @@ it("uploads only the changed model group and rebuilds both after the origin chan
   expect(second.work?.at).not.toEqual(working.at);
   expect(overflow.work?.at).toEqual(work.at);
   expect(standAt(first, [], 1200)).toMatchObject({ at: base.home, working: false });
+
+  // A new burn changes only the material lane of the affected pack, including
+  // a restored building. No re-upload of neighbours or loss of facade codes.
+  const town = { ...house, progress: 1 };
+  const old: ModelItem = { ...town, id: 8, style: "heritage", kind: "house", ring: [[12, 4], [20, 4], [20, 12], [12, 12]] };
+  buildings.value = [town, old];
+  draw(7);
+  const uploads = vi.mocked(mesh.setBuildings).mock.calls;
+  const before = uploads.length;
+  const original = uploads.at(-1)![0].vertices;
+  buildings.value = [town, { ...old, damage: 166 }];
+  draw(8);
+  expect(mesh.setBuildings).toHaveBeenCalledTimes(before);
+  expect(mesh.patchBuilding).toHaveBeenCalledTimes(1);
+  const [offset, data] = vi.mocked(mesh.patchBuilding).mock.calls[0];
+  expect(offset).toBeGreaterThan(0);
+  expect(offset + data.byteLength).toBe(original.byteLength);
+  const start = offset / Float32Array.BYTES_PER_ELEMENT;
+  for (let j = 12; j < data.length; j += 15) {
+    expect(data[j]).toBe(original[start + j] + (166 << 6));
+  }
+  buildings.value = [town, { ...old, damage: 166 }];
+  draw(9);
+  expect(mesh.patchBuilding).toHaveBeenCalledTimes(1);
+  buildings.value = [town, old];
+  draw(10);
+  expect(mesh.patchBuilding).toHaveBeenCalledTimes(2);
+  expect(data).toEqual(original.slice(start));
+  buildings.value = [{ ...town, damage: 32 }, old];
+  draw(11);
+  expect(mesh.patchBuilding).toHaveBeenCalledTimes(3);
+  expect(vi.mocked(mesh.patchBuilding).mock.calls[2][0]).toBe(0);
+  expect(mesh.setBuildings).toHaveBeenCalledTimes(before);
 
   origin.value = makeFrame(55, 31);
   expect(displayedRests.peek()).toBe(lifeRests.peek());

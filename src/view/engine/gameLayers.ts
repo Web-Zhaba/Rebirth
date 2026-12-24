@@ -1,7 +1,6 @@
 import { computed, effect, type ReadonlySignal } from "@preact/signals";
 import type { FeatureCollection } from "geojson";
 import type { Engine } from "../../engine/engine";
-import { OVERLAY_PATTERN } from "../../engine/overlay/geometry";
 import type { OverlayLayer } from "../../engine/overlay/overlayRaster";
 import { TRAFFIC_STOPS } from "../../map/tools";
 import { C } from "../../world/biome";
@@ -12,8 +11,9 @@ import { serviceReach } from "../layers/reach";
 import { ruinFloors, ruinGhosts, ruinHints, ruinStreets, ruinTraces, ruinTyped, ruinWalls } from "../layers/ruins";
 import { roadTraffic } from "../layers/traffic";
 import { roadLines } from "../layers/roads";
+import { regionalRoadLines } from "../layers/regionalRoads";
 import { ruinsAutoShown, ruinsShown } from "../ruinsShown";
-import { clearings, fieldDraftPoints, fieldDraftShape, fields } from "../layers/land";
+import { clearings, fireScars, fieldDraftPoints, fieldDraftShape } from "../layers/land";
 import { mppAtZoom } from "../view";
 import { TOOL_OVERLAYS } from "./overlayStyles";
 
@@ -42,9 +42,6 @@ function trafficRamp(n: number): { color: string; width: number } {
 const is = (state: string) => (p: P) => p.state === state;
 
 const z = mppAtZoom;
-// The hatches of the old fill-pattern images (map/patterns.ts): ink at 55 %, residential dots, craft diagonals, trade
-// cross-hatch (the fallback, as in the old match expression), field furrows.
-const PATTERN_INK = 0.55;
 const ruinState = (p: P) => String(p.s ?? "");
 
 export const GAME_LAYERS: OverlayLayer[] = [
@@ -76,17 +73,18 @@ export const GAME_LAYERS: OverlayLayer[] = [
     },
   },
   { source: "ruins-hints", maxMpp: z(14), style: { kind: "circle", radiusPx: 4, color: PALETTE.pencilFaint, opacity: 0.35, strokeColor: PALETTE.pencilFaint, strokeWidthPx: 1, strokeOpacity: 0.5 } },
+  { source: "fire-scars", style: { kind: "fill", color: "#332722", opacity: p => Number(p.ash) } },
   { source: "clearings", style: { kind: "fill", color: C.meadow, filter: (p) => p.done === true } },
   { source: "clearings", style: { kind: "line", color: PALETTE.pencil, widthPx: 2, dash: [2, 1.5], filter: (p) => p.done !== true } },
-  { source: "fields", style: { kind: "fill", color: PALETTE.warnFill, opacity: 0.7 } },
-  { source: "fields", style: { kind: "fill", color: PALETTE.ink, opacity: PATTERN_INK, pattern: OVERLAY_PATTERN.field } },
-  { source: "fields", style: { kind: "line", color: PALETTE.warn, widthPx: 1.5 } },
   { source: "field-draft", style: { kind: "fill", color: (p) => (p.ok ? PALETTE.warnFill : PALETTE.badFill), opacity: 0.6 } },
   { source: "field-draft", style: { kind: "line", color: (p) => (p.ok ? PALETTE.warn : PALETTE.bad), widthPx: 2, dash: [2, 1.5] } },
   { source: "field-draft-pts", style: { kind: "circle", radiusPx: 4, color: PALETTE.paperRaised, strokeColor: PALETTE.ink, strokeWidthPx: 2 } },
   // The camp area roads must start from, until the first road is built.
   { source: "camp", maxMpp: mppAtZoom(14), style: { kind: "fill", color: PALETTE.warn, opacity: 0.12 } },
   { source: "camp", maxMpp: mppAtZoom(14), style: { kind: "line", color: PALETTE.warn, widthPx: 1.5, dash: [3, 2] } },
+  // Regional roads are a surveyed map layer. Only the player's separate roads can carry its trade.
+  { source: "regional-roads", maxMpp: 220, style: { kind: "line", color: "#4e3526", widthPx: (p) => p.bridge ? 5 : p.level === "stone" ? 5 : p.level === "dirt" ? 4 : 3, opacity: 0.86 } },
+  { source: "regional-roads", maxMpp: 220, style: { kind: "line", color: (p) => p.bridge ? "#fde1a1" : p.level === "stone" ? "#e4cbad" : p.level === "dirt" ? "#d3a872" : "#b79573", widthPx: (p) => p.bridge ? 3 : p.level === "stone" ? 3 : p.level === "dirt" ? 2 : 1, opacity: 0.95 } },
   // Roads under construction as lines; built ones are 3D ribbons only (models.ts).
   { source: "roads", style: { kind: "line", color: roadColour, widthM: width, widthPx: 1, opacity: (p) => (p.state === "active" ? 0.7 : 0.4), dash: [2, 2], filter: (p) => p.state === "active" || p.state === "waiting" } },
   { source: "roads", style: { kind: "line", color: PALETTE.bad, widthM: width, widthPx: 3, opacity: 0.8, dash: [2, 1.5], filter: is("cut") } },
@@ -113,10 +111,11 @@ const SOURCES: [string, ReadonlySignal<FeatureCollection>][] = [
   ["ruins-walls", shownRuins(ruinWalls)],
   ["ruins-ghosts", shownRuins(ruinGhosts)],
   ["ruins-hints", shownRuins(ruinHints)],
+  ["fire-scars", fireScars],
   ["clearings", clearings],
-  ["fields", fields],
   ["field-draft", fieldDraftShape],
   ["field-draft-pts", fieldDraftPoints],
+  ["regional-roads", regionalRoadLines],
   ["roads", roadLines],
   ["buildings", buildingShapes],
   ["camp", campArea],

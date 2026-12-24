@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFieldMesh, EDGE_CAP, furrowDirection, edgeDistance } from "./fieldMesh";
+import { buildFieldCrops, buildFieldMesh, CROP_EDGE_MARGIN, EDGE_CAP, edgeDistance, furrowDirection, MAX_FIELD_CROPS } from "./fieldMesh";
 import type { XY } from "./modelGeometry";
 
 const shoelace = (p: readonly XY[]) => {
@@ -61,5 +61,34 @@ describe("buildFieldMesh", () => {
     const m = buildFieldMesh(rect);
     expect(m.along[0]).toBeCloseTo(10);
     expect(m.along[1]).toBeCloseTo(110);
+  });
+});
+
+describe("buildFieldCrops", () => {
+  for (const [name, poly] of [["rectangle", rect], ["L shape", ell], ["tilted", tilted]] as const)
+    it(`${name}: stays inside polygon and clear of the headland margin`, () => {
+      const m = buildFieldMesh(poly);
+      const c = buildFieldCrops(poly, m.dir, m.along);
+      expect(c.uh.length).toBeGreaterThan(0);
+      expect(c.xy.length).toBe(c.uh.length * 2);
+      expect(c.seed.length).toBe(c.uh.length);
+      for (let i = 0; i < c.uh.length; i++) {
+        const x = c.xy[i * 2], y = c.xy[i * 2 + 1];
+        expect(inside(poly, x, y)).toBe(true);
+        expect(edgeDistance(poly, x, y)).toBeGreaterThanOrEqual(CROP_EDGE_MARGIN - 1e-3);
+        expect(c.uh[i]).toBeGreaterThanOrEqual(0);
+        expect(c.uh[i]).toBeLessThanOrEqual(1);
+        expect(c.seed[i]).toBeGreaterThanOrEqual(0);
+        expect(c.seed[i]).toBeLessThan(1);
+      }
+    });
+
+  it("caps large 20 ha fields at MAX_FIELD_CROPS", () => {
+    const big: XY[] = [[0, 0], [500, 0], [500, 400], [0, 400]];
+    const m = buildFieldMesh(big);
+    const c = buildFieldCrops(big, m.dir, m.along);
+    expect(c.uh.length).toBeGreaterThan(1000);
+    expect(c.uh.length).toBeLessThanOrEqual(MAX_FIELD_CROPS);
+    expect(c.scale).toBeGreaterThan(1);
   });
 });

@@ -1,6 +1,12 @@
 import { calendar } from "../sim/clock";
 import type { Finds, StoredArticle } from "../sim/types";
 import { L, plural } from "../i18n";
+import type { HeritagePhoto } from "../heritagePhoto";
+
+export function notebookPhotos(photos: readonly HeritagePhoto[] = []) {
+  const cover = photos.find(photo => photo.source === "wikipedia" && photo.thumbnail);
+  return { cover, gallery: cover ? photos.filter(photo => photo.url !== cover.url) : photos };
+}
 
 export interface Find {
   id: string;

@@ -42,7 +42,7 @@ const motion = stored("rebirth.motion");
 export const forest3dOn = forest.on;
 export const setForest3d = forest.set;
 
-// The 3D farm fields (view/engine/fields.ts); off, the fields are the overlay's fill and furrows.
+// The 3D standing crops on farm fields (view/engine/fields.ts); off, only the 3D furrows and fences draw.
 export const fields3dOn = fields.on;
 export const setFields3d = fields.set;
 

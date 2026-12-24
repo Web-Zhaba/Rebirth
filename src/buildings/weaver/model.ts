@@ -85,4 +85,4 @@ function weaver(c: Ctx): void {
   revolve(c.mesh, basket[0], basket[1], 0.3, [[0.25, 0], [0.12, 0.18], [0, 0.2]], pick(c, dyes), 8);
 }
 
-export const weaverModel: TownModel = { build: weaver };
+export const weaverModel: TownModel = { build: weaver, seat: "terrace" };

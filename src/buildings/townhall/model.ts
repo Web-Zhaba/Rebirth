@@ -74,7 +74,7 @@ function townHall(c: Ctx): void {
   const front = -1, back = 3, mid = (front + back) / 2;
   const tz = eaves + rise + 1.6, bz = tz + 2.1; // the shaft clears the ridge a little, the belfry is high enough to stand in
   slabIn(c, H, -tw, tw, front, back, 0, tz, wall, wall);
-  slabIn(c, H, -tw - 0.06, tw + 0.06, front - 0.06, back + 0.06, 0, 0.4, shade(stone, 1.1), shade(stone, 1.2));
+  slabIn(c, H, -tw - 0.06, tw + 0.06, front - 0.06, back + 0.06, 0, 0.4, shade(stone, 1.1), shade(stone, 1.2), PATTERN.masonry);
   slabIn(c, H, -tw - 0.15, tw + 0.15, front - 0.15, back + 0.15, tz, tz + 0.15, trim, shade(trim, 1.05));
   for (const s of [-1, 1])
     for (const d of [front + 0.3, back - 0.3]) slabIn(c, H, s * (tw - 0.2) - 0.12, s * (tw - 0.2) + 0.12, d - 0.12, d + 0.12, tz + 0.15, bz, wood, wood);
@@ -121,4 +121,4 @@ function townHall(c: Ctx): void {
   for (const [o, z] of [[-0.7, 1.35], [-0.2, 1.15], [0.3, 1.4], [0.7, 1.2]] as const) slabIn(c, Y, nb + o - 0.18, nb + o + 0.18, 1.0, 1.05, z, z + 0.4, trim, trim);
 }
 
-export const townhallModel: TownModel = { build: townHall };
+export const townhallModel: TownModel = { build: townHall, seat: "terrace" };

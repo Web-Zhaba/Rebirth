@@ -1,3 +1,4 @@
+import { L } from "../i18n";
 import { GOODS, WARES_SPLIT } from "./goods";
 import { LANDS } from "../world/landcover";
 import { BUILDINGS, FLOOR, homesOf, isPriority, JOB_KEYS, levelHeight, maxLevel, recipeOf, startLevel } from "./buildings";
@@ -18,10 +19,13 @@ import { emptyRoads, ROAD_KINDS } from "./roads";
 import { spreadStores, type Stores } from "./storage";
 import { strokeTemplate } from "./stroke";
 import { NO_ATTRACTION, type Attraction } from "./attraction";
-import { cleanOrder, isTradeOrder, STALL_NAME_MAX, type TradeSwap } from "./trade";
-import { YEAR_MIN } from "./time";
+import { cleanOrder, isTradeOrder, STALL_NAME_MAX, tradePair, type TradeSwap } from "./trade";
+import { DAY_MIN, YEAR_MIN } from "./time";
 import { isNum, isPoint, isRecord, nonNegInt, parseCity } from "./saveChecks";
-import { fromV3, oldTrade, savedBiome } from "./saveMigrations";
+import { fromV3, migrateFavorKind, migrateFavors, migrateLegacyForestry, migrateLegacyForestryAcc, oldTrade, savedBiome, savedRegion, savedDurability, savedForageUntil, savedFront, savedWildland, savedShelter, savedHunting, savedWildlifeTaken, savedWildlifeCombat } from "./saveMigrations";
+import { restoreWildlife } from "./wildlife";
+import { parseIncidents } from "./incidents";
+import { FP_COOLDOWN_KEYS, type FpCooldownKey, type FpCooldowns } from "./firstPerson";
 import type {
   Building,
   ChronicleEntry,
@@ -30,11 +34,14 @@ import type {
   DaySummary,
   EventKind,
   Field,
+  FieldPatch,
   FieldWork,
+  FirstPersonState,
   Household,
   Incoming,
   Needs,
   PeopleState,
+  PlayerFavor,
   ProdFlags,
   ProdState,
   Resident,
@@ -205,6 +212,11 @@ function parseBuildings(v: unknown, nextId: unknown): Record<number, Building> |
 
       streak: nonNegInt(raw.streak) ? raw.streak : 0,
     };
+    const durability = savedDurability(raw.durability, out[id]);
+    if (durability !== undefined) {
+      out[id].durability = durability;
+      if (isNum(raw.weathered) && raw.weathered > 0) out[id].weathered = Math.min(raw.weathered, 100 - durability);
+    }
     if (site) out[id].site = site;
     // Saves from before excavation: a dig site starts at its first radius.
     if (raw.template === DIG.template) out[id].radius = isNum(raw.radius) && raw.radius >= DIG.startRadius ? Math.min(DIG.maxRadius, raw.radius) : DIG.startRadius;
@@ -268,7 +280,7 @@ const EVENT_KINDS = ["birth", "death", "marriage", "arrival", "departure", "move
 const parsePos = (v: unknown): [number, number] | undefined => (Array.isArray(v) && v.length === 2 && isNum(v[0]) && isNum(v[1]) ? [v[0], v[1]] : undefined);
 
 // Structurally broken people data gives null (the caller starts over with founders). References to
-// buildings that do not exist are repaired instead: such households go back to tents, such workers
+// buildings that do not exist are repaired instead: such households need a shelter site, such workers
 // lose the job. Missing people data (older saves) also gives null.
 function parsePeople(sim: Record<string, unknown>, buildings: Record<number, Building>): PeopleState | null {
   const { residents: rawR, households: rawH } = sim;
@@ -339,7 +351,8 @@ function parsePeople(sim: Record<string, unknown>, buildings: Record<number, Bui
     const mood = isNum(h.mood) ? Math.min(100, Math.max(0, h.mood)) : MOOD_START;
     // Saves from before the flag: the founding households arrived at minute 0.
     const founder = typeof h.founder === "boolean" ? h.founder : h.arrived === 0;
-    households[id] = { id, last: h.last, home, members, arrived: h.arrived, founder, mood, ...(h.cold === true ? { cold: true as const } : {}), ...(isNum(h.served) && h.served >= 0 && h.served <= 1 ? { served: h.served } : {}) };
+    const shelter = home === null ? savedShelter(h.shelter) : undefined;
+    households[id] = { id, last: h.last, home, members, arrived: h.arrived, founder, mood, ...(shelter && { shelter }), ...(h.cold === true ? { cold: true as const } : {}), ...(isNum(h.served) && h.served >= 0 && h.served <= 1 ? { served: h.served } : {}) };
   }
   if (seen.size !== Object.keys(residents).length) return null; // a resident in no household
   // A house holds as many families as its level: one with more (saved before house levels) is raised to them, so no family is evicted.
@@ -458,7 +471,20 @@ function parseProd(v: unknown): ProdState {
   if (isRecord(o) && Number.isInteger(o.year)) out.orchard = { year: o.year as number, frost: num(o.frost, 0, 400, 0), stress: num(o.stress, 0, 400, 0), days: num(o.days, 0, 400, 0), hot: num(o.hot, 0, 400, 0) };
   // saves from before several trade orders carry one swap
   const swaps = (Array.isArray(v.trade) ? v.trade : [v.trade]).map(oldTrade).filter((t): t is TradeSwap => isRecord(t) && isTradeOrder(t) && isNum(t.gave) && isNum(t.got) && t.gave >= 0 && t.got >= 0);
-  if (swaps.length > 0) out.trade = swaps.map((t) => ({ give: t.give, get: t.get, gave: t.gave, got: t.got }));
+  if (swaps.length > 0) out.trade = swaps.map((t) => ({ give: t.give, get: t.get, gave: t.gave, got: t.got, ...(t.partnerId && { partnerId: t.partnerId }), ...(isNum(t.points) && t.points >= 0 && { points: t.points }) }));
+  if (isRecord(v.fieldWork)) {
+    const fieldWork: Record<number, { extract: number; tend: number }> = {};
+    for (const [k, raw] of Object.entries(v.fieldWork)) {
+      const id = Number(k);
+      if (!Number.isInteger(id) || id < 1 || !isRecord(raw)) continue;
+      if (!isNum(raw.extract) || !isNum(raw.tend) || raw.extract < 0 || raw.tend < 0) continue;
+      fieldWork[id] = { extract: raw.extract, tend: raw.tend };
+    }
+    if (Object.keys(fieldWork).length > 0) out.fieldWork = fieldWork;
+  } else if (isRecord(v.forestry)) {
+    const migrated = migrateLegacyForestryAcc(v.forestry);
+    if (Object.keys(migrated).length > 0) out.fieldWork = migrated;
+  }
   return out;
 }
 
@@ -481,8 +507,8 @@ function parseLevers(v: unknown): Levers {
   const orders = Array.isArray(v.trade) ? v.trade : v.trade ? [v.trade] : [];
   const pairs = new Set<string>();
   for (const o of orders.slice(0, MAX_TRADE_SLOTS).map(oldTrade)) {
-    if (!isTradeOrder(o) || pairs.has(`${o.give}>${o.get}`)) continue;
-    pairs.add(`${o.give}>${o.get}`);
+    if (!isTradeOrder(o) || pairs.has(tradePair(o))) continue;
+    pairs.add(tradePair(o));
     out.trade.push(cleanOrder(o));
   }
   if (Array.isArray(v.stallNames)) out.stallNames = v.stallNames.slice(0, MAX_TRADE_SLOTS).map((n) => (typeof n === "string" ? n.slice(0, STALL_NAME_MAX) : ""));
@@ -528,6 +554,37 @@ function parseClearings(v: unknown): Clearing[] {
   return out;
 }
 
+// Field-work patches (forestry coupes, fishing spots, ...); falls back to legacy `forestry` array when absent.
+function parseFieldPatches(rawPatches: unknown, legacyForestry: unknown): FieldPatch[] {
+  if (!Array.isArray(rawPatches)) return migrateLegacyForestry(legacyForestry);
+  const out: FieldPatch[] = [];
+  const seen = new Set<number>();
+  for (const p of rawPatches) {
+    if (!isRecord(p) || !Number.isInteger(p.id) || (p.id as number) < 1 || seen.has(p.id as number)) continue;
+    if (p.kind !== "forestry" && p.kind !== "fishing") continue;
+    if (!Number.isInteger(p.buildingId) || (p.buildingId as number) < (p.kind === "forestry" ? 0 : 1)) continue;
+    if (!isNum(p.x) || !isNum(p.y) || Math.abs(p.x) >= 1e6 || Math.abs(p.y) >= 1e6) continue;
+    if (!isNum(p.r) || p.r <= 0 || p.r > 50) continue;
+    if (p.phase !== "depleted" && p.phase !== "recovering") continue;
+    if (!isNum(p.progress) || p.progress < 0 || p.progress >= 1) continue;
+    if (!isNum(p.at)) continue;
+    seen.add(p.id as number);
+    out.push({
+      id: p.id as number,
+      kind: p.kind,
+      buildingId: p.buildingId as number,
+      x: p.x,
+      y: p.y,
+      r: p.r,
+      phase: p.phase,
+      progress: p.phase === "depleted" ? 0 : Math.max(0.05, p.progress),
+      at: p.at,
+      ...(p.kind === "forestry" && p.burned === true ? { burned: true as const } : {}),
+    });
+  }
+  return out;
+}
+
 // Families on their way: entries with a broken shape or without a finished house to come to are dropped.
 function parseIncoming(v: unknown, buildings: Record<number, Building>): Incoming[] {
   if (!Array.isArray(v)) return [];
@@ -545,7 +602,11 @@ const num = (v: unknown, lo: number, hi: number, d: number): number => (isNum(v)
 
 function parseDay(v: unknown, d: DayStats): DayStats {
   if (!isRecord(v)) return d;
-  return { min: num(v.min, -90, 70, d.min), max: num(v.max, -90, 70, d.max), rain: num(v.rain, 0, 1000, 0) };
+  return {
+    min: num(v.min, -90, 70, d.min), max: num(v.max, -90, 70, d.max), rain: num(v.rain, 0, 1000, 0),
+    ...(isNum(v.gust) && v.gust > 15 ? { gust: Math.min(v.gust, 100) } : {}),
+    ...(isNum(v.hazard) && v.hazard > 0 ? { hazard: Math.min(v.hazard, 13) } : {}),
+  };
 }
 
 function parseWeatherSite(v: unknown): WeatherSite | null {
@@ -554,17 +615,26 @@ function parseWeatherSite(v: unknown): WeatherSite | null {
 }
 
 // Saves from before the weather have none: the calm state (the handler gives the town a site on load).
-function parseWeather(v: unknown): WeatherState {
+function parseWeather(v: unknown, minute: number): WeatherState {
   const d = emptyWeather();
   if (!isRecord(v)) return d;
   const site = parseWeatherSite(v.site);
   if (!site) return d;
   const n = isRecord(v.now) ? v.now : {};
   const now: Weather = { temp: num(n.temp, -90, 70, d.now.temp), cloud: num(n.cloud, 0, 1, 0), precip: num(n.precip, 0, 200, 0), snow: n.snow === true, wind: num(n.wind, 0, 100, 0) };
+  const front = savedFront(v.front, minute);
+  const offer = v.dustOffer;
+  const soil = num(v.soil, 0, 1, d.soil);
   return {
     site,
     now,
-    soil: num(v.soil, 0, 1, d.soil),
+    soil,
+    surface: num(v.surface, 0, 1, soil),
+    front,
+    frontReady: isNum(v.frontReady) && v.frontReady > minute && v.frontReady <= minute + 2 * DAY_MIN ? v.frontReady : undefined,
+    dustOffer: isRecord(offer) && typeof offer.foundationId === "string" && isNum(offer.expiresAt) && offer.expiresAt > minute && offer.expiresAt <= minute + 2 * DAY_MIN
+      ? { foundationId: offer.foundationId, expiresAt: offer.expiresAt } : undefined,
+    ...parseIncidents(v, minute, front),
     snowpack: num(v.snowpack, 0, 20, 0),
     frozen: num(v.frozen, 0, 1, 0),
     ice: num(v.ice, 0, 1, 0),
@@ -582,7 +652,7 @@ function parseWeather(v: unknown): WeatherState {
 // reset the buildings only; a broken generator state or spawn clock is replaced by a default.
 // Saves without (or with broken) residents get the founders back.
 function parseGrowth(sim: Record<string, unknown>, city: City, gameMinutes: number) {
-  const g = emptyGrowth(seedOf(city.foundedAt), gameMinutes);
+  const g: ReturnType<typeof emptyGrowth> & { fp?: FirstPersonState } = emptyGrowth(seedOf(city.foundedAt), gameMinutes);
   if (sim.buildings !== undefined) {
     const b = parseBuildings(sim.buildings, sim.nextBuildingId);
     if (b) {
@@ -607,16 +677,123 @@ function parseGrowth(sim: Record<string, unknown>, city: City, gameMinutes: numb
   g.landValue = numRecord(sim.landValue);
   g.incoming = parseIncoming(sim.incoming, g.buildings);
   g.clearings = parseClearings(sim.clearings);
+  g.fieldPatches = parseFieldPatches(sim.fieldPatches, sim.forestry);
   g.attraction = parseAttraction(sim.attraction, g.attraction);
   g.chronicle = parseChronicle(sim.chronicle);
   g.summary = parseSummary(sim.summary);
   g.levers = parseLevers(sim.levers);
   g.finds = parseFinds(sim.finds);
   g.articles = parseArticles(sim.articles);
-  g.weather = parseWeather(sim.weather);
+  g.weather = parseWeather(sim.weather, gameMinutes);
+  const offer = g.weather.dustOffer;
+  if (offer && !g.finds.foundations.some((f) => f.ghost && f.id === offer.foundationId)) delete g.weather.dustOffer;
   g.gov = parseGov(sim.gov);
   g.history = g.gov ? parseHistory(sim.history) : [];
+  const fp = parseFirstPerson(sim.fp, g.residents);
+  if (fp) g.fp = fp;
   return g;
+}
+
+function parseFirstPerson(raw: unknown, residents: Record<number, Resident>): FirstPersonState | undefined {
+  if (!isRecord(raw) || !Number.isInteger(raw.residentId)) return undefined;
+  const residentId = raw.residentId as number;
+  if (!residents[residentId]) return undefined;
+  // The map is always the initial view on reload. Retain the outdoor threshold, not a position behind solid walls.
+  const room = isRecord(raw.interior) ? raw.interior : undefined;
+  const door = room && isPoint(room.outside) && room.outside.every(v => Math.abs(v) < 1e6) ? room.outside : null;
+  const x = door?.[0] ?? (isNum(raw.x) && Math.abs(raw.x) < 1e6 ? raw.x : 0);
+  const y = door?.[1] ?? (isNum(raw.y) && Math.abs(raw.y) < 1e6 ? raw.y : 0);
+  const angle = door && isNum(room?.outward) ? room.outward : raw.heading;
+  const heading = isNum(angle) ? ((angle % 360) + 360) % 360 : 0;
+  const relations: Record<number, number> = {};
+  if (isRecord(raw.relations)) {
+    for (const [k, v] of Object.entries(raw.relations)) {
+      const id = Number(k);
+      if (Number.isInteger(id) && residents[id] && isNum(v)) relations[id] = Math.min(100, Math.max(0, v));
+    }
+  }
+  const talkedToday: Record<number, number> = {};
+  if (isRecord(raw.talkedToday)) {
+    for (const [k, v] of Object.entries(raw.talkedToday)) {
+      const id = Number(k);
+      if (Number.isInteger(id) && residents[id] && nonNegInt(v)) talkedToday[id] = v;
+    }
+  }
+  const cheeredToday: Record<number, number> = {};
+  if (isRecord(raw.cheeredToday)) {
+    for (const [k, v] of Object.entries(raw.cheeredToday)) {
+      const id = Number(k);
+      if (Number.isInteger(id) && residents[id] && nonNegInt(v)) cheeredToday[id] = v;
+    }
+  }
+  const cooldowns: FpCooldowns = {};
+  if (isRecord(raw.cooldowns)) {
+    for (const key of FP_COOLDOWN_KEYS) {
+      const v = raw.cooldowns[key];
+      if (isNum(v) && v >= 0 && v < 1e12) cooldowns[key as FpCooldownKey] = v;
+    }
+  }
+  const favors: PlayerFavor[] = [];
+  let maxFavorId = 0;
+  const rawFavors = migrateFavors(raw);
+  const kinds = ["build", "food", "wood", "work", "tend"];
+  for (const rf of rawFavors) {
+    if (!isRecord(rf)) continue;
+    const fKind = migrateFavorKind(rf.kind);
+    if (
+      Number.isInteger(rf.fromId) &&
+      residents[rf.fromId as number] &&
+      typeof rf.fromName === "string" &&
+      typeof fKind === "string" &&
+      kinds.includes(fKind) &&
+      isNum(rf.goal) &&
+      rf.goal > 0 &&
+      isNum(rf.progress) &&
+      rf.progress >= 0 &&
+      typeof rf.text === "string"
+    ) {
+      const id = Number.isInteger(rf.id) && (rf.id as number) >= 1 ? (rf.id as number) : maxFavorId + 1;
+      maxFavorId = Math.max(maxFavorId, id);
+      const progress = Math.min(rf.goal, rf.progress);
+      const status = rf.status === "ready" || progress >= rf.goal - 1e-9 ? "ready" : "active";
+      const targetPos = isPoint(rf.targetPos) ? rf.targetPos : undefined;
+      const text = rf.text.slice(0, 200);
+      const what = typeof rf.what === "string" && rf.what.trim() ? rf.what.slice(0, 200) : text;
+      const where = typeof rf.where === "string" && rf.where.trim() ? rf.where.slice(0, 200) : L("В поселении", "In the settlement");
+      const fromRole = typeof rf.fromRole === "string" && rf.fromRole.trim() ? rf.fromRole.slice(0, 80) : L("Житель", "Resident");
+      favors.push({
+        id,
+        fromId: rf.fromId as number,
+        fromName: rf.fromName.slice(0, 80),
+        fromRole,
+        kind: fKind as PlayerFavor["kind"],
+        ...(Number.isInteger(rf.targetId) ? { targetId: rf.targetId as number } : {}),
+        ...(targetPos ? { targetPos } : {}),
+        goal: rf.goal,
+        progress,
+        status,
+        text,
+        what,
+        where,
+      });
+    }
+  }
+  const nextFavorId = Number.isInteger(raw.nextFavorId) && (raw.nextFavorId as number) > maxFavorId ? (raw.nextFavorId as number) : maxFavorId + 1;
+  return {
+    residentId,
+    active: false, // saves always reopen on the settlement map; avatar, friendships and favor persist
+    x,
+    y,
+    heading,
+    relations,
+    talkedToday,
+    cheeredToday,
+    cooldowns,
+    shiftsDone: nonNegInt(raw.shiftsDone) ? raw.shiftsDone : 0,
+    favorsDone: nonNegInt(raw.favorsDone) ? raw.favorsDone : 0,
+    favors,
+    nextFavorId,
+  };
 }
 
 function parseRoadHouses(raw: unknown, roads: RoadGraph): RoadHouses[] {
@@ -649,10 +826,16 @@ export function parseSave(value: unknown, now: number): SaveV4 | null {
   // the player back to founding). Saves from before strokes replaced the zones carry painted zones and a lastSpawn record:
   // both are left out, and the buildings the zones grew stay where they stand.
   const zones = parseZones(sim.zones) ?? emptyZones();
+  const wildland = savedWildland(sim.wildland);
+  const region = savedRegion(sim.region, city);
+  const forageUntil = savedForageUntil(sim.forageUntil, sim.gameMinutes);
   const growth = parseGrowth(sim, city, sim.gameMinutes);
+  const wildlife = wildland && restoreWildlife(sim.wildlife);
+  const wildlifeTaken = wildland && savedWildlifeTaken(sim.wildlifeTaken, sim.gameMinutes);
+  const hunting = wildland && savedHunting(sim.hunting, growth, sim.gameMinutes);
   growth.prod.fields = pruneFieldWork(zones.fields, growth.prod.fields);
   // A save without progress is an existing town: it gets the techs its old goals and buildings prove, silently.
   growth.progress = parseProgress(sim.progress) ?? migrateProgress(growth, sim.goals);
   const roadHouses = parseRoadHouses(v.roadHouses, roads);
-  return { version: 4, city, sim: { realTime: Math.min(sim.realTime, now), gameMinutes: sim.gameMinutes, roads, zones, ...growth }, ...(roadHouses.length ? { roadHouses } : {}) };
+  return { version: 4, city, sim: { realTime: Math.min(sim.realTime, now), gameMinutes: sim.gameMinutes, roads, zones, ...(region && { region }), ...(wildland && { wildland }), ...(forageUntil && { forageUntil }), ...(wildlife && { wildlife }), ...(wildlifeTaken && { wildlifeTaken }), ...(hunting && { hunting }), ...savedWildlifeCombat(sim,growth,wildlife,sim.gameMinutes), ...growth }, ...(roadHouses.length ? { roadHouses } : {}) };
 }

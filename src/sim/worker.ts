@@ -4,7 +4,7 @@ import { Handler, type Storage } from "./handler";
 import { idbStorage } from "./idbStorage";
 import type { FromWorker, ToWorker } from "./protocol";
 import { remoteSaveStorage } from "./savePort";
-import { worldBiome, worldElevation, worldSampler } from "./worldSampler";
+import { worldBiome, worldElevation, worldRegion, worldSampler, worldWoodland } from "./worldSampler";
 
 const post = (msg: FromWorker) => self.postMessage(msg);
 let portalStorage: Storage;
@@ -14,7 +14,7 @@ const storage: Storage = import.meta.env.VITE_PLATFORM === "crazygames" ? {
   clear: () => portalStorage.clear(),
   keepOld: async (raw, version) => { await portalStorage.keepOld?.(raw, version); },
 } : idbStorage;
-const handler = new Handler(storage, post, worldSampler, worldElevation, worldBiome);
+const handler = new Handler(storage, post, worldSampler, worldElevation, worldBiome, worldWoodland, worldRegion, true);
 let ownsSave = false;
 let opening = false;
 

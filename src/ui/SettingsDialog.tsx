@@ -5,11 +5,14 @@ import { CLOUD_QUALITIES, cloudQuality, setCloudQuality, type CloudQuality } fro
 import { adminOpen } from "./AdminPanel";
 import { useState } from "preact/hooks";
 import { Button, Confirm, Dialog, Segmented, type SegmentOption } from "./kit";
-import { city, reset } from "../simClient";
+import { city, reset, sendCmd, state } from "../simClient";
 import { closePanel } from "./panels";
 import { play, setSoundEnabled, setSoundVolume, soundEnabled, soundVolume } from "./sound";
 import { onboardingEnabled, setOnboardingEnabled } from "./onboardingStore";
+import { FIRE_RESPONSE_HINT, FIRE_RESPONSE_LABEL } from "./weatherModel";
 import { setWeatherSound, weatherSoundOn } from "./weatherSound";
+import { natureSoundOn, setNatureSound } from "./natureSound";
+import { settlementSoundOn, setSettlementSound } from "./settlementSound";
 import { L, lang, setLang, type Lang } from "../i18n";
 
 const CLOUD_LABELS: Record<CloudQuality, { label: string; title: string }> = {
@@ -91,22 +94,36 @@ export function SettingsDialog() {
             max={100}
             step={5}
             value={pct}
-            disabled={!soundEnabled.value && !weatherSoundOn.value}
+            disabled={!soundEnabled.value && !weatherSoundOn.value && !natureSoundOn.value && !settlementSoundOn.value}
             aria-valuetext={`${pct}%`}
             onInput={(e) => setSoundVolume(Number((e.target as HTMLInputElement).value) / 100)}
             onChange={() => play("click")}
           />
           <span class="settings-val">{pct}%</span>
         </label>
-        <label class="settings-row" title={L("Дождь, ветер и снег; громкость общая со звуком", "Rain, wind and snow; shares the sound volume")}>
+        <label class="settings-row" title={L("Рубка деревьев, стройка, разговоры, шаги и телеги вблизи камеры", "Nearby woodcutting, construction, conversation, footsteps and carts")}>
+          <input type="checkbox" checked={settlementSoundOn.value} onChange={(e) => setSettlementSound(e.currentTarget.checked)} />
+          <span>{L("Звуки поселения", "Settlement sounds")}</span>
+        </label>
+        <label class="settings-row" title={L("Шелест деревьев, пение птиц, горный ветер, прибой и чайки", "Rustling trees, birdsong, mountain wind, surf and gulls")}>
+          <input type="checkbox" checked={natureSoundOn.value} onChange={(e) => setNatureSound(e.currentTarget.checked)} />
+          <span>{L("Звуки природы", "Nature sounds")}</span>
+        </label>
+        <label class="settings-row" title={L("Дождь, ветер, снег и гром", "Rain, wind, snow and thunder")}>
           <input type="checkbox" checked={weatherSoundOn.value} onChange={(e) => setWeatherSound((e.target as HTMLInputElement).checked)} />
           <span>{L("Шум погоды", "Weather sounds")}</span>
         </label>
+        {state.value && (
+          <label class="settings-row" title={FIRE_RESPONSE_HINT}>
+            <input type="checkbox" checked={state.value.weather.fireResponse !== false} onChange={(e) => void sendCmd({ type: "setFireResponse", on: e.currentTarget.checked })} />
+            <span>{FIRE_RESPONSE_LABEL}</span>
+          </label>
+        )}
         <label class="settings-row" title={L("Деревья и пучки травы на карте", "Trees and grass tufts on the map")}>
           <input type="checkbox" checked={forest3dOn.value} onChange={(e) => setForest3d((e.target as HTMLInputElement).checked)} />
           <span>{L("Объёмная растительность", "3D vegetation")}</span>
         </label>
-        <label class="settings-row" title={L("Борозды, всходы, жнивьё и снег на полях вблизи; без них поля — плоская заливка", "Furrows, sprouts, stubble and snow on fields up close; without them fields are a flat fill")}>
+        <label class="settings-row" title={L("Объёмные всходы и колосья на полях вблизи; без них остаются пашня и изгороди", "3D sprouts and standing crops on fields up close; without them furrows and fences remain")}>
           <input type="checkbox" checked={fields3dOn.value} onChange={(e) => setFields3d((e.target as HTMLInputElement).checked)} />
           <span>{L("Объёмные поля", "3D fields")}</span>
         </label>

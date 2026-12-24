@@ -8,6 +8,8 @@
   display: grid;
   gap: var(--sp-2);
   width: min(300px, calc(100vw - 32px));
+  max-height: calc(100dvh - var(--bb-reserve, 0px) - 2 * var(--sp-3));
+  overflow-y: auto;
   padding: var(--sp-3);
   background: linear-gradient(180deg, var(--paper-raised), var(--paper) 78%, var(--paper-shade));
   border: var(--bw) solid var(--rule);

@@ -5,6 +5,8 @@
 // per CSS pixel at the camera target.
 
 import type { FeatureCollection } from "geojson";
+import type { SettlementLevels } from "./settlement";
+import type { Trip } from "../map/life";
 
 export type LngLat = [number, number];
 export type ScreenPoint = [number, number]; // CSS px from the canvas's top-left corner
@@ -67,10 +69,66 @@ export interface Overlay {
   setData(data: FeatureCollection): void; // safe before the view is ready: the latest data is kept and shown when it is
 }
 
+export interface FirstPersonPose {
+  interiorId?: number;
+  roomEyeHeight?: number;
+  x: number;
+  y: number;
+  heading: number; // deg clockwise from north
+  elevation: number; // deg above horizon
+  sprinting: boolean;
+  moving: boolean;
+  pointerLocked: boolean;
+  groundHeight: number;
+  wildFood?: { id: number; kind: import("../sim/forage").WildFood; dist: number };
+  brushwood?: { x: number; y: number; hitX: number; hitY: number; dist: number };
+}
+
+export interface NearbyWalker {
+  id: number;
+  x: number;
+  y: number;
+  dist: number;
+  angleDiff: number; // signed deg from look heading
+  moving?: boolean;
+}
+
+export interface FirstPersonEnterOptions {
+  x: number;
+  y: number;
+  heading?: number;
+  eyeHeight?: number;
+  hideResidentId?: number | null;
+  avatar?: { residentId: number; age: number; sex: "m" | "f" };
+}
+
+export interface FirstPersonApi {
+  enter(opts: FirstPersonEnterOptions): void;
+  exit(resumeResident?: boolean): void;
+  active(): boolean;
+  pose(): FirstPersonPose | null;
+  teleport(x: number, y: number, heading?: number): void;
+  prepareInterior(): boolean;
+  setInterior(id: number | undefined, x: number, y: number, heading: number): void;
+  setMoveFactor(factor: number, canSprint: boolean): void;
+  setControlsPaused(paused: boolean): void;
+  setTalkingTo(residentId: number | null): void;
+  setWorking(working: boolean): void;
+  residentPosition(residentId: number): { x: number; y: number; heading: number } | null;
+  walkerPosition(residentId: number): [number, number] | null;
+  requestPointerLock(): void;
+  exitPointerLock(): void;
+  nearbyWalkers(maxDist?: number): NearbyWalker[];
+  onPose(fn: (pose: FirstPersonPose | null) => void): () => void;
+}
+
 export interface View {
   readonly canvas: HTMLCanvasElement;
   size(): [number, number]; // the canvas in CSS px, without asking the page for its layout
   readonly container: HTMLElement; // for DOM the tools pin over the map
+  readonly firstPerson?: FirstPersonApi;
+  onSettlementSound?(listen: (levels: SettlementLevels) => void): () => void;
+  activeWalk?(residentId: number): { trip: Trip; pos: [number, number] } | null;
 
   camera(): Camera;
   metersPerPixel(): number; // at the camera target

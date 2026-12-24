@@ -1,16 +1,23 @@
 import { computed, effect, signal, type ReadonlySignal } from "@preact/signals";
 import { calendar } from "../../sim/clock";
-import { frame } from "../../simClient";
+import { frame, gameNow, speed, state } from "../../simClient";
 import type { Frame } from "../../world/frame";
 import type { Engine } from "../../engine/engine";
 import { enuAt, geodeticToEcef } from "../../engine/geo/ellipsoid";
-import { TOWN_VERTEX_FLOATS, TownMesh, type TownMeshData } from "../../engine/scene/townMesh";
+import { streetLampOf, selectStreetLamps, type StreetLamp } from "./streetLamps";
+import { FOOT_VERTEX_FLOATS, TOWN_VERTEX_FLOATS, TownMesh, type TownMeshData } from "../../engine/scene/townMesh";
 import { EXAGGERATION } from "../../engine/terrain/terrain";
 import { lightOpacity } from "../../map/life";
+import { buildAnimalModel } from "../../map/animalModels";
+import type { WildAnimal } from "../../sim/wildlife";
 import type { Model, WorkSpot } from "../../map/modelGeometry";
 import { coverOf, demoModelItems, isFlatRoad, keyOf, lampOf, modelEmitters, quantise, seatedModelOf, type Emitter, type ModelItem } from "../../map/modelItems";
 import { ruinWallModel } from "../../map/ruinsGeometry";
 import { buildingItems } from "../layers/buildings";
+import { shelterItems } from "../layers/shelters";
+import { fieldModelItems } from "../layers/fieldModels";
+import { wildFoodItems } from "../layers/wildFood";
+import { fieldPatchItems } from "../layers/fieldPatches";
 import { roadItems } from "../layers/roads";
 import { ruinWallPieces } from "../layers/ruins";
 import { ruinsAutoShown, ruinsShown } from "../ruinsShown";
@@ -18,6 +25,7 @@ import { mppAtZoom } from "../view";
 import { seatedWorkSpots } from "../workSpots";
 import { GroundSeat } from "./groundSeat";
 import { townLight } from "./townLight";
+import { WildlifeMotion } from "./wildlifeMotion";
 
 // The town's buildings and built roads on the engine (scene/townMesh.ts), from the same items and model builders as the
 // old three.js layer (map/modelItems.ts): each item's model is seated on the engine's ground, projected once into the
@@ -31,7 +39,8 @@ const RUIN_CHUNK = 2000; // wall pieces built at a time
 const RUIN_BUDGET_MS = 6; // of a frame spent building the walls: a large old city has 100k pieces, over a second's work
 
 interface Pack {
-  v: Float32Array; // TOWN_VERTEX_FLOATS per vertex
+  v: Float32Array<ArrayBuffer>; // TOWN_VERTEX_FLOATS per vertex
+  damage?: number;
   i: Uint32Array;
   smoke: [number, number, number][];
   workSpots?: WorkSpot[];
@@ -45,12 +54,15 @@ export interface ModelOptions {
 export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
   const mesh = new TownMesh(engine.device, engine.target, engine.frameU.layout);
   engine.drawables.push(mesh);
-  const items: ReadonlySignal<ModelItem[]> = opts.debug ? signal(demoModelItems()) : computed(() => [...buildingItems.value, ...roadItems.value]);
+  attachWildlife(engine, mesh);
+  const fieldItems = fieldModelItems(opts.light?.clock);
+  const items: ReadonlySignal<ModelItem[]> = opts.debug ? signal(demoModelItems()) : computed(() => [...buildingItems.value, ...shelterItems.value, ...roadItems.value, ...fieldPatchItems.value, ...wildFoodItems.value, ...fieldItems.value]);
   if (opts.debug && import.meta.env.DEV) Object.assign(window, { modelItems: items });
   const cache = new Map<string, Pack>();
   let seatedRoads: Pack[] = [];
   let seatedBuildings: Pack[] = [];
   let originKey = "";
+  let streetLamps: StreetLamp[] = [];
   let dirty = true;
   let wait = 0;
   let ruinsDirty = true;
@@ -108,6 +120,7 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
     if (key !== originKey) {
       originKey = key;
       cache.clear();
+      streetLamps = [];
       mesh.setOrigin(lat0, lng0);
     }
     const list = items.peek();
@@ -129,6 +142,8 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
     const roads: Pack[] = [];
     const buildings: Pack[] = [];
     const smoke: Emitter[] = [];
+    let offset = 0;
+    const finishes: { at: number; pack: Pack }[] = [];
     const workSpots = new Map<number, readonly WorkSpot[]>();
     const seatAt = (x: number, y: number) => ground(x, y) ?? 0;
     for (const it of list) {
@@ -137,7 +152,19 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
       used.add(k);
       let pack = cache.get(k);
       if (!pack) cache.set(k, (pack = project(seatedModelOf({ ...it, progress: p }, seatAt), p >= 1 ? lampOf(it) : 0))), built++;
-      (isFlatRoad(it) ? roads : buildings).push(pack);
+      if (isFlatRoad(it)) roads.push(pack);
+      else {
+        buildings.push(pack);
+        if (it.damage !== pack.damage) {
+          // The original facade pattern fits in 6 bits. Keep its exact integer
+          // below the damage code so repairs restore the cached mesh losslessly.
+          const tag = (it.damage ?? 0) << 6;
+          for (let j = 12; j < pack.v.length; j += TOWN_VERTEX_FLOATS) pack.v[j] = (pack.v[j] & 63) | tag;
+          pack.damage = it.damage;
+          finishes.push({ at: offset, pack });
+        }
+        offset += pack.v.byteLength;
+      }
       for (const [x, y, z] of pack.smoke) smoke.push({ id: it.id, kind: it.kind, style: it.style, lamp: it.lamp, x, y, z });
       if (!opts.debug && pack.workSpots && typeof it.id === "number") workSpots.set(it.id, pack.workSpots);
     }
@@ -149,7 +176,13 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
     if (!samePacks(seatedBuildings, buildings)) {
       mesh.setBuildings(merge(buildings));
       seatedBuildings = buildings;
+    } else {
+      for (const { at, pack } of finishes) mesh.patchBuilding(at, pack.v);
     }
+    streetLamps = list.flatMap(it => {
+      const lamp = streetLampOf(it, tf, seatAt);
+      return lamp ? [lamp] : [];
+    });
     modelEmitters.value = smoke;
     seatedWorkSpots.value = { frame: tf, buildings: workSpots };
     const ms = performance.now() - t0;
@@ -190,6 +223,9 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
       daylight,
       lamps: cal ? [lightOpacity("house", hour), lightOpacity("work", hour), lightOpacity("tavern", hour)] : [0, 0, 0],
     };
+    engine.frameU.localLights = tf && engine.state.distance < 230
+      ? selectStreetLamps(streetLamps, mesh.look.lamps, engine.view?.eye, daylight)
+      : [];
   });
   return mesh;
 }
@@ -244,4 +280,113 @@ function merge(list: readonly Pack[]): TownMeshData {
     k += p.i.length;
   }
   return { vertices, indices };
+}
+
+// Wildlife uses a separate mesh so simulation updates never invalidate town geometry.
+// Bake four lightweight gait poses per species; the live path only transforms cached vertices.
+function attachWildlife(engine: Engine, town: TownMesh): void {
+  const mesh = new TownMesh(engine.device, engine.target, engine.frameU.layout);
+  engine.drawables.push({ update: (view, e) => mesh.update(view, e), draw: pass => mesh.draw(pass) });
+  const baked = new Map<string, Pack>();
+  let tf: Frame | null = null;
+  let next = 0;
+  let previous = "";
+  let gallery: readonly WildAnimal[] | undefined;
+  if (import.meta.env.DEV) Object.assign(window, {
+    wildlifeGallery: (animals?: readonly WildAnimal[]) => { gallery = animals; previous = ""; next = 0; },
+  });
+  const empty = { vertices: new Float32Array(0), indices: new Uint32Array(0) };
+  const phases = [0, .8, 0, -.8] as const;
+  const quad = [-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1];
+  const feet = new Float32Array(16 * 6 * FOOT_VERTEX_FLOATS);
+  const motion = new WildlifeMotion();
+  engine.onBeforeFrame(() => {
+    mesh.look = town.look;
+    const now = performance.now();
+    if (now < next) return;
+    next = now + 90;
+    const f = frame.peek();
+    const camera = engine.state;
+    const snapshot = state.peek();
+    const live = snapshot?.wildlife;
+    const remains = Object.values(snapshot?.wildlifeLoot ?? {});
+    const corpses: WildAnimal[] = remains.map(a => ({ id: a.id, kind: a.kind, x: a.x, y: a.y, homeX: a.x, homeY: a.y, heading: a.heading, state: "idle" }));
+    const animals = gallery ?? (corpses.length ? [...live ?? [], ...corpses] : live);
+    motion.update(gallery ? undefined : animals, snapshot?.gameMinutes, gameNow());
+    const close = engine.metersPerPixel() < 1.15;
+    if (!f || !camera || !close || !animals?.length) {
+      if (previous) { previous = ""; mesh.setBuildings(empty); mesh.setFootShadows(feet, 0); }
+      return;
+    }
+    const [lon, lat] = f.toLngLat(0, 0);
+    if (f !== tf) { mesh.setOrigin(lat, lon); tf = f; previous = ""; }
+    const [cx, cy] = f.toLocal(camera.lng, camera.lat);
+    const radius = gallery ? 48 : 145;
+    const selected = animals.map(a => ({ a, d: (a.x-cx)**2+(a.y-cy)**2 })).filter(a => a.d < radius*radius)
+      .sort((a,b) => a.d-b.d).slice(0,16);
+    const stride = Math.floor(now / 125);
+    const keyParts: string[] = [];
+    const visible: { a: WildAnimal; g: number; phase: number; fallen: boolean; lunge: number }[] = [];
+    for (const { a: current } of selected) {
+      const a = gallery ? current : motion.at(current);
+      const [lng, lat] = f.toLngLat(a.x,a.y);
+      const g = engine.groundAt(lat,lng);
+      if (g === null) continue;
+      const phase = a.state === "idle" || gallery || speed.peek() === 0 ? 0 : (stride + a.id) % 4;
+      const fallen = !gallery && snapshot?.wildlifeLoot?.[a.id] !== undefined;
+      const attack = !gallery && snapshot?.combatAnimals?.[a.id]?.phase === "attack";
+      const lunge = attack && speed.peek() > 0 ? Math.max(0, Math.sin(now / 120)) * .36 : 0;
+      visible.push({a,g,phase,fallen,lunge});
+      keyParts.push([a.id,a.kind,a.x,a.y,a.heading,g,phase,fallen,lunge].join(":"));
+    }
+    const key = keyParts.join("|");
+    if (key === previous) return;
+    previous = key;
+    const packs: Pack[] = [];
+    let nFeet = 0;
+    for (const {a,g,phase,fallen,lunge} of visible) {
+      const k = a.kind + "/" + phase;
+      let p = baked.get(k);
+      if (!p) {
+        const m = buildAnimalModel(a.kind,0,0,0,90,phases[phase]);
+        const v = new Float32Array(m.positions.length / 3 * TOWN_VERTEX_FLOATS);
+        for (let i=0;i<m.positions.length/3;i++) {
+          const j = i*TOWN_VERTEX_FLOATS;
+          for (let q=0;q<3;q++) {
+            v[j+q]=m.positions[i*3+q]; v[j+q+3]=m.normals[i*3+q]; v[j+q+6]=m.colors[i*3+q];
+          }
+          v[j+13] = m.positions[i*3+2];
+        }
+        p = { v, i: Uint32Array.from(m.indices), smoke: [] };
+        baked.set(k,p);
+      }
+      const v = new Float32Array(p.v);
+      const c = Math.cos(a.heading), s = Math.sin(a.heading);
+      let floor = 0;
+      if (fallen) for (let i = 0; i < v.length; i += TOWN_VERTEX_FLOATS) floor = Math.min(floor,v[i+1]);
+      for (let i=0;i<v.length;i+=TOWN_VERTEX_FLOATS) {
+        if (fallen) {
+          const y = v[i+1], ny = v[i+4];
+          v[i+1] = -v[i+2]; v[i+2] = y - floor + .03;
+          v[i+4] = -v[i+5]; v[i+5] = ny;
+        }
+        v[i] += lunge;
+        const x=v[i], y=v[i+1], nx=v[i+3], ny=v[i+4];
+        v[i]=a.x+c*x-s*y; v[i+1]=a.y+s*x+c*y; v[i+2]+=g;
+        v[i+3]=c*nx-s*ny; v[i+4]=s*nx+c*ny;
+      }
+      packs.push({ ...p, v });
+      const small = a.kind === "hare" || a.kind === "arcticFox";
+      const sx = small ? .37 : a.kind === "crocodile" ? 1.65 : .69;
+      const sy = small ? .22 : .39;
+      for (let j = 0; j < 6; j++) {
+        const u = quad[j*2], w = quad[j*2+1];
+        const x = a.x+c*u*sx-s*w*sy, y = a.y+s*u*sx+c*w*sy;
+        const [lng, lat] = f.toLngLat(x,y);
+        feet.set([x,y,(engine.groundAt(lat,lng) ?? g)+.045,u,w,.48],nFeet++*FOOT_VERTEX_FLOATS);
+      }
+    }
+    mesh.setBuildings(merge(packs));
+    mesh.setFootShadows(feet,nFeet);
+  });
 }

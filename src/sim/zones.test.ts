@@ -5,7 +5,7 @@ import type { FromWorker } from "./protocol";
 import { addRoad, emptyRoads } from "./roads";
 import { parseSave } from "./save";
 import type { City, RoadGraph, RoadKind, SaveV4, TerrainInfo, LotCell } from "./types";
-import { emptyZones, qkey, regenerateCells, validateField, type FieldCheck } from "./zones";
+import { emptyZones, qkey, regenerateCells, surveyedZones, validateField, type FieldCheck } from "./zones";
 
 const road = (g: RoadGraph, pts: [number, number][], kind: RoadKind = "dirt"): RoadGraph => {
   const r = addRoad(g, pts, kind, 1, pts.slice(1).map(() => 0));
@@ -26,6 +26,21 @@ const gen = (g: RoadGraph, fields: { id: number; pts: [number, number][]; area: 
 const byKey = (cells: LotCell[]) => new Map(cells.map((c) => [c.key, c]));
 
 describe("cell generation", () => {
+  it("incremental terrain agrees with a full rebuild after out-of-order results, overwrites and column shading", () => {
+    const g = road(road(emptyRoads(), [[0, 0], [160, 0]]), [[80, -100], [80, 100]]);
+    const fields = [{ id: 1, pts: [[0, 0], [32, 0], [32, 24], [0, 24]] as [number, number][], area: 768 }];
+    let z = { ...emptyZones(), fields, cells: regenerateCells(g, fields, {}) };
+    const samples = Object.keys(landFor(g)).reverse().map((key, i) => [key,
+      i % 11 === 0 ? { land: "water", slope: 0 } : i % 7 === 0 ? { land: "rock", slope: 30 } : meadow]);
+    for (let i = 0; i < samples.length; i += 29) {
+      const old = structuredClone(z);
+      const next = surveyedZones(z, g, Object.fromEntries(samples.slice(i, i + 29)));
+      expect(z).toEqual(old);
+      expect(next.cells).toEqual(regenerateCells(g, fields, next.terrain));
+      z = next;
+    }
+    expect(surveyedZones(z, g, landFor(g)).cells).toEqual(gen(g, fields));
+  });
   it("80 m dirt edge: 10 per side, 4 deep, both sides", () => {
     const g = road(emptyRoads(), [[0, 0], [80, 0]]);
     const cells = regenerateCells(g, [], {});
@@ -190,6 +205,26 @@ describe("zones in the worker", () => {
     await add(h, 1, [[0, 0], [80, 0]]);
     await h.idle();
     expect(lastSnap(out).zones!.cells.every((c) => c.block === "pending")).toBe(true);
+  });
+  it("does not sample the dry cells behind a failed frontage again while awaiting retry", async () => {
+    const seen = new Set<string>();
+    let repeated = false;
+    const { h, get } = setup(undefined, async (_frame, x, y) => {
+      const key = qkey(x, y);
+      if (seen.has(key)) {
+        repeated = true;
+        throw new Error("duplicate sample");
+      }
+      seen.add(key);
+      if (x === 4 && y === 8) throw new Error("missing frontage");
+      return meadow;
+    });
+    await h.handle({ t: "found", city, now: NOW });
+    await add(h, 1, [[0, 0], [80, 0]]);
+    await h.idle();
+    expect(repeated).toBe(false);
+    expect(get().sim.zones.cells.filter((c) => c.block === "pending")).toHaveLength(4);
+    await h.handle({ t: "reset" });
   });
   it("failed samples leave cells pending", async () => {
     const { h, out } = setup(undefined, async () => {

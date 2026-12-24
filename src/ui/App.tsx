@@ -1,5 +1,6 @@
 import { computed } from "@preact/signals";
 import type { View } from "../view/view";
+import { lazy, Suspense } from "preact/compat";
 import { useEffect } from "preact/hooks";
 import { city, downloadUnreadableSave, loaded, loadFailure, state } from "../simClient";
 import { L } from "../i18n";
@@ -12,6 +13,7 @@ import { ClearingPanel } from "./ClearingPanel";
 import { FoundCity } from "./FoundCity";
 import { FpsCounter } from "./FpsCounter";
 import { FollowCamera } from "./FollowCamera";
+import { fpEnabled } from "./firstPersonStore";
 import { HeritagePanel } from "./HeritagePanel";
 import { HotkeysDialog } from "./HotkeysDialog";
 import { MuseumPanel } from "./MuseumPanel";
@@ -23,6 +25,8 @@ import { SettingsDialog } from "./SettingsDialog";
 import { WelcomeDialog } from "./WelcomeDialog";
 import { installClickSound } from "./sound";
 import { attachWeatherSound } from "./weatherSound";
+import { attachSettlementSound } from "./settlementSound";
+import { attachNatureSound } from "./natureSound";
 import { TerrainInspector } from "./TerrainInspector";
 import { trackLayout } from "./layout";
 import "./layout.css";
@@ -31,6 +35,10 @@ import { TownPanel } from "./TownPanel";
 import { installScreenshotMode } from "./screenshotMode";
 import { RoadDemolishConfirm } from "./RoadDemolishConfirm";
 import { Button } from "./kit";
+
+const FirstPersonOverlay = import.meta.env.DEV
+  ? lazy(() => import("./FirstPersonOverlay").then(({ FirstPersonOverlay }) => FirstPersonOverlay))
+  : null;
 
 const LOAD_ERRORS = {
   locked: L("Игра уже открыта в другой вкладке. Закройте её и повторите попытку здесь.", "The game is open in another tab. Close that tab and retry here."),
@@ -43,7 +51,9 @@ export function App({ view }: { view: View }) {
   useEffect(() => (c ? trackLayout() : undefined), [!!c]);
   useEffect(installClickSound, []);
   useEffect(installScreenshotMode, []);
-  useEffect(() => attachWeatherSound(computed(() => state.value?.weather ?? null)), []);
+  useEffect(() => attachSettlementSound(view), [view]);
+  useEffect(() => attachNatureSound(view, () => state.peek()), [view]);
+  useEffect(() => attachWeatherSound(computed(() => state.value?.weather ?? null), () => state.peek()?.gameMinutes ?? 0), []);
   const failure = loadFailure.value;
   if (failure) {
     return (
@@ -64,7 +74,8 @@ export function App({ view }: { view: View }) {
       {c && <TerrainInspector view={view} />}
       {c && <CentreColumn view={view} />}
       {c && <FollowCamera view={view} />}
-      {c && <BuildingPanel />}
+      {import.meta.env.DEV && c && fpEnabled.value && FirstPersonOverlay && <Suspense fallback={null}><FirstPersonOverlay view={view} /></Suspense>}
+      {c && <BuildingPanel view={view} />}
       {c && <ClearingPanel />}
       {c && <TownPanel city={c} view={view} />}
       {c && <TechPanel />}
@@ -75,7 +86,7 @@ export function App({ view }: { view: View }) {
       {c && <NotebookHost view={view} />}
       {c && <BuildBar />}
       {/* Cheats are a development tool: production builds drop the panel entirely. */}
-      {import.meta.env.DEV && c && <AdminPanel />}
+      {import.meta.env.DEV && c && <AdminPanel view={view} />}
       {/* A readout for a running town: on the first-launch screen it would sit on the founding sheet. */}
       {c && <FpsCounter />}
       <AboutDialog />

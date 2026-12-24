@@ -6,8 +6,9 @@ import { keyToTile, lngLatToTile, tileKey } from "../geo/mercator";
 // edge the sample clamps, which at one texel is invisible next to the next page's own edge.
 //
 // Each page also fills the same layer of `cover`, an r8uint array of vegetation class ids (bake/drape.ts rasterCover)
-// read by the tree scatter, and keeps what grows over 16 x 16 blocks of it on the CPU (the scatter's budget and
-// empty-tile skip).
+// read by the tree scatter. Keep those exact class ids while the page is resident: collision and first-person
+// picking must keep seeing the trees even after the horizon streams in more pages than the water-mask cache holds.
+// The 16 x 16 cover summary also stays resident for the scatter's budget and empty-tile skip.
 
 export const PINNED_ZOOM = 2; // z0-z2 never evicted: the fallback of last resort
 const PINNED_PAGES = 1 + 4 + 16;
@@ -31,6 +32,7 @@ export interface Resident {
   layer: number;
   lastUsed: number;
   water: Uint8Array | null; // alpha channel, for CPU queries
+  cover: Uint8Array; // vegetation cover ids, retained for the lifetime of the GPU page
   blocks: Float32Array;
 }
 
@@ -113,7 +115,7 @@ export class DrapePages {
       this.version++;
       const water = new Uint8Array(DRAPE_SIZE * DRAPE_SIZE);
       for (let i = 0; i < water.length; i++) water[i] = d.rgba[i * 4 + 3];
-      this.pages.set(d.key, { key: d.key, ...keyToTile(d.key), layer, lastUsed: this.frame, water, blocks: d.blocks });
+      this.pages.set(d.key, { key: d.key, ...keyToTile(d.key), layer, lastUsed: this.frame, water, cover: d.cover, blocks: d.blocks });
       this.cpu.push(d.key);
       while (this.cpu.length > CPU_COPIES) {
         const p = this.pages.get(this.cpu.shift()!);

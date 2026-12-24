@@ -1,5 +1,5 @@
 import earcut from "earcut";
-import type { XY } from "./modelGeometry";
+import { clamp, pointInRing, signedArea, type XY } from "./modelGeometry";
 import { clipBox } from "./geometryClip";
 
 // Geometry of the 3D farm fields (view/engine/fields.ts), pure maths in town metres: one field polygon cut into a grid of small
@@ -9,6 +9,8 @@ import { clipBox } from "./geometryClip";
 
 export const FIELD_CELL = 4; // m: the edge distance is interpolated across a cell, so the cells stay finer than the 2-4 m headland
 export const EDGE_CAP = 6; // m: farther from the edge than this the distance is simply "inside"
+export const CROP_EDGE_MARGIN = 2.2; // m: keep 3D crops inside the grassy headland and clear of perimeter fences
+export const MAX_FIELD_CROPS = 6000;
 
 export interface FieldMesh {
   xy: number[]; // x, y per vertex
@@ -16,6 +18,13 @@ export interface FieldMesh {
   index: number[];
   dir: XY; // unit vector along the furrows: the longest edge, pointing east (or north when it runs due north)
   along: XY; // the field's extent along dir (min, max of dot(p, dir))
+}
+
+export interface FieldCrops {
+  xy: number[]; // x, y per clump
+  uh: number[]; // normalized position along the furrows 0..1
+  seed: number[]; // deterministic 0..1 per clump
+  scale: number; // spacing scale relative to the base 1.5 m grid
 }
 
 // The unit direction of the longest edge of a polygon, normalised to point east (north if exactly north-south).
@@ -80,4 +89,47 @@ export function buildFieldMesh(pts: readonly XY[], cell = FIELD_CELL): FieldMesh
       }
   }
   return out;
+}
+
+function cellHash(iu: number, iv: number, salt: number): number {
+  let h = (Math.imul(iu, 374761393) + Math.imul(iv, 668265263) + Math.imul(salt, 1442695041)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Deterministic grid scatter of 3D crop clumps inside a field polygon, aligned with its furrows. */
+export function buildFieldCrops(pts: readonly XY[], dir: XY, along: XY, maxCrops = MAX_FIELD_CROPS): FieldCrops {
+  const area = Math.abs(signedArea(pts));
+  if (pts.length < 3 || area <= 0) return { xy: [], uh: [], seed: [], scale: 1 };
+  const step = Math.max(1.5, Math.sqrt(area / Math.max(1, maxCrops)));
+  const scale = step / 1.5;
+  const perp: XY = [-dir[1], dir[0]];
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (const [x, y] of pts) {
+    const u = x * dir[0] + y * dir[1];
+    const v = x * perp[0] + y * perp[1];
+    u0 = Math.min(u0, u);
+    u1 = Math.max(u1, u);
+    v0 = Math.min(v0, v);
+    v1 = Math.max(v1, v);
+  }
+  const span = Math.max(along[1] - along[0], 1);
+  const xy: number[] = [];
+  const uh: number[] = [];
+  const seed: number[] = [];
+  const iu0 = Math.floor(u0 / step), iu1 = Math.floor(u1 / step);
+  const iv0 = Math.floor(v0 / step), iv1 = Math.floor(v1 / step);
+  for (let iu = iu0; iu <= iu1 && uh.length < maxCrops; iu++) {
+    for (let iv = iv0; iv <= iv1 && uh.length < maxCrops; iv++) {
+      const u = (iu + 0.5 + (cellHash(iu, iv, 1) - 0.5) * 0.7) * step;
+      const v = (iv + 0.5 + (cellHash(iu, iv, 2) - 0.5) * 0.4) * step;
+      const x = dir[0] * u + perp[0] * v;
+      const y = dir[1] * u + perp[1] * v;
+      if (!pointInRing(x, y, pts) || edgeDistance(pts, x, y) < CROP_EDGE_MARGIN) continue;
+      xy.push(x, y);
+      uh.push(clamp((u - along[0]) / span, 0, 1));
+      seed.push(cellHash(iu, iv, 3));
+    }
+  }
+  return { xy, uh, seed, scale };
 }

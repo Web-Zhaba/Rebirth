@@ -1,5 +1,5 @@
 import { clamp, framed, Mesh, pointInRing, rgb, rng, type Model, type XY } from "./modelGeometry";
-import { frontEdge, type Ctx, type TownOptions } from "./townKit";
+import { frontEdge, type Ctx, type SeatMode, type TownOptions } from "./townKit";
 import { cabin } from "./townForms";
 import { MODELS } from "../buildings/models";
 
@@ -15,10 +15,10 @@ export type { TownOptions } from "./townKit";
 // keep their work in a yard towards the street (the forge and anvil, the kiln and pots, haystacks behind a fence, herb
 // beds and a drying rack), shops get an awning with goods, the tavern barrels and a hanging sign, the school a belfry.
 
-// How a building's model sits on the ground: on piles (a pier), or on a plinth (the default).
-export const townSeat = (template: string): "piles" | "plinth" => {
+// How a building's model sits on the ground: on a stone plinth, on an organic earthen terrace, draped, or on piles.
+export const townSeat = (template: string): SeatMode => {
   const m = (MODELS as Record<string, (typeof MODELS)[keyof typeof MODELS] | undefined>)[template];
-  return m && "build" in m && m.seat === "piles" ? "piles" : "plinth";
+  return m?.seat ?? "plinth";
 };
 
 // Builds the model of a building of the town. `height` is the template height in metres (after any upgrade). A
@@ -37,6 +37,12 @@ export function buildTownModel(ringIn: readonly XY[], height: number, template: 
     workSpot(u, v, facing, height = 0) {
       if (!pointInRing(u, v, uv)) return;
       (mesh.m.workSpots ??= []).push({ at: mesh.world(u, v), facing: facing + angle, height });
+    },
+    grounded(at, mode, fn) {
+      const v0 = mesh.m.positions.length / 3;
+      fn();
+      const v1 = mesh.m.positions.length / 3;
+      if (v1 > v0) (mesh.m.groundProps ??= []).push({ v0, v1, at: mesh.world(at[0], at[1]), mode });
     },
     uv,
     tris,

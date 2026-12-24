@@ -13,7 +13,7 @@ const ROW_HALF = ((AGES.length - 1) * SPACING) / 2 + 1; // m: half the row and a
 const TARGET: Vec3 = [0, 0.85, 0];
 const UP: Vec3 = [0, 1, 0];
 const LIGHT: Vec3 = [0.45, 0.8, 0.35];
-const ACTION_NAMES: Record<Action, string> = { idle: "стоит", walk: "идёт", work: "работает", carry: "несёт", sleep: "спит" };
+const ACTION_NAMES: Record<Action, string> = { idle: "стоит", walk: "идёт", work: "работает", carry: "несёт", sleep: "спит", row: "гребёт", pull: "везёт" };
 const HAIR_NAMES = { bald: "лысый", cap: "короткие волосы", long: "длинные волосы", bun: "пучок" } as const;
 
 type M4 = Float32Array; // column-major, as WGSL reads a mat4x4f

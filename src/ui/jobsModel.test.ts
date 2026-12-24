@@ -35,8 +35,8 @@ describe("jobs model", () => {
     const notes = jobNotes(r).join("|");
     expect(notes).toContain("Без работы: 3 взрослых, они идут на стройку");
     expect(notes).toContain("Свободных мест: 2");
-    expect(notes).toContain("в палатках");
-    expect(notes).toContain("не дойдут");
+    expect(notes).toContain("без укрытия");
+    expect(notes).toContain("не дойти");
     expect(notes).toContain("приоритетом «Нет»");
     expect(notes).toContain("лимитом найма");
     const idle = report();

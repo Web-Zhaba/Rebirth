@@ -134,8 +134,8 @@ export function evaluateOnboarding(s: OnboardingInput, speed: Speed = 1): Onboar
       title: L("Постройте первые дома", "Build the first homes"),
       shortTitle: L("Первые дома", "First homes"),
       body: L(
-        "Четыре семьи основателей живут в палатках и не ходят на работу, пока у них нет дома. Протяните «Дом» вдоль построенной дороги.",
-        "The four founding families live in tents and stay off work until housed. Drag House along a built road.",
+        "Семьи сами ставят времянки и могут ходить на работу. Постоянные дома улучшают настроение и дают место для новых семей. Протяните «Дом» вдоль построенной дороги.",
+        "Families pitch their own shelters and can walk to work. Real homes improve mood and make room for newcomers. Drag House along a built road.",
       ),
       done: homesDone,
       note: null,

@@ -4,11 +4,14 @@ import type { FlagDesign } from "../sim/heraldry";
 import { isRoadKind } from "../sim/roads";
 import { TOWN_COLORS } from "../ui/palette";
 import { buildHeritageModel } from "./heritageModels";
+import { buildFieldModel, type FieldModelOptions } from "./fieldModels";
+import { buildFieldPatchModel } from "./fieldPatchModels";
 import type { Light } from "./life";
 import { buildScaffold, type Model, type XY } from "./modelGeometry";
-import { drapeRoad, seatBridge, seatBuilding, seatPier, type Ground } from "./groundSeat";
+import { drapeRoad, seatBridge, seatBuilding, seatDrape, seatPier, seatTerrace, type Ground } from "./groundSeat";
 import { buildRoadModel } from "./roadModels";
 import { buildJunctionModel, type RoadJunction } from "./roadJunctions";
+import { buildShelterModel } from "./shelterModels";
 import { buildTownModel, townSeat } from "./townModels";
 
 // The town's models (view/engine/models.ts draws them): what to
@@ -30,15 +33,19 @@ export interface ModelItem {
   height: number;
   kind: string;
   progress: number;
-  style: "heritage" | "town" | "road" | "junction";
+  style: "heritage" | "town" | "road" | "junction" | "patch" | "field" | "shelter";
   level?: number; // town: 2 for a rebuilt house
   flag?: FlagDesign; // the town hall's colours
   front?: XY | null; // town: unit vector towards the street (the door side)
   tint?: string; // town: overlay colour, "" or absent for none
+  damage?: number; // facade finish only, deliberately outside the geometry cache key
   upgrading?: boolean; // town: a rebuild in progress
   lamp?: Light["kind"]; // lit in the evening like this (sim/life.ts lights), absent: dark
   junction?: RoadJunction; // junction: the arms meeting at ring[0]
   ends?: [boolean, boolean]; // road: its first/last node is a junction (no round joint there)
+  radius?: number; // patch: radius in m
+  seed?: number; // patch/field: deterministic look seed
+  field?: FieldModelOptions; // field: perimeter fences, gates, harvest stooks
 }
 
 // Model of an item. Unfinished: the building site.
@@ -67,16 +74,37 @@ const PLINTH = TOWN_COLORS.stone[1];
 
 // An item's model on the relief (ground: town metres -> exaggerated ground height; null: flat ground).
 export function seatedModelOf(it: ModelItem, ground: Ground | null): Model {
+  if (it.style === "field") return buildFieldModel(it.ring, it.field!, it.seed ?? 0, ground);
+  if (it.style === "patch") {
+    const cx = it.ring.reduce((a, p) => a + p[0], 0) / Math.max(1, it.ring.length);
+    const cy = it.ring.reduce((a, p) => a + p[1], 0) / Math.max(1, it.ring.length);
+    return buildFieldPatchModel(cx, cy, it.radius ?? 9, it.kind, it.seed ?? 1, ground);
+  }
   const m = modelOf(it);
   if (!ground) return m;
   if (it.style === "junction") return drapeRoad(m, ground);
-  if (it.style !== "road") return it.style === "town" && townSeat(it.kind) === "piles" ? seatPier(m, it.ring, ground) : seatBuilding(m, it.ring, ground, PLINTH);
+  if (it.style === "shelter") return seatDrape(m, ground);
+  if (it.style === "town") {
+    const mode = townSeat(it.kind);
+    if (mode === "piles") return seatPier(m, it.ring, ground);
+    if (mode === "drape") return seatDrape(m, ground);
+    if (mode === "terrace") return seatTerrace(m, it.ring, ground);
+    return seatBuilding(m, it.ring, ground, PLINTH);
+  }
+  if (it.style !== "road") return seatBuilding(m, it.ring, ground, PLINTH);
   return BRIDGES.has(it.kind) ? seatBridge(m, it.ring, ground) : drapeRoad(m, ground);
 }
 
 export function modelOf(it: ModelItem): Model {
+  if (it.style === "field") return buildFieldModel(it.ring, it.field!, it.seed ?? 0, null);
+  if (it.style === "patch") {
+    const cx = it.ring.reduce((a, p) => a + p[0], 0) / Math.max(1, it.ring.length);
+    const cy = it.ring.reduce((a, p) => a + p[1], 0) / Math.max(1, it.ring.length);
+    return buildFieldPatchModel(cx, cy, it.radius ?? 9, it.kind, it.seed ?? 1, null);
+  }
   // the road items always give a junction item its arms; the style alone cannot carry them
   if (it.style === "junction") return buildJunctionModel(it.junction!);
+  if (it.style === "shelter") return buildShelterModel(it.ring, it.height, it.kind);
   if (it.style === "road") return buildRoadModel(it.ring, isRoadKind(it.kind) ? it.kind : "path", { start: it.ends?.[0], end: it.ends?.[1] });
   if (it.progress < 1) return buildScaffold(it.ring, it.height, it.progress);
   if (it.style === "heritage") return buildHeritageModel(it.ring, it.height, it.kind);
@@ -111,6 +139,12 @@ const armKey = (j: RoadJunction): string => j.arms.map((a) => `${a.kind}:${a.hw}
 // Everything that shapes an item's model (its id is not: two identical buildings share a model).
 export const keyOf = (it: ModelItem, p: number, k: number): string => {
   const ring = `${it.ring.map((q) => `${q[0]},${q[1]}`).join(";")}|${k}`;
+  if (it.style === "field") {
+    const f = it.field;
+    const gt = f?.gateTarget ? `${Math.round(f.gateTarget[0])},${Math.round(f.gateTarget[1])}` : "";
+    return `field|${f?.worked ? 1 : 0}|${f?.harvBand ?? 0}|${f?.ploughed ? 1 : 0}|${gt}|${it.seed ?? 0}|${ring}`;
+  }
+  if (it.style === "patch") return `patch|${it.kind}|${it.seed ?? 0}|${it.radius ?? 9}|${ring}`;
   if (it.style === "road") return `road|${it.kind}|${it.ends?.map((e) => (e ? 1 : 0)).join("") ?? ""}|${ring}`;
   if (it.style === "junction") return `junction|${it.junction ? armKey(it.junction) : ""}|${ring}`;
   if (p < 1) return `site|${it.height}|${p}|${ring}`;

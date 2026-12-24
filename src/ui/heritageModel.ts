@@ -3,7 +3,7 @@ import { articleVersion } from "../sim/articles";
 import { domainName, type DomainId } from "../sim/domains";
 import { foundationScale, sizeBlocker } from "../sim/foundationLots";
 import { canPlaceOnFoundation } from "../sim/growth";
-import { digBlocker, EXCAVATION, streetDigs, streetOf } from "../sim/digging";
+import { digBlocker, digLabor, streetDigs, streetOf } from "../sim/digging";
 import type { TemplateId } from "../buildings/rules";
 import { asItWasTemplate, MONUMENT_TEMPLATE, earlierOfKind, kindName, MONUMENT, repeatFactor, restoreWeightOf, siteDomain, siteTitle, tierContext, tierOf, TYPICAL_SHARE, type Tier } from "../sim/heritage";
 import { SPEED } from "../sim/research";
@@ -153,6 +153,7 @@ export interface OutlineView {
   area: number;
   floors: number;
   dug: boolean;
+  exposed: boolean;
   labor: number; // person-hours to dig it
   digging: number | null; // share 0..1 dug while a dig is under way
   blocker: string | null; // why it cannot be ordered dug now
@@ -167,8 +168,8 @@ const LIMIT_CLASSES: { what: string; template: TemplateId }[] = [
   { what: L("Склады и рынок", "Stores and the market"), template: "barn" },
 ];
 
-export function buildOutlineView(f: FoundFoundation, sim: Pick<SimState, "finds" | "buildings" | "progress">): OutlineView {
-  const t = BUILDINGS[EXCAVATION];
+export function buildOutlineView(f: FoundFoundation, sim: Pick<SimState, "finds" | "buildings" | "progress"> & Partial<Pick<SimState, "weather">>): OutlineView {
+  const exposed = sim.weather?.dustOffer?.foundationId === f.id;
   const site = Object.values(sim.buildings).find((b) => b.foundationId === f.id && BUILDINGS[b.template]?.workSite);
   const street = f.ghost ? streetOf(sim, f.id) : null;
   return {
@@ -176,7 +177,8 @@ export function buildOutlineView(f: FoundFoundation, sim: Pick<SimState, "finds"
     area: f.area,
     floors: floorsOf(f.height),
     dug: !f.ghost,
-    labor: Math.max(2, Math.round(t.labor * foundationScale(t, f) * 10) / 10),
+    exposed,
+    labor: digLabor(f, exposed),
     digging: site ? (site.labor > 0 ? site.done / site.labor : 0) : null,
     blocker: f.ghost ? digBlocker(sim, f) : null,
     street: street ? { ...street, left: streetDigs(sim, street.id).length } : null,

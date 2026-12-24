@@ -6,7 +6,7 @@ import { BASE_TICK, clockAt, tickFraction, tickMs, type Speed } from "./sim/cloc
 import { applyDelta } from "./sim/delta";
 import type { Cmd, CmdResult, FromWorker, ToWorker } from "./sim/protocol";
 import { serveSaveStorage } from "./sim/savePort";
-import type { BuildingQuery, City, ClientState, ResidentQuery } from "./sim/types";
+import type { BuildingQuery, City, ClientState, DialogueQuery, ResidentQuery } from "./sim/types";
 import { makeFrame, type Frame } from "./world/frame";
 import { platform } from "./platform";
 
@@ -33,6 +33,7 @@ export const daySummary = computed(() => state.value?.summary ?? null);
 const savedChronicle = computed(() => state.value?.chronicle ?? []);
 export const finds = computed(() => state.value?.finds ?? null);
 export const articles = computed(() => state.value?.articles ?? []);
+export const fpView = computed(() => state.value?.fpView ?? null);
 export const visibleArticles = computed(() => articlesInLanguage(articles.value, lang));
 export const chronicle = computed(() => chronicleInLanguage(savedChronicle.value, articles.value, lang));
 // The save (or its absence) has come back from the worker: the game can be played from here on.
@@ -56,7 +57,13 @@ export const gameClock = signal(0);
 // The clock at the moment of a pause, partway through the tick that `at` started: held while paused, so the time
 // neither rolls back to the last whole tick nor jumps ahead; the unpause goes on from it.
 let frozen: { at: number; clock: number } | null = null;
-const clockOf = (s: ClientState): number => (speed.peek() === 0 && frozen?.at === s.gameMinutes ? frozen.clock : clockAt(s.gameMinutes, s.realTime, Date.now(), speed.peek()));
+const clockOf = (s: ClientState): number => {
+  const fpOn = s.fpView?.active === true;
+  const effSpeed = fpOn ? 1 : speed.peek();
+  return effSpeed === 0 && frozen?.at === s.gameMinutes
+    ? frozen.clock
+    : clockAt(s.gameMinutes, s.realTime, Date.now(), effSpeed, fpOn);
+};
 const syncClock = () => {
   const s = state.peek();
   if (s) gameClock.value = clockOf(s);
@@ -70,7 +77,10 @@ setInterval(syncClock, 2000);
 // Game minutes per real second right now, for extrapolating between clock updates.
 export const gameMinPerSec = (): number => {
   const s = state.peek();
-  return s && speed.peek() > 0 ? (BASE_TICK * 1000) / tickMs(s.gameMinutes, { speed: speed.peek(), offline: false }) : 0;
+  if (!s) return 0;
+  const fpOn = s.fpView?.active === true;
+  const effSpeed = fpOn ? 1 : speed.peek();
+  return effSpeed > 0 ? (BASE_TICK * 1000) / tickMs(s.gameMinutes, { speed: effSpeed, offline: false, firstPerson: fpOn, noNightBoost: fpOn }) : 0;
 };
 
 // The game clock interpolated to this instant: smooth enough to follow a walker dot.
@@ -104,13 +114,13 @@ export function sendCmd(cmd: Cmd): Promise<CmdResult> {
   });
 }
 
-const queries = new Map<number, (d: BuildingQuery | ResidentQuery | null) => void>();
+const queries = new Map<number, (d: BuildingQuery | ResidentQuery | DialogueQuery | null) => void>();
 
 // Who lives in / works at a building; null when it does not exist (any more).
 export function queryBuilding(id: number): Promise<BuildingQuery | null> {
   return new Promise((resolve) => {
     const qid = nextCmdId++;
-    queries.set(qid, (d) => resolve(d && d.kind !== "resident" ? d : null));
+    queries.set(qid, (d) => resolve(d && d.kind !== "resident" && d.kind !== "dialogue" ? d : null));
     send({ t: "query", id: qid, q: { type: "building", id } });
   });
 }
@@ -121,6 +131,15 @@ export function queryResident(id: number): Promise<ResidentQuery | null> {
     const qid = nextCmdId++;
     queries.set(qid, (d) => resolve(d && d.kind === "resident" ? d : null));
     send({ t: "query", id: qid, q: { type: "resident", id } });
+  });
+}
+
+// Dialogue context for one resident, for first-person conversations; null when they are gone.
+export function queryDialogue(id: number): Promise<DialogueQuery | null> {
+  return new Promise((resolve) => {
+    const qid = nextCmdId++;
+    queries.set(qid, (d) => resolve(d && d.kind === "dialogue" ? d : null));
+    send({ t: "query", id: qid, q: { type: "dialogue", id } });
   });
 }
 
@@ -174,7 +193,7 @@ function onWorkerMessage(e: MessageEvent<FromWorker>): void {
     case "cmdResult": {
       const done = pending.get(m.id);
       pending.delete(m.id);
-      done?.({ ok: m.ok, reason: m.reason, ids: m.ids });
+      done?.({ ok: m.ok, reason: m.reason, ids: m.ids, detail: m.detail });
       break;
     }
     case "queryResult": {
@@ -262,6 +281,8 @@ export const reset = () => {
 };
 
 export function setSpeed(v: Speed): void {
+  const fpOn = fpView.peek()?.active === true;
+  if (fpOn && v !== 1) v = 1;
   const s = state.peek();
   const was = speed.peek();
   if (was === v) return;
@@ -270,11 +291,11 @@ export function setSpeed(v: Speed): void {
     if (s) {
       const done = was === 0
         ? (frozen?.at === s.gameMinutes ? (frozen.clock - s.gameMinutes) / BASE_TICK : 0)
-        : tickFraction(s.gameMinutes, s.realTime, now, { speed: was, offline: false });
+        : tickFraction(s.gameMinutes, s.realTime, now, { speed: was, offline: false, firstPerson: fpOn, noNightBoost: fpOn });
       if (v === 0) frozen = { at: s.gameMinutes, clock: s.gameMinutes + done * BASE_TICK };
       else {
         // Mirror the worker's anchor until its next snapshot arrives.
-        state.value = { ...s, realTime: now - done * tickMs(s.gameMinutes, { speed: v, offline: false }) };
+        state.value = { ...s, realTime: now - done * tickMs(s.gameMinutes, { speed: v, offline: false, firstPerson: fpOn, noNightBoost: fpOn }) };
         frozen = null;
       }
     }

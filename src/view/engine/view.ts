@@ -1,7 +1,8 @@
+import type { Trip } from "../../map/life";
 import { prefersReducedMotion } from "../../map/motion";
 import type { Engine } from "../../engine/engine";
 import type { CameraControl, CameraTarget } from "../../engine/camera/cameraControl";
-import type { Camera, CameraGoal, LngLat, Overlay, OverlayId, ScreenPoint, View, ViewEvents, ViewMarker, ViewPointer } from "../view";
+import type { Camera, CameraGoal, FirstPersonApi, LngLat, Overlay, OverlayId, ScreenPoint, View, ViewEvents, ViewMarker, ViewPointer } from "../view";
 import { clickTolerance, distanceToMpp, markerTransform, mppToDistance, type MarkerAnchor } from "./scale";
 import { labelSight } from "./labelSight";
 import { PointerClickTracker } from "./pointer";
@@ -11,7 +12,13 @@ const pinSvg = (color: string) =>
   `<svg display="block" width="27" height="41" viewBox="0 0 27 41" xmlns="http://www.w3.org/2000/svg"><path d="M13.5 0C6 0 0 6 0 13.5 0 23.6 13.5 41 13.5 41S27 23.6 27 13.5C27 6 21 0 13.5 0z" fill="${color}" stroke="#000" stroke-opacity=".3"/><circle cx="13.5" cy="13.5" r="5" fill="#fff"/></svg>`;
 
 // The View on the own engine: the canvas is the engine's, the camera is its control, events come from the canvas.
-export function createEngineView(engine: Engine, camera: CameraControl, container: HTMLElement): View {
+export function createEngineView(
+  engine: Engine,
+  camera: CameraControl,
+  container: HTMLElement,
+  getFirstPerson?: () => FirstPersonApi | undefined,
+  getActiveWalk?: (id: number) => { trip: Trip; pos: [number, number] } | null,
+): View {
   const canvas = engine.canvas;
   const heightPx = () => engine.height;
   const fov = () => engine.state.fovY;
@@ -57,6 +64,12 @@ export function createEngineView(engine: Engine, camera: CameraControl, containe
   return {
     canvas,
     container,
+    get firstPerson() {
+      return getFirstPerson?.();
+    },
+    activeWalk(id) {
+      return getActiveWalk?.(id) ?? null;
+    },
     size: () => [engine.width, engine.height],
 
     camera(): Camera {
@@ -93,6 +106,7 @@ export function createEngineView(engine: Engine, camera: CameraControl, containe
       const call = fn as (e: ViewPointer) => void;
       // `pressType`: what pressed the pointer, for a click some browsers still deliver as a plain MouseEvent.
       const dispatch = (e: MouseEvent, pressType: string | null = null): void => {
+        if (engine.state.eyeAnchor) return; // map tools and picking stay inactive during first-person mode
         const point = local(e);
         const g = engine.pick(point[0], point[1]);
         if (!g) return; // game tools only act on the planet, never on the sky

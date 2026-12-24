@@ -118,6 +118,48 @@ describe("articles in saves", () => {
     const good = { ...art(1), at: 3 };
     expect(parseArticles([good, { ...good, id: "ru:2", at: "x" }, { ...good, title: 5 }, good, 7]).map((a) => a.id)).toEqual(["ru:1"]);
   });
+
+  it("merges late gallery sources after collection and saves the result", () => {
+    const wiki = { source: "wikipedia" as const, title: "Facade", url: "https://commons.wikimedia.org/wiki/File:Facade.jpg", thumbnail: "https://thumb.wikimedia.org/wikipedia/commons/a/a0/Facade.jpg" };
+    const pastvu = { source: "pastvu" as const, title: "Tower", url: "https://pastvu.com/p/42", thumbnail: "", year: "1913" };
+    const entry = art(1, { wikidata: "Q10" });
+    const initial = ok(town(), [entry]);
+    const withPhoto = ok(initial, [art(1, { photos: [wiki], photoSources: ["wikipedia"] })]);
+    const collected = ok(withPhoto, [art(1, { photosSeen: true })]);
+    const newSource = art(1, { photos: [pastvu], photoSources: ["pastvu"] });
+    const updated = ok(collected, [newSource, art(1, { photoSources: ["archive"] })]);
+    expect(updated.articles[0]).toMatchObject({ photos: [wiki, pastvu], photosSeen: true, photoSources: ["wikipedia", "archive", "pastvu"] });
+    expect(updated.chronicle).toBe(initial.chronicle);
+    expect(ok(updated, [newSource, entry])).toBe(updated);
+    expect(parseSave(save(updated), NOW)!.sim.articles).toEqual(updated.articles);
+    const en = art(2, { id: "en:2", lang: "en", url: "https://en.wikipedia.org/?curid=2", wikidata: "Q10" });
+    expect(articlesInLanguage(ok(updated, [en]).articles, "en")[0].photosSeen).toBe(true);
+  });
+
+  it("rejects foreign photo URLs and prefers a Wikipedia photo to a duplicate archive result", () => {
+    const photo = { source: "wikipedia" as const, title: "Facade", url: "https://commons.wikimedia.org/wiki/File:Facade.jpg", thumbnail: "https://upload.wikimedia.org/wikipedia/commons/a/a0/Facade.jpg" };
+    expect(parseArticles([{ ...art(1), at: 5, photos: [
+      { ...photo, thumbnail: "https://upload.wikimedia.org.example/Facade.jpg" },
+      { ...photo, url: "javascript:alert(1)" },
+      { ...photo, source: "archive" },
+      photo,
+    ] }])[0].photos).toEqual([photo]);
+  });
+
+  it("refreshes link-only results in old saves and preserves large galleries through a round trip", () => {
+    const photos = Array.from({ length: 31 }, (_, i) => ({
+      source: "pastvu" as const, title: `View ${i + 1}`, url: `https://pastvu.com/p/${i + 1}`, thumbnail: `https://img.pastvu.com/d/s/${i}.jpg`,
+    }));
+    const legacy = { ...photos[0], thumbnail: "", credit: "Original photographer" };
+    const old = parseArticles([{ ...art(1), at: 5, photos: [legacy], photosSeen: true, photoSources: ["pastvu"] }])[0];
+    expect(old.photoSources).toBeUndefined();
+    expect(old.photos).toEqual([legacy]);
+    const sim = ok({ ...town(), articles: [old] }, [art(1, { photos, photoSources: ["pastvu"] })]);
+    expect(sim.articles[0]).toMatchObject({
+      photos: [{ ...photos[0], credit: legacy.credit }, ...photos.slice(1)], photosSeen: true, photoSources: ["pastvu"],
+    });
+    expect(parseSave(save(sim), NOW)!.sim.articles).toEqual(sim.articles);
+  });
 });
 
 describe("addArticles through the worker", () => {

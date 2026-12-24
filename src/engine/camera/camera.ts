@@ -10,6 +10,7 @@ export const MIN_DISTANCE = 5;
 export const MAX_DISTANCE = 40_000_000;
 
 export interface CameraState {
+  eyeAnchor?: boolean; // lat/lng/h locate the eye itself. Distance sets the reference scale.
   lat: number;
   lng: number;
   h: number; // target height above the ellipsoid (m, as drawn: exaggerated terrain)
@@ -44,7 +45,7 @@ export interface CameraView {
 const RAD = Math.PI / 180;
 
 export function clampState(s: CameraState): void {
-  s.pitch = Math.max(0, Math.min(MAX_PITCH, s.pitch));
+  s.pitch = Math.max(0, Math.min(s.eyeAnchor ? 179 : MAX_PITCH, s.pitch));
   s.distance = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, s.distance));
   s.lat = Math.max(-85, Math.min(85, s.lat));
   s.lng = ((((s.lng + 180) % 360) + 360) % 360) - 180;
@@ -63,32 +64,13 @@ export function cameraAxes(s: CameraState): { eye: Vec3; target: Vec3; right: Ve
   const forward = normalize(add(scale(fh, sp), scale(enu.up, -cp)));
   const right = add(scale(enu.east, ch), scale(enu.north, -sh));
   const up = cross(right, forward);
+  if (s.eyeAnchor) return { eye: target, target: madd(target, forward, s.distance), right, up, forward };
   const eye = madd(target, forward, -s.distance);
   return { eye, target, right, up, forward };
 }
 
-// The least height of the eye over the drawn ground under it (m).
 export const EYE_CLEARANCE = 2;
-
-// Tilts the camera up (less pitch) until the eye clears the drawn ground under it: on a slope rising behind the target
-// a pitched eye would otherwise sit inside the hill. Looking straight down the eye is `distance` (>= MIN_DISTANCE) above
-// the target, so pitch 0 always clears.
-export function liftEyeAboveGround(s: CameraState, groundAt: (lat: number, lng: number) => number | null): void {
-  const clear = (pitch: number): boolean => {
-    const g = ecefToGeodetic(cameraAxes({ ...s, pitch }).eye);
-    const ground = groundAt(g.lat, g.lng);
-    return ground === null || g.h - ground >= EYE_CLEARANCE;
-  };
-  if (s.pitch <= 0 || clear(s.pitch)) return;
-  let lo = 0;
-  let hi = s.pitch;
-  for (let i = 0; i < 12; i++) {
-    const mid = (lo + hi) / 2;
-    if (clear(mid)) lo = mid;
-    else hi = mid;
-  }
-  s.pitch = lo;
-}
+const EYE_LIFT_RATIO = 0.28; // beyond this, back off the pitch so the map target stays in the frame
 
 // Adaptive near plane: a small fraction of the height above ground keeps reversed-Z precision where the eye is,
 // never below 0.1 m so street level still resolves.
@@ -97,18 +79,42 @@ export function nearPlane(eyeAboveGround: number): number {
 }
 
 export function buildView(s: CameraState, widthPx: number, heightPx: number, groundAt: (lat: number, lng: number) => number | null): CameraView {
-  const a = cameraAxes(s);
-  const g = ecefToGeodetic(a.eye);
-  const ground = groundAt(g.lat, g.lng) ?? 0;
-  const eyeAboveGround = g.h - ground;
-  const near = nearPlane(eyeAboveGround);
+  const sample = (pitch: number) => {
+    const a = cameraAxes(pitch === s.pitch ? s : { ...s, pitch });
+    const g = ecefToGeodetic(a.eye);
+    const ground = groundAt(g.lat, g.lng);
+    return { a, g, ground, lift: ground === null || s.eyeAnchor ? 0 : Math.max(0, ground + EYE_CLEARANCE - g.h) };
+  };
+  let pose = sample(s.pitch);
+  const limit = s.distance * EYE_LIFT_RATIO;
+  if (pose.lift > limit && s.pitch > 0) {
+    let lo = 0;
+    let hi = s.pitch;
+    pose = sample(0);
+    for (let i = 0; i < 12; i++) {
+      const mid = (lo + hi) / 2;
+      const next = sample(mid);
+      if (next.lift <= limit) {
+        lo = mid;
+        pose = next;
+      } else hi = mid;
+    }
+  }
+  // Lift the eye before sacrificing the horizon. Keep the requested pitch intact so it recovers after the slope.
+  const { a, g, ground, lift } = pose;
+  const eyeAlt = g.h + lift;
+  const eyeAboveGround = eyeAlt - (ground ?? 0);
+  if (lift > 0) a.eye = geodeticToEcef(g.lat, g.lng, eyeAlt);
+  // A cliff can be much higher than the ground directly under the eye. Its orbital target
+  // is still only `distance` away, and must not disappear behind an altitude-based near plane.
+  const near = s.eyeAnchor ? nearPlane(eyeAboveGround) : Math.min(nearPlane(eyeAboveGround), s.distance * 0.25);
   const aspect = widthPx / Math.max(1, heightPx);
   const fov = s.fovY * RAD;
   const view = viewRotation(a.right, a.up, a.forward);
   const proj = perspectiveReversedInfinite(fov, aspect, near);
   return {
     ...a,
-    eyeAlt: g.h,
+    eyeAlt,
     eyeAboveGround,
     near,
     aspect,

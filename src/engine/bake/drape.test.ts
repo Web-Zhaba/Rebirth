@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { biomeColor, C } from "../../world/biome";
 import { coverIdOf, coverShares } from "../../world/forestMix";
 import { WONDERS } from "../../world/wonders";
 import { lngLatToTile } from "../geo/mercator";
-import { COVER_BLOCKS, COVER_CHANNELS, coverBlocks, DRAPE_SIZE, packDrape, pageMpp, rasterCover, sourceOf, type DrapeSource } from "./drape";
+import { COVER_BLOCKS, COVER_CHANNELS, coverBlocks, DRAPE_SIZE, packDrape, pageMpp, paintDrape, rasterCover, sourceOf, type DrapeSource } from "./drape";
 
 describe("drape", () => {
   it("distinguishes forested wetlands from open marsh", () => {
@@ -39,6 +39,31 @@ describe("drape", () => {
     const rgba = new Uint8ClampedArray([10, 20, 30, 255, 40, 50, 60, 255]);
     const mask = new Uint8ClampedArray([0, 0, 0, 255, 255, 255, 255, 255]);
     expect([...packDrape(rgba, mask)]).toEqual([10, 20, 30, 0, 40, 50, 60, 255]);
+  });
+
+  it("fills adjoining water polygons once in both masks, before antialiasing", () => {
+    class Path {
+      parts = 0;
+      moveTo() {}
+      lineTo() {}
+      closePath() {}
+      addPath() { this.parts++; }
+    }
+    const canvas = (size: number) => ({
+      canvas: { width: size, height: size }, fill: vi.fn(), fillRect: vi.fn(),
+      save: vi.fn(), restore: vi.fn(), stroke: vi.fn(), translate: vi.fn(),
+    });
+    const [colour, water, padded] = [canvas(256), canvas(256), canvas(304)];
+    const quad = (x0: number, x1: number): DrapeSource["features"][number] =>
+      ({ kind: "water", color: C.water, cls: "", sub: "", rings: [[x0, 0, x1, 0, x1, 4096, x0, 4096]] });
+    vi.stubGlobal("Path2D", Path);
+    try {
+      const [c, w, p] = [colour, water, padded] as unknown as OffscreenCanvasRenderingContext2D[];
+      paintDrape(c, w, { extent: 4096, features: [quad(0, 1800), quad(1800, 4096)] }, 12, 0, 0, null, p);
+      for (const ctx of [colour, water, padded]) {
+        expect(ctx.fill).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ parts: 2 }), "nonzero");
+      }
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("colours by class/subclass, then class, then meadow", () => {

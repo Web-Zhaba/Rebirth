@@ -10,6 +10,7 @@ import { DAYS_PER_SEASON, YEAR_DAYS, YEAR_MIN } from "./time";
 import type { Building, Field, Household, Resident, SimState } from "./types";
 import { CALM, emptyWeather, type Weather, type WeatherState } from "./weather";
 import { EFFECTS, emptyOrchard, orchardDay, orchardQuality, spoilage, workFactor } from "./weatherEffects";
+import { makeWildland, WILD_SIDE } from "./wildland";
 import { emptyZones } from "./zones";
 
 const SITE = { lat: 50, lng: 30, elev: 200, seed: 1, phase: 0 };
@@ -97,8 +98,12 @@ describe("forager", () => {
     expect(workFactor("forager", wx({ now: { wind: 16 } }))).toBeCloseTo(0.3);
     expect(workFactor("forager", wx({ snowpack: 0.06 }))).toBe(0);
     expect(workFactor("forager", wx({ snowpack: 0.04 }))).toBe(1);
-    const calm = food(staffed("forager", SUMMER));
-    expect(food(staffed("forager", SUMMER, wx({ now: { precip: 0.5, temp: 12 } }))) / calm).toBeCloseTo(0.5);
+    const wildland = makeWildland(new Uint8Array(WILD_SIDE ** 2).fill(1));
+    const dry = { ...staffed("forager", SUMMER, wx({ site: { ...SITE, biome: "broadleaf" }, now: { temp: 12 } })), wildland };
+    const rainy = { ...staffed("forager", SUMMER, wx({ site: { ...SITE, biome: "broadleaf" }, now: { precip: 0.5, temp: 12 } })), wildland };
+    expect(food(rainy) / food(dry)).toBeCloseTo(0.5);
+    expect(food({ ...dry, wildland: makeWildland(new Uint8Array(WILD_SIDE ** 2)) })).toBe(0);
+    expect(food({ ...dry, weather: { ...dry.weather, site: { ...SITE, biome: "desert" } } })).toBe(0);
   });
 });
 

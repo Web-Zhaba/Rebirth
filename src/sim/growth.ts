@@ -1,5 +1,6 @@
 import { DIG, emptyFinds } from "./excavation";
 import { initialProgress } from "./tech";
+import { forageFuel, type ForageWorld } from "./forage";
 import { emptyLevers } from "./levers";
 import { allocateLabor, FRONT_SETBACK, levelHeight, startLevel, BUILDINGS, type BuildingTemplate, type SiteLever } from "./buildings";
 import { fieldCentroid } from "./fields";
@@ -26,14 +27,15 @@ const BUCKET = 32; // m, spatial hash
 const LOT_MARGIN = 1; // m, lots are expanded by this when testing cells and occupancy
 const ROAD_SLACK = 2; // m, front of a lot may sit this far beyond the road edge
 
-type Growth = Pick<SimState, "buildings" | "clearings" | "nextBuildingId" | "rng" | "stock" | "stores" | "prod" | "coverage" | "landValue" | "chronicle" | "finds" | "articles" | "incoming" | "attraction" | "summary" | "levers" | "progress" | "weather" | "gov" | "history"> & PeopleState;
+type Growth = Pick<SimState, "buildings" | "clearings" | "fieldPatches" | "nextBuildingId" | "rng" | "stock" | "stores" | "prod" | "coverage" | "landValue" | "chronicle" | "finds" | "articles" | "incoming" | "attraction" | "summary" | "levers" | "progress" | "weather" | "gov" | "history"> & PeopleState;
 
-// A fresh village at game minute `now`: the founders already live in their tents.
+// A fresh village at game minute `now`; the founders find shelter sites when the terrain survey arrives.
 export function emptyGrowth(seed: number, now = 0): Growth {
   const f = createFounders(seed >>> 0, now);
   return {
     buildings: {},
     clearings: [],
+    fieldPatches: [],
     nextBuildingId: 1,
     rng: f.rng,
     stock: emptyStock(),
@@ -179,6 +181,15 @@ export function placedIn(ctx: PlaceCtx, s: Pick<SimState, "buildings" | "nextBui
 // Unit vector pointing away from the road on `side`.
 const away = (angle: number, side: 1 | -1): [number, number] => [-Math.sin(angle) * side, Math.cos(angle) * side];
 
+// Extrapolate the full shape when an end cell is absent (road end / lot too short).
+export function previewBuilding(t: BuildingTemplate, start: LotCell): Building {
+  const { angle, side } = start;
+  const [vx, vy] = away(angle, side);
+  const a = (t.w - 1) * CELL_SIZE;
+  const d = (t.d - 1) * CELL_SIZE;
+  return makeBuilding(t, start, { ...start, cx: start.cx + a * Math.cos(angle) + d * vx, cy: start.cy + a * Math.sin(angle) + d * vy }, 0, 0);
+}
+
 export function makeBuilding(t: BuildingTemplate, c0: LotCell, c1: LotCell, id: number, now: number, site?: Site): Building {
   const { side, angle } = c0;
   const cx = (c0.cx + c1.cx) / 2;
@@ -236,10 +247,12 @@ export const BLOCK_REASON: Record<string, string> = {
 };
 
 // Can `t` stand on the lot whose depth-0 start cell is (edge, side, i)? The lot is t.w x t.d cells.
+type PlacementCheckTown = Pick<SimState, "roads" | "zones" | "buildings"> & { finds?: Finds } & Partial<ForageWorld>;
+
 // Shared by the worker (which enforces it) and the placement tool (which previews it). With `planned`, the road may be
 // one not built yet (a stroke: the site waits for it).
 export function canPlace(
-  s: Pick<SimState, "roads" | "zones" | "buildings"> & { finds?: Finds },
+  s: PlacementCheckTown,
   t: BuildingTemplate,
   edge: number,
   side: 1 | -1,
@@ -254,14 +267,19 @@ export function canPlace(
 // for the town and a few cell lookups per candidate. Never answers differently from canPlace.
 export function canPlaceIn(
   ctx: PlaceCtx,
-  s: Pick<SimState, "roads" | "zones" | "buildings"> & { finds?: Finds },
+  s: PlacementCheckTown,
   t: BuildingTemplate,
   edge: number,
   side: 1 | -1,
   i: number,
   site: Site,
   planned = false,
+  markBlocked?: (cell: LotCell) => void,
 ): PlaceCheck {
+  const block = (cell: LotCell, reason: string): PlaceCheck => {
+    markBlocked?.(cell);
+    return NO_PLACE(reason);
+  };
   if (t.foundationOnly) return NO_PLACE(L(`${t.name} ставится только на старый фундамент`, `A ${t.name.toLowerCase()} stands only on an old foundation`));
   const one = secondOne(s, t);
   if (one) return one;
@@ -277,20 +295,27 @@ export function canPlaceIn(
     for (let d = 0; d < t.d; d++) {
       const c = idx.at(edge, side, i + a, d);
       if (!c) return NO_PLACE(L("Не хватает места вдоль дороги", "Not enough room along the road"));
-      if (c.block) return NO_PLACE(BLOCK_REASON[c.block] ?? L("Место занято", "The spot is taken"));
-      if (occ.has(c.cx, c.cy)) return NO_PLACE(L("Место занято зданием", "The spot is taken by a building"));
+      if (c.block) return block(c, BLOCK_REASON[c.block] ?? L("Место занято", "The spot is taken"));
+      if (occ.has(c.cx, c.cy)) return block(c, L("Место занято зданием", "The spot is taken by a building"));
       const under = onReservedGround(old, cellSquare(c));
-      if (under) return NO_PLACE(isHeritage(under) ? HERITAGE_TAKEN : under.ghost ? OUTLINE_TAKEN : FOUNDATION_TAKEN);
+      if (under) return block(c, isHeritage(under) ? HERITAGE_TAKEN : under.ghost ? OUTLINE_TAKEN : FOUNDATION_TAKEN);
       cells.push(c);
     }
   }
   const need = t.needs;
-  if (need?.forest !== undefined && site.forest < need.forest) return NO_PLACE(L(`Рядом мало леса (нужно от ${pct(need.forest)} %)`, `Too little forest nearby (${pct(need.forest)}% needed)`));
+  const wild = t.produce && "wildFood" in t.produce && t.produce.wildFood;
+  if (wild && s.weather?.site) {
+    if (!s.wildland) return NO_PLACE(L("Ожидается разведка растительности", "Plant survey is not ready yet"));
+    const lot = cells[0];
+    const world: ForageWorld = { ...s, weather: s.weather, gameMinutes: s.gameMinutes ?? 0, fieldPatches: s.fieldPatches ?? [], clearings: s.clearings ?? [] };
+    if (!forageFuel(world, { lot }, t.reach ?? 150, true)) return NO_PLACE(L("В радиусе лагеря нет дикоросов", "No wild plants within reach of this camp"));
+  }
+  if (!(wild && s.weather?.site) && need?.forest !== undefined && site.forest < need.forest) return NO_PLACE(L(`Рядом мало леса (нужно от ${pct(need.forest)} %)`, `Too little forest nearby (${pct(need.forest)}% needed)`));
   if (need?.water !== undefined && site.water < need.water) return NO_PLACE(L(`Рядом нет воды (нужно от ${pct(need.water)} %)`, `No water nearby (${pct(need.water)}% needed)`));
   if (t.dryLand) {
     for (const c of cells) {
       const land = s.zones.terrain[qkey(c.cx, c.cy)]?.land;
-      if (land === "water" || land === "wetland") return NO_PLACE(L(`${t.name} нельзя ставить на воде и болоте`, `${t.name} can’t be placed on water or marsh`));
+      if (land === "water" || land === "wetland") return block(c, L(`${t.name} нельзя ставить на воде и болоте`, `${t.name} can’t be placed on water or marsh`));
     }
   }
   return { ok: true };
@@ -298,12 +323,16 @@ export function canPlaceIn(
 
 // Can the player put `t` on the old foundation `foundationId`? (Shared by the worker and the placement tool.)
 export function canPlaceOnFoundation(s: Pick<SimState, "roads" | "zones" | "buildings" | "finds" | "progress">, t: BuildingTemplate, foundationId: string, planned = false): PlaceCheck {
-  const one = secondOne(s, t);
-  if (one) return one;
   const f = s.finds.foundations.find((x) => x.id === foundationId);
   if (!f) return NO_PLACE(L("Нет такого фундамента", "No such foundation"));
-  const r = lotCheck(s, f, t, planned);
-  return r.ok ? { ok: true } : NO_PLACE(r.reason);
+  const r = checkFoundationPlacement(s, t, f, planned);
+  return r.ok ? { ok: true } : r;
+}
+
+export function checkFoundationPlacement(s: Parameters<typeof lotCheck>[0], t: BuildingTemplate, f: Parameters<typeof lotCheck>[1], planned = false): ReturnType<typeof lotCheck> {
+  const one = secondOne(s, t);
+  if (one && !one.ok) return one;
+  return lotCheck(s, f, t, planned);
 }
 
 // Adds a planned building on the old foundation; one "as it was" starts the site's restoration. Call canPlaceOnFoundation first.
@@ -371,9 +400,10 @@ export function releaseSites(buildings: Record<number, Building>, roads: RoadGra
 
 // Spends person-hours on the open sites as allocateLabor splits them (a crew of CREW hands each, oldest first);
 // returns the same record when nothing changed. `crewHours` is the work of one crew in this tick.
-export function advanceBuildings(buildings: Record<number, Building>, personHours: number, crewHours = Infinity, clearings: readonly Clearing[] = [], first = false, lever?: SiteLever): Record<number, Building> {
+export function advanceBuildings(buildings: Record<number, Building>, personHours: number, crewHours = Infinity, clearings: readonly Clearing[] = [], first = false, lever?: SiteLever, budget?: { left: number }): Record<number, Building> {
   let out = buildings;
   for (const [id, use] of allocateLabor(buildings, personHours, crewHours, clearings, first, lever)) {
+    if (budget) budget.left -= use;
     const b = buildings[id];
     if (out === buildings) out = { ...buildings };
     if (b.state === "active") {
@@ -384,6 +414,10 @@ export function advanceBuildings(buildings: Record<number, Building>, personHour
     } else {
       const done = use >= b.labor - b.done - EPS ? b.labor : b.done + use;
       out[id] = { ...b, done, state: done >= b.labor ? "active" : "building" };
+      if (done >= b.labor) {
+        delete out[id].durability;
+        delete out[id].weathered;
+      }
     }
   }
   return out;

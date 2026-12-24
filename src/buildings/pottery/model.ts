@@ -29,4 +29,4 @@ function pottery(c: Ctx): void {
   for (const [fu, fv] of [[0.85, 0.3], [0.88, 0.62]]) pot(c, inRect(yard, fu, fv), 0, 1.4);
 }
 
-export const potteryModel: TownModel = { build: pottery, smoke: "furnace" };
+export const potteryModel: TownModel = { build: pottery, smoke: "furnace", seat: "terrace" };

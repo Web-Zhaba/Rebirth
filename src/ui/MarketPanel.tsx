@@ -1,10 +1,12 @@
 import { signal } from "@preact/signals";
 import { BUILDINGS } from "../sim/buildings";
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useMemo, useState } from "preact/hooks";
 import { city, state, stock } from "../simClient";
 import { byGood, zeroStock } from "../sim/goods";
-import { orderKeep, STALL_NAME_MAX, TRADE, TRADE_GOODS, tradeCapacity, tradeRate, type TradeGood, type TradeOrder } from "../sim/trade";
+import { orderKeep, routeWork, STALL_NAME_MAX, TRADE, TRADE_EPS, TRADE_GOODS, tradeCapacity, tradePair, tradeRate, type TradeGood, type TradeOrder } from "../sim/trade";
+import { offers } from "../sim/neighborEconomy";
+import { landTradeRoutes } from "../sim/tradeRoutes";
 import type { Stock } from "../sim/types";
 import { Icon } from "./Icon";
 import { act, num } from "./InspectorParts";
@@ -33,7 +35,7 @@ export function openMarket(): void {
 
 const EMPTY_STOCK: Stock = zeroStock();
 export const TRADE_LABEL: Record<TradeGood, string> = byGood((g) => g.label);
-const pairOf = (o: Pick<TradeOrder, "give" | "get">) => `${o.give}>${o.get}`;
+
 const unit = (g: TradeGood) => OUTPUT[g].unit;
 const pct = (n: number) => `${Math.round(n * 100)} %`;
 const STYLES = ["awning", "tent", "shed"] as const; // how each stall is built, by its place in the row
@@ -104,18 +106,34 @@ function Crate({ good, role }: { good: TradeGood; role: string }) {
   );
 }
 
+// Keyboard navigation for the market row and for each goods radio group.
+function marketArrow(e: KeyboardEvent, group: HTMLElement, selector: string, vertical = true) {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>(selector));
+  const current = buttons.indexOf(e.target as HTMLButtonElement);
+  if (current < 0) return;
+  const direction = e.key === "ArrowRight" || (vertical && e.key === "ArrowDown") ? 1 : e.key === "ArrowLeft" || (vertical && e.key === "ArrowUp") ? -1 : 0;
+  if (!direction && e.key !== "Home" && e.key !== "End") return;
+  const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (current + direction + buttons.length) % buttons.length;
+  e.preventDefault();
+  if (next === current) return;
+  buttons[next].focus();
+  buttons[next].click();
+}
+
 function StallButton({ s, sel, onPick }: { s: Stall; sel: boolean; onPick: () => void }) {
   const name = nameOfStall(s.index);
-  const what = s.order ? `${TRADE_LABEL[s.order.give]} ${L("на", "for")} ${TRADE_LABEL[s.order.get]}` : s.state === "free" ? L("свободен", "free") : L("закрыт", "shut");
+  const partner = state.value?.region?.neighbors.find((n) => n.id === s.order?.partnerId);
+  const what = s.order ? `${partner ? L(...partner.name) : L("Нужен партнёр", "Needs a partner")}: ${TRADE_LABEL[s.order.give]} ${L("на", "for")} ${TRADE_LABEL[s.order.get]}` : s.state === "free" ? L("свободен", "free") : L("закрыт", "shut");
   return (
-    <button type="button" class={`mk-stall is-${s.state} st-${STYLES[s.index % STYLES.length]}${sel ? " sel" : ""}`} style={{ "--i": s.index }} aria-pressed={sel} aria-label={`${name}: ${what}`} onClick={onPick}>
+    <button type="button" class={`mk-stall is-${s.state} st-${STYLES[s.index % STYLES.length]}${sel ? " sel" : ""}`} style={{ "--i": s.index }} aria-pressed={sel} tabIndex={sel ? 0 : -1} aria-label={`${name}: ${what}`} onClick={onPick}>
       <Roof style={STYLES[s.index % STYLES.length]} id={`mk-roof-${s.index}`} />
       <span class="mk-sign" title={name}>
         {name}
       </span>
       <span class="mk-booth">
         {s.state === "order" && s.order && (
-          <span class="mk-counter" key={pairOf(s.order)}>
+          <span class="mk-counter" key={tradePair(s.order)}>
             <Crate good={s.order.give} role={L("отдаём", "we give")} />
             <Icon name="arrowRight" size={14} class="mk-way" />
             <Crate good={s.order.get} role={L("получаем", "we get")} />
@@ -134,7 +152,7 @@ function StallButton({ s, sel, onPick }: { s: Stall; sel: boolean; onPick: () =>
         )}
       </span>
       <span class="mk-tally">
-        {s.swap ? `−${num(s.swap.gave)} ${unit(s.swap.give)} · +${num(s.swap.got)} ${unit(s.swap.get)}` : s.state === "order" ? L("вчера обмена не было", "no trade yesterday") : s.researching ? L("изучается", "being researched") : ""}
+        {s.swap ? `−${num(s.swap.gave)} ${unit(s.swap.give)} · +${num(s.swap.got)} ${unit(s.swap.get)}` : s.state === "order" ? L("вчера обмена не было", "no trade yesterday") : s.researching ? L("изучается", "being researched") : s.state === "locked" ? L("Нужно исследование", "Research needed") : L("Свободный прилавок", "Free stall")}
       </span>
     </button>
   );
@@ -182,16 +200,16 @@ function Scales({ s }: { s: Stall }) {
   const end = (side: -1 | 1): [number, number] => [PIVOT[0] + side * ARM * Math.cos(rad), PIVOT[1] + side * ARM * Math.sin(rad)];
   const give = !o ? "" : s.swap ? `${num(s.swap.gave)} ${unit(o.give)}` : `1 ${unit(o.give)}`;
   const get = !o ? "" : s.swap ? `${num(s.swap.got)} ${unit(o.get)}` : `${num(tradeRate(o))} ${unit(o.get)}`;
-  const fee = L(``, ``);
   const note = !o
     ? s.state === "locked"
       ? L("Прилавок закрыт — весы пусты.", "The stall is shut: the scales are empty.")
       : L("Весы пусты: выберите, что прилавок отдаёт.", "The scales are empty: choose what the stall gives.")
     : s.swap
-      ? L(`Вчерашний обмен. ${fee}`, `Yesterday's trade. ${fee}`)
-      : L("Вчера обмена не было.", "No trade yesterday.");
+      ? L("Вчерашний обмен.", "Yesterday's trade.")
+      : L("Вчера обмена не было. На весах текущий курс.", "No trade yesterday. The scales show the current rate.");
   return (
     <figure class="mk-scales">
+      <figcaption><h3 class="mk-section-title">{L("Весы прилавка", "Stall scales")}</h3></figcaption>
       <svg viewBox="0 0 360 236" role="img" aria-label={o ? `${TRADE_LABEL[o.give]} ${give} = ${TRADE_LABEL[o.get]} ${get}` : note}>
         <path class="mk-stand" d="M130 230 L230 230 L214 214 L146 214 Z" />
         <rect class="mk-stand" x={177} y={PIVOT[1]} width={6} height={172} />
@@ -205,7 +223,7 @@ function Scales({ s }: { s: Stall }) {
         <Pan at={end(-1)} good={o?.give ?? null} amount={give} caption={L("отдаём", "we give")} />
         <Pan at={end(1)} good={o?.get ?? null} amount={get} caption={L("получаем", "we get")} />
       </svg>
-      <figcaption class="mk-note">{note}</figcaption>
+      <p class="mk-note">{note}</p>
     </figure>
   );
 }
@@ -261,27 +279,30 @@ function StallName({ index }: { index: number }) {
 
 // A grid of the trade goods to pick one: icon, name and what the stores hold. `off` dims the whole grid while there is
 // nothing to choose yet, keeping its place.
-function GoodsPicker({ label, value, disabled, onPick, off }: { label: string; value: TradeGood | null; disabled: (g: TradeGood) => boolean; onPick: (g: TradeGood) => void; off?: boolean }) {
+function GoodsPicker({ label, value, disabled, onPick, off, available }: { label: string; value: TradeGood | null; disabled: (g: TradeGood) => boolean; onPick: (g: TradeGood) => void; off?: boolean; available?: Stock }) {
   const st = stock.value ?? EMPTY_STOCK;
+  const isUnavailable = (g: TradeGood) => !!off || disabled(g);
+  const first = value && !isUnavailable(value) ? value : TRADE_GOODS.find((g) => !isUnavailable(g));
   return (
     <div class={`goods-pick${off ? " is-off" : ""}`}>
       <span class="mk-cap">{label}</span>
-      <div class="goods-grid" role="radiogroup" aria-label={label} aria-disabled={off || undefined}>
+      <div class="goods-grid" role="radiogroup" aria-label={label} aria-disabled={off || undefined} onKeyDown={(e) => marketArrow(e, e.currentTarget, ".goods-btn:not(:disabled)")}>
         {TRADE_GOODS.map((g) => (
           <button
             key={g}
             type="button"
             role="radio"
             aria-checked={value === g}
-            aria-label={`${label}: ${OUTPUT[g].name}, ${L("на складе", "in store")} ${num(st[g])} ${unit(g)}`}
-            title={`${TRADE_LABEL[g]}: ${num(st[g])} ${unit(g)}`}
+            aria-label={`${label}: ${OUTPUT[g].name}, ${L("на складе", "in store")} ${num(st[g])} ${unit(g)}${available ? L(`, у партнёра ${num(available[g])} ${unit(g)}`, `, partner quantity ${num(available[g])} ${unit(g)}`) : ""}`}
+            title={`${TRADE_LABEL[g]}: ${num(st[g])} ${unit(g)}${available ? L(` · объём у партнёра ${num(available[g])}`, ` · partner quantity ${num(available[g])}`) : ""}`}
             class={value === g ? "goods-btn on" : "goods-btn"}
-            disabled={off || disabled(g)}
+            disabled={isUnavailable(g)}
+            tabIndex={first === g ? 0 : -1}
             onClick={() => onPick(g)}
           >
             <Icon name={OUTPUT[g].icon} size={18} />
             <span class="goods-name">{TRADE_LABEL[g]}</span>
-            <span class="goods-amount">{num(st[g])}</span>
+            <span class="goods-amount">{available ? num(available[g]) : num(st[g])}</span>
           </button>
         ))}
       </div>
@@ -313,39 +334,58 @@ function Note({ tone, children }: { tone?: "warn"; children: ComponentChildren }
 // The ledger of an open stall: what it gives and gets, the rate, its reserve and cap. Every block is there from the
 // start, empty or dimmed until there is something to show.
 function Ledger({ s, v, orders, workers }: { s: Stall; v: MarketView; orders: TradeOrder[]; workers: number }) {
-  const order = s.order;
+  const snapshot = state.value;
+  const [picked, setPicked] = useState(s.order?.partnerId ?? "");
+  const partners = snapshot?.region?.neighbors ?? [];
+  const partner = partners.find((n) => n.id === picked);
+  const quote = partner?.economy ? offers(partner, partner.economy) : null;
+  const order = s.order?.partnerId === picked ? s.order : null;
   const st = stock.value ?? EMPTY_STOCK;
-  const taken = new Set(orders.filter((_, i) => i !== s.index).map(pairOf));
-  const free = (give: TradeGood, g: TradeGood) => g !== give && !taken.has(pairOf({ give, get: g }));
+  const routes = useMemo(() => snapshot && landTradeRoutes(snapshot), [snapshot?.region, snapshot?.roads, snapshot?.buildings]);
+  const route = picked ? routes?.get(picked)?.[0] : undefined;
+  const taken = new Set(orders.filter((_, i) => i !== s.index).map(tradePair));
+  const free = (give: TradeGood, get: TradeGood) => give !== get && !!quote && quote.buys[give] > TRADE_EPS && quote.sells[get] > TRADE_EPS && !taken.has(tradePair({ partnerId: picked, give, get }));
   const set = (next: TradeOrder[]) => act({ type: "setTrade", orders: next });
-  const put = (o: TradeOrder | null) => set(o ? (order ? orders.map((x, i) => (i === s.index ? o : x)) : [...orders, o]) : orders.filter((_, i) => i !== s.index));
+  const put = (o: TradeOrder | null) => set(o ? (s.order ? orders.map((x, i) => (i === s.index ? o : x)) : [...orders, o]) : orders.filter((_, i) => i !== s.index));
   const pickGive = (give: TradeGood) => {
-    const get = order && free(give, order.get) ? order.get : (["food", "tools", ...TRADE_GOODS] as TradeGood[]).find((g) => free(give, g));
-    if (get) put({ give, get, ...(order?.until !== undefined && get === order.get ? { until: order.until } : {}) });
+    const get = order && free(give, order.get) ? order.get : (s.order && free(give, s.order.get) ? s.order.get : TRADE_GOODS.find((g) => free(give, g)));
+    if (get) put({ partnerId: picked, give, get, ...(order?.until !== undefined && get === order.get ? { until: order.until } : {}) });
   };
   const capAt = (g: TradeGood) => Math.max(TRADE.step[g], Math.ceil(st[g] / TRADE.step[g]) * TRADE.step[g]);
   const surplus = order ? st[order.give] - orderKeep(order) : 0;
   const capped = order?.until !== undefined && st[order.get] >= order.until;
   return (
     <>
-      <GoodsPicker label={L("Отдаём", "We give")} value={order?.give ?? null} disabled={(g) => !TRADE_GOODS.some((h) => free(g, h))} onPick={pickGive} />
-      <GoodsPicker label={L("Получаем", "We get")} value={order?.get ?? null} off={!order} disabled={(g) => !order || !free(order.give, g)} onPick={(g) => order && put({ give: order.give, get: g, ...(order.keep !== undefined ? { keep: order.keep } : {}) })} />
+      <label class="mk-partner">
+        <span class="mk-cap">{L("Торговый партнёр", "Trading partner")}</span>
+        <select class="mk-partner-select" value={picked} onChange={(e) => setPicked(e.currentTarget.value)}>
+          <option value="">{L("Выберите поселение", "Choose a settlement")}</option>
+          {partners.filter((n) => n.economy).map((n) => <option key={n.id} value={n.id}>{L(...n.name)}</option>)}
+        </select>
+      </label>
+      {!partners.length && <Note>{L("Соседние поселения ещё не найдены.", "No neighboring settlements have been found yet.")}</Note>}
+      {partner && <Note tone={route ? undefined : "warn"}>{route ? L(`Рынок связан дорогой: ${num(route.metres / 1000)} км.`, `Connected to the market: ${num(route.metres / 1000)} km by road.`) : L("До поселения нет непрерывной дороги от рынка. Заказ будет ждать готового пути.", "There is no continuous road from the market to the settlement. The order will wait for a finished route.")}</Note>}
+      {!s.order?.partnerId && s.order && <Note>{L("Старый заказ не торгует без выбранного партнёра.", "This old order cannot trade until you choose a partner.")}</Note>}
+      {s.order?.partnerId && !order && <Note>{L("Текущий заказ не изменится, пока вы не выберете товары.", "The existing order stays active until you select goods.")}</Note>}
       <div class="mk-rate">
-        <span class="mk-cap">{L("Курс обмена", "Rate")}</span>
+        <span class="mk-cap">{L("Текущий курс", "Current rate")}</span>
         {order ? (
           <>
             <b>
-              1 {unit(order.give)} {TRADE_LABEL[order.give].toLowerCase()} = {num(tradeRate(order))} {unit(order.get)} {TRADE_LABEL[order.get].toLowerCase()}
+              {TRADE_LABEL[order.give]} · 1 {unit(order.give)} <Icon name="arrowRight" size={16} /> {TRADE_LABEL[order.get]} · {num(tradeRate(order))} {unit(order.get)}
             </b>
             <span>
-              {L("до", "up to")} {num(tradeCapacity(order, workers))} {unit(order.give)} {L("в день", "a day")}
+              {L("Оценка сверху", "Upper estimate")}: {num(tradeCapacity(order, route ? workers / routeWork(route) : 0))} {unit(order.give)} {L("в день", "a day")}
               {s.index > 0 && L(", из того, что оставят прилавки до этого", ", of what the stalls before it leave")}
             </span>
           </>
         ) : (
-          <span>{L("Выберите, что прилавок отдаёт соседям, затем — что берёт взамен.", "Choose what the stall gives the neighbours, then what it takes in return.")}</span>
+          <span>{L("Выберите партнёра и товары для обмена.", "Choose a partner and goods for the exchange.")}</span>
         )}
       </div>
+      <GoodsPicker label={L("Отдаём: спрос соседа", "We give: partner demand")} value={order?.give ?? null} available={quote?.buys} disabled={(g) => !TRADE_GOODS.some((h) => free(g, h))} onPick={pickGive} />
+      <GoodsPicker label={L("Получаем: запас на продажу", "We get: partner surplus")} value={order?.get ?? null} available={quote?.sells} off={!order} disabled={(g) => !order || !free(order.give, g)} onPick={(g) => order && put({ partnerId: picked, give: order.give, get: g, ...(order.keep !== undefined ? { keep: order.keep } : {}) })} />
+      {order && quote && (quote.buys[order.give] <= TRADE_EPS || quote.sells[order.get] <= TRADE_EPS) && <Note tone="warn">{L("Заказ ждёт спроса или нового запаса у партнёра.", "The order is waiting for partner demand or new stock.")}</Note>}
       <div class="mk-limits">
         <span class="mk-cap">{L("Запас и предел", "Reserve and cap")}</span>
         {!order ? (
@@ -360,7 +400,7 @@ function Ledger({ s, v, orders, workers }: { s: Stall; v: MarketView; orders: Tr
                 { id: "free", label: L("Без предела", "No cap"), title: L("Получать без предела", "Get with no cap") },
                 { id: "cap", label: L("До запаса", "Up to a stock"), title: L("Получать, пока на складе меньше предела", "Get while the store holds less than the cap") },
               ]}
-              onChange={(id) => put(id === "cap" ? { ...order, until: order.until ?? capAt(order.get) } : { give: order.give, get: order.get, ...(order.keep !== undefined ? { keep: order.keep } : {}) })}
+              onChange={(id) => put(id === "cap" ? { ...order, until: order.until ?? capAt(order.get) } : { give: order.give, get: order.get, partnerId: order.partnerId, ...(order.keep !== undefined ? { keep: order.keep } : {}) })}
             />
             {order.until !== undefined && <Stepper label={L("Получаем, пока меньше", "Get while below")} good={order.get} value={order.until} onSet={(until) => put({ ...order, until })} />}
           </>
@@ -370,7 +410,7 @@ function Ledger({ s, v, orders, workers }: { s: Stall; v: MarketView; orders: Tr
       </div>
       {order && workers > 0 && surplus <= 0 && <Note tone="warn">{L("Излишков нет: всё, что есть, остаётся на складе", "No surplus: everything stays in store")}</Note>}
       {order && workers > 0 && capped && <Note>{L("Предел достигнут: прилавок ждёт, пока запас не уменьшится", "Cap reached: the stall waits until the stock drops")}</Note>}
-      {order && (
+      {s.order && (
         <Button class="mk-clear" onClick={() => put(null)}>
           {L("Освободить прилавок", "Clear the stall")}
         </Button>
@@ -412,7 +452,7 @@ export function MarketPanel() {
   const s = v.stalls[Math.min(selStall.value, v.stalls.length - 1)];
   const markets = Object.values(st.buildings).filter((b) => BUILDINGS[b.template]?.trades && b.state === "active").length;
   return (
-    <div class="mk-screen" role="dialog" aria-modal="false" aria-label={L("Рынок", "Market")}>
+    <div class="mk-screen mk-market" role="dialog" aria-modal="false" aria-label={L("Рынок", "Market")}>
       <div class="mk-sheet">
         <header class="mk-head">
           <div class="mk-title-block">
@@ -423,7 +463,11 @@ export function MarketPanel() {
         </header>
         <div class="mk-body">
           <div class="mk-square">
-            <div class="mk-row" role="group" aria-label={L("Торговый ряд", "The market row")}>
+            <header class="mk-row-head">
+              <h3 class="mk-section-title">{L("Торговый ряд", "Market row")}</h3>
+              <span class="mk-note">{L("Выберите прилавок", "Choose a stall")}</span>
+            </header>
+            <div class="mk-row" role="group" aria-label={L("Торговый ряд", "The market row")} onKeyDown={(e) => marketArrow(e, e.currentTarget, ".mk-stall", false)}>
               {v.stalls.map((x) => (
                 // a free stall always opens as the next one in line: the orders are kept in order
                 <StallButton key={x.index} s={x} sel={x.index === s.index} onPick={() => (selStall.value = x.state === "free" ? orders.length : x.index)} />

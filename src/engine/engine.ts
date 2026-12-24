@@ -1,4 +1,4 @@
-import { buildView, clampState, defaultCamera, liftEyeAboveGround, rayDir, type CameraState, type CameraView } from "./camera/camera";
+import { buildView, clampState, defaultCamera, rayDir, type CameraState, type CameraView } from "./camera/camera";
 import { pickGround } from "./camera/pick";
 import { transformPoint } from "./camera/projection";
 import { FrameUniforms, type Highlight } from "./frame/frameUniforms";
@@ -10,6 +10,7 @@ import { GpuTimer } from "./gpu/timer";
 import { OverlayRaster } from "./overlay/overlayRaster";
 import { ShadowMap } from "./shadow/shadowMap";
 import { Sky } from "./sky/sky";
+import { moonAt, type CelestialFrame } from "./sky/astronomy";
 import type { WeatherGpu } from "./sky/weather";
 import { EXAGGERATION, Terrain } from "./terrain/terrain";
 
@@ -21,8 +22,13 @@ import { EXAGGERATION, Terrain } from "./terrain/terrain";
 // every frame, and the targets of one size are tens of megabytes.
 const RESIZE_SETTLE_MS = 120;
 
+// Keep CPU and GPU work overlapping, but stop feeding a backed-up queue. With uncapped
+// presentation, dozens of stale camera poses can otherwise queue up behind one slow frame.
+const MAX_FRAMES_IN_FLIGHT = 8;
+
 export interface Drawable {
   occluder?: boolean; // drawn before the Hi-Z build (terrain-like solid geometry that hides what lies behind it)
+  depthVersion?: number; // occluder geometry revision for the same view. Omit for always-changing depth.
   transparent?: boolean; // blended without depth writes: drawn after the sky, which would otherwise paint over it
   update?(view: CameraView, engine: Engine): void;
   compute?(encoder: GPUCommandEncoder): void; // GPU work the draw depends on (culling, scatter), before the main pass
@@ -42,6 +48,7 @@ export interface FrameSample {
 export interface Light {
   sun: Vec3; // unit ECEF direction towards the sun
   intensity: number;
+  sky?: CelestialFrame;
 }
 
 // Mid-morning sun, fixed relative to the camera target: south-east and 35 deg up. Lighting from the game clock
@@ -85,6 +92,8 @@ export class Engine {
   private snapHeight = true;
   private resizeAt = 0; // when the canvas's CSS size last changed: the MSAA targets wait for it to settle
   private prevNow = 0;
+  private framesInFlight = 0;
+  private readonly frameFinished = () => { this.framesInFlight--; };
   private running = false;
 
   static async create(canvas: HTMLCanvasElement, samples: number = SAMPLE_COUNT): Promise<Engine> {
@@ -214,6 +223,9 @@ export class Engine {
   }
 
   private frame(now: number): void {
+    // The animation loop already scheduled the next tick. Read the latest input there, without
+    // blocking the main thread or running simulation-linked callbacks for an undrawn frame.
+    if (this.framesInFlight >= MAX_FRAMES_IN_FLIGHT) return;
     const t0 = performance.now();
     for (const f of [...this.beforeFrameListeners]) f(now);
     const { device, context } = this.gpu;
@@ -235,17 +247,17 @@ export class Engine {
     }
     const s = this.state;
     // The target rides on the drawn ground; heights that arrive while streaming ease in instead of jumping.
-    const g = this.terrain.groundAt(s.lat, s.lng);
+    const g = s.eyeAnchor ? null : this.terrain.groundAt(s.lat, s.lng);
     if (g !== null) {
       s.h = this.snapHeight || Math.abs(g - s.h) > 0.2 * s.distance ? g : s.h + (g - s.h) * 0.2;
       this.snapHeight = false;
     }
     clampState(s);
-    liftEyeAboveGround(s, this.groundAt);
     const view = buildView(s, this.width, this.height, this.groundAt);
     this.view = view;
     this.overlay.update(s, this.metersPerPixel());
     const light = this.light(s);
+    this.sky.write(view.eye, light.sky);
     this.shadow.fit(view, light.sun);
     this.terrain.casterReach = this.shadow.reach;
     this.terrain.update(view);
@@ -256,7 +268,7 @@ export class Engine {
     this.frameU.write(view, {
       sun: light.sun, sunIntensity: light.intensity, exaggeration: EXAGGERATION, lodTint: this.lodTint,
       time: motionTime(), highlight: this.highlight, nightLift: nightLight.value,
-      meadowWind: this.meadowWind,
+      meadowWind: this.meadowWind, moon: light.sky && moonAt(light.sky, view.eye),
     }, cast);
 
     const encoder = device.createCommandEncoder({ label: "frame" });
@@ -308,6 +320,8 @@ export class Engine {
     pass.end();
     this.timer?.resolveInto(encoder);
     device.queue.submit([encoder.finish()]);
+    this.framesInFlight++;
+    device.queue.onSubmittedWorkDone().then(this.frameFinished, this.frameFinished);
     this.timer?.afterSubmit();
     for (const d of this.drawables) d.afterSubmit?.();
 

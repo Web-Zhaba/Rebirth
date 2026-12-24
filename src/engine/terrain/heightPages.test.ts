@@ -37,6 +37,24 @@ describe("HeightPages.hold", () => {
     expect(pages.zoomAt(at.lat, at.lng)).toBe(DEM_MAX_ZOOM);
   });
 
+  it("keeps the ground under a low camera when visible GPU pages exceed CPU capacity", () => {
+    const pages = new HeightPages(device, 100);
+    const ground = page(0);
+    ground.heights.fill(208);
+    pages.upload([ground]);
+    const at = tileToLngLat(DEM_MAX_ZOOM, 0, 100, 0.5, 0.5);
+    for (let x = 1; x < 90; x++) {
+      expect(pages.heightAt(at.lat, at.lng)).toBe(208);
+      pages.frame++;
+      pages.upload([page(x)]);
+      for (let i = 0; i <= x; i++) pages.best(DEM_MAX_ZOOM, i, 100);
+    }
+    expect(pages.heightAt(at.lat, at.lng)).toBe(208);
+    pages.frame += 2;
+    pages.upload([page(90)]);
+    expect(pages.heightAt(at.lat, at.lng)).toBeNull();
+  });
+
   it("lets a page go once every holder released it", () => {
     const pages = new HeightPages(device, 4);
     const town = page(0);

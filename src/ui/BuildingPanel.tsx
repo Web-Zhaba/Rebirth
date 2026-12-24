@@ -1,6 +1,9 @@
 import { GOOD_NAMES, GOODS_UPGRADE, needsAt, zeroStock } from "../sim/goods";
 import { useEffect, useState } from "preact/hooks";
-import { BUILDINGS, floorArea, isFarm, homesOf, houseCapacity, JOB_NAMES, materialsOf, maxLevel, STORE_GROUPS, type JobGroup, type Materials, type StoreGroup, upgradable } from "../sim/buildings";
+import { BUCKETS } from "../sim/bucketCrew";
+import { fireMaterial } from "../sim/fireSpread";
+import { maintenanceCost, siteMaterials } from "../sim/maintenanceCost";
+import { BUILDINGS, MIN_DURABILITY, floorArea, isFarm, homesOf, houseCapacity, JOB_NAMES, materialsOf, maxLevel, STORE_GROUPS, type JobGroup, type Materials, type StoreGroup, upgradable } from "../sim/buildings";
 import { storeAmount, storeGroupName } from "./buildMenu";
 import { domainName } from "../sim/domains";
 import { kindName, siteDomain, siteTitle } from "../sim/heritage";
@@ -23,7 +26,7 @@ import { selectedBuilding } from "../view/selection";
 import { tool } from "../map/tools";
 import { buildings, digs, gameClock, queryBuilding, state, stock } from "../simClient";
 import { act, InspectorHead, Line, num, plural, Section, siteEta, SiteLevers } from "./InspectorParts";
-import { buildingRemaining, buildingStatus, OUTPUT, templateIcon } from "./inspectorModel";
+import { buildingCondition, buildingRemaining, buildingStatus, OUTPUT, templateIcon } from "./inspectorModel";
 import { JOB_ICON, PRIORITY_LONG, staffLimit } from "./jobsModel";
 import { Button, Confirm, IconButton, ProgressBar } from "./kit";
 import { nameOfStall, openMarket, TRADE_LABEL } from "./MarketPanel";
@@ -34,6 +37,8 @@ import { buildFactorText, workFactorText } from "./weatherModel";
 import { duplicateTool } from "./actionModel";
 import { lockOf, pickTool } from "../map/toolPick";
 import { followResident } from "./follow";
+import { enterFirstPersonMode, fpEnabled } from "./firstPersonStore";
+import type { View } from "../view/view";
 import { NeedsBars } from "./NeedsBars";
 import { Icon } from "./Icon";
 import { SEMANTIC_IDS } from "./semanticIds";
@@ -42,6 +47,12 @@ import { decimal, L } from "../i18n";
 const REFRESH_MS = 4000;
 
 const pct = (v: number) => `${Math.round(v * 100)} %`;
+
+const MATERIAL_NAMES = {
+  wood: L("Дерево", "Wood"),
+  mixed: L("Дерево и камень", "Wood and stone"),
+  stone: L("Камень", "Stone"),
+};
 
 const MISSING: Record<string, string> = { [L("брёвна", "logs")]: L("Нет брёвен", "No logs"), [L("брёвна (на уголь)", "logs (for charcoal)")]: L("Нет брёвен (на уголь)", "No logs (for charcoal)"), [L("доски", "planks")]: L("Нет досок", "No planks") };
 
@@ -161,7 +172,7 @@ function useResidents(id: number | null, active: boolean, bump: string): Buildin
 
 // Whether Production below has anything to show for this workplace (the share of forest or water around a site is
 // shown where the building needs one).
-const hasProduction = (template: string, p: ProductionInfo): boolean => (!!p.site && !!BUILDINGS[template]?.needs) || !!p.orchard || !!p.store || !!p.haul || !!p.full || !!p.fields || !!p.missing;
+const hasProduction = (template: string, p: ProductionInfo): boolean => (!!p.site && !!BUILDINGS[template]?.needs) || !!p.orchard || !!p.fieldWork || !!p.store || !!p.haul || !!p.full || !!p.fields || !!p.missing || !!p.hunting;
 
 function Production({ template, p }: { template: string; p: ProductionInfo }) {
   const site = p.site;
@@ -170,6 +181,19 @@ function Production({ template, p }: { template: string; p: ProductionInfo }) {
       {site && BUILDINGS[template]?.needs?.forest !== undefined && <div>{L("Лес вокруг:", "Forest around:")} {pct(site.forest)}</div>}
       {site && BUILDINGS[template]?.needs?.water !== undefined && <div>{L("Вода рядом:", "Water nearby:")} {pct(site.water)}</div>}
       {p.orchard && <div>{p.orchard.ripeDays > 0 ? L(`Деревья растут: ещё ${p.orchard.ripeDays} дн.`, `Trees are growing: ${p.orchard.ripeDays} more d`) : L(`Урожай этого года: ${pct(p.orchard.quality)}`, `This year’s crop: ${pct(p.orchard.quality)}`)}</div>}
+      {p.fieldWork && (
+        <div>
+          {p.fieldWork.kind === "forestry"
+            ? L(
+                `Делянки: вырублено ${p.fieldWork.depleted} · саженцы ${p.fieldWork.recovering} · зрелый лес ${pct(p.fieldWork.healthShare)}`,
+                `Coupes: ${p.fieldWork.depleted} felled · ${p.fieldWork.recovering} saplings · ${pct(p.fieldWork.healthShare)} mature`,
+              )
+            : L(
+                `Рыбные места: выловлено ${p.fieldWork.depleted} · сети и прикорм ${p.fieldWork.recovering} · запас рыбы ${pct(p.fieldWork.healthShare)}`,
+                `Fishing spots: ${p.fieldWork.depleted} fished · ${p.fieldWork.recovering} baited · ${pct(p.fieldWork.healthShare)} stock`,
+              )}
+        </div>
+      )}
       {p.store &&
         (Object.keys(p.store.room) as StoreGroup[]).map((g) => {
           const held = STORE_GROUPS[g].reduce((n, k) => n + (p.store!.held[k] ?? 0), 0);
@@ -198,6 +222,7 @@ function Production({ template, p }: { template: string; p: ProductionInfo }) {
           )}
         </div>
       )}
+      {p.hunting && <div>{p.hunting.text}{p.hunting.cargo ? ` · ${massText(p.hunting.cargo)}` : ""}</div>}
       {p.missing && <div class="prod-warn">{MISSING[p.missing] ?? `${L("Нет", "Missing")}: ${p.missing}`}</div>}
     </div>
   );
@@ -290,7 +315,7 @@ function HallSummary() {
 }
 
 // One resident: name and age, follow, what they do, their needs and what is hard for them.
-function PersonRow({ id, name, age, needs, problems, children }: { id: number; name: string; age: number; needs?: Needs; problems?: string[]; children: ComponentChildren }) {
+function PersonRow({ view, id, name, age, needs, problems, children }: { view?: View; id: number; name: string; age: number; needs?: Needs; problems?: string[]; children: ComponentChildren }) {
   return (
     <div class="person">
       <div class="person-line">
@@ -299,6 +324,7 @@ function PersonRow({ id, name, age, needs, problems, children }: { id: number; n
           {age} {plural(age, "год", "года", "лет", "year")}
         </span>
         <IconButton icon="locate" size={14} class="person-follow" label={`${L("Следить за", "Follow")} ${name}`} onClick={() => followResident(id, name)} />
+        {import.meta.env.DEV && fpEnabled.value && <IconButton icon="traffic" size={14} class="person-follow" label={`${L("От 1-го лица за", "First person as")} ${name}`} onClick={() => void enterFirstPersonMode(id, view)} />}
       </div>
       <div class="person-role">{children}</div>
       {needs && <NeedsBars needs={needs} compact />}
@@ -312,7 +338,7 @@ function PersonRow({ id, name, age, needs, problems, children }: { id: number; n
 }
 
 // Inspector of the selected building (right slot).
-export function BuildingPanel() {
+export function BuildingPanel({ view }: { view?: View }) {
   const [confirming, setConfirming] = useState(false);
   const id = selectedBuilding.value;
   const b = id === null ? undefined : buildings.value?.[id];
@@ -332,7 +358,12 @@ export function BuildingPanel() {
   const upgrading = b.state === "active" && !!b.upgrade;
   const queued = b.state === "active" && !upgrading ? null : queuedLabel(gameClock.value, state.value?.levers); // «начнут в 07:00» outside work hours
   const shortfall = b.state === "planned" && !b.paid && handHours(materialsOf(b) ?? t.materials, stock.value ?? EMPTY_STOCK) > 0;
-  const chip = buildingStatus(b, info, shortfall);
+  const { durability, repairing, burning, carriers, drawing, mood } = buildingCondition(b, ws);
+  const escaping = burning ? ws?.fire?.evacuees?.filter(e => e.structureId === b.id).length ?? 0 : 0;
+  const fireFirst = ws?.fire?.priority === b.id;
+  const chip = burning ? { label: L("горит", "on fire"), tone: "bad" as const } : buildingStatus(b, info, shortfall);
+  const repairMaterials = maintenanceCost(b);
+  const workTitle = repairing ? L("Восстановление", "Repair") : upgrading ? L("Перестройка", "Rebuild") : L("Стройка", "Construction");
   const jobs = info?.kind === "workplace" ? info.capacity : t.jobs;
   const capacity =
     t.residents > 0
@@ -365,6 +396,64 @@ export function BuildingPanel() {
   return (
     <aside class="rs-panel inspector panel" aria-labelledby={SEMANTIC_IDS.buildingInspectorTitle}>
       <InspectorHead icon={templateIcon(b.template)} title={(snap && realName(snap, b)) ?? (b.asItWas && site ? siteTitle(site) : t.name)} chip={chip} sub={`${size}${level}`} onClose={closePanel} headingId={SEMANTIC_IDS.buildingInspectorTitle} />
+      {!t.workSite && (b.state === "active" || repairing) && (
+        <Section>
+          <Line label={L("Материал", "Material")}>{MATERIAL_NAMES[fireMaterial(b)]}</Line>
+          <Line label={L("Прочность", "Durability")} tone={repairing || burning ? "bad" : durability < 100 ? "warn" : undefined}>
+            {durability}{L(" %", "%")}
+          </Line>
+          <ProgressBar value={durability / 100} label={L("Прочность", "Durability")} tone={repairing || burning ? "bad" : durability === 100 ? "ok" : undefined} />
+          {burning && (
+            <Line icon="well" label={L("Носят воду к зданию", "Carrying water here")} tone={carriers ? "ok" : "bad"}>
+              {ws?.fireResponse === false ? L("Тушение выкл.", "Response off") : `${carriers} ${plural(carriers, "чел.", "чел.", "чел.", "person", "people")}`}
+            </Line>
+          )}
+          {escaping > 0 && (
+            <Line label={L("Эвакуация", "Evacuating")} tone="warn">
+              {escaping} {plural(escaping, "чел.", "чел.", "чел.", "person", "people")}
+            </Line>
+          )}
+          {burning && ws?.fireResponse !== false && (
+            <Button icon="well" variant="primary" aria-pressed={fireFirst}
+              onClick={() => act({ type: "setFirePriority", id: fireFirst ? null : b.id })}>
+              {fireFirst ? L("Снять приоритет тушения", "Clear firefighting priority") : L("Тушить первым", "Fight this fire first")}
+            </Button>
+          )}
+          {mood < -0.05 && (
+            <Line label={L("К настроению жильцов", "Residents’ mood target")} tone="warn">
+              −{decimal(String(Math.round(-mood * 10) / 10))}
+            </Line>
+          )}
+          {(b.weathered ?? 0) >= 0.1 && <Line label={L("Износ от времени и погоды", "Wear from age and weather")}>{decimal(String(Math.round(b.weathered! * 10) / 10))}{L(" п.п.", " pp")}</Line>}
+          {repairing ? (
+            <div class="people-note">{L("Здание закрыто до конца восстановления.", "Closed until rebuilding is complete.")}</div>
+          ) : durability < 100 && (
+            <>
+              {repairMaterials && MATERIALS.some(([g]) => repairMaterials[g] > 0) && (
+                <Line label={L("На полный ремонт", "Full repair cost")}>
+                  {MATERIALS.filter(([g]) => repairMaterials[g] > 0).map(([g, name, unit]) =>
+                    `${name} ${decimal(String(Math.ceil(repairMaterials[g] * 100) / 100))} ${unit}`).join(" · ")}
+                </Line>
+              )}
+              <div class="people-note">{L(
+                `При прочности ниже ${MIN_DURABILITY} % здание закроется. Свободные строители чинят здания, если есть материалы и нет огня.`,
+                `The building closes below ${MIN_DURABILITY}% durability. Spare builders make repairs when materials are available and no fire is active.`,
+              )}</div>
+            </>
+          )}
+          {t.water && t.service && b.state === "active" && (
+            <>
+              <Line icon="well" label={L("Набирают воду", "Drawing water")}>
+                {burning ? L("Колодец горит", "Well on fire") : `${drawing} ${L("из", "of")} ${BUCKETS.perWell}`}
+              </Line>
+              <div class="people-note">{L(
+                `При пожаре взрослые в пределах ${BUCKETS.muster} м от колодца носят воду к зданиям в пределах ${t.service.reach} м от него. Нужны готовые дороги.`,
+                `In a fire, adults living within ${BUCKETS.muster} m of the well carry water to buildings within ${t.service.reach} m of it. Routes require completed roads.`,
+              )}</div>
+            </>
+          )}
+        </Section>
+      )}
       {b.foundationId && (
         <Section>
           {b.asItWas && <Restored b={b} site={site} />}
@@ -374,7 +463,7 @@ export function BuildingPanel() {
       )}
       {b.template === MUSEUM.template && b.state === "active" && snap && <MuseumSummary b={b} />}
       {(left > 0 || b.state !== "active") && (
-        <Section title={upgrading ? L("Перестройка", "Rebuild") : L("Стройка", "Construction")}>
+        <Section title={workTitle}>
           {left > 0 && (
             <>
               <div class="insp-progress">
@@ -382,7 +471,7 @@ export function BuildingPanel() {
                   {Math.floor(share * 100)}
                   {L(" %", "%")}
                 </b>
-                <ProgressBar big value={share} label={upgrading ? L("Перестройка", "Rebuild") : L("Строительство", "Construction")} />
+                <ProgressBar big value={share} label={workTitle} />
               </div>
               <Line icon="hourglass" label={L("Осталось", "Left")}>
                 {num(left)} {L("чел.-ч", "person-h")}
@@ -398,7 +487,7 @@ export function BuildingPanel() {
               {weatherBuild.reason ? ` — ${weatherBuild.reason}` : ""}
             </Line>
           )}
-          {b.state !== "active" && <SiteMaterials m={materialsOf(b)} paid={b.paid} hand={b.hand} haul={b.haul} st={stock.value} />}
+          {b.state !== "active" && !(repairing && b.paid && !b.hand && !b.haul) && <SiteMaterials m={siteMaterials(b)} paid={b.paid} hand={b.hand} haul={b.haul} st={stock.value} />}
           {left > 0 && <SiteLevers siteKey={b.id} />}
         </Section>
       )}
@@ -500,7 +589,7 @@ export function BuildingPanel() {
                   </span>
                 </div>
                 {h.people.map((p) => (
-                  <PersonRow key={p.id} id={p.id} name={p.name} age={p.age} needs={p.needs} problems={p.problems}>
+                  <PersonRow view={view} key={p.id} id={p.id} name={p.name} age={p.age} needs={p.needs} problems={p.problems}>
                     {p.role}
                     {p.literate ? L(" · грамотный", " · literate") : p.learn > 0 && L(` · грамотность ${p.learn} %`, ` · literacy ${p.learn}%`)}
                   </PersonRow>
@@ -523,7 +612,7 @@ export function BuildingPanel() {
         >
           {group && <StaffControl id={b.id} group={group} jobs={info.capacity} workers={info.workers.length} staff={b.staff} />}
           {info.workers.map((w) => (
-            <PersonRow key={w.id} id={w.id} name={w.name} age={w.age} needs={w.needs} problems={w.problems}>
+            <PersonRow view={view} key={w.id} id={w.id} name={w.name} age={w.age} needs={w.needs} problems={w.problems}>
               {w.idle && L("сейчас на стройке (нет работы) · ", "at a building site now (no job) · ")}
               {w.commute === null ? L("дорога неизвестна", "commute unknown") : L(`дорога ~${Math.round(w.commute)} мин`, `commute ~${Math.round(w.commute)} min`)}
               {typeof w.work === "number" && w.work < 0.95 ? L(` · силы ${Math.round(w.work * 100)} %`, ` · fitness ${Math.round(w.work * 100)}%`) : ""}

@@ -25,7 +25,7 @@ struct Job {
   hPage: vec4f,  // tile uv -> height page uv: xy offset, z scale
   cPage: vec4f,  // tile uv -> cover page uv
   mask: vec4f,   // tile uv -> game mask uv: xy offset, zw scale (0: the mask does not reach the tile)
-  misc: vec4f,   // x stride's base keep
+  misc: vec4f,   // x maximum keep at the closest point, including the candidate budget
   biomes: vec4u, // four packed raster IDs per tile corner
   weights: vec4u, // each corner's bilinear fractions as unorm16 pairs
 };
@@ -36,7 +36,7 @@ struct Scatter {
   dims: vec4u,             // x jobs, y threads per dispatch row
   far: vec4f,              // reach per group (m)
   reach: vec4f,            // x full-density reach of trees, y of details, z grow 0..1, w terrain exaggeration
-  near: vec4f,             // x trees drawn as models within, y details within, z sink below the ground (m)
+  near: vec4f,             // x trees drawn as models within, y details within, z sink below the ground (m), w focal length in CSS px
   slots: array<vec4u, ${SLOTS}>, // per (kind, lod): x first instance, y capacity
   cover: array<vec4f, ${COVER_IDS}>, // per cover id: tree (0/1), bush, reed, boulder shares
   profiles: array<vec4f, ${PROFILES}>, // choice start, count, wooded density, open density
@@ -90,6 +90,26 @@ fn rnd(seed: u32, i: u32, j: u32, salt: u32) -> f32 {
   return f32(mixu(seed ^ mixu(i ^ mixu(j ^ mixu(salt)))) >> 8u) / 16777216.0;
 }
 
+// Mirror the small spill across the tile edge rather than drawing a row against it.
+// The position depends on the cell, never on the stride chosen for this frame.
+fn treeUv(cell: vec2u, random: vec2f, grid: f32) -> vec2f {
+  let bits = cell.x | cell.y;
+  let width = select(select(1.125, 1.5, (bits & 1u) == 0u), 1.875, (bits & 3u) == 0u);
+  let p = vec2f(cell) + 0.5 + (2.0 * random - 1.0) * width;
+  return (grid - abs(grid - abs(p))) / grid;
+}
+
+// Rank the full grid once, independent of the stride used to dispatch it. The first
+// sixteenth lives on stride 4, the first quarter on stride 2. A stride change can
+// then only skip cells that would have failed the very same test at stride 1.
+fn cellRank(i: u32, j: u32, r: f32) -> f32 {
+  let bits = i | j;
+  if ((bits & 3u) == 0u) {
+    return r * MIN_KEEP;
+  }
+  return (1.0 + 3.0 * r) * select(0.25, MIN_KEEP, (bits & 1u) == 0u);
+}
+
 // Bilinear height from a bordered page (terrain.wgsl pageHeight).
 fn pageHeight(layer: u32, uv: vec2f) -> f32 {
   let p = uv * DEM + 0.5;
@@ -126,10 +146,11 @@ fn visible(c: vec3f, r: f32) -> bool {
 fn castsIntoView(p: vec3f, up: vec3f, size: f32) -> bool {
   let reach = sc.up.xyz * size;
   let len = length(reach);
-  if (len < 0.5) {
+  if (len == 0.0) {
     return false;
   }
-  return visible(p + up * (0.25 * size) + reach * 0.5, 0.5 * len + 0.75 * size);
+  // Bound both the centre and radius change until the next scatter (forestVisibility.ts).
+  return visible(p + up * (0.25 * size) + reach * 0.5, 0.5 * len + (0.75 + ${CASTER_MARGIN}) * size);
 }
 
 // Hidden behind this frame's occluders: the sphere's nearest depth is farther than the farthest depth the Hi-Z holds
@@ -212,7 +233,16 @@ fn candidate(idx: u32) -> u32 {
   if (g > 0u && h0 >= sc.sizes[g - 1u].z) {
     return REJECTED;
   }
-  let uv = (vec2f(f32(ci), f32(cj)) + vec2f(rnd(seed, ci, cj, s), rnd(seed, ci, cj, s + 1u))) / f32(job.grid);
+  // Reject cells outside the entire job's density envelope before reading any textures.
+  let rank = cellRank(ci, cj, rnd(seed, ci, cj, s + 7u));
+  if (rank >= job.misc.x) {
+    return REJECTED;
+  }
+  let random = vec2f(rnd(seed, ci, cj, s), rnd(seed, ci, cj, s + 1u));
+  var uv = (vec2f(f32(ci), f32(cj)) + random) / f32(job.grid);
+  if (g == 0u) {
+    uv = treeUv(vec2u(ci, cj), random, f32(job.grid));
+  }
 
   let cuv = job.cPage.xy + uv * job.cPage.z;
   let id = min(textureLoad(cover, vec2i(min(floor(cuv * 256.0), vec2f(255.0))), i32(job.cLayer), 0).r, ${COVER_IDS}u - 1u);
@@ -221,12 +251,14 @@ fn candidate(idx: u32) -> u32 {
   }
   var block = 0.0;
   var ruin = 0.0;
+  var young = 0.0;
   if (job.mask.z > 0.0) {
     let muv = job.mask.xy + uv * job.mask.zw;
     if (all(muv >= vec2f(0.0)) && all(muv < vec2f(1.0))) {
       let m = textureLoad(gameMask, vec2i(muv * vec2f(textureDimensions(gameMask))), 0);
       block = m.r;
       ruin = m.g;
+      young = m.b;
     }
   }
   // Draw a profile at this fixed world cell, then use that same profile for both density and species.
@@ -271,13 +303,17 @@ fn candidate(idx: u32) -> u32 {
   if (d > far) {
     return REJECTED;
   }
-  // thinning with distance beyond the full-density reach, against the share the stride already took
   let reach = select(sc.reach.y, sc.reach.x, g == 0u);
-  let keep = clamp(reach / d, MIN_KEEP, 1.0);
-  if (rnd(seed, ci, cj, s + 7u) >= keep / job.misc.x) {
+  let nearRatio = select(sc.near.y, sc.near.x, g == 0u) / max(d, 1.0);
+  let keep = min(job.misc.x, max(MIN_KEEP, max(reach / max(d, 1.0), nearRatio * nearRatio)));
+  if (rank >= keep) {
     return REJECTED;
   }
-  let fade = 1.0 - smoothstep(far * 0.85, far, d);
+  // Fade individual trees at the density boundary as well as at the horizon.
+  // At full density every tree reaches its original size.
+  let band = max(0.000001, min(0.12 * keep, 1.0 - keep));
+  let thinning = select(1.0, smoothstep(0.0, band, keep - rank), g == 0u && keep < 1.0);
+  let fade = thinning * (1.0 - smoothstep(far * 0.85, far, d));
   var kind = ${SPECIES}u + g - 1u;
   var size = 0.0;
   if (g == 0u) {
@@ -288,8 +324,8 @@ fn candidate(idx: u32) -> u32 {
       i++;
     }
     kind = u32(choices[i].kind);
-    // the survivors of a thinned forest grow a little, so it does not look sparse from afar
-    size = choices[i].height * (0.6 + 0.6 * rnd(seed, ci, cj, 5u)) * min(2.0, pow(keep, -0.3));
+    // the survivors of a thinned forest grow a little, so it does not look sparse from afar; replanted coupes grow back from saplings
+    size = choices[i].height * (0.6 + 0.6 * rnd(seed, ci, cj, 5u)) * min(2.0, pow(keep, -0.3)) * mix(1.0, 0.14, young);
   } else {
     let t = rnd(seed, ci, cj, s + 3u);
     size = mix(sc.sizes[g - 1u].x, sc.sizes[g - 1u].y, t * t);
@@ -306,7 +342,15 @@ fn candidate(idx: u32) -> u32 {
   } else if (occluded(centre, 0.75 * size)) {
     return OCCLUDED;
   }
-  let lod = select(1u, 0u, d < select(sc.near.y, sc.near.x, g == 0u));
+  // Preserve density and close silhouettes. Stagger the switch to the baked atlas by tree,
+  // using forward depth so trees at the edge of a wide view keep their detail too.
+  var mesh = d < select(sc.near.y, sc.near.x, g == 0u);
+  if (mesh && g == 0u && d > 200.0) {
+    let depth = (sc.viewProj * vec4f(centre, 1.0)).w;
+    let threshold = mix(28.0, 38.0, rnd(seed, ci, cj, 9u));
+    mesh = size * sc.near.w >= threshold * depth;
+  }
+  let lod = select(1u, 0u, mesh);
   let slot = kind * 2u + lod;
   let n = atomicAdd(&counts[slot], 1u);
   if (n >= sc.slots[slot].y) {

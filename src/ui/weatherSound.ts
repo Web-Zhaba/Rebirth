@@ -1,14 +1,17 @@
 import { effect, signal, type ReadonlySignal } from "@preact/signals";
+import { sheetInterval } from "../sim/phenomena";
 import type { WeatherState } from "../sim/weather";
 import { soundPaused, soundVolume } from "./sound";
 
-// Ambient weather (rain, wind, snow hush), synthesized with the Web Audio API. Off by default, separate from UI
+// Ambient weather (field-recorded rain, synthesized wind and snow hush) through the Web Audio API. Off by default, separate from UI
 // clicks: it shares the volume slider but ignores `soundEnabled`. Nothing here ever throws.
 const KEY = "rebirth.weatherSound";
 const MASTER_SCALE = 0.35; // ambience sits under the UI sounds
 const RAMP = 0.25; // setTargetAtTime time constant, about 0.6 s to settle
 const THROTTLE_MS = 500;
 const RAIN_TRIM = 0.5;
+const RAIN_LOOP_URL = new URL("../assets/audio/weather-rain.ogg", import.meta.url).href;
+const THUNDER_URL = new URL("../assets/audio/weather-thunder.ogg", import.meta.url).href;
 const WIND_TRIM = 0.6;
 const HUSH_TRIM = 0.3;
 
@@ -52,7 +55,9 @@ export function ambienceLevels(ws: WeatherState | null | undefined): Ambience {
   const rain = w.snow ? 0 : smoothstep(0.05, 2.5, w.precip);
   const hush = w.snow ? smoothstep(0.05, 1.5, w.precip) * 0.6 : 0;
   const wind = clamp01(smoothstep(2, 16, w.wind) + 0.1 * smoothstep(0.7, 1, w.cloud));
-  return { rain, wind, hush };
+  // Dry grains ride above the low wind on the same high-pass bed as snow.
+  const grit = ws.front?.kind === "dustStorm" ? ws.front.intensity * 0.48 : 0;
+  return { rain, wind, hush: Math.max(hush, grit) };
 }
 
 let noiseData: Float32Array | null = null;
@@ -69,7 +74,11 @@ function noise(): Float32Array {
 interface AmbienceGraph {
   ctx: AudioContext;
   master: GainNode;
-  rain: { gain: GainNode; filter: BiquadFilterNode };
+  buffer: AudioBuffer;
+  distantThunder?: AudioBuffer;
+  distantThunderUntil?: number;
+  thunderRequest?: AbortController;
+  rain: { gain: GainNode; filter: BiquadFilterNode; recording?: GainNode; request?: AbortController };
   wind: { gain: GainNode; filter: BiquadFilterNode; lfo: GainNode };
   hush: { gain: GainNode; filter: BiquadFilterNode };
   stop: () => void;
@@ -162,6 +171,7 @@ function buildGraph(): AmbienceGraph | null {
     return {
       ctx: c,
       master,
+      buffer,
       rain: { gain: rainGain, filter: rainFilter },
       wind: { gain: windGain, filter: windFilter, lfo: lfoGain },
       hush: { gain: hushGain, filter: hushFilter },
@@ -183,11 +193,47 @@ function ensureGraph(): AmbienceGraph | null {
   return graph;
 }
 
+async function loadRain(g: AmbienceGraph): Promise<void> {
+  const request = g.rain.request = new AbortController();
+  try {
+    const response = await fetch(RAIN_LOOP_URL, { signal: request.signal });
+    if (!response.ok) return;
+    const buffer = await g.ctx.decodeAudioData(await response.arrayBuffer());
+    if (graph !== g || request.signal.aborted) return;
+    const source = g.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const gain = g.ctx.createGain();
+    gain.gain.value = 0;
+    source.connect(gain).connect(g.master);
+    source.start();
+    g.rain.recording = gain;
+    apply();
+  } catch {
+    // Network failures and unsupported codecs keep the original synthesized rain.
+  }
+}
+
+// Only towns experiencing a live storm fetch the optional distant-thunder sample.
+async function loadThunder(g: AmbienceGraph): Promise<void> {
+  const request = g.thunderRequest = new AbortController();
+  try {
+    const response = await fetch(THUNDER_URL, { signal: request.signal });
+    if (!response.ok) return;
+    const buffer = await g.ctx.decodeAudioData(await response.arrayBuffer());
+    if (graph === g && !request.signal.aborted) g.distantThunder = buffer;
+  } catch {
+    // Every cue still has a synthesized fallback.
+  }
+}
+
 function stopGraph(): void {
   const g = graph;
   graph = null;
   if (!g) return;
   try {
+    g.rain.request?.abort();
+    g.thunderRequest?.abort();
     g.stop();
   } catch {
     /* ignore */
@@ -205,8 +251,11 @@ function apply(): void {
     const rain = live ? current.rain : 0;
     const wind = live ? current.wind : 0;
     const hush = live ? current.hush : 0;
-    g.master.gain.setTargetAtTime(soundVolume.peek() * MASTER_SCALE, t, RAMP);
-    g.rain.gain.gain.setTargetAtTime(rain * RAIN_TRIM, t, RAMP);
+    g.master.gain.setTargetAtTime(live ? soundVolume.peek() * MASTER_SCALE : 0, t, RAMP);
+    if (rain > 0 && !g.rain.request) void loadRain(g);
+    // Keep a little filtered noise beneath the recording for a stronger downpour.
+    g.rain.gain.gain.setTargetAtTime(rain * RAIN_TRIM * (g.rain.recording ? 0.22 : 1), t, RAMP);
+    g.rain.recording?.gain.setTargetAtTime(rain * 0.72, t, RAMP);
     g.wind.gain.gain.setTargetAtTime(wind * WIND_TRIM, t, RAMP);
     g.wind.lfo.gain.setTargetAtTime(wind * WIND_TRIM * 0.35, t, RAMP);
     g.hush.gain.gain.setTargetAtTime(hush * HUSH_TRIM, t, RAMP);
@@ -228,7 +277,58 @@ export function setWeatherSound(on: boolean): void {
   if (ensureGraph()) apply();
 }
 
-export function attachWeatherSound(weather: ReadonlySignal<WeatherState | null>): () => void {
+// Only a live edge produces sound. A resumed town can already have an old strike in its snapshot.
+export function thunderCue(ws: WeatherState | null, prev: number | null, now: number): "near" | "far" | null {
+  const f = ws?.front;
+  if (!ws || !f || f.kind !== "thunderstorm" || prev === null || prev >= now || now - prev > 20) return null;
+  if (ws.strike && prev < ws.strike.at && ws.strike.at <= now) return "near";
+  const pulse = f.peakStart + Math.floor((now - f.peakStart) / sheetInterval) * sheetInterval;
+  return pulse >= f.peakStart && pulse <= f.peakEnd && pulse > prev ? "far" : null;
+}
+
+// A sharp crack followed by two rolling, progressively lower echoes. Reuse the noise buffer.
+function thunder(g: AmbienceGraph, near: boolean, delay: number): void {
+  if (hidden || soundPaused.peek() || g.ctx.state !== "running") return;
+  const c = g.ctx;
+  function roll(offset: number, attack: number, decay: number, hz: number, volume: number) {
+    const at = c.currentTime + delay + offset;
+    const src = c.createBufferSource();
+    src.buffer = g.buffer;
+    src.loop = true;
+    const filter = c.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(hz, at);
+    filter.frequency.exponentialRampToValueAtTime(58, at + decay);
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(volume, at + attack);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + decay);
+    src.connect(filter).connect(gain).connect(g.master);
+    src.start(at, offset);
+    src.stop(at + decay);
+  }
+  try {
+    if (!near && g.distantThunder) {
+      const at = c.currentTime + delay;
+      if (at < (g.distantThunderUntil ?? 0)) return;
+      const src = c.createBufferSource();
+      src.buffer = g.distantThunder;
+      const gain = c.createGain();
+      gain.gain.value = 0.62;
+      src.connect(gain).connect(g.master);
+      src.start(at);
+      g.distantThunderUntil = at + g.distantThunder.duration;
+      return;
+    }
+    if (near) roll(0, 0.012, 0.45, 1700, 0.7);
+    roll(0.04, 0.09, 2.8, near ? 310 : 165, near ? 2 : 1.2);
+    roll(0.46, 0.24, 3.2, 110, near ? 1.3 : 0.86);
+  } catch { /* tolerate a closing audio context */ }
+}
+
+export function attachWeatherSound(weather: ReadonlySignal<WeatherState | null>, minute: () => number = () => 0): () => void {
+  let previous: number | null = null;
+  let previousSeed: number | undefined;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pending: Ambience = ZERO;
   let last = "";
@@ -251,11 +351,21 @@ export function attachWeatherSound(weather: ReadonlySignal<WeatherState | null>)
 
   const stopWeather = effect(() => {
     const ws = weather.value;
+    const now = minute();
+    const cue = thunderCue(ws, previousSeed === ws?.site?.seed ? previous : null, now);
+    previous = ws ? now : null;
+    previousSeed = ws?.site?.seed;
     if (!weatherSoundOn.value) {
       pending = ZERO;
       return;
     }
-    ensureGraph();
+    const g = ensureGraph();
+    if (g && ws?.front?.kind === "thunderstorm" && !hidden && !soundPaused.peek() && !g.thunderRequest) void loadThunder(g);
+    if (cue && g) {
+      const hit = ws?.strike;
+      const delay = cue === "near" && hit ? Math.min(1.6, 0.1 + Math.hypot(hit.x, hit.y) / 343) : 1.75;
+      thunder(g, cue === "near", delay);
+    }
     pending = ambienceLevels(ws);
     schedule();
   });
@@ -279,7 +389,8 @@ export function attachWeatherSound(weather: ReadonlySignal<WeatherState | null>)
   // A context created before any gesture starts suspended; the first interaction wakes a switch left on in storage.
   const wake = () => {
     if (!weatherSoundOn.peek()) return;
-    ensureGraph();
+    const g = ensureGraph();
+    if (g && g.ctx.state === "suspended") void g.ctx.resume().catch(() => {});
     apply();
   };
   if (typeof document !== "undefined") {

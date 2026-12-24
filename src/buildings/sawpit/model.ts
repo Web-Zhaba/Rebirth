@@ -24,4 +24,4 @@ function sawFrame(c: Ctx): void {
   c.workSpot(-L * 0.1 - 0.9, -W * 0.7, 0);
 }
 
-export const sawpitModel: TownModel = { build: sawFrame };
+export const sawpitModel: TownModel = { build: sawFrame, seat: "drape" };

@@ -42,21 +42,26 @@ export async function sampleSite(cx: number, cy: number, radius: number, sampler
 
 // ---------- cache for the placement tool ----------
 
-const cache = new Map<string, { site?: Site; promise: Promise<Site> }>();
+type CacheEntry = { site?: Site; promise: Promise<Site> };
+const caches = new WeakMap<Frame, Map<string, CacheEntry>>();
+const MAX_SITES = 256;
 // The count of finished clearings is part of the key: a new one changes the land.
 const keyOf = (cx: number, cy: number, radius: number, clearings: readonly Clearing[]) =>
   `${Math.round(cx * 2)},${Math.round(cy * 2)},${radius},${clearings.filter(isCleared).length}`;
 
 // Already measured shares for this lot, or null while unknown.
-export function cachedSite(cx: number, cy: number, radius: number, clearings: readonly Clearing[] = []): Site | null {
-  return cache.get(keyOf(cx, cy, radius, clearings))?.site ?? null;
+export function cachedSite(f: Frame, cx: number, cy: number, radius: number, clearings: readonly Clearing[] = []): Site | null {
+  return caches.get(f)?.get(keyOf(cx, cy, radius, clearings))?.site ?? null;
 }
 
 // Measures (once per lot) and caches the shares; never blocks, failures are not cached.
 export function siteAt(f: Frame, cx: number, cy: number, radius: number, clearings: readonly Clearing[] = []): Promise<Site> {
   const key = keyOf(cx, cy, radius, clearings);
-  const hit = cache.get(key);
-  if (hit) return hit.promise;
+  let cache = caches.get(f);
+  if (!cache) { cache = new Map(); caches.set(f, cache); }
+  const store = cache;
+  const hit = store.get(key);
+  if (hit) { store.delete(key); store.set(key, hit); return hit.promise; }
   const sampler: LandSampler = (x, y) => {
     const [lng, lat] = f.toLngLat(x, y);
     return landAt(lng, lat).then((l) => landOver(l, x, y, clearings));
@@ -68,11 +73,12 @@ export function siteAt(f: Frame, cx: number, cy: number, radius: number, clearin
         return site;
       },
       (e) => {
-        cache.delete(key);
+        if (store.get(key) === entry) store.delete(key);
         throw e;
       },
     ),
   };
-  cache.set(key, entry);
+  if (store.size >= MAX_SITES) store.delete(store.keys().next().value!);
+  store.set(key, entry);
   return entry.promise;
 }

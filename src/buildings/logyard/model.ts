@@ -58,4 +58,4 @@ function timberYard(c: Ctx): void {
   cylinder(c.mesh, up(Y.at(gm, gd - 1.1), 1.35), up(Y.at(gm, gd + 1.1), 1.35), 0.2, log, shade(log, 1.35));
 }
 
-export const logyardModel: TownModel = { build: timberYard };
+export const logyardModel: TownModel = { build: timberYard, seat: "terrace" };

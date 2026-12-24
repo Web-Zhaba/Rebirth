@@ -208,10 +208,9 @@ fn heightTexel(l: i32, x: i32, y: i32) -> f32 {
   return textureLoad(heights, vec2i(x, y), l, 0).r;
 }
 
-// Raw height (m) and its east/north gradient from a page at uv: pageHeight there and one texel to each side. The five
-// bilinear samples share texels (a 4 x 4 block without its corners), so they are read once: 12 loads, not 20. A sample
-// a texel off the page's edge clamps to the border texel, as pageHeight's own clamps make it.
-fn surface(layer: u32, uv: vec2f, texM: f32, cosLat: f32) -> vec3f {
+// Raw height (m), east/north gradient and local convexity from the same five DEM samples. The bilinear samples
+// share texels (a 4 x 4 block without its corners), so they are read once: 12 loads, not 20.
+fn surface(layer: u32, uv: vec2f, texM: f32, cosLat: f32) -> vec4f {
   let p = uv * DEM + 0.5;
   let i0 = clamp(vec2i(floor(p)), vec2i(0), vec2i(256));
   let f = clamp(p - vec2f(i0), vec2f(0.0), vec2f(1.0));
@@ -241,7 +240,11 @@ fn surface(layer: u32, uv: vec2f, texM: f32, cosLat: f32) -> vec3f {
   let hn = max(mix(rowN, rowA, f.y), 0.0);
   let hs = max(mix(rowB, rowS, f.y), 0.0);
   let span = 2.0 * texM * cosLat;
-  return vec3f(h, (he - hw) / span, (hn - hs) / span); // page v grows south
+  // Suppress the curvature estimate in the outer texel, where one of the neighbours is clamped.
+  let edge = min(uv, 1.0 - uv);
+  let edgeFade = clamp(min(edge.x, edge.y) * DEM, 0.0, 1.0);
+  let curve = (4.0 * max(h, 0.0) - (hw + he + hn + hs)) * edgeFade;
+  return vec4f(h, vec3f(he - hw, hn - hs, curve) / span); // page v grows south
 }
 
 // Mountains, from the real height (m), the slope (deg) and |latitude| (deg): above the
@@ -259,16 +262,78 @@ fn snowline(lat: f32) -> f32 {
   return mix(k[i], k[i + 1u], t - f32(i));
 }
 
-fn heightBelts(albedo: vec3f, h: f32, slope: f32, lat: f32, land: f32) -> vec3f {
-  var c = mix(albedo, ALPINE * DRAPE_GAIN, smoothstep(0.0, 300.0, h - treeline(lat)) * land);
-  c = mix(c, ROCK * DRAPE_GAIN, smoothstep(32.0, 42.0, slope) * land);
-  let snow = smoothstep(-150.0, 150.0, h - snowline(lat)) * (1.0 - smoothstep(45.0, 60.0, slope));
-  return mix(c, SNOW * SNOW_GAIN, snow * land);
+// The snow line is a band, not a contour. Exposed ridges and equator-facing walls lose snow;
+// sheltered runs keep it farther down the mountain. Low slopes keep the atlas palette.
+fn heightBelts(albedo: vec3f, h: f32, slope: f32, lat: f32, land: f32,
+               gradient: vec2f, curve: f32, grain: f32) -> vec4f {
+  let alpine = smoothstep(-100.0, 390.0, h - treeline(abs(lat)) + grain * 90.0);
+  let ridge = clamp(curve * 3.2, -1.0, 1.0);
+  let equatorFace = clamp(clamp(lat / 16.0, -1.0, 1.0) * gradient.y, -0.75, 0.75);
+  let exposure = ridge * 140.0 + equatorFace * 150.0;
+  let rock = smoothstep(27.0, 44.0, slope + alpine * (3.0 + 5.0 * ridge) + grain * 8.0) * land;
+  let snow = smoothstep(-205.0, 165.0, h - snowline(abs(lat)) + 75.0 - exposure + grain * 84.0) *
+    (1.0 - smoothstep(39.0, 59.0, slope + ridge * 6.0)) * land;
+  var c = mix(albedo, ALPINE * DRAPE_GAIN, alpine * land);
+  let mineral = clamp(0.52 + 0.38 * ridge + 0.62 * grain + 0.11 * equatorFace, 0.0, 1.0);
+  let slate = mix(vec3f(0.047, 0.059, 0.073), vec3f(0.152, 0.139, 0.112), mineral);
+  let stone = mix(ROCK * DRAPE_GAIN, slate, max(alpine, smoothstep(40.0, 61.0, slope)));
+  c = mix(c, stone, rock);
+  let snowTint = mix(vec3f(0.76, 0.87, 0.98), vec3f(1.03, 1.02, 1.0), clamp(0.60 + 0.38 * ridge + 0.36 * grain, 0.0, 1.0));
+  return vec4f(mix(c, SNOW * SNOW_GAIN * 1.13 * snowTint, snow), max(alpine * land * 0.55, rock * (1.0 - snow)));
+}
+
+// Sample the periodic slope volume without the water's time offsets. Each period divides the
+// 2048 m eye wrap. Mips flatten the slope and return height to its neutral value (128/255)
+// before we skip a band, so the ground stays still while zooming through the patch scales.
+fn grainBand(p: vec3f, period: f32, foot: f32) -> vec4f {
+  let band = waveAt(p, period, foot);
+  return vec4f(band.xyz, band.a - 128.0 / 255.0);
+}
+
+fn groundGrain(rel: vec3f, foot: f32) -> vec4f {
+  let p = rel + frame.night.yzw;
+  var grain = grainBand(p, 512.0, foot);
+  if (foot < 64.0) {
+    grain += grainBand(p + vec3f(3.0, 27.0, 5.0), 64.0, foot) * 0.78;
+  }
+  if (foot < 8.0) {
+    grain += grainBand(p + vec3f(1.0, 3.0, 6.0), 8.0, foot) * 0.62;
+  }
+  if (foot < 1.0) {
+    grain += grainBand(p, 1.0, foot) * 0.50;
+  }
+  if (foot < 0.125) {
+    grain += grainBand(p, 0.125, foot) * 0.39;
+  }
+  return grain;
+}
+
+// Short glints on soil and expanding rings on open water. Each patch has its
+// own clock and picks a new impact point each cycle, away from the cell edge.
+fn rainImpact(xy: vec2f, water: f32, foot: f32) -> f32 {
+  let grid = xy * 1.65;
+  let cell = floor(grid);
+  let seed = fract(vec3f(cell.xyx) * vec3f(0.1031, 0.11369, 0.13787));
+  let phase = fract(dot(seed, seed.yzx + 33.33));
+  let clock = weather.frontWind.z * (1.3 + phase) + phase * 19.0;
+  let h = fract(seed + floor(clock) * vec3f(0.75488, 0.56984, 0.43829));
+  let rand = fract((h.xxy + h.yzz) * (h.zyx + 31.32));
+  let age = fract(clock);
+  let r = length(fract(grid) - (0.25 + 0.50 * rand.xy));
+  let width = clamp(foot * 1.65, 0.014, 0.055);
+  let radius = mix(0.11, 0.22, water) * sqrt(age);
+  let ring = 1.0 - smoothstep(0.0, width, abs(r - radius));
+  let bead = (1.0 - smoothstep(0.0, 0.055, r)) * (1.0 - smoothstep(0.0, 0.16, age));
+  let fade = 1.0 - smoothstep(0.0, mix(0.29, 0.95, water), age);
+  let activeDrop = smoothstep(rand.z, rand.z + 0.12, weather.townN.w * 1.12);
+  return activeDrop * (bead + ring * fade * mix(0.42, 0.85, water));
 }
 
 @fragment
 fn fs(v: VsOut) -> @location(0) vec4f {
   let foot = length(fwidth(v.rel)); // ground width of the pixel (m); derivatives need uniform control flow
+  let range = length(v.rel);
+  let showMaterials = frame.params.y <= 0.5;
   let up = normalize(v.up);
   // The node's pages (VsOut): height, the parent's, the drape.
   let layer = nodes[v.node].info.x;
@@ -294,6 +359,8 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   var n = up;
   var h = 0.0;
   var slope = 0.0;
+  var gradient = vec2f(0.0);
+  var curve = 0.0;
   if (layer != NO_PAGE) {
     let uv = pageUv(nodes[v.node].uv, v.nl);
     let puv = pageUv(nodes[v.node].puv, v.nl);
@@ -314,7 +381,8 @@ fn fs(v: VsOut) -> @location(0) vec4f {
         s = mix(s, surface(player, puv, nodes[v.node].puv.w, cosLat), v.morph);
       }
       h = mix(s.x, v.capH / ex, capK);
-      let gradient = s.yz * (1.0 - capK);
+      gradient = s.yz * (1.0 - capK);
+      curve = s.w * (1.0 - capK);
       slope = degrees(atan(length(gradient)));
       let east = normalize(vec3f(-up.y, up.x, 0.0));
       let north = cross(up, east);
@@ -325,9 +393,17 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     water = 1.0;
     albedo = vec3f(0.015, 0.05, 0.11);
   }
+  var grain = vec4f(0.0);
+  var relief = 0.0;
   if (water < 1.0) {
-    let lat = abs(degrees(asin(clamp(up.z, -1.0, 1.0))));
-    albedo = heightBelts(albedo, h, slope, lat, 1.0 - water);
+    if (foot < 105.0 && showMaterials) {
+      // Reuse the same mip-filtered material sample for ledges, snow edges and small ground detail.
+      grain = groundGrain(v.rel, foot) * (1.0 - smoothstep(36.0, 105.0, foot));
+    }
+    let lat = degrees(asin(clamp(up.z, -1.0, 1.0)));
+    let belts = heightBelts(albedo, h, slope, lat, 1.0 - water, gradient, curve, grain.a);
+    albedo = belts.rgb;
+    relief = belts.a;
   }
   n = normalize(mix(n, up, water));
 
@@ -335,10 +411,15 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   // closes the water.
   let gw = groundWeather(v.rel, h);
   let ice = 0.8 * smoothstep(0.15, 0.8, gw.z) * water;
+  var snow = 0.0;
   if (any(gw > vec3f(0.0))) {
     albedo *= 1.0 - 0.3 * gw.y * (1.0 - water);
     if (gw.x > 0.0 && water < 1.0) {
-      let snow = snowShare(townXY(v.rel), smoothstep(0.5, 0.8, dot(n, up)), gw.x, foot) * (1.0 - water);
+      // Hollows and pole-facing slopes retain the last thin snow; the effect subsides under a deep pack.
+      let equatorSlope = max(0.0, sign(up.z) * gradient.y);
+      let retention = clamp(1.0 - 0.7 * equatorSlope - 1.4 * curve, 0.60, 1.23);
+      let depth = gw.x * retention;
+      snow = snowShare(townXY(v.rel), smoothstep(0.5, 0.8, dot(n, up)), depth, foot) * (1.0 - water);
       albedo = mix(albedo, srgbToLinear(weather.snowCol.rgb) * SNOW_GAIN, snow);
     }
     n = normalize(mix(n, up, ice));
@@ -365,25 +446,51 @@ fn fs(v: VsOut) -> @location(0) vec4f {
 
   let light = sunLightAt(up);
   let shadow = sunShadow(v.rel, n);
+  var iceColour = srgbToLinear(weather.iceCol.rgb) * SNOW_GAIN * vec3f(0.69, 0.85, 0.96);
+  if ((water < 1.0 || ice > 0.0) && foot < 105.0 && showMaterials) {
+    let strength = mix(1.0, 0.35 + relief * 0.33, smoothstep(2500.0, 9000.0, range));
+    if (water == 1.0) {
+      grain = groundGrain(v.rel, foot) * (1.0 - smoothstep(36.0, 105.0, foot));
+    }
+    let detail = grain * strength;
+    let variation = clamp(detail.a, -0.75, 0.75);
+    // Warm dry tufts against cool hollows. Snow keeps only a faint blue cast in the hollows.
+    let tint = mix(vec3f(0.66, 0.38, 0.16), vec3f(0.12, 0.08, 0.03), snow);
+    albedo *= vec3f(1.0) + tint * variation;
+    // Perturb the lighting normal only, leaving shadow bias, snow cover and the coastline stable.
+    let tangent = detail.xyz - n * dot(n, detail.xyz);
+    n = normalize(n - tangent * mix(0.185 + 0.21 * relief, 0.095, snow) * (1.0 - water));
+    iceColour *= vec3f(1.0) + vec3f(0.55, 0.36, 0.24) * variation;
+  }
   let sun = frame.sun.w * max(dot(n, frame.sun.xyz), 0.0) * shadow;
-  let sky = 0.35 * (0.6 + 0.4 * dot(n, up)) * vec3f(0.55, 0.65, 0.85);
-  let groundLight = (sunTintLinear(up) * sun + sky) * light + NIGHT_AMBIENT * frame.night.x * (1.0 - light);
+  // Narrow gullies gather less sky light; open ridges keep the fill. Fade at map distances.
+  let cavity = clamp(-curve * 4.0, 0.0, 1.0) * relief * (1.0 - smoothstep(35.0, 140.0, foot));
+  let sky = 0.35 * (0.6 + 0.4 * dot(n, up)) * (1.0 - 0.44 * cavity) * vec3f(0.55, 0.65, 0.85);
+  let solar = dot(up, frame.sun.xyz);
+  let low = 1.0 - smoothstep(0.10, 0.34, solar);
+  var groundLight = sunTintLinear(up) * sun * (light + 0.25 * low * (1.0 - light)) +
+    sky * light * (1.0 - 0.26 * low) + lowGroundLight(n, up, cavity) * (1.0 - light);
+  groundLight += vec3f(0.44, 0.19, 0.055) * lampSpill(v.rel, n);
   var c = albedo * groundLight;
-  let range = length(v.rel);
-  if (water > 0.0 && frame.params.y <= 0.5) {
+  if (water > 0.0 && showMaterials) {
     let view = -v.rel / max(range, 0.001);
     let liquid = shadeWater(v.rel, up, view, foot, light, shadow, duv, nodes[v.node].drape.z, dlayer, nodes[v.node].info.z);
     c = mix(c, liquid, water);
   }
   if (ice > 0.0 && frame.params.y <= 0.5) {
-    c = mix(c, srgbToLinear(weather.iceCol.rgb) * SNOW_GAIN * groundLight, ice);
+    c = mix(c, iceColour * groundLight, ice);
   }
 
   let alt = max(h, 0.0) * frame.params.x;
   c = applyAir(c, GROUND_AIR * opticalDepth(range, frame.eye.w, alt), light);
   let cloudLight = cloudDim(cloudShade(v.rel, up, foot));
-  var out = toneMap(c) * cloudLight;
+  var out = groundHaze(toneMap(c) * cloudLight, v.rel, up, light);
 
+  if (weather.townN.w > 0.0 && range < 24.0 && foot < 0.05) {
+    let impact = rainImpact(townXY(v.rel), water, foot);
+    let fade = (1.0 - smoothstep(10.0, 24.0, range)) * (1.0 - smoothstep(0.012, 0.05, foot));
+    out += vec3f(0.44, 0.52, 0.59) * impact * fade * (0.25 + 0.75 * light) * (1.0 - ice);
+  }
   out = mix(out, frame.highlight.rgb, lit * frame.highlight.a);
   if (ov.a > 0.0) {
     let paint = pow(ov.rgb / ov.a, vec3f(1.0 / 2.2)) * mix(OVERLAY_NIGHT, 1.0, light);

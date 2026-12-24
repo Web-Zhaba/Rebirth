@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { ACTIONS, buildRig, orient, PART, poseOf, villagerLook, writeVillager, type Rig } from "./villagerModel";
+import {
+  ACTIONS,
+  buildRig,
+  firstPersonEyeOffset,
+  firstPersonPose,
+  FP_EYE_Y,
+  orient,
+  PART,
+  poseOf,
+  villagerLook,
+  writeVillager,
+  type Rig,
+} from "./villagerModel";
 
 const standing = (rig: Rig, t: number): Float32Array => {
   const out = new Float32Array(rig.vertices * 9);
@@ -180,6 +192,26 @@ describe("poseOf", () => {
     expect(at("work", 0.1)[PART.armR].m).not.toEqual(at("work", 1.0)[PART.armR].m);
   });
 
+  it("strides and reaches both hands back at cart handle height when pulling", () => {
+    expect(poseOf(rig, "pull", 0.1)[PART.footL].t).not.toEqual(poseOf(rig, "pull", 0.4)[PART.footL].t);
+    const out = new Float32Array(rig.vertices * 9);
+    writeVillager(rig, poseOf(rig, "pull", 0.25), [0, 0, 0], out, 0);
+    for (const arm of [PART.armL, PART.armR]) {
+      const { start, count } = rig.parts[arm];
+      let lowY = Infinity;
+      let handZ = 0;
+      for (let v = start; v < start + count; v++) {
+        if (out[v * 9 + 1] < lowY) {
+          lowY = out[v * 9 + 1];
+          handZ = out[v * 9 + 2];
+        }
+      }
+      expect(handZ).toBeLessThan(-0.1 * rig.look.scale);
+      expect(lowY).toBeGreaterThan(0.85 * rig.look.scale);
+      expect(lowY).toBeLessThan(1.08 * rig.look.scale);
+    }
+  });
+
   it("lays the figure down when sleeping: its height is the body's depth, not its stature", () => {
     const out = new Float32Array(rig.vertices * 9);
     writeVillager(rig, poseOf(rig, "sleep", 0), [0, 0, 0], out, 0);
@@ -192,5 +224,45 @@ describe("poseOf", () => {
     const a = standing(rig, 0);
     const b = standing(rig, 2);
     expect(a).not.toEqual(b);
+  });
+});
+
+describe("firstPerson body & eye helpers", () => {
+  const rig = buildRig(villagerLook(21, 30));
+
+  it("places eye forward of neck and lowers slightly when looking down", () => {
+    const level = firstPersonEyeOffset(1, 0);
+    const down = firstPersonEyeOffset(1, -75);
+    expect(level.height).toBeCloseTo(FP_EYE_Y, 4);
+    expect(level.forward).toBeGreaterThan(0.05);
+    expect(down.forward).toBeGreaterThan(level.forward);
+    expect(down.height).toBeLessThan(level.height);
+    expect(down.height).toBeGreaterThan(1.45);
+  });
+
+  it("produces finite grounded poses for idle, walk, sprint, and work and skips head vertices when masked", () => {
+    for (const input of [
+      { time: 0.4, walkPhase: 0, moving: false, sprinting: false, forwardDir: 0, strafeDir: 0, working: false, workPhase: 0 },
+      { time: 1.0, walkPhase: 1.2, moving: true, sprinting: false, forwardDir: 1, strafeDir: 0, working: false, workPhase: 0 },
+      { time: 1.5, walkPhase: 2.3, moving: true, sprinting: true, forwardDir: 1, strafeDir: 0.5, working: false, workPhase: 0 },
+      { time: 2.0, walkPhase: 0, moving: false, sprinting: false, forwardDir: 0, strafeDir: 0, working: true, workPhase: 1.1 },
+    ]) {
+      const pose = firstPersonPose(rig, input);
+      expect(pose).toHaveLength(8);
+      const out = new Float32Array(rig.vertices * 9);
+      const written = writeVillager(rig, pose, [0, 0, 0], out, 0);
+      expect(written).toBe(rig.vertices * 9);
+      let lowest = Infinity;
+      for (let i = 0; i < written; i += 9) {
+        expect(Number.isFinite(out[i])).toBe(true);
+        lowest = Math.min(lowest, out[i + 1]);
+      }
+      expect(lowest).toBeGreaterThanOrEqual(-1e-4);
+
+      const noHeadOut = new Float32Array(rig.vertices * 9);
+      const noHeadWritten = writeVillager(rig, pose, [0, 0, 0], noHeadOut, 0, 1 << PART.head);
+      const headVerts = rig.parts[PART.head].count;
+      expect(noHeadWritten).toBe((rig.vertices - headVerts) * 9);
+    }
   });
 });

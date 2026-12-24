@@ -18,6 +18,7 @@ export const ADMIN = {
 };
 
 export type AdminOp =
+  | { k: "firstPerson"; on: boolean } // experimental feature, for this dev session only
   | { k: "free"; on: boolean } // session mode: whatever is started finishes at once, without materials
   | { k: "finish" } // finish everything under way now
   | { k: "stock" }
@@ -52,7 +53,8 @@ function finishBuildings(all: Record<number, Building>): Record<number, Building
       const { upgrade: _u, ...rest } = b;
       out[b.id] = { ...rest, level: b.level + 1, height: Math.round((b.height + levelHeight(b)) * 100) / 100 };
     } else {
-      out[b.id] = { ...b, paid: true, done: b.labor, state: "active" };
+      const { durability: _, weathered: _weathered, ...rest } = b;
+      out[b.id] = { ...rest, paid: true, done: b.labor, state: "active" };
     }
   }
   return out;

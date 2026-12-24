@@ -7,6 +7,13 @@ const storage = vi.hoisted(() => ({
   clear: vi.fn(async () => {}),
 }));
 vi.mock("./idbStorage", () => ({ idbStorage: storage }));
+vi.mock("./worldSampler", () => ({
+  worldSampler: async () => ({ land: "meadow", slope: 0 }),
+  worldElevation: async () => 0,
+  worldBiome: async () => "broadleaf",
+  worldRegion: async () => { throw new Error("offline fixture"); },
+  worldWoodland: async () => { throw new Error("offline fixture"); },
+}));
 
 afterEach(() => {
   vi.useRealTimers();

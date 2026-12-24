@@ -361,9 +361,7 @@ const ORDERS: Order[] = [
 
 const TILTS = [-0.8, 0.6, -0.4, 0.7];
 
-// One charter. With a mouse the whole sheet is the control: pointing at it shows a pale seal where the seal will go,
-// or, on a sealed one, the seal struck through; a click seals it or lifts the seal. A touch screen has no pointing,
-// so it keeps a plain button at the foot (the CSS shows one or the other).
+// The sheet itself is for reading. The visible button stamps or cancels the order.
 function Charter({ o, lv, signed, tilt }: { o: Order; lv: Levers; signed: string | null; tilt: number }) {
   const on = o.on(lv);
   const note = !on && o.replaces?.(lv);
@@ -377,11 +375,10 @@ function Charter({ o, lv, signed, tilt }: { o: Order; lv: Levers; signed: string
         <Chips chips={o.effect} />
       </span>
       <footer class="th-charter-foot">
-        <span class="th-sign">{on ? (signed ? L(`Подписал ${signed}`, `Signed by ${signed}`) : L("Издан без главы", "Issued without a head")) : note || L("Не издан", "Not issued")}</span>
-        <span class="th-hint" aria-hidden="true">
-          {on ? L("Нажмите, чтобы снять печать", "Click to lift the seal") : L("Нажмите, чтобы поставить печать", "Click to seal")}
+        <span class="th-sign" role="status">
+          {on ? (signed ? L(`В силе · Подписал ${signed}`, `In force · Signed by ${signed}`) : L("В силе · Издан без главы", "In force · Issued without a head")) : note || L("Не издан", "Not issued")}
         </span>
-        <Button class="th-touch" variant={on ? "default" : "primary"} onClick={act}>
+        <Button aria-label={label} class="th-action" variant={on ? "default" : "primary"} onClick={act}>
           {on ? L("Отменить указ", "Cancel the order") : L("Поставить печать", "Seal it")}
         </Button>
       </footer>
@@ -395,7 +392,6 @@ function Charter({ o, lv, signed, tilt }: { o: Order; lv: Levers; signed: string
           {L("В СИЛЕ", "IN FORCE")}
         </span>
       )}
-      <button type="button" class="th-hit" aria-label={label} aria-pressed={on} onClick={act} />
     </article>
   );
 }
@@ -403,11 +399,18 @@ function Charter({ o, lv, signed, tilt }: { o: Order; lv: Levers; signed: string
 function OrdersTab({ v }: { v: GovView }) {
   const lv = state.value?.levers;
   if (!lv) return null;
+  const issued = ORDERS.filter((o) => o.on(lv)).length;
   return (
-    <div class="th-desk th-charters" role="group" aria-label={L("Приказы", "Orders")}>
-      {ORDERS.map((o, i) => (
-        <Charter key={o.key} o={o} lv={lv} signed={v.head?.name ?? null} tilt={TILTS[i]} />
-      ))}
+    <div class="th-desk">
+      <header class="th-orders-head">
+        <h3 class="mk-section-title">{L("Книга указов", "Book of orders")}</h3>
+        <p>{L(`В силе: ${issued} из ${ORDERS.length} · Указ вступает в силу после печати`, `In force: ${issued} of ${ORDERS.length} · Seal an order to enact it`)}</p>
+      </header>
+      <div class="th-charters" role="group" aria-label={L("Приказы", "Orders")}>
+        {ORDERS.map((o, i) => (
+          <Charter key={o.key} o={o} lv={lv} signed={v.head?.name ?? null} tilt={TILTS[i]} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -420,7 +423,7 @@ const H = 200;
 function RecordsTab() {
   const rows = state.value?.history ?? [];
   const key = series.value;
-  const [hover, setHover] = useState<number | null>(null);
+  const [cursor, setCursor] = useState<{ day: number; pointer: boolean } | null>(null);
   if (rows.length === 0)
     return (
       <div class="th-desk">
@@ -433,7 +436,12 @@ function RecordsTab() {
   const charts = Object.fromEntries(HISTORY_KEYS.map((k) => [k, chartOf(rows, k, W, H)!])) as Record<HistoryKey, NonNullable<ReturnType<typeof chartOf>>>;
   const c = charts[key];
   const s = SERIES[key];
-  const at = hover !== null ? rowAt(rows, hover, W) : null;
+  const i = cursor === null ? -1 : rows.findIndex((row) => row.day === cursor.day);
+  const at = i < 0 ? null : rows[i];
+  const pickRecord = (step: number, edge?: "first" | "last") => {
+    const next = edge === "first" ? 0 : edge === "last" ? rows.length - 1 : i === -1 ? (step > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, i + step));
+    setCursor({ day: rows[next].day, pointer: false });
+  };
   const first = rows[0].day;
   const span = Math.max(1, rows[rows.length - 1].day - first);
   const cursorX = at ? ((at.day - first) / span) * W : 0;
@@ -496,7 +504,18 @@ function RecordsTab() {
             <figcaption class="th-chart-title">
               {s.label}, {s.unit}
             </figcaption>
-            <div class="th-plot">
+            <div
+              class="th-plot"
+              tabIndex={0}
+              role="group"
+              aria-label={L("Выбор записи на графике", "Select a record on the chart")}
+              aria-describedby="hall-record-readout"
+              onKeyDown={(e) => {
+                if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+                e.preventDefault();
+                pickRecord(e.key === "ArrowLeft" ? -1 : 1, e.key === "Home" ? "first" : e.key === "End" ? "last" : undefined);
+              }}
+            >
               {levels.map((l) => (
                 <span key={l.y} class="th-y" style={{ top: `${(l.y / H) * 100}%` }}>
                   {num(Math.round(l.v * 10) / 10)}
@@ -508,10 +527,12 @@ function RecordsTab() {
                 role="img"
                 aria-label={`${s.label}: ${L("с", "from")} ${num(rows[0][key])} ${L("до", "to")} ${num(c.last)} ${s.unit}`}
                 onPointerMove={(e) => {
-                  const r = (e.currentTarget as SVGElement).getBoundingClientRect();
-                  setHover(((e.clientX - r.left) / r.width) * W);
+                  if (e.pointerType === "touch") return;
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const row = rowAt(rows, ((e.clientX - r.left) / r.width) * W, W);
+                  if (row && row.day !== cursor?.day) setCursor({ day: row.day, pointer: true });
                 }}
-                onPointerLeave={() => setHover(null)}
+                onPointerLeave={() => setCursor((old) => (old?.pointer ? null : old))}
               >
                 {levels.map((l) => (
                   <line key={l.y} class="th-level" x1={0} x2={W} y1={l.y} y2={l.y} />
@@ -528,9 +549,15 @@ function RecordsTab() {
                 ))}
               </div>
             </div>
-            <p class="th-readout" aria-live="polite">
-              {at ? `${L("Год", "Year")} ${yearOf(at.day)}, ${L("день", "day")} ${(at.day % YEAR_DAYS) + 1}: ${num(at[key])} ${s.unit}` : L("Наведите на график, чтобы увидеть запись дня", "Point at the chart to see a day's entry")}
+            <p class="th-readout" id="hall-record-readout">
+              <span aria-live={cursor?.pointer ? "off" : "polite"}>
+                {at ? `${L("Год", "Year")} ${yearOf(at.day)}, ${L("день", "day")} ${(at.day % YEAR_DAYS) + 1}: ${num(at[key])} ${s.unit}` : L("Наведите на график или выберите запись стрелками", "Point at the chart or use the arrow keys to pick a record")}
+              </span>
             </p>
+            <div class="th-record-actions" role="group" aria-label={L("Навигация по записям", "Browse records")}>
+              <Button onClick={() => pickRecord(-1)}>{L("Предыдущая запись", "Previous record")}</Button>
+              <Button onClick={() => pickRecord(1)}>{L("Следующая запись", "Next record")}</Button>
+            </div>
           </figure>
         </div>
         <footer class="th-report-foot">

@@ -96,11 +96,12 @@ fn figureVs(@location(0) pos: vec3f, @location(1) normal: vec3f, @location(2) co
 
 @fragment
 fn figureFs(v: FigureOut) -> @location(0) vec4f {
-  let n = normalize(v.n);
-  let d = max(dot(n, model.light.xyz), 0.0);
-  let s = sunShadow(v.rel, toEcef(n));
-  let k = modelLight(n.z, d, s, model.light.w, model.u.xyz);
-  return vec4f(v.c * k * nightFloor(model.params.x) * cloudDim(v.shade), 1.0);
+  let n = toEcef(normalize(v.n));
+  let s = sunShadow(v.rel, n);
+  let k = modelLight(n, model.u.xyz, s, model.params.x);
+  let warm = lampSpill(v.rel, n);
+  let colour = v.c * (k * cloudDim(v.shade) + vec3f(0.62, 0.35, 0.13) * warm);
+  return vec4f(groundHaze(colour, v.rel, model.u.xyz, model.params.x), 1.0);
 }
 
 // The residents' contact shadows (TownMesh.setFootShadows): a soft dark ellipse on the ground under each figure,
@@ -133,7 +134,7 @@ fn windows(s: f32, len: f32, z: f32, top: f32, aw: f32, az: f32, floorH: f32, si
   let n = select(0.0, floor((len - 1.4 - ww) / sp) + 1.0, len >= ww + 1.4);
   let fl = floor(z / floorH);
   if (n < 1.0 || fl * floorH + sill + wh > top - 0.25) {
-    return vec4f(0.0);
+    return vec4f(0.0, -1.0, 0.0, 0.0);
   }
   let start = (len - (n - 1.0) * sp) * 0.5;
   let c = clamp(floor((s - start) / sp + 0.5), 0.0, n - 1.0);
@@ -144,6 +145,19 @@ fn windows(s: f32, len: f32, z: f32, top: f32, aw: f32, az: f32, floorH: f32, si
   let mz = smoothstep(sill - az, sill + az, zl) * (1.0 - smoothstep(sill + wh - az, sill + wh + az, zl));
   let far = smoothstep(0.25, 0.6, max(aw / ww, az / wh));
   return vec4f(mix(mx * mz, 0.7 * ww * wh / (sp * floorH), far), id, (s - start - c * sp) / ww, (zl - sill) / wh);
+}
+
+fn lampLevel(kind: f32) -> f32 {
+  return select(select(select(model.lamp.z, model.lamp.y, kind < 2.5), model.lamp.x, kind < 1.5), 0.0, kind < 0.5);
+}
+
+fn lampWindow(id: f32, lamp: f32, width: f32, finish: i32) -> f32 {
+  let kind = floor(lamp + 0.01);
+  let share = select(select(1.0, 0.85, kind < 2.5), 0.65, kind < 1.5);
+  let h = fract(sin(id * 12.9898 + fract(lamp) * 311.7 + width * 7.13) * 43758.5453);
+  let loss = f32(finish & 63) / 63.0;
+  let occupied = step(h, share * (1.0 - loss));
+  return occupied * select(1.0, 0.0, loss >= 1.0);
 }
 
 // Window grid of a facade: floor height, sill, window height, width (xyzw) and spacing (w of the second, 0: none).
@@ -185,18 +199,87 @@ fn doorway(dx: f32, z: f32, aw: f32, az: f32, w: f32, h: f32) -> f32 {
   return (1.0 - smoothstep(w * 0.5 - aw, w * 0.5 + aw, dx)) * (1.0 - smoothstep(h - az, h + az, z));
 }
 
+// Bevel and grain follow the length of a log or plank. Filter each scale separately.
+fn timber(along: f32, across: f32, width: f32, pixel: f32) -> f32 {
+  let fade = 1.0 - smoothstep(0.10, 0.48, pixel / width);
+  if (fade <= 0.0) { return 1.0; }
+  let course = across / width;
+  let t = fract(course);
+  let bevel = smoothstep(0.0, 0.28, t) * (1.0 - smoothstep(0.78, 1.0, t));
+  let plank = hash2(vec2f(floor(course), 5.0)) - 0.5;
+  var brightness = 0.80 + 0.25 * bevel + 0.12 * plank;
+  if (pixel < 0.055) {
+    let grain = vnoise(vec2f(along * 1.6, across * 27.0 + 0.36 * sin(along * 3.2 + course)));
+    brightness += 0.16 * (grain - 0.5) * (1.0 - smoothstep(0.012, 0.055, pixel));
+  }
+  return mix(1.0, brightness, fade);
+}
+
+// The roof mesh has no UVs. Its horizontal contour gives the direction of a row of shingles.
+fn shingles(xy: vec2f, z: f32, n: vec3f, pixel: f32) -> f32 {
+  let fade = 1.0 - smoothstep(0.035, 0.18, pixel);
+  if (fade <= 0.0 || dot(n.xy, n.xy) < 0.01) { return 1.0; }
+  let row = z / 0.42;
+  let u = dot(xy, normalize(vec2f(-n.y, n.x))) / 0.38 + 0.5 * floor(row);
+  let tone = hash2(floor(vec2f(u, row))) - 0.5;
+  let lip = smoothstep(0.72, 1.0, fract(row));
+  let joint = 1.0 - smoothstep(0.01, 0.07 + pixel, 0.5 - abs(fract(u) - 0.5));
+  return 1.0 + fade * (0.18 * tone + 0.05 - 0.21 * lip - 0.17 * joint);
+}
+
 // Cobble joints in world space, so neighbouring surfaces (a junction apron) line up.
 fn cobbles(xy: vec2f, axy: f32) -> f32 {
   var q = xy / 0.42;
   q.x += 0.5 * (floor(q.y) - 2.0 * floor(floor(q.y) / 2.0));
   let f = abs(fract(q) - 0.5);
-  return 0.22 * smoothstep(0.36, 0.47, max(f.x, f.y)) * (1.0 - smoothstep(0.15, 0.5, axy / 0.42));
+  let joints = 0.24 * smoothstep(0.36, 0.47, max(f.x, f.y));
+  let stone = 0.14 * (hash2(floor(q)) - 0.5);
+  return (joints + stone) * (1.0 - smoothstep(0.15, 0.5, axy / 0.42));
 }
 
 // Two wheel ruts at 27 % of the half width either side of the centre line.
 fn ruts(f: vec4f, ay: f32) -> f32 {
   let r = abs(abs(f.y) - abs(f.z) * 0.27);
   return 0.14 * (1.0 - smoothstep(0.18, 0.38 + ay, r));
+}
+
+// Coursed fieldstone / rubble masonry for plinths and stair cheeks; flat stone surfaces use fine grain.
+fn masonry(s: f32, z: f32, xy: vec2f, n: vec3f, aw: f32, az: f32, axy: f32) -> f32 {
+  if (abs(n.z) >= 0.5) {
+    let fade = 1.0 - smoothstep(0.08, 0.4, axy);
+    let g = (vnoise(xy * 7.5) - 0.5) * 0.12 + (vnoise(xy * 23.0) - 0.5) * 0.06;
+    return 1.0 + g * fade;
+  }
+  let pixel = max(aw, az);
+  let fade = 1.0 - smoothstep(0.08, 0.36, pixel / 0.26);
+  if (fade <= 0.0) { return 1.0; }
+  let rowH = 0.26;
+  let row = floor(z / rowH);
+  let rf = fract(z / rowH);
+  let rowAlt = abs(row - 2.0 * floor(row * 0.5));
+  let stoneW = 0.52 * (0.88 + 0.24 * hash2(vec2f(row, 11.0)));
+  let u = s / stoneW + 0.5 * rowAlt;
+  let colId = floor(u);
+  let cf = fract(u);
+  let hJoint = 1.0 - smoothstep(0.0, 0.11 + az / rowH, min(rf, 1.0 - rf));
+  let vJoint = 1.0 - smoothstep(0.0, 0.08 + aw / stoneW, min(cf, 1.0 - cf));
+  let mortar = max(hJoint, vJoint);
+  let stoneTone = (hash2(vec2f(colId, row)) - 0.5) * 0.20;
+  var grain = 0.0;
+  if (pixel < 0.08) {
+    grain = (vnoise(vec2f(s * 6.5, z * 9.0)) - 0.5) * 0.10 * (1.0 - smoothstep(0.015, 0.08, pixel));
+  }
+  return 1.0 + fade * (stoneTone + grain - 0.22 * mortar);
+}
+
+// Multi-scale organic earth/turf variation for graded terraces and draped ground pads.
+fn earthGrain(xy: vec2f, axy: f32) -> f32 {
+  let fade = 1.0 - smoothstep(0.25, 1.2, axy);
+  if (fade <= 0.0) { return 1.0; }
+  let broad = (vnoise(xy * 0.45) - 0.5) * 0.14;
+  let mid = (vnoise(xy * 1.8) - 0.5) * 0.16;
+  let fine = (vnoise(xy * 11.0) - 0.5) * 0.12 * (1.0 - smoothstep(0.025, 0.14, axy));
+  return 1.0 + fade * (broad + mid + fine);
 }
 
 fn road(c0: vec3f, code: i32, f: vec4f, z: f32, xy: vec2f, aw: f32, ay: f32, az: f32, axy: f32) -> vec3f {
@@ -230,6 +313,54 @@ fn road(c0: vec3f, code: i32, f: vec4f, z: f32, xy: vec2f, aw: f32, ay: f32, az:
   return col;
 }
 
+// Anchored to the town, so smoke stains spread out of the same hot spots as a
+// roof burns. Only damaged faces sample noise. Above the eaves the burnt edge
+// follows individual shingle rows, below them soot runs in vertical streaks.
+fn fireScar(col: vec3f, v: VsOut, n: vec3f, p: i32, damage: i32, pixel: f32) -> vec3f {
+  let loss = f32(damage & 63) / 63.0;
+  let stone = f32(damage / 64) * 0.5;
+  let roof = p == 7 || (n.z > 0.45 && v.z > 1.8);
+  let high = select(smoothstep(0.0, 3.2, v.z), smoothstep(0.0, max(0.5, v.f.z), v.z), v.f.z > 0.5);
+  let along = dot(v.xy, vec2f(n.y, -n.x)) + dot(v.xy, n.xy) * 0.37;
+  let uv = select(vec2f(along, v.z * 0.46), v.xy, roof);
+  let broad = vnoise(uv * 0.48);
+  let near = 1.0 - smoothstep(0.08, 0.45, pixel);
+  var grain = 0.5;
+  if (near > 0.0) {
+    grain = mix(0.5, vnoise(uv * vec2f(3.1, 2.4)), near);
+  }
+  let heat = 0.67 * broad + 0.33 * grain + select(0.22 * high - 0.11, 0.21, roof);
+  let stress = loss * (0.78 + 0.34 * loss);
+  let spread = heat + stress - 1.07;
+  let burn = smoothstep(-0.2, 0.16, spread) * smoothstep(0.0, 0.23, loss);
+  let scorch = smoothstep(-0.47, 0.01, spread) * sqrt(loss);
+  let coal = mix(vec3f(0.11, 0.091, 0.085), vec3f(0.21, 0.20, 0.195), stone);
+  let ash = smoothstep(0.58, 0.87, grain) * smoothstep(0.04, 0.45, spread);
+  var base = col * mix(vec3f(1.0), vec3f(0.68, 0.52, 0.43), scorch);
+  base = mix(base, coal * (0.56 + 0.8 * broad) + col * 0.19 + vec3f(0.15, 0.14, 0.13) * ash, burn);
+  if (near > 0.0 && burn > 0.05) {
+    if (roof) {
+      // Broken rows expose the dark lining, with narrow splintered rims.
+      let tangent = vec2f(-n.y, n.x);
+      let axis = select(vec2f(1.0, 0.0), tangent * inverseSqrt(max(0.001, dot(tangent, tangent))), dot(tangent, tangent) > 0.01);
+      let row = select(v.xy.y, v.z, abs(n.z) < 0.99) / 0.42;
+      let tile = vec2f(dot(v.xy, axis) / 0.38 + 0.5 * floor(row), row);
+      let torn = hash2(floor(tile));
+      let missing = smoothstep(0.47, 0.78, spread + 0.48 * torn) * smoothstep(0.05, 0.46, torn);
+      let rim = smoothstep(0.76, 0.97, fract(row) + 0.18 * (grain - 0.5));
+      base = mix(base, vec3f(0.034, 0.028, 0.025) + rim * vec3f(0.16, 0.116, 0.073), near * missing * burn);
+    } else {
+      // Wood splits with the grain. Masonry opens in stepped fractures.
+      let band = floor(v.z / 0.3);
+      let slit = abs(fract(v.z / 0.3 + 0.1 * (grain - 0.5)) - 0.5);
+      let crack = abs(fract(along * 0.51 + 0.12 * floor(band * 0.5) + 0.25 * grain) - 0.5);
+      let cut = 1.0 - smoothstep(0.008, 0.045 + pixel, mix(slit, crack, stone));
+      base *= 1.0 - 0.75 * cut * near * burn;
+    }
+  }
+  return base;
+}
+
 @fragment
 fn fs(v: VsOut) -> @location(0) vec4f {
   let z = v.z;
@@ -238,22 +369,38 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   let az = max(fwidth(z), 1e-4);
   let ay = max(fwidth(v.f.y), 1e-4);
   let axy = max(max(fwidth(v.xy.x), fwidth(v.xy.y)), 1e-4);
-  let code = i32(v.f.w + 0.5);
+  let surface = i32(v.f.w + 0.5);
+  let code = surface & 63;
+  let isRoad = code >= 30 && code < 38;
   let dk = select(0, code / 10, code < 30); // 1 door, 2 gate
   let p = code - dk * 10;
   var col = v.c;
-  if (code >= 30) {
+  var shingleGrain = 1.0;
+  let n = normalize(v.n);
+  if (isRoad) {
     col = road(v.c, code, v.f, z, v.xy, aw, ay, az, axy);
+    if ((code == 30 || code == 31 || code == 35 || code == 37) && axy < 0.5) {
+      // Earth continues across junction aprons, regardless of each road's direction.
+      let dirt = vnoise(v.xy * 1.35) - 0.5;
+      let grit = (vnoise(v.xy * 13.0) - 0.5) * (1.0 - smoothstep(0.025, 0.12, axy));
+      col *= 1.0 + (0.22 * dirt + 0.17 * grit) * (1.0 - smoothstep(0.16, 0.5, axy));
+    }
+  } else if (code == 38) {
+    col *= masonry(v.f.x, z, v.xy, n, aw, az, axy);
+  } else if (code == 39) {
+    col *= earthGrain(v.xy, axy);
   }
   let g = grid(p, v.f);
   let sp = g[1].x;
   if (p == 9 || p == 4) {
-    col *= 1.0 - 0.2 * seams(z, az, select(0.32, 0.3, p == 9));
+    col *= timber(v.f.x, z, select(0.32, 0.3, p == 9), max(aw, az));
   } else if (p == 7) {
-    col *= 1.0 - 0.12 * seams(z, az, 0.42);
+    shingleGrain = shingles(v.xy, z, n, max(axy, az));
+    col *= shingleGrain;
   } else if (p == 8) {
-    col *= 1.0 - 0.16 * seams(v.f.x, aw, 0.28);
+    col *= timber(z, v.f.x, 0.28, max(aw, az));
   }
+  var warm = 0.0;
   if (sp > 0.0 && !nearDoor(dk, z, v.f, g[0].w, sp)) {
     // glass inside a light frame 0.1 m wide with a deeper sill; the panes darken up into the lintel's shade and are
     // parted by two glazing bars, which go once they are thinner than a pixel
@@ -264,9 +411,24 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     let cross = 1.0 - smoothstep(0.03, 0.03 + az, abs(win.w - 0.6) * g[0].z);
     let bars = max(upright, cross) * (1.0 - smoothstep(0.03, 0.1, max(aw, az)));
     let trim = vec3f(0.95, 0.92, 0.84);
-    let pane = mix(vec3f(0.30, 0.35, 0.40), vec3f(0.16, 0.19, 0.23), clamp(win.w, 0.0, 1.0));
+    let facing = max(dot(toEcef(n), normalize(-v.rel)), 0.0);
+    let sky = (1.0 - facing) * (1.0 - facing);
+    let pane = mix(vec3f(0.36, 0.44, 0.50), vec3f(0.14, 0.19, 0.25), clamp(win.w, 0.0, 1.0))
+      + vec3f(0.23, 0.28, 0.32) * sky * model.params.x;
     col = mix(col, mix(col, trim, 0.6), max(fr - glass, 0.0));
     col = mix(col, mix(pane, mix(pane, trim, 0.55), bars), glass);
+    let lamp = lampLevel(floor(v.lamp + 0.01));
+    if (win.y >= 0.0 && lamp > 0.01 && model.params.x < 0.8 && max(aw, az) < 0.26 && v.f.z > z) {
+      // Soft spill onto the sill and timber around a lit pane. Both passes use the
+      // same window seed/activity; no extra lights or bloom pass for an unlit house.
+      let below = (0.26 - win.w) * g[0].z;
+      let across = win.z * g[0].w;
+      let pool = vec2f(across * 1.55, below * select(2.45, 1.25, below > 0.0));
+      warm = 0.64 * lamp * lampWindow(win.y, v.lamp, v.f.y, surface / 64) *
+        (1.0 - smoothstep(0.10, 0.26, max(aw, az))) *
+        (1.0 - smoothstep(0.22, 1.15, length(pool))) * (1.0 - glass) *
+        (1.0 - smoothstep(0.43, 0.8, model.params.x));
+    }
   }
   if (dk > 0) {
     let dw = select(1.0, 2.6, dk == 2);
@@ -274,33 +436,74 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     let dx = abs(v.f.x - v.f.y * 0.5);
     let leaf = doorway(dx, z, aw, az, dw, dh);
     let fr = doorway(dx, z, aw, az, dw + 0.24, dh + 0.12);
-    var wood = vec3f(0.30, 0.22, 0.15);
+    var wood = vec3f(0.36, 0.25, 0.16) * timber(z, v.f.x, 0.18, max(aw, az));
     if (dk == 2) {
       wood *= 1.0 - 0.35 * (1.0 - smoothstep(0.03, 0.06 + aw, dx)); // the seam between the two leaves
     }
     col = mix(col, mix(col, vec3f(0.95, 0.92, 0.84), 0.5), max(fr - leaf, 0.0));
     col = mix(col, wood, leaf);
   }
-  let n = normalize(v.n);
-  // Rain darkens what it falls on, roofs and roads most; snow lies on what faces up, as on the ground around
-  // (sky/weather.wgsl, the same patches in the same town frame); roads keep less of it (trodden).
-  let up = smoothstep(0.12, 0.45, n.z);
-  col *= 1.0 - weather.ground.y * mix(0.08, 0.2, up);
-  let snow = snowShare(v.xy, up, weather.ground.x, 0.0);
-  col = mix(col, weather.snowCol.rgb, snow * select(1.0, 0.5, code >= 30));
-  let d = max(dot(n, model.light.xyz), 0.0);
-  let s = sunShadow(v.rel, toEcef(n));
-  var k = modelLight(n.z, d, s, model.light.w, model.u.xyz);
-  if (abs(n.z) < 0.5 && code < 30) {
-    // What the open sky does not reach: walls darken towards the ground and under the eaves (a facade's f.z is the
-    // height of its top).
-    k *= mix(0.78, 1.0, smoothstep(0.0, 2.5, z));
-    if (p > 0 && p != 7 && v.f.z > 0.5) {
-      k *= mix(0.8, 1.0, smoothstep(0.0, 0.6, v.f.z - z));
+  if (surface >= 64 && code != 39) {
+    let finish = surface / 64;
+    let wear = f32((finish >> 8) & 63) / 63.0;
+    if (wear > 0.0) {
+      // Sun-bleached pigment and damp streaks, without the torn shingles of fire damage.
+      let grain = vnoise(v.xy * 0.24 + vec2f(v.z * 0.13));
+      let risingDamp = (1.0 - smoothstep(0.0, 2.8, z)) * 0.34;
+      let fade = min(0.78, pow(wear, 0.74) * (0.44 + risingDamp + 0.25 * grain));
+      let dull = dot(col, vec3f(0.21, 0.72, 0.07));
+      col = mix(col, dull * vec3f(0.75, 0.80, 0.75), fade);
+    }
+    if ((finish & 63) != 0) {
+      col = fireScar(col, v, n, p, finish & 255, max(az, axy));
     }
   }
-  // The old map's dusk-blue night tint, as a dimming by how lit the place is (the ground goes dark the same way).
-  return vec4f(col * k * nightFloor(model.params.x) * cloudDim(v.shade), 1.0);
+  // The packed road bed sheds snow before its verge, with even less in worn wheel ruts. Roofs lose a thin
+  // layer to wind and slippage, faster on steep and equator-facing sides. Earth pads use the ground's depth.
+  let up = smoothstep(0.12, 0.45, n.z);
+  col *= 1.0 - weather.ground.y * mix(0.08, 0.2, up);
+  var depth = weather.ground.x * weather.townE.w;
+  var snowUp = smoothstep(0.22, 0.64, n.z);
+  if (isRoad) {
+    let roadWidth = max(abs(v.f.z), 0.01);
+    let edgeFrom = select(0.82, 0.50, code == 30);
+    let ribbonShoulder = (abs(v.f.y) * 2.0 / roadWidth - edgeFrom) / (1.0 - edgeFrom);
+    let verge = smoothstep(0.0, 1.0, select(ribbonShoulder, v.f.x, code >= 35));
+    let wear = select(0.0, ruts(v.f, ay) / 0.14, code == 31 || code == 35);
+    let rough = (vnoise(v.xy * 0.53) - 0.5) * 0.012 * (1.0 - smoothstep(0.35, 0.9, axy));
+    depth = max(0.0, depth - mix(0.034, 0.009, verge) - 0.016 * wear + rough) * 0.69;
+    snowUp *= 0.97 - 0.10 * wear;
+  } else if (code == 39) {
+    snowUp = smoothstep(0.5, 0.8, n.z);
+  } else {
+    let equatorSide = max(0.0, -n.y * sign(model.u.z));
+    let shed = 0.009 + 0.014 * (1.0 - clamp(n.z, 0.0, 1.0)) + 0.005 * equatorSide;
+    depth = max(0.0, depth - select(0.005, shed, p == 7));
+  }
+  let snow = snowShare(v.xy, snowUp, depth, axy);
+  let night = deepNight(dot(model.u.xyz, frame.sun.xyz));
+  // Keep small grooves under the snow, without making a fresh roof look bare or
+  // flattening the ash-blue roof and its wooden eaves into one material.
+  col = mix(col, weather.snowCol.rgb * mix(1.0, shingleGrain, 0.24 + 0.30 * night), snow);
+  let nEcef = toEcef(n);
+  let s = sunShadow(v.rel, nEcef);
+  var k = modelLight(nEcef, model.u.xyz, s, model.params.x);
+  if (abs(n.z) < 0.5 && !isRoad && code != 39) {
+    // What the open sky does not reach: walls darken towards the ground and under the eaves (a facade's f.z is the
+    // height of its top).
+    let base = mix(0.78, 1.0, smoothstep(0.0, 2.5, z));
+    let nightContact = mix(0.55, 1.0, smoothstep(0.02, 0.82, z));
+    k *= mix(base, nightContact, night);
+    if (p > 0 && p != 7 && v.f.z > 0.5) {
+      let belowEave = v.f.z - z;
+      let eave = mix(0.8, 1.0, smoothstep(0.0, 0.6, belowEave));
+      let nightEave = mix(0.58, 1.0, smoothstep(0.0, 0.73, belowEave));
+      k *= mix(eave, nightEave, night);
+    }
+  }
+  let colour = col * (k * cloudDim(v.shade) + vec3f(1.0, 0.53, 0.21) * warm +
+    vec3f(0.62, 0.35, 0.13) * lampSpill(v.rel, nEcef));
+  return vec4f(groundHaze(colour, v.rel, model.u.xyz, model.params.x), 1.0);
 }
 
 // Window light: only the glass of lit buildings, added on top (blending one, one). Each window of a building is lit or
@@ -311,8 +514,9 @@ fn lampFs(v: VsOut) -> @location(0) vec4f {
   let aw = max(fwidth(v.f.x), 1e-4);
   let az = max(fwidth(z), 1e-4);
   let kind = floor(v.lamp + 0.01);
-  let on = select(select(select(model.lamp.z, model.lamp.y, kind < 2.5), model.lamp.x, kind < 1.5), 0.0, kind < 0.5);
-  let code = i32(v.f.w + 0.5);
+  let on = lampLevel(kind);
+  let surface = i32(v.f.w + 0.5);
+  let code = surface & 63;
   let dk = select(0, code / 10, code < 30);
   let p = code - dk * 10;
   let g = grid(p, v.f);
@@ -321,9 +525,7 @@ fn lampFs(v: VsOut) -> @location(0) vec4f {
     discard;
   }
   let w = windows(v.f.x, v.f.y, z, v.f.z, aw, az, g[0].x, g[0].y, g[0].z, g[0].w, sp);
-  let share = select(select(1.0, 0.85, kind < 2.5), 0.65, kind < 1.5);
-  let h = fract(sin(w.y * 12.9898 + fract(v.lamp) * 311.7 + v.f.y * 7.13) * 43758.5453);
-  let a = w.x * on * step(h, share);
+  let a = w.x * on * lampWindow(w.y, v.lamp, v.f.y, surface / 64);
   if (a < 0.01) {
     discard;
   }

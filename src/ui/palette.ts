@@ -190,16 +190,16 @@ export const TREE_COLORS = {
 // Farm fields of the 3D map (view/engine/fields.ts): soil, the crop through the year, stubble, the grass of the headland and of
 // fields no farm works. Map only.
 export const FIELD_COLORS = {
-  soil: "#4d3b2b", // freshly ploughed
-  soilDry: "#6b5540", // the ridges, dried
-  shoot: "#9cc063", // young shoots
-  crop: "#5f8a38", // dense green
-  ripe: "#d6b455", // gold
-  straw: "#cfbd7c", // stubble
-  stubbleRow: "#a58f57",
-  grass: "#7f9c52", // the headland strip
-  fallow: "#8b9c5b", // a field no farm works: grass and weeds
-  fallowDry: "#a29a62",
+  soil: "#463728", // freshly ploughed
+  soilDry: "#64503c", // the ridges, dried
+  shoot: "#738f48", // young shoots
+  crop: "#547635", // dense green
+  ripe: "#b99a4b", // gold
+  straw: "#a8955c", // stubble
+  stubbleRow: "#827044",
+  grass: "#5e7241", // the headland strip
+  fallow: "#6a7947", // a field no farm works: grass and weeds
+  fallowDry: "#867f52",
   snow: "#f3f4ef",
 } as const;
 

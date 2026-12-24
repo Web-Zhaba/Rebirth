@@ -1,11 +1,15 @@
+import { forageFuel } from "./forage";
+import { huntingGround, huntStep } from "./hunting";
+import { ANIMALS } from "../world/wildlifeCatalog";
 import { homeGoods, NEED_PER_PERSON, needsAt, TOOL_WEAR, TOOLLESS, zeroStock } from "./goods";
-import { leverMood, workHours, workLength } from "./levers";
-import { householdSatisfaction, MOOD_NEUTRAL, needMoodTerm, needsAfterDay, residentWorkFactor, starvingResidents, type NeedsDay } from "./needs";
-import { allocateLabor, BUILDINGS, floorArea, isFarm, recipeOf, FOUNDING_STOCK, foodCapacity, groupOf, homesOf, materialsOf, storageOf, storeRoom, upgradeMaterials, type Materials, type SiteLever, type StoreGroup } from "./buildings";
+import { isWorkHour, leverMood, workHours, workLength } from "./levers";
+import { homeDamageMood, householdSatisfaction, MOOD_NEUTRAL, needMoodTerm, needsAfterDay, residentWorkFactor, starvingResidents, type NeedsDay } from "./needs";
+import { allocateLabor, BUILDINGS, floorArea, isFarm, recipeOf, FOUNDING_STOCK, foodCapacity, groupOf, homesOf, storageOf, storeRoom, upgradeMaterials, type Materials, type SiteLever, type StoreGroup } from "./buildings";
 import { assignedHa, assignFields, bears, expectedKg, FIELD, haOf, HARVEST_END_DAY, ORCHARD_YEARS, pruneFieldWork, remainingHours, sowCredit, windowAt, workOf } from "./fields";
 import { DIG, growDig, radiusOf } from "./excavation";
 import { ageOf, foodOutlook, foodPerDay, forageKg, idleResidents, lotFront, MAX_EVENTS, productionScales } from "./people";
 import { haulHours, Ledger } from "./storage";
+import { siteMaterials } from "./maintenanceCost";
 import { adminOf, adminFactor } from "./governance";
 import { govEffect } from "./government";
 import { buildingPriority } from "./jobs";
@@ -13,10 +17,14 @@ import { cropOf, fieldYieldMul, workshopMul } from "./tech";
 import { massText } from "./units";
 import { EVENING, eveningRate, gatherHouses } from "./evening";
 import { dwelling, SERVICE, serviceMood } from "./services";
+import { nearbyShelterMood, shelterDoor, temporaryShelters } from "./shelters";
 import { tradeDay } from "./trade";
+import { neighborDay } from "./neighborEconomy";
+import { landTradeRoutes } from "./tradeRoutes";
 import { finishedMonuments, monumentMoodAt } from "./monuments";
 import { districtMood } from "./recognition";
 import { calendar, DAY_MIN, DAYS_PER_SEASON, dayOf, YEAR_DAYS, YEAR_MIN } from "./time";
+import { advanceFieldWork, dailyFieldWork, fieldWorkStats, fieldWorkYieldFactor, fieldWorkKindOf, fireDuty, isFieldWorkBuilding } from "./fieldWork";
 import { applyFrost } from "./weather";
 import { buildFactor, EFFECTS, emptyOrchard, fieldWork, firewoodDaily, frostNight, moodShift, orchardDay, orchardQuality, spoilage, workFactor } from "./weatherEffects";
 import { harvestStats } from "./harvest";
@@ -90,7 +98,7 @@ export function reportShortages(before: Record<number, Building>, after: Record<
     const up = b.state === "active" ? b.upgrade : undefined;
     const wasUp = was.state === "active" ? was.upgrade : undefined;
     if (up ? !(up.paid && wasUp && !wasUp.paid) : !(b.paid && !was.paid)) continue;
-    const m = up ? upgradeMaterials(b) : materialsOf(b);
+    const m = up ? upgradeMaterials(b) : siteMaterials(b);
     if (!m) continue;
     const hand = up ? up.labor > (wasUp?.labor ?? 0) : (b.hand ?? 0) > 0;
     for (const g of ["logs", "planks", "stone"] as const) {
@@ -169,7 +177,7 @@ export function payMaterials(
     // A finished house being upgraded is served like a building under construction.
     const up = b.state === "active" ? b.upgrade : undefined;
     if (up ? up.paid : b.paid) continue;
-    const m = up ? upgradeMaterials(b) : materialsOf(b);
+    const m = up ? upgradeMaterials(b) : siteMaterials(b);
     let hand = 0;
     let haul = 0;
     if (m) {
@@ -191,6 +199,32 @@ export function payMaterials(
 
 // ---------- production (every work-hour tick) ----------
 
+const NO_CREWS: ReadonlyMap<number, number> = new Map();
+
+// One budget per affected workplace, after the construction draft. The incident splits it among trees.
+export function fireCrewHoursByBuilding(s: SimState, dt: number, scales: readonly number[]): ReadonlyMap<number, number> {
+  const fire = s.weather.fire;
+  if (!fire || s.weather.fireResponse === false) return NO_CREWS;
+  let hours: Map<number, number> | undefined;
+  function add(id: number) {
+    if (id <= 0 || hours?.has(id)) return;
+    const b = s.buildings[id];
+    if (!isFieldWorkBuilding(b) || fieldWorkKindOf(b) !== "forestry") return;
+    const strength = workersByJob(s.residents, s.households).eff.get(id) ?? 0;
+    const available = dt * strength * scales[buildingPriority(b, s.levers)];
+    if (available > 0) (hours ??= new Map()).set(id, available);
+  }
+  add(fire.buildingId);
+  if (fire.neighbors) for (const point of fire.neighbors) add(point.buildingId);
+  return hours ?? NO_CREWS;
+}
+
+export function fireCrewHours(s: SimState, dt: number, scales: readonly number[]): number {
+  let total = 0;
+  for (const hours of fireCrewHoursByBuilding(s, dt, scales).values()) total += hours;
+  return total;
+}
+
 // One tick of `dt` hours of work: producers, workshops and field work. Call during work hours only.
 // `scale` is the share of work left after workers were drafted into the artel (see people.ts): one for all, or by priority.
 export function produceStep(s: SimState, dt: number, scale: number | readonly number[] = productionScales(s)): SimState {
@@ -206,6 +240,15 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
   let fields = s.prod.fields;
   let events = s.events;
   let buildings = s.buildings;
+  let fieldPatches = s.fieldPatches;
+  let fieldWorkAcc = s.prod.fieldWork;
+  let hunting = s.hunting;
+  let wildlifeLoot = s.wildlifeLoot;
+  const reserved = new Set<number>();
+  for (const [id, post] of Object.entries(hunting ?? {})) {
+    if (s.buildings[Number(id)]?.state === "active" && post.outing && post.outing.phase !== "retreat" && post.outing.phase !== "carry") reserved.add(post.outing.prey);
+  }
+  let huntersByPost: Map<number, number[]> | undefined;
   const shopMul = workshopMul(s.progress);
   const admin = adminFactor(s); // past what the offices can manage every work goes slower; the head's hand too
   // food that finds no room in the stores rots
@@ -251,6 +294,7 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
     if (b.state !== "active") continue;
     const n = workers.n.get(b.id) ?? 0;
     if (n === 0) continue;
+    if (s.weather.fire && fieldWorkKindOf(b) === "forestry" && fireDuty(s.weather, b.id)) continue;
     // A hungry, tired or unhappy worker gives fewer hours; literate hands add to a workshop.
     const strength = workers.eff.get(b.id) ?? n;
     const eff = b.zone === "craft" ? strength + SERVICE.literateBoost * (workers.lit.get(b.id) ?? 0) : strength;
@@ -268,20 +312,67 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
     switch (recipe ? "recipe" : b.template === DIG.template ? "digging" : isFarm(b.template) ? "harvest" : null) {
       case "recipe": {
         const p = recipe!;
-        let rate = p.perHour * (p.pace ? PACE : 1) * (p.forest ? (b.site?.forest ?? 0) : 1) * (p.season ? p.season[cal.season] : 1);
-        // fruit trees bear a year after they were planted, and the year decides how much
-        if (p.ripens) rate *= bears(b, s.gameMinutes) ? orchardQuality(s.prod.orchard) : 0;
-        if (!p.input) {
-          made(b.id, store(b, p.good, carted(b, p.good, rate, h)));
+        if (p.hunting) {
+          if (!s.wildlife?.length && !hunting?.[b.id]) break;
+          if (!huntersByPost) {
+            huntersByPost = new Map<number, number[]>();
+            for (const r of Object.values(s.residents)) {
+              if (r.job === null || (s.fp?.active && s.fp.residentId === r.id) || !recipeOf(s.buildings[r.job]?.template ?? "")?.hunting) continue;
+              const ids = huntersByPost.get(r.job);
+              if (ids) ids.push(r.id); else huntersByPost.set(r.job, [r.id]);
+            }
+          }
+          const previous = hunting?.[b.id];
+          if (previous?.outing?.phase === "search" || previous?.outing?.phase === "stalk" || previous?.outing?.phase === "strike") reserved.delete(previous.outing.prey);
+          const landed = huntStep({ ...s, wildlifeLoot, buildings }, b, huntersByPost.get(b.id) ?? [], h, dt * 60, reserved, previous, () => ledger.near("food", lotFront(b), "room")[0]?.point.at);
+          if (landed.post && landed.post !== previous) {
+            if (hunting === s.hunting) hunting = { ...hunting };
+            hunting![b.id] = landed.post;
+          }
+          if (landed.post?.outing && landed.post.outing.phase !== "carry" && landed.post.outing.phase !== "retreat") reserved.add(landed.post.outing.prey);
+          if (landed.claimed !== undefined) {
+            if (wildlifeLoot === s.wildlifeLoot) wildlifeLoot = { ...wildlifeLoot };
+            delete wildlifeLoot![landed.claimed];
+          }
+          const delivery = landed.delivery;
+          if (delivery) {
+            const { stored } = ledger.put("food", delivery.kg, delivery.at);
+            flags = { ...flags, rot: flags.rot + delivery.kg - stored };
+            if (stored > EPS) {
+              made(b.id, stored);
+              const [ru, en] = ANIMALS[delivery.kind].name;
+              events = say(events, s.gameMinutes, "food", L(`Охота: ${ru.toLowerCase()} · в запасах +${massText(stored)}`, `Hunt: ${en.toLowerCase()} · +${massText(stored)} stored`), delivery.at);
+            }
+          }
           break;
         }
-        const { good: g, per } = p.input;
-        let q = Math.min(carted(b, p.good, rate, h, { g, per }), stock[g] / per);
-        // taking the input frees room in its store: when the output goes to the same store it fits
-        if (groupOf(g) !== groupOf(p.good)) q = Math.min(q, ledger.roomFor(p.good));
-        if (q <= 0) break;
-        ledger.take(g, q * per, lotFront(b));
-        made(b.id, store(b, p.good, q));
+        const forest = p.forest ? (b.site?.forest ?? 0) : 1;
+        const wildMul = p.wildFood ? forageFuel(s, b, BUILDINGS[b.template].reach ?? 150) : 1;
+        const fieldMul = isFieldWorkBuilding(b) ? fieldWorkYieldFactor({ ...s, fieldPatches }, b) : 1;
+        const season = p.wildFood && (s.weather.site?.lat ?? 0) < 0 ? (cal.season + 2) % 4 : cal.season;
+        let rate = p.perHour * (p.pace ? PACE : 1) * forest * fieldMul * wildMul * (p.season ? p.season[season] : 1);
+        // fruit trees bear a year after they were planted, and the year decides how much
+        if (p.ripens) rate *= bears(b, s.gameMinutes) ? orchardQuality(s.prod.orchard) : 0;
+        let outMade = 0;
+        if (!p.input) {
+          outMade = store(b, p.good, carted(b, p.good, rate, h));
+          made(b.id, outMade);
+        } else {
+          const { good: g, per } = p.input;
+          let q = Math.min(carted(b, p.good, rate, h, { g, per }), stock[g] / per);
+          // taking the input frees room in its store: when the output goes to the same store it fits
+          if (groupOf(g) !== groupOf(p.good)) q = Math.min(q, ledger.roomFor(p.good));
+          if (q > 0) {
+            ledger.take(g, q * per, lotFront(b));
+            outMade = store(b, p.good, q);
+            made(b.id, outMade);
+          }
+        }
+        if (isFieldWorkBuilding(b)) {
+          const adv = advanceFieldWork(s, b, outMade, h, fieldPatches, fieldWorkAcc ?? {});
+          fieldPatches = adv.fieldPatches;
+          fieldWorkAcc = adv.accMap;
+        }
         break;
       }
       case "digging": {
@@ -354,7 +445,15 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
     const text = FULL_TEXT[g];
     if (!events.some((e) => e.kind === "shortage" && e.text === text && dayOf(e.at) === dayOf(s.gameMinutes))) events = say(events, s.gameMinutes, "shortage", text);
   }
-  return { ...s, stock: { ...ledger.stock }, stores: ledger.stores, events, buildings, prod: { ...s.prod, fields, today, flags, haul } };
+  return {
+    ...s,
+    stock: { ...ledger.stock },
+    stores: ledger.stores,
+    events,
+    buildings,
+    fieldPatches,
+    ...(hunting && { hunting }), ...(wildlifeLoot && { wildlifeLoot }), prod: { ...s.prod, fields, today, flags, haul, ...(fieldWorkAcc ? { fieldWork: fieldWorkAcc } : {}) },
+  };
 }
 
 export const overloadText = (pop: number, capacity: number, factor: number): string =>
@@ -406,7 +505,7 @@ export function dailyEconomy(s: SimState): SimState {
   const camp: [number, number] = [0, 0];
   const homeAt = (h: Household): [number, number] => {
     const home = h.home !== null ? s.buildings[h.home] : undefined;
-    return home ? lotFront(home) : camp;
+    return home ? lotFront(home) : shelterDoor(h) ?? camp;
   };
   const frost = nightFrost(s, events);
   events = frost.events;
@@ -456,12 +555,17 @@ export function dailyEconomy(s: SimState): SimState {
     const strength = residentWorkFactor(r, s.households[r.household]?.mood ?? MOOD_NEUTRAL);
     if (b.zone === "trade") shopSlots += RATE.householdsPerTrader * (1 + (SERVICE.literateBoost * r.school) / 100) * strength;
   }
-  // the markets swap the ordered goods before the day's goods are handed out (setTrade keeps the orders within the researched slots)
-  const swap = tradeDay(stock, s.levers.trade, marketTraders(s), ledger.roomFor("food"));
-  if (swap) {
-    Object.assign(stock, swap.stock);
-    ledger.sync(); // the traded goods come to and go from the stores nearest to the camp
-  }
+  // Settlements first work and consume locally; then staffed markets settle both ends of each exchange.
+  const region = s.region && neighborDay(s.region);
+  const swap = region && s.levers.trade.some((o) => o.partnerId) && tradeDay(
+    stock, region, s.levers.trade, landTradeRoutes(s), marketStrength(s),
+    { food: ledger.roomFor("food"), wood: ledger.roomFor("logs"), stone: ledger.roomFor("stone"), goods: ledger.roomFor("tools") },
+  );
+  if (swap) swap.swaps.forEach((tx, i) => {
+    const at = lotFront(s.buildings[swap.markets[i]]);
+    ledger.take(tx.give, tx.gave, at);
+    ledger.put(tx.get, tx.got, at);
+  });
   const ids = Object.keys(s.households).map(Number).sort((p, q) => p - q);
   const served = new Map<number, number>(); // household -> share of its need supplied
   // a household needs the goods of its house's level (a tent counts as level 1)
@@ -510,6 +614,7 @@ export function dailyEconomy(s: SimState): SimState {
   let residents = s.residents;
   const gather = gatherHouses(s); // evening gatherings: a tavern in reach or a chapel
   for (const r of Object.values(s.residents)) {
+    if (s.fp?.active && r.id === s.fp.residentId) continue; // live first-person needs run on the tick, not the midnight batch
     const h = s.households[r.household];
     if (!h) continue;
     const home = h.home !== null ? s.buildings[h.home] : undefined;
@@ -532,6 +637,7 @@ export function dailyEconomy(s: SimState): SimState {
   const govMood = govEffect(s).mood; // the head of the town, or the want of one (sim/government.ts)
   const idle = idleResidents(s);
   const monuments = finishedMonuments(s.buildings);
+  const shelters = temporaryShelters(s.households);
   for (const h of Object.values(s.households)) {
     let adults = 0;
     let idlers = 0;
@@ -551,7 +657,8 @@ export function dailyEconomy(s: SimState): SimState {
     const home = h.home !== null ? s.buildings[h.home] : undefined;
     const bonus = h.home !== null ? serviceMood(s.coverage[h.home], kids) + (gather.has(h.home) ? EVENING.gatherMood : 0) + (home ? monumentMoodAt(monuments, home.lot.cx, home.lot.cy) + districtMood(s.progress, s.finds, home.lot.cx, home.lot.cy) : 0) : 0;
     const needMood = needMoodTerm(householdSatisfaction(h.members, s.residents));
-    const target = Math.min(100, Math.max(0, 10 + 45 * fed + 10 * (served.get(h.id) ?? 0) + 10 * (h.home !== null ? 1 : 0) + bonus - jobless + leverMood(s.levers) + govMood + weatherMood + (cold.has(h.id) ? EFFECTS.unheatedMood : 0) + needMood));
+    const shelterMood = home ? nearbyShelterMood(shelters, home.lot.cx, home.lot.cy) : h.shelter ? -4 : 0;
+    const target = Math.min(100, Math.max(0, 10 + 45 * fed + 10 * (served.get(h.id) ?? 0) + 10 * (h.home !== null ? 1 : 0) + bonus - jobless + leverMood(s.levers) + govMood + weatherMood + (cold.has(h.id) ? EFFECTS.unheatedMood : 0) + needMood + homeDamageMood(home) + shelterMood));
     const next: Household = { ...h, mood: h.mood + (target - h.mood) * RATE.moodStep, served: served.get(h.id) ?? 0 };
     if (cold.has(h.id)) next.cold = true;
     else delete next.cold;
@@ -580,8 +687,9 @@ export function dailyEconomy(s: SimState): SimState {
     if (lost >= 1) events = say(events, now, "farm", L(`Зерно осталось в поле и пропало: ${massText(lost)}`, `Grain left in the field and was lost: ${massText(lost)}`));
   }
   fields = pruneFieldWork(s.zones.fields, fields, cal.year);
+  const fieldPatches = dailyFieldWork(s);
 
-  return { ...s, stock: { ...ledger.stock }, stores: ledger.stores, events, buildings, residents, households, weather: frost.weather, prod: { fields, flags, today: {}, yesterday: s.prod.today, orchard, ...(s.prod.haul ? { haul: s.prod.haul } : {}), ...(swap ? { trade: swap.swaps } : {}) } };
+  return { ...s, ...(region && { region: swap ? swap.region : region }), stock: { ...ledger.stock }, stores: ledger.stores, events, buildings, residents, households, fieldPatches, weather: frost.weather, prod: { fields, flags, today: {}, yesterday: s.prod.today, orchard, ...(s.prod.haul ? { haul: s.prod.haul } : {}), ...(s.prod.fieldWork ? { fieldWork: s.prod.fieldWork } : {}), ...(swap ? { trade: swap.swaps } : {}) } };
 }
 
 // m3 of brushwood the idle adults gather in a day: only when a household is cold or the stock is below the day's
@@ -597,19 +705,26 @@ export function brushwood(s: SimState, demand: number): number {
 export const GOOD: Record<string, keyof Stock> = Object.fromEntries(Object.values(BUILDINGS).flatMap((t) => (t.produce ? [[t.id, t.produce.good]] : [])));
 
 // Working strength of the town's market workers: what drives the day's trade volume (trade.ts tradeDay).
-export function marketTraders(s: Pick<SimState, "residents" | "buildings" | "households">): number {
-  let n = 0;
+type MarketSource = Pick<SimState, "residents" | "buildings" | "households">;
+function marketStrength(s: MarketSource): Map<number, number> {
+  const market = new Map<number, number>();
   for (const r of Object.values(s.residents)) {
     if (r.job === null) continue;
     const b = s.buildings[r.job];
-    if (b?.state === "active" && BUILDINGS[b.template]?.trades) n += residentWorkFactor(r, s.households[r.household]?.mood ?? MOOD_NEUTRAL);
+    if (b?.state === "active" && BUILDINGS[b.template]?.trades) market.set(b.id, (market.get(b.id) ?? 0) + residentWorkFactor(r, s.households[r.household]?.mood ?? MOOD_NEUTRAL));
   }
-  return n;
+  return market;
+}
+
+export function marketTraders(s: MarketSource): number {
+  let sum = 0;
+  for (const strength of marketStrength(s).values()) sum += strength;
+  return sum;
 }
 
 // Kg of food a year the food makers give with the hands they have now: fishers, foragers, gardens, apiaries and hunters
 // through their seasons, the orchards in their bearing autumn. The fields are the harvest's business (sim/harvest.ts).
-export function foodMakers(s: Pick<SimState, "residents" | "buildings" | "gameMinutes"> & Partial<Pick<SimState, "levers" | "prod" | "progress">>): number {
+export function foodMakers(s: Pick<SimState, "residents" | "buildings" | "gameMinutes"> & Partial<Pick<SimState, "levers" | "prod" | "progress" | "weather" | "wildland" | "clearings" | "fieldPatches" | "forageUntil" | "wildlife">>): number {
   const length = workLength(s.levers);
   const hands = new Map<number, number>();
   for (const r of Object.values(s.residents)) if (r.job !== null) hands.set(r.job, (hands.get(r.job) ?? 0) + 1);
@@ -619,6 +734,8 @@ export function foodMakers(s: Pick<SimState, "residents" | "buildings" | "gameMi
     if (!b || b.state !== "active") continue;
     const p = recipeOf(b.template);
     if (p?.good !== "food" || (!p.season && !p.ripens)) continue;
+    if (p.hunting && !huntingGround({ wildlife: s.wildlife }, b)) continue;
+    if (p.wildFood && s.weather && !forageFuel({ ...s, weather: s.weather, clearings: s.clearings ?? [], fieldPatches: s.fieldPatches ?? [] }, b, BUILDINGS[b.template].reach ?? 150, true)) continue;
     const rate = n * p.perHour * (p.pace ? PACE : 1) * (p.forest ? (b.site?.forest ?? 0) : 1) * length;
     if (p.ripens) {
       // fruit trees bear once a year, and only from the year they were planted
@@ -649,7 +766,7 @@ export function economyStats(s: SimState): EconomyStats {
     const g = b && GOOD[b.template];
     if (g) yesterday[g] += n;
   }
-  const year = calendar(s.gameMinutes).year;
+  const { year, hour } = calendar(s.gameMinutes);
   const assign = assignFields(s.zones.fields, s.buildings);
   let ha = 0;
   let aHa = 0;
@@ -697,6 +814,9 @@ export function economyStats(s: SimState): EconomyStats {
     fieldWork: fieldWork(s.weather),
     buildFactor: buildFactor(s.weather),
     firewood: heatDemand(s),
+    ...(s.weather.fire && {
+      fireCrews: s.weather.fireResponse !== false && isWorkHour(hour, s.levers) ? fireCrewHoursByBuilding(s, 1, productionScales(s)).size : 0,
+    }),
     unheated: { households: unheated, people: unheatedPeople },
     admin: adminOf(s),
   };
@@ -719,7 +839,28 @@ export function productionInfo(s: SimState, b: Building): ProductionInfo | undef
     else if (good !== "food") info.full = true;
   }
   const recipe = recipeOf(b.template);
+  if (recipe?.hunting && b.state === "active") {
+    const outing = s.hunting?.[b.id]?.outing;
+    if (outing) {
+      const [ru, en] = ANIMALS[outing.kind].name;
+      const animal = L(ru.toLowerCase(), en.toLowerCase());
+      const text = {
+        search: L("Выход за дичью", "Heading out"),
+        stalk: L(`Выслеживает: ${animal}`, `Tracking: ${animal}`),
+        strike: L(`Добывает: ${animal}`, `Hunting: ${animal}`),
+        carry: L(`Несёт добычу: ${animal}`, `Carrying game: ${animal}`),
+        retreat: L("Отступает без добычи", "Returning empty-handed"),
+      }[outing.phase];
+      info.hunting = { text, ...(outing.cargo && { cargo: outing.cargo }) };
+    } else info.hunting = { text: !s.wildlife ? L("Изучает местность", "Surveying the area")
+      : huntingGround(s, b) ? L("Ищет следы", "Looking for tracks") : L("В округе нет дичи", "No game nearby") };
+  }
   if (recipe?.ripens) info.orchard = { ripeDays: b.ripe === undefined ? ORCHARD_YEARS * YEAR_DAYS : Math.max(0, Math.ceil((b.ripe - s.gameMinutes) / DAY_MIN)), quality: orchardQuality(s.prod.orchard) };
+  if (isFieldWorkBuilding(b)) {
+    const fs = fieldWorkStats(s, b);
+    info.fieldWork = { kind: fs.kind, depleted: fs.depleted, recovering: fs.recovering, healthShare: fs.healthShare };
+  }
+  if (recipe?.wildFood && s.weather.site && !forageFuel(s, b, BUILDINGS[b.template].reach ?? 150)) info.missing = L("Поблизости нет спелых дикоросов", "No ripe wild plants nearby");
   if (recipe?.input && s.stock[recipe.input.good] <= EPS) info.missing = recipe.input.missing;
   if (isFarm(b.template)) {
     const year = calendar(s.gameMinutes).year;

@@ -1,6 +1,6 @@
 import type { WeatherState } from "./weather";
 import { BUILDINGS } from "./buildings";
-import { heavy, rainy, SIGNS, stormy } from "./weatherSigns";
+import { dustWork, heavy, rainy, SIGNS, stormy } from "./weatherSigns";
 
 export { fieldWork } from "./weatherSigns";
 
@@ -55,7 +55,7 @@ export function buildFactor(w: WeatherState): number {
   if (heavy(w)) f *= B.heavy;
   else if (rainy(w)) f *= B.rain;
   else if (w.now.snow && w.now.precip > 0) f *= B.snow;
-  if (stormy(w)) f *= B.storm;
+  f = Math.min(f, dustWork(w), stormy(w) ? B.storm : 1);
   if (t < B.coldBelow) f *= B.cold;
   else if (t > E.hot) f *= B.hot;
   if (t > 0 && t < 4 && w.soil > 0.8) f *= B.thaw; // thaw mud on the roads

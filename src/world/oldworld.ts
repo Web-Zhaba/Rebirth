@@ -2,7 +2,7 @@ import type { VectorTile } from "@mapbox/vector-tile";
 import { heritageKind } from "../sim/heritage";
 import type { FeatureKind } from "../sim/types";
 import type { Frame } from "./frame";
-import { lngLatToTile } from "./mercator";
+import { lngLatToTile, tileToLngLat } from "./mercator";
 import { loadVector } from "./tiles";
 import { lang } from "../i18n";
 
@@ -96,10 +96,7 @@ export const STREET_CLASSES = [
 
 // Tile pixel (0..extent, y down) to lng/lat (inverse Web Mercator).
 export function tilePointToLngLat(z: number, tx: number, ty: number, extent: number, px: number, py: number): XY {
-  const n = 2 ** z;
-  const lng = ((tx + px / extent) / n) * 360 - 180;
-  const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (ty + py / extent)) / n))) * 180) / Math.PI;
-  return [lng, lat];
+  return tileToLngLat(z, tx + px / extent, ty + py / extent);
 }
 
 function signedArea(ring: XY[]): number {

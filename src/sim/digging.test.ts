@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { finishAll } from "./admin";
 import { BUILDINGS } from "./buildings";
-import { completeExcavations, orderDig, orderStreetDig, streetDigs, streetOf } from "./digging";
+import { advanceDustOffer, digLabor, completeExcavations, orderDig, orderStreetDig, streetDigs, streetOf } from "./digging";
 import { salvagedStone } from "./excavation";
 import { canPlaceOnFoundation, emptyGrowth } from "./growth";
 import { workDays } from "./research";
@@ -101,6 +101,26 @@ describe("a dug foundation's panel", () => {
 describe("a whole street", () => {
   const street: FoundPlace = { id: "st", name: "Садовая", kind: "street", digId: 1, at: 0, lines: [[[-150, 40], [150, 40]]] };
   const houses = [ghost("a", rect(-100, 46, 10, 10)), ghost("b", rect(0, 46, 10, 10)), ghost("c", rect(60, 46, 10, 10)), ghost("far", rect(0, 140, 10, 10))];
+  it("charges a wind-exposed outline once, including a street order, and expires the unused opportunity", () => {
+    const s = mk(houses, [street]);
+    const front = { kind: "dustStorm" as const, start: 800, peakStart: 860, peakEnd: 940, end: 1000, dry: true, strength: 1, intensity: 0.1, direction: 0 };
+    const offered = advanceDustOffer({ ...s.weather, front }, s);
+    const offer = offered.weather.dustOffer!;
+    expect(offer.foundationId).toBe("a");
+    expect(orderDig(offered, "nope").ok).toBe(false);
+    const view = buildOutlineView(houses[0], offered);
+    expect(view.labor).toBeLessThan(digLabor(houses[0]));
+    const one = ok(orderDig(offered, "a")).sim;
+    expect(one.buildings[s.nextBuildingId].labor).toBe(view.labor);
+    expect(one.weather.dustOffer).toBeUndefined();
+    const group = ok(orderStreetDig(offered, "st")).sim;
+    expect(group.weather.dustOffer).toBeUndefined();
+    expect(Object.values(group.buildings).map(b => b.labor)).toEqual([view.labor, digLabor(houses[1]), digLabor(houses[2])]);
+    const expired = advanceDustOffer(offered.weather, { ...offered, gameMinutes: offer.expiresAt });
+    expect(expired.weather.dustOffer).toBeUndefined();
+    expect(ok(orderDig(expired, "a")).sim.buildings[s.nextBuildingId].labor).toBe(digLabor(houses[0]));
+  });
+
   it("orders every outline of the street in one go, skipping those under way", () => {
     let s = mk(houses, [street]);
     expect(streetOf(s, "a")).toEqual({ id: "st", name: "Садовая" });

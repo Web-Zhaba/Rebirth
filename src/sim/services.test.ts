@@ -15,6 +15,8 @@ const SCHOOL_SEATS = BUILDINGS.school.seats!;
 import { nameStall, setTrade } from "./leverCmds";
 import { withStock } from "./storage";
 import type { TradeOrder } from "./trade";
+import type { Neighbor } from "./region";
+import { startNeighborEconomy, type Specialty } from "./neighborEconomy";
 import { YEAR_DAYS, YEAR_MIN } from "./time";
 import type { Building, Household, Resident, RoadGraph, SimState } from "./types";
 import { emptyZones, qkey, regenerateCells } from "./zones";
@@ -234,11 +236,20 @@ describe("market hand-out", () => {
 });
 
 describe("market trade", () => {
+  const partner = (specialty: Specialty): Neighbor => {
+    const n: Neighbor = { id: specialty, name: [specialty, specialty], lng: 36, lat: 55, population: 400, form: "republic" };
+    return { ...n, economy: startNeighborEconomy(n, specialty) };
+  };
+  const addressed = (orders: TradeOrder[]) => orders.map((o) => ({ partnerId: o.get === "tools" ? "crafts" : "farm", ...o }));
+  const set = (s: SimState, orders: TradeOrder[]) => setTrade(s, addressed(orders));
   const mk = (orders: TradeOrder[], stock: Partial<SimState["stock"]> = {}, techs: string[] = []) => {
     const houses = Array.from({ length: 3 }, (_, i) => bld(10 + i, "izba", 100 + 10 * i));
-    const s = busy(folk(town([bld(1, "market", 0), ...houses]), [{ home: 10, adults: 2, job: 1 }, { home: 11, adults: 2 }, { home: 12, adults: 2 }]));
+    // Put both partner gates at the market door to isolate the stall rules from route distance.
+    const building = { ...bld(1, "market", 0), door: [0, 0] as [number, number] };
+    const s = busy(folk(town([building, ...houses]), [{ home: 10, adults: 2, job: 1 }, { home: 11, adults: 2 }, { home: 12, adults: 2 }]));
     const p = s.progress;
-    return withCoverage(withStock({ ...s, progress: { ...p, techs: [...p.techs, ...techs] }, levers: { ...s.levers, trade: orders } }, { food: 1750, logs: 0, planks: 0, stone: 0, clothes: 100, dishes: 0, furniture: 0, tools: 0, ...stock }));
+    const region: SimState["region"] = { origin: [36, 55], neighbors: [partner("farm"), partner("crafts")] };
+    return withCoverage(withStock({ ...s, region, progress: { ...p, techs: [...p.techs, ...techs] }, levers: { ...s.levers, trade: addressed(orders) } }, { food: 1750, logs: 0, planks: 0, stone: 0, clothes: 100, dishes: 0, furniture: 0, tools: 0, ...stock }));
   };
   it("a worker swaps up to a day's volume of the surplus, minus the margin", () => {
     const s = mk([{ give: "stone", get: "clothes" }], { stone: 200 });
@@ -287,24 +298,24 @@ describe("market trade", () => {
     expect(setTrade(s, [{ give: "gold", get: "stone" } as never])).toMatchObject({ ok: false });
     expect(setTrade(s, [{ give: "stone", get: "food", keep: -1 }])).toMatchObject({ ok: false });
     expect(setTrade(s, [{ give: "logs", get: "food" }, { give: "stone", get: "food" }])).toMatchObject({ ok: false }); // one slot without fairs
-    const r = setTrade(s, [{ give: "logs", get: "food", keep: 10, until: 2000 }]);
+    const r = set(s, [{ give: "logs", get: "food", keep: 10, until: 2000 }]);
     if (!r.ok) throw new Error(r.reason);
-    expect(r.sim.levers.trade).toEqual([{ give: "logs", get: "food" }]); // no stock keeping: the reserve and the cap are dropped
-    expect(setTrade(r.sim, [{ give: "logs", get: "food" }])).toEqual({ ok: true, sim: r.sim }); // same orders: nothing changes
+    expect(r.sim.levers.trade).toEqual(addressed([{ give: "logs", get: "food" }])); // no stock keeping: the reserve and the cap are dropped
+    expect(set(r.sim, [{ give: "logs", get: "food" }])).toEqual({ ok: true, sim: r.sim }); // same orders: nothing changes
     const stop = setTrade(r.sim, []);
     if (!stop.ok) throw new Error(stop.reason);
     expect(stop.sim.levers.trade).toEqual([]);
   });
   it("research opens more orders and their limits; a limit change is quiet", () => {
     const s = mk([], {}, ["stockkeeping", "fairs"]);
-    const two = setTrade(s, [{ give: "logs", get: "food", keep: 10 }, { give: "stone", get: "food" }]);
+    const two = set(s, [{ give: "logs", get: "food", keep: 10 }, { give: "stone", get: "food" }]);
     if (!two.ok) throw new Error(two.reason);
-    expect(two.sim.levers.trade).toEqual([{ give: "logs", get: "food", keep: 10 }, { give: "stone", get: "food" }]);
-    expect(setTrade(two.sim, [{ give: "logs", get: "food" }, { give: "logs", get: "food" }])).toMatchObject({ ok: false }); // a pair twice
-    expect(setTrade(two.sim, [...two.sim.levers.trade, { give: "planks", get: "food" }])).toMatchObject({ ok: false }); // a third needs trade routes
-    const quiet = setTrade(two.sim, [{ give: "logs", get: "food", keep: 30, until: 2500 }, { give: "stone", get: "food" }]);
+    expect(two.sim.levers.trade).toEqual(addressed([{ give: "logs", get: "food", keep: 10 }, { give: "stone", get: "food" }]));
+    expect(set(two.sim, [{ give: "logs", get: "food" }, { give: "logs", get: "food" }])).toMatchObject({ ok: false }); // a pair twice
+    expect(set(two.sim, [...two.sim.levers.trade, { give: "planks", get: "food" }])).toMatchObject({ ok: false }); // a third needs trade routes
+    const quiet = set(two.sim, [{ give: "logs", get: "food", keep: 30, until: 2500 }, { give: "stone", get: "food" }]);
     if (!quiet.ok) throw new Error(quiet.reason);
-    expect(quiet.sim.levers.trade[0]).toEqual({ give: "logs", get: "food", keep: 30, until: 2500 });
+    expect(quiet.sim.levers.trade[0]).toEqual({ partnerId: "farm", give: "logs", get: "food", keep: 30, until: 2500 });
     expect(quiet.sim.chronicle).toEqual(two.sim.chronicle);
     expect(tradeSlots({ techs: ["fairs", "traderoutes"] })).toBe(3);
     expect(MAX_TRADE_SLOTS).toBe(3);

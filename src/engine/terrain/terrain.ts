@@ -85,6 +85,12 @@ export class Terrain {
   private prevSplit = new Set<number>();
   private nextSplit = new Set<number>();
   private selected: NodeInfo[] = [];
+  private selectionKey: number[] = [];
+  depthVersion = 0;
+  private lastMorphing = true;
+  private rowDrape = -1;
+  private rowOverlay = -1;
+  private rowsComplete = false;
   private byDistance: number[] = []; // selection indices, nearest first
   private drapeZoom = new Uint8Array(MAX_NODES); // per selection index: the drape page zoom it may want
   private drapeGranted = new Set<number>();
@@ -222,10 +228,8 @@ export class Terrain {
 
   update(v: CameraView): void {
     this.frameNo++;
-    this.cache.frame = this.frameNo;
     this.pages.frame = this.frameNo;
     this.drape.frame = this.frameNo;
-    if (this.frameNo % 120 === 0) this.cache.sweep();
 
     // Upload what the worker finished since the last frame, within the budget.
     const deferred = this.pages.upload(this.stream.take(UPLOADS_PER_FRAME));
@@ -254,13 +258,26 @@ export class Terrain {
       maxNodes: Math.min(MAX_NODES, SLOTS) - 4,
       casters: targetGeo ? { at: { eye: v.target, eyeLat: targetGeo.lat, eyeLng: targetGeo.lng, eyeAlt: targetGeo.h }, radius: this.casterReach } : undefined,
     };
-    const sel = selectNodes(sv, this.cache, this.ranges, this.prevSplit, opts, this.nextSplit, this.selected);
-    this.nextSplit = this.prevSplit;
-    this.prevSplit = sel.split;
+    // A stationary view still pumps both streams. Only height changes affect selection.
+    // The drape grants depend on node distances and fixed capacity.
+    const key = [...v.eye, ...v.target, ...v.forward, ...v.right, ...v.up, v.near, v.tanHalfY,
+      v.aspect, v.viewportH, this.tau, this.maxZoom, this.casterReach, this.pages.version];
+    let visited = 0;
+    const reselect = key.some((value, i) => value !== this.selectionKey[i]);
+    if (reselect) {
+      this.selectionKey = key;
+      if (++this.cache.frame % 120 === 0) this.cache.sweep();
+      const sel = selectNodes(sv, this.cache, this.ranges, this.prevSplit, opts, this.nextSplit, this.selected);
+      visited = sel.visited;
+      this.nextSplit = this.prevSplit;
+      this.prevSplit = sel.split;
+      this.grantDrape(this.selected);
+    }
     const k = projScale(sv);
     const band = morphBand(this.tau, MERGE, k);
-    this.grantDrape(sel.nodes);
 
+    let depthChanged = reselect || this.morphing !== this.lastMorphing;
+    this.lastMorphing = this.morphing;
     // Cap apexes: the mean ground along the quadtree's edge (a cone from the edge row to it closes the pole).
     if (this.frameNo % 30 === 1)
       for (let c = 0; c < 2; c++) {
@@ -270,11 +287,26 @@ export class Terrain {
           const g = this.groundAt(c ? -MAX_MERCATOR_LAT : MAX_MERCATOR_LAT, lng + 11.25);
           if (g !== null) (sum += g), n++;
         }
-        if (n) this.capHeight[c] = sum / n;
+        if (n && this.capHeight[c] !== sum / n) {
+          this.capHeight[c] = sum / n;
+          depthChanged = true;
+        }
       }
 
     this.stream.beginFrame();
     this.drapeStream.beginFrame();
+    // A complete, unchanged table already resides on the GPU. Keep requests for held and
+    // pinned pages alive. Unresolved visible requests (including retry backoff) always walk the rows.
+    if (!depthChanged && this.rowsComplete && this.rowDrape === this.drape.version && this.rowOverlay === this.overlay.uvVersion) {
+      this.pumpStreams();
+      this.stats.visited = 0;
+      this.stats.pending = this.stream.pending;
+      this.stats.inFlight = this.stream.running;
+      this.stats.deferredUploads = this.stream.decoded;
+      this.stats.drapePending = this.drapeStream.pending;
+      return;
+    }
+    let missingDrape = false;
     let lastDrapeWant = -1;
     let lastDrapeAncestor = -1;
     let index = -1;
@@ -291,7 +323,7 @@ export class Terrain {
     const f = this.tableF;
     const u = this.tableU;
     const eye = v.eye;
-    for (const node of sel.nodes) {
+    for (const node of this.selected) {
       index++;
       const slot = this.slotFor(node, builds < VERTEX_BUILDS_PER_FRAME);
       if (slot < 0) continue;
@@ -347,7 +379,7 @@ export class Terrain {
       writePage(f, u, o + 4, o + 20, node, page);
       writePage(f, u, o + 8, o + 23, node, parent);
       f[o + 12] = hb;
-      f[o + 13] = node.z > 0 && this.morphing ? (EQUATOR / 2 ** node.z / (GRID - 1)) * k : 0; // morph: cell at the equator x K, 0 = never
+      f[o + 13] = node.z > 0 && this.morphing ? (EQUATOR / (1 << node.z) / (GRID - 1)) * k : 0; // morph: cell at the equator x K, 0 = never
       f[o + 14] = band.lo;
       f[o + 15] = band.hi;
       const caps = node.z > 0 ? capFlags(node.z, node.y) : 0;
@@ -375,6 +407,7 @@ export class Terrain {
       if (!dpage || dpage.z < dz) {
         const want = tileKey(dz, node.x >> (node.z - dz), node.y >> (node.z - dz));
         if (want !== lastDrapeWant && !this.drapeStream.isFailed(want)) {
+          missingDrape = true;
           lastDrapeWant = want;
           const dx = node.center[0] - eye[0];
           const dy = node.center[1] - eye[1];
@@ -388,28 +421,22 @@ export class Terrain {
           }
         }
       }
-      this.rowBounds.set([...node.center, node.radius], count * 4);
+      this.rowBounds.set(node.center, count * 4);
+      this.rowBounds[count * 4 + 3] = node.radius;
       count++;
       if (node.z > maxZ) maxZ = node.z;
       hash = (Math.imul(hash, 31) + node.x * 3 + node.y * 5 + node.z * 7 + (page ? page.z * 11 : 0) + (parent ? parent.z * 13 : 0)) | 0;
     }
-    // The pinned coarse pages are always wanted: the fallback of last resort for any view.
-    for (let z = 0; z <= 2; z++)
-      for (let y = 0; y < 2 ** z; y++)
-        for (let x = 0; x < 2 ** z; x++) {
-          const key = tileKey(z, x, y);
-          if (!this.pages.has(key)) this.stream.want(key, -1);
-          if (!this.drape.has(key)) this.drapeStream.want(key, -1);
-        }
-    // So are the pages held under seated meshes, wherever the camera is (HeightPages.hold).
-    for (const key of this.pages.heldKeys()) if (!this.pages.has(key) && !this.stream.isFailed(key)) this.stream.want(key, -1);
-    this.stream.pump();
-    this.drapeStream.pump();
+    this.pumpStreams();
+    if (depthChanged || builds || count !== this.drawCount) this.depthVersion++;
+    this.rowsComplete = !missing && !missingDrape && !builds && count === this.selected.length;
+    this.rowDrape = this.drape.version;
+    this.rowOverlay = this.overlay.uvVersion;
     this.drawCount = count;
     if (count) this.device.queue.writeBuffer(this.nodeBuf, 0, this.table, 0, count * NODE_STRIDE * 4);
     this.stats = {
       nodes: count,
-      visited: sel.visited,
+      visited,
       maxZoom: maxZ,
       pages: this.pages.resident,
       pageLayers: this.pages.layers,
@@ -425,20 +452,39 @@ export class Terrain {
     };
   }
 
+  private pumpStreams(): void {
+    // The pinned coarse pages are always wanted: the fallback of last resort for any view.
+    for (let z = 0; z <= 2; z++)
+      for (let y = 0; y < 2 ** z; y++)
+        for (let x = 0; x < 2 ** z; x++) {
+          const key = tileKey(z, x, y);
+          if (!this.pages.has(key)) this.stream.want(key, -1);
+          if (!this.drape.has(key)) this.drapeStream.want(key, -1);
+        }
+    // So are the pages held under seated meshes, wherever the camera is (HeightPages.hold).
+    for (const key of this.pages.heldKeys()) if (!this.pages.has(key) && !this.stream.isFailed(key)) this.stream.want(key, -1);
+    this.stream.pump();
+    this.drapeStream.pump();
+  }
+
   // Drape zoom per selected node, so a frame never wants more pages than the pool holds. A view along the ground
   // selects hundreds of nodes out to the horizon, more than there are drape layers; asking each for its own tile made the
   // pool evict pages on screen for ones that evicted them back, baking and uploading without end. Nearest first, a node
   // gets its own tile while a share of the budget is left, then a coarser ancestor: the far rows, a few px tall each,
   // share one page between many nodes.
   private grantDrape(nodes: NodeInfo[]): void {
+    const budget = this.drape.budget;
+    const own = budget * DRAPE_OWN_SHARE;
+    if (nodes.length <= own) {
+      for (let i = 0; i < nodes.length; i++) this.drapeZoom[i] = Math.min(nodes[i].z, DRAPE_MAX_ZOOM);
+      return;
+    }
     const order = this.byDistance;
     order.length = nodes.length;
     for (let i = 0; i < nodes.length; i++) order[i] = i;
     order.sort((a, b) => nodes[a].dist - nodes[b].dist);
     const granted = this.drapeGranted;
     granted.clear();
-    const budget = this.drape.budget;
-    const own = budget * DRAPE_OWN_SHARE;
     for (const i of order) {
       const node = nodes[i];
       let dz = Math.min(node.z, DRAPE_MAX_ZOOM);
@@ -554,6 +600,6 @@ function writePage(f: Float32Array, u: Uint32Array, o: number, layerAt: number, 
   f[o] = (node.x - page.x * n) * sc;
   f[o + 1] = (node.y - page.y * n) * sc;
   f[o + 2] = sc;
-  f[o + 3] = EQUATOR / 2 ** page.z / DEM_SIZE;
+  f[o + 3] = EQUATOR / (1 << page.z) / DEM_SIZE;
   u[layerAt] = page.layer;
 }

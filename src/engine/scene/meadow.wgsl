@@ -3,6 +3,7 @@
 #include "atmosphere"
 #include "meadowPattern"
 #include "weather"
+#include "shadow"
 
 // One workgroup per ground patch. Only its surviving roots become card instances.
 struct Job {
@@ -87,7 +88,11 @@ fn scatterRoot(job: Job, cell: vec2u, up: vec3f, texelsPerMetre: vec2f, snowline
   let texel = vec2i(clamp(floor(coverUv * dims), vec2f(0.0), dims - 1.0));
   let id = textureLoad(cover, texel, i32(job.coverLayer), 0).r;
   let meadow = id < 32u && ((${GRASS_IDS}u >> id) & 1u) != 0u;
-  let density = select(select(0.0, job.habitat, id == ${UNMAPPED_ID}u), 0.9, meadow);
+  // Sparse, short woodland grass only on the near grid, never the oversized distant cards.
+  let coarse = job.coverUv.w > 0.5;
+  let woodland = id == ${WOOD_ID}u && !coarse;
+  let openDensity = select(select(0.0, job.habitat, id == ${UNMAPPED_ID}u), 0.9, meadow);
+  let density = select(openDensity, 0.46, woodland);
   let chance = random(seed ^ 3u);
   if (chance >= density) {
     return;
@@ -112,7 +117,6 @@ fn scatterRoot(job: Job, cell: vec2u, up: vec3f, texelsPerMetre: vec2f, snowline
   }
   let ground = job.corner + job.east * uv.x + job.south * uv.y + up * (max(surface.x, 0.0) * frame.params.x);
   let distance = length(ground);
-  let coarse = job.coverUv.w > 0.5;
   // Fade each rank before the CPU can omit it in favour of a coarser stride.
   let rank = firstTrailingBit(cell.x | cell.y);
   var reach = job.far;
@@ -133,7 +137,7 @@ fn scatterRoot(job: Job, cell: vec2u, up: vec3f, texelsPerMetre: vec2f, snowline
   let fadeIn = select(1.0, smoothstep(150.0, 255.0, distance), coarse);
   let nearScale = mix(1.0, 1.65, smoothstep(45.0, 175.0, distance));
   // Wide clumps group blades into a silhouette that still reads in the town overview.
-  let scale = select(nearScale, clamp(distance * 0.0032 + 0.42, 1.0, 13.0), coarse);
+  let scale = select(nearScale * select(1.0, 0.68, woodland), clamp(distance * 0.0032 + 0.42, 1.0, 13.0), coarse);
   let height = mix(0.42, 0.94, random(seed ^ 6u)) * mix(0.76, 1.28, lush) * scale * fadeIn * fadeOut * job.heightUv.w;
   if (height < SINK + 0.06) {
     return;
@@ -206,7 +210,7 @@ fn meadowVs(@builtin(vertex_index) i: u32, @location(0) root: vec4f, @location(1
   // The overhead lean keeps the meadow visible when the camera looks straight down.
   let broad = smoothstep(250.0, 1800.0, distance);
   let lean = mix(0.66, 0.95, broad) * smoothstep(0.25, 0.98, dot(towardEye, up));
-  let wind = normalize(vec3f(27.0, -36.0, 19.0));
+  let wind = mix(normalize(vec3f(27.0, -36.0, 19.0)), frontAxis(), smoothstep(0.0, 0.45, max(weather.front.x, weather.front.y)));
   let alongGround = wind - up * dot(wind, up);
   let gust = meadowGust(root.xyz);
   let flutter = 0.042 * gust * sin(seed * TAU + frame.params.z * 4.0);
@@ -216,14 +220,19 @@ fn meadowVs(@builtin(vertex_index) i: u32, @location(0) root: vec4f, @location(1
 
   let sunDot = dot(up, frame.sun.xyz);
   let day = sunLightAt(up);
-  let sun = frame.sun.w * max(sunDot, 0.0);
-  let groundLight = (sunTintLinear(up) * sun + vec3f(0.1925, 0.2275, 0.2975)) * day
-    + vec3f(0.07, 0.085, 0.13) * frame.night.x * (1.0 - day);
+  let sun = frame.sun.w * max(sunDot, 0.0) * sunShadow(ground, up);
+  let low = 1.0 - smoothstep(0.10, 0.34, sunDot);
+  let leanNormal = normalize(up * 0.72 + away * 0.69);
+  let groundLight = sunTintLinear(up) * sun * (day + 0.25 * low * (1.0 - day)) +
+    vec3f(0.1925, 0.2275, 0.2975) * day * (1.0 - 0.26 * low) +
+    lowGroundLight(leanNormal, up, 0.0) * (1.0 - day);
   let soil = style.rgb * groundLight * 0.6;
   out.position = frame.viewProj * vec4f(rel, 1.0);
   out.uv = vec2f(select(across, 1.0 - across, seed < 0.5), 1.0 - top);
-  out.base = toneMap(soil * 0.63);
-  out.tip = toneMap(soil * vec3f(1.27, 1.40, 1.02) * mix(0.92, 1.25, seed));
+  let dim = cloudDim(cloudShade(ground, up, 0.0));
+  let tip = soil * vec3f(1.48, 1.40, 0.98) * mix(0.92, 1.25, seed);
+  out.base = groundHaze(toneMap(soil * 0.54) * dim, ground, up, day);
+  out.tip = groundHaze(toneMap(tip) * dim, ground, up, day);
   out.layer = u32(seed * 2.0);
   return out;
 }

@@ -18,6 +18,11 @@ export const TOWN_FAR_M = 60000;
 export const SNOW_TEMP_NEAR = 1;
 export const SNOW_TEMP_FAR = 6;
 
+// The cube only describes climate. A fully snowy climate stands in for a deep seasonal pack.
+export const CLIMATE_SNOW_M = 0.2;
+export const SNOW_TOWN_NEAR_M = 400;
+export const SNOW_TOWN_FAR_M = 3000;
+
 const f = (x: number) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
 const sinDeg = (d: number) => Math.sin((d * Math.PI) / 180);
 const vec3 = (hex: string) => `vec3f(${[1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4)).join(", ")})`;
@@ -36,10 +41,26 @@ registerWgsl(
     TOWN_FAR: f(TOWN_FAR_M),
     SNOW_TEMP_NEAR: f(SNOW_TEMP_NEAR),
     SNOW_TEMP_FAR: f(SNOW_TEMP_FAR),
+    CLIMATE_SNOW_M: f(CLIMATE_SNOW_M),
+    SNOW_TOWN_NEAR: f(SNOW_TOWN_NEAR_M),
+    SNOW_TOWN_FAR: f(SNOW_TOWN_FAR_M),
   }).reduce((code, [k, v]) => code.replaceAll(`\${${k}}`, v), weatherWgsl),
 );
 
-export const WEATHER_FLOATS = 11 * 4;
+export const WEATHER_FLOATS = 16 * 4;
+
+// Local atmospheric channels. The same values light the sky, land and all scene geometry.
+export interface FrontLook {
+  dust: number;
+  thunder: number;
+  flash: number;
+  fog?: number; // positive: fog, negative: ice fog
+  hail?: number;
+  freezingRain?: number;
+  wind: [east: number, north: number];
+  tint: Vec3; // sRGB, at the distant horizon by day
+  passage: number; // +1 at approach, 0 overhead, -1 clearing
+}
 
 export interface WeatherLook {
   weights: [number, number]; // the two drifting noise layers (map/clouds/shadowMath.ts driftPhases)
@@ -50,15 +71,22 @@ export interface WeatherLook {
   wind: [westerlies: number, trades: number, period: number]; // degrees per game day, days
   days: number; // game days
   shadowDrift: number; // degrees per game day
-  snow: number; // 0..1
+  snow: number; // depth of settled snow in metres
   townTemp: number | null; // town's seasonal mean at its elevation (°C)
   wet: number; // 0..1
+  rain?: number; // 0..1 airborne rain at the eye, independent of lingering soil moisture
+  impacts?: number; // moving rain at ground level, independent of cloud settings
+  rainWind?: [east: number, north: number];
   ice: number; // 0..1
   climate: boolean; // away from the town the weather cube's climate lies on the ground (the cube is loaded)
   town: { eye: Vec3; east: Vec3; north: Vec3 } | null; // eye - town origin (f64) and its axes; null before founding
-  groundFade: number; // 0 on the globe views .. 1 near the ground
+  groundFade: number; // 0 when weather cover is hidden .. 1
   snowColour: Vec3; // sRGB
   iceColour: Vec3;
+  strike?: { base: Vec3; top: Vec3 }; // camera-relative ECEF metres
+  front?: FrontLook | null;
+  frontTime?: number; // seconds of visual motion
+  frontDetail?: number; // -1 without noise, 0..2 by quality
 }
 
 export const calmWeather = (): WeatherLook => ({
@@ -159,13 +187,25 @@ export class WeatherGpu {
     d.set([...l.offsets[0], l.mix], 4);
     d.set([...l.offsets[1], l.shadows ? 1 : 0], 8);
     d.set([...l.wind, l.days], 12);
-    d.set([l.shadowDrift, l.townTemp ?? 0, l.townTemp === null ? 0 : 1, 0], 16);
+    d.set([l.shadowDrift, l.townTemp ?? 0, l.townTemp === null ? 0 : 1, l.rain ?? 0], 16);
     d.set([l.snow, l.wet, l.ice, l.climate ? 1 : 0], 20);
     d.set(t ? [...t.eye, 1] : [0, 0, 0, 0], 24);
-    d.set(t ? [...t.east, l.groundFade] : [1, 0, 0, 0], 28);
-    d.set(t ? [...t.north, 0] : [0, 1, 0, 0], 32);
+    d.set(t ? [...t.east, l.groundFade] : [1, 0, 0, l.groundFade], 28);
+    d.set(t ? [...t.north, l.impacts ?? 0] : [0, 1, 0, 0], 32);
     d.set([...l.snowColour, 1], 36);
     d.set([...l.iceColour, 1], 40);
+    const f = l.front;
+    if (f) {
+      d.set([f.dust, f.thunder, f.flash, Math.max(f.dust, f.thunder, f.flash)], 44);
+      d.set([...f.tint, f.passage], 52);
+    } else d.fill(0, 44);
+    if (l.strike) {
+      d.set([...l.strike.base, 1], 56);
+      d.set([...l.strike.top, 0], 60);
+    } else d.fill(0, 56);
+    d[63] = f?.fog ?? 0;
+    const wind = f?.wind ?? l.rainWind;
+    if (wind) d.set([...wind, l.frontTime ?? 0, l.frontDetail ?? -1], 48);
     this.device.queue.writeBuffer(this.buffer, 0, d);
   }
 

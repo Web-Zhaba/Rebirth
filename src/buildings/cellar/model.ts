@@ -1,5 +1,5 @@
-import { band, clamp, cylinder, NOFAC, PATTERN, planeRoof, prism, roofSurface, shade, square, type XY } from "../../map/modelGeometry";
-import { type Ctx, pick, edgeFrame, edgeBox, streetSide, type TownModel } from "../../map/townKit";
+import { band, clamp, cylinder, PATTERN, planeRoof, prism, roofSurface, shade, square, type XY } from "../../map/modelGeometry";
+import { type Ctx, pick, edgeFrame, edgeBox, byEdge, addDoorEntry, streetSide, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
 
 // The cellar's 3D model (map/townKit.ts has the shared parts).
@@ -17,16 +17,18 @@ function cellar(c: Ctx): void {
   }
   const roof = planeRoof(planes);
   const turf = pick(c, TOWN_COLORS.turf), earth = pick(c, TOWN_COLORS.soil);
-  band(c.mesh, c.uv, 0, roof, 0, null, earth, PATTERN.plain, 0);
-  roofSurface(c.mesh, c.tris, 0, roof, turf, NOFAC);
+  c.mesh.m.plinthEarth = true;
+  band(c.mesh, c.uv, 0, roof, 0, null, earth, PATTERN.earth, 0);
+  roofSurface(c.mesh, c.tris, 0, roof, turf, [0, 0, 0, PATTERN.earth]);
   if (c.door >= 0) {
     const stone = pick(c, TOWN_COLORS.stone), wood = pick(c, TOWN_COLORS.planks);
-    prism(c.mesh, edgeBox(c.uv, c.door, -1, -0.65, 0, 0.35), 0, 1.75, stone, shade(stone, 1.1));
-    prism(c.mesh, edgeBox(c.uv, c.door, 0.65, 1, 0, 0.35), 0, 1.75, stone, shade(stone, 1.1));
+    for (const [s0, s1] of [[-1, -0.65], [0.65, 1]] as const) {
+      const p = byEdge(c.uv, c.door, (s0 + s1) / 2, 0.18);
+      c.grounded(p, "post", () => prism(c.mesh, edgeBox(c.uv, c.door, s0, s1, 0, 0.35), 0, 1.75, stone, shade(stone, 1.1), PATTERN.masonry));
+    }
     prism(c.mesh, edgeBox(c.uv, c.door, -1.1, 1.1, 0, 0.4), 1.75, 2.05, stone, shade(stone, 1.1));
-    prism(c.mesh, edgeBox(c.uv, c.door, -0.65, 0.65, 0.02, 0.12), 0, 1.7, shade(wood, 0.7), shade(wood, 0.7), PATTERN.boards);
-    prism(c.mesh, edgeBox(c.uv, c.door, -0.7, 0.7, 0.35, 0.75), 0, 0.15, stone, shade(stone, 1.1));
-    prism(c.mesh, edgeBox(c.uv, c.door, -0.7, 0.7, 0.75, 1.1), 0, 0.07, stone, shade(stone, 1.1));
+    c.grounded(byEdge(c.uv, c.door, 0, 0.07), "post", () => prism(c.mesh, edgeBox(c.uv, c.door, -0.65, 0.65, 0.02, 0.12), 0, 1.7, shade(wood, 0.7), shade(wood, 0.7), PATTERN.boards));
+    addDoorEntry(c, { halfWidth: 0.72, depth: 0.42, topZ: 0.14, tread: shade(stone, 1.1), side: shade(stone, 0.92), kind: "cellar" });
     const e = edgeFrame(c.uv, c.door), half = axis === 1 ? c.hw : c.hl;
     const v: XY = [e.m[0] - e.n[0] * half * 1.3, e.m[1] - e.n[1] * half * 1.3];
     cylinder(c.mesh, [v[0], v[1], b * 0.8], [v[0], v[1], b + 0.6], 0.1, shade(wood, 0.8));

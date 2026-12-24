@@ -49,21 +49,42 @@ fn toEcef(v: vec3f) -> vec3f {
   return forest.e.xyz * v.x + forest.n.xyz * v.y + forest.u.xyz * v.z;
 }
 
-// The old layer's shading: seasonal crowns recoloured (keeping their light and shade), darker low in the crown, snow
+// Seasonal crowns recoloured (keeping their light and shade), darker low in the crown, snow
 // on what faces up, then the sun (`lit`: the sun's shadow, shadow.wgsl) and the night.
-fn shade(colIn: vec3f, n: vec3f, crown: f32, h: f32, spot: f32, kind: u32, hash: f32, tone: f32, lit: f32) -> vec3f {
+fn shade(colIn: vec3f, n: vec3f, crown: f32, h: f32, spot: f32, kind: u32, hash: f32, tone: f32, lit: f32, view: vec3f) -> vec3f {
   var col = colIn;
+  var scatter = 0.0;
   let kp = forest.kinds[kind];
   if (crown > 0.5) {
     if (kp.x > 0.5) {
       let c = mix(mix(forest.colA[kind].rgb, forest.colB[kind].rgb, fract(hash * 7.31)), forest.bare.rgb, kp.w);
       col = c * (dot(col, vec3f(1.0)) / dot(forest.base[kind].rgb, vec3f(1.0)));
     }
-    col *= tone * mix(0.7, 1.05, smoothstep(0.1, 1.0, h));
-    col = mix(col, forest.snow.rgb, kp.z * smoothstep(0.12, 0.45, n.z) * mix(0.35, 0.95, spot));
+    // More sky reaches the top of a crown than its underside. Both LODs carry model height.
+    let skyAccess = smoothstep(0.12, 0.98, h);
+    col *= tone * mix(0.62, 1.09, skyAccess);
+    if (kp.x == 1.0) {
+      // Only sunlit leaf edges transmit warm light towards the eye.
+      let back = smoothstep(0.18, 0.95, -dot(view, forest.light.xyz));
+      let rim = 1.0 - clamp(dot(view, n), 0.0, 1.0);
+      scatter = back * rim * skyAccess * lit * forest.light.w * (1.0 - kp.w) * (1.0 - kp.z);
+    }
+    // A continuous cap on exposed branches, not white speckles in the shaded underside.
+    let cap = smoothstep(0.15, 0.60, n.z) * mix(0.60, 0.98, mix(spot, skyAccess, 0.70));
+    col = mix(col, forest.snow.rgb, kp.z * cap);
+    // Apply sky occlusion after the snow mix. Otherwise the pale snow covers up all
+    // the depth shading and each crown turns into a solid blue cap at night.
+    // Both the mesh and atlas supply surface inclination and original branch height.
+    let solar = dot(forest.u.xyz, frame.sun.xyz);
+    if (solar < -0.13) {
+      let tier = smoothstep(-0.38, 0.78, n.z);
+      let gaps = mix(0.62, 1.16, skyAccess);
+      let exposure = mix(0.48, 1.23, tier) * gaps;
+      col *= mix(1.0, exposure, deepNight(solar) * mix(0.83, 1.0, kp.z));
+    }
   }
-  let d = max(dot(n, forest.light.xyz), 0.0);
-  return col * modelLight(n.z, d, lit, forest.light.w, forest.u.xyz) * nightFloor(forest.params.x);
+  let light = modelLight(toEcef(n), forest.u.xyz, lit, forest.params.x);
+  return col * (light + vec3f(0.36, 0.24, 0.08) * scatter * nightFloor(forest.params.x));
 }
 
 struct Inst {
@@ -94,7 +115,7 @@ fn meshWorld(pos: vec3f, crown: f32, inst: Inst) -> vec3f {
   let c = cos(inst.b.x);
   let sn = sin(inst.b.x);
   p = vec3f(c * p.x - sn * p.y, sn * p.x + c * p.y, p.z) * s;
-  p = vec3f(p.xy + forest.wind.xy * forest.params.z * kp.y * gust(inst.b.y) * pos.z * pos.z * s * 0.03, p.z);
+  p = vec3f(p.xy + localWind(forest.wind.xy) * forest.params.z * kp.y * gust(inst.b.y) * pos.z * pos.z * s * 0.03, p.z);
   return inst.a.xyz + forest.e.xyz * p.x + forest.n.xyz * p.y + forest.u.xyz * p.z;
 }
 
@@ -125,6 +146,7 @@ fn meshShadowVs(@location(0) pos: vec3f, @location(3) crown: f32, inst: Inst) ->
 
 @fragment
 fn meshFs(v: MeshOut) -> @location(0) vec4f {
+  let foot = length(fwidth(v.p));
   let kind = u32(v.info.x + 0.5);
   let bare = forest.kinds[kind].w;
   if (v.info.w > 0.5 && bare > 0.01 && cell(v.p * 2.2) < bare * 0.7) {
@@ -133,7 +155,23 @@ fn meshFs(v: MeshOut) -> @location(0) vec4f {
   let spot = smoothstep(0.35, 0.65, cell(v.p * 1.6 + 3.1));
   let n = normalize(v.n);
   let lit = sunShadow(v.world, toEcef(n));
-  return vec4f(shade(v.c, n, v.info.w, v.h, spot, kind, v.info.y, v.info.z, lit) * cloudDim(v.cloud), 1.0);
+  var colour = shade(v.c, n, v.info.w, v.h, spot, kind, v.info.y, v.info.z, lit, toLocal(normalize(-v.world)));
+  if (kind < ${SPECIES}u && foot < 0.4) {
+    // Model metres keep the grain attached as the crown sways. Fade it before the impostor takes over.
+    let fade = 1.0 - smoothstep(0.08, 0.4, foot);
+    if (v.info.w < 0.5) {
+      let pale = smoothstep(0.55, 0.85, v.c.r);
+      let grain = mix(vec2f(15.0, 2.0), vec2f(6.0, 24.0), pale);
+      let bark = vnoise(vec2f(v.p.x + v.p.y * 0.81, v.p.z) * grain);
+      let marks = smoothstep(0.65, 0.9, bark) * mix(0.18, 0.53, pale);
+      colour *= 1.0 - fade * (0.32 * (1.0 - smoothstep(0.02, 0.13, v.h)) + marks * (1.0 - smoothstep(0.012, 0.05, foot)));
+    } else {
+      let leaves = vnoise((v.p.xy + vec2f(0.56, -0.81) * v.p.z) * 2.4);
+      let fleck = smoothstep(0.3, 0.73, leaves) - 0.5;
+      colour *= 1.0 + 0.25 * fleck * fade * (1.0 - bare) * (1.0 - forest.kinds[kind].z);
+    }
+  }
+  return vec4f(groundHaze(colour * cloudDim(v.cloud), v.world, forest.u.xyz, forest.params.x), 1.0);
 }
 
 struct ImpOut {
@@ -163,7 +201,7 @@ fn impostorVs(@builtin(vertex_index) vi: u32, inst: Inst) -> ImpOut {
   let radius = forest.colA[kind].w;
   var p = ((R * q.x + V * q.y) * radius + U * 0.5) * s;
   let h = clamp(0.5 + q.y * radius, 0.0, 1.0);
-  let sway = forest.wind.xy * forest.params.z * forest.kinds[kind].y * gust(hash) * h * h * s * 0.03;
+  let sway = localWind(forest.wind.xy) * forest.params.z * forest.kinds[kind].y * gust(hash) * h * h * s * 0.03;
   p += forest.e.xyz * sway.x + forest.n.xyz * sway.y;
   var o: ImpOut;
   o.pos = frame.viewProj * vec4f(inst.a.xyz + p, 1.0);
@@ -191,7 +229,8 @@ fn impostorFs(v: ImpOut) -> @location(0) vec4f {
   let nv = (t.xy * 2.0 - 1.0) * vec2f(v.info.w, 1.0);
   let n = normalize(v.r * nv.x + v.up * nv.y + v.f * sqrt(max(0.0, 1.0 - dot(nv, nv))));
   let lit = sunShadow(v.world, toEcef(n));
-  return vec4f(shade(a.rgb, n, crown, t.z, 0.5, kind, v.info.y, v.info.z, lit) * cloudDim(v.cloud), cover);
+  let colour = shade(a.rgb, n, crown, t.z, 0.5, kind, v.info.y, v.info.z, lit, v.f);
+  return vec4f(groundHaze(colour * cloudDim(v.cloud), v.world, forest.u.xyz, forest.params.x), cover);
 }
 
 struct ImpShadowOut {

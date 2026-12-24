@@ -1,13 +1,11 @@
-import { prism, revolve, shade, square } from "../../map/modelGeometry";
+import { prism, revolve, square } from "../../map/modelGeometry";
 import { type Ctx, pick, range, beam, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
 
 // The apiary's 3D model (map/townKit.ts has the shared parts).
 
-// Apiary: straw skeps on low benches.
+// Apiary: straw skeps on low benches standing directly on the ground.
 function apiary(c: Ctx): void {
-  const grass = shade(pick(c, TOWN_COLORS.foliage), 1.15);
-  prism(c.mesh, c.uv, 0, 0.04, grass, grass);
   const wood = pick(c, TOWN_COLORS.planks);
   const hives: number[] = [];
   for (const v of [-c.hw * 0.45, c.hw * 0.45]) {
@@ -20,7 +18,7 @@ function apiary(c: Ctx): void {
     }
   }
   for (const u of hives)
-    for (const side of [-1, 1]) c.workSpot(u, side * (c.hw * 0.45 + 0.8), -side * Math.PI / 2, 0.04);
+    for (const side of [-1, 1]) c.workSpot(u, side * (c.hw * 0.45 + 0.8), -side * Math.PI / 2, 0);
 }
 
-export const apiaryModel: TownModel = { build: apiary };
+export const apiaryModel: TownModel = { build: apiary, seat: "drape" };

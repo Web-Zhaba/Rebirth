@@ -1,13 +1,43 @@
 import type { Government, GovView, HistoryRow } from "./government";
+import type { HeritagePhoto } from "../heritagePhoto";
 import type { JobGroup, Materials } from "./buildings";
 import type { Levers } from "./levers";
 import type { DomainId } from "./domains";
 import type { Land } from "../world/landcover";
+import type { Wildland } from "./wildland";
 import type { WeatherState } from "./weather";
 import type { OrchardYear } from "./weatherEffects";
 import type { Attraction } from "./attraction";
 import type { TradeSwap } from "./trade";
+import type { Region } from "./region";
 import type { FlagDesign } from "./heraldry";
+import type {
+  FavorStatus,
+  FirstPersonFavorView,
+  FirstPersonState,
+  FirstPersonView,
+  FpCooldownKey,
+  FpCooldowns,
+  FpNeedAction,
+  FpWorkTarget,
+  PlayerFavor,
+} from "./firstPerson";
+import type { DialogueQuery, DialogueTopic, DialogueTopicId } from "./dialogue";
+
+export type {
+  FavorStatus,
+  FirstPersonFavorView,
+  FirstPersonState,
+  FirstPersonView,
+  FpCooldownKey,
+  FpCooldowns,
+  FpNeedAction,
+  FpWorkTarget,
+  PlayerFavor,
+  DialogueQuery,
+  DialogueTopic,
+  DialogueTopicId,
+};
 
 export interface City {
   name: string;
@@ -84,6 +114,22 @@ export interface Clearing {
   done: number;
 }
 
+export type FieldWorkKind = "forestry" | "fishing";
+export type FieldPatchPhase = "depleted" | "recovering";
+
+export interface FieldPatch {
+  id: number;
+  kind: FieldWorkKind;
+  buildingId: number; // 0 for an unowned forest burn
+  x: number; // local metres (aligned to TERRAIN_GRID)
+  y: number;
+  r: number; // patch radius in m
+  phase: FieldPatchPhase;
+  progress: number; // 0 when depleted; 0.05..1 when recovering (removed at >= 1)
+  at: number; // gameMinutes when phase last changed
+  burned?: true; // forestry only, replaces felled logs with charred trees
+}
+
 export interface TerrainInfo {
   land: Land;
   slope: number; // degrees
@@ -108,6 +154,8 @@ export interface Building {
   footprint: [number, number][]; // 4 corners, counter-clockwise
   height: number; // m
   state: BuildingState;
+  durability?: number; // 0..100. Full by default; below MIN_DURABILITY requires rebuilding.
+  weathered?: number; // lost percentage points from everyday wear and weather, distinct from fire scars
   labor: number; // person-hours
   done: number;
   created: number; // gameMinutes
@@ -177,10 +225,18 @@ export interface Resident {
   father?: number;
 }
 
+export interface TemporaryShelter {
+  x: number;
+  y: number;
+  angle: number;
+  kind: "tent" | "leanTo";
+}
+
 export interface Household {
   id: number;
   last: string; // masculine form of the family name
-  home: number | null; // building id; null = tents at the founding point
+  home: number | null; // permanent building id; null = not housed
+  shelter?: TemporaryShelter; // self-built on surveyed land; never a spare home
   members: number[];
   arrived: number; // gameMinutes
   founder: boolean; // came with the founding party: never emigrates
@@ -245,6 +301,10 @@ export interface StoredArticle {
   lang: "ru" | "en";
   wikidata?: string; // shared by translations of the same article
   alternateTitle?: string; // title in the other supported language
+  photos?: HeritagePhoto[];
+  photoSources?: HeritagePhoto["source"][]; // completed lookups, including empty results
+  photoCatalogVersion?: number; // revision of the provider lookups stored in photoSources
+  photosSeen?: true; // collected from the map
   lat: number;
   lng: number;
   x?: number; // local metres, as the client placed it (saves before have none)
@@ -342,6 +402,7 @@ export interface ProdState {
   orchard: OrchardYear; // what this year has done to the fruit trees (frost at the blossom, drought, heat)
   trade?: TradeSwap[]; // what each trade order swapped in the day that ended; absent when nothing moved
   haul?: Record<number, number>; // producer id -> share of its work hours that went to carting at the last work tick (sim/storage.ts)
+  fieldWork?: Record<number, { extract: number; tend: number }>; // field-work building id -> accumulated extracted units & tending hours
 }
 
 // Research and eras (sim/tech.ts holds the tree, sim/research.ts the rules).
@@ -372,6 +433,11 @@ export interface Incoming {
   arrive: number; // gameMinutes
 }
 
+import type { WildAnimal } from "./wildlife";
+import type { CombatEncounters } from "./wildlifeCombat";
+import type { WildlifeDefense, WildlifeLoot } from "./wildlifeFight";
+import type { HunterView, HuntingPost } from "./hunting";
+
 export interface SimState extends PeopleState {
   stock: Stock; // the town's total; what lies where is in `stores`
   stores: Record<number, Partial<Stock>>; // store id (0 = the camp, else a finished barn, cellar, yard or warehouse) -> its contents (sim/storage.ts)
@@ -380,11 +446,22 @@ export interface SimState extends PeopleState {
   gameMinutes: number; // since founding
   roads: RoadGraph;
   zones: ZoneState;
+  wildland?: Wildland; // immutable woodland survey shared with the wild food renderer
+  wildlife?: WildAnimal[]; // the town survey and its current live population
+  wildlifeTaken?: Record<number, number>; // harvested animals return only after this game minute
+  combatAnimals?: CombatEncounters;
+  wildlifeLoot?: Record<number, WildlifeLoot>;
+  wildlifeHealth?: Record<number, number>;
+  wildlifeDefense?: Record<number, WildlifeDefense>;
+  wildlifePlayerStrike?: { id: number; ready: number };
+  hunting?: Record<number, HuntingPost>; // credit and the current outing, by post
+  forageUntil?: Record<number, number>; // harvested wild plants regrow on the indicated game day
   chronicle: ChronicleEntry[]; // oldest first, capped at 1000
   finds: Finds;
   articles: StoredArticle[]; // oldest first, capped per language
   buildings: Record<number, Building>;
   clearings: Clearing[]; // finished ones stay as cleared land
+  fieldPatches: FieldPatch[]; // depleted and recovering world patches managed by field-work buildings
   nextBuildingId: number;
   rng: number; // uint32 state of the growth generator
   incoming: Incoming[]; // families on their way, by arrival time
@@ -396,8 +473,10 @@ export interface SimState extends PeopleState {
   levers: Levers; // player levers
   progress: ProgressState; // researched techs, the research under way, eras
   weather: WeatherState; // climate at the town
+  region?: Region; // neighboring settlements, absent until the initial survey succeeds
   gov: Government | null; // the head of the town and the form of rule, once a town hall stands (sim/government.ts)
   history: HistoryRow[]; // the town's records at every midnight since the town hall opened
+  fp?: FirstPersonState; // first-person avatar state (sim/firstPerson.ts)
 }
 
 // One line of the day summary; `pos` (local meters) is where the HUD flies the map when it is clicked.
@@ -433,6 +512,7 @@ export interface FoodIncome {
 }
 
 export interface EconomyStats {
+  fireCrews?: number; // available logging crews responding to fires during this shift
   foodCap: number;
   foodPerDay: number;
   foodDays: number; // Infinity is sent as 999
@@ -484,7 +564,7 @@ export interface PeopleStats {
   builders: number; // adults without a job while construction work exists
   unemployed: number; // adults without a job and without construction work
   inClass: number; // adults sent to school: no work at all
-  tents: number; // households living in tents
+  tents: number; // households without a permanent home
   avgCommute: number; // minutes, over the employed
   households: number;
   needs: NeedsStats; // hunger, rest, company and warmth of the residents
@@ -504,7 +584,7 @@ export interface JobReport {
   groups: JobGroupRow[];
   adults: number;
   jobless: number; // adults with no regular job
-  tentAdults: number; // adults of households in tents (they get no jobs)
+  tentAdults: number; // jobless adults without even a surveyed shelter site yet
   construction: boolean; // is there construction work
   floor: number; // builders the construction priority guarantees
   drafted: number; // of them, taken from jobs
@@ -512,14 +592,17 @@ export interface JobReport {
 
 // Homes at a glance, for the house tool's hint.
 export interface Housing {
-  tents: number; // households still in tents
+  tents: number; // households without a permanent home
   free: number; // homes no household holds or is promised
   underway: number; // houses planned or being built
 }
 
 // What the worker streams every tick: no individual residents, only aggregates.
 // Zones, the chronicle, finds and articles travel separately, only when they changed.
-export type SimSnapshot = Omit<SimState, "zones" | "chronicle" | "residents" | "households" | "nextPersonId" | "nextHouseholdId" | "prod" | "finds" | "articles"> & {
+export type SimSnapshot = Omit<SimState, "zones" | "chronicle" | "residents" | "households" | "nextPersonId" | "nextHouseholdId" | "prod" | "finds" | "articles" | "fp" | "hunting" | "wildlifeTaken" | "wildlifeHealth" | "wildlifeDefense" | "wildlifePlayerStrike"> & {
+  hp?: number; // controlled resident health
+  hunters?: readonly HunterView[];
+  shelters: (TemporaryShelter & { id: number })[]; // self-built shelters by household id
   digs: DigInfo[]; // finished dig sites with their discs and find counts
   people: PeopleStats & { housing: Housing; jobs: JobReport };
   economy: EconomyStats;
@@ -534,6 +617,7 @@ export type SimSnapshot = Omit<SimState, "zones" | "chronicle" | "residents" | "
   callBlock: string | null; // why a call for settlers cannot be made now, or null
   inflow: { free: number; perDay: number }; // free homes and the families a day the town draws now (sim/attraction.ts)
   govView: GovView | null; // the head, the choice and the government's effect (sim/government.ts)
+  fpView: FirstPersonView | null;
 };
 
 // What the main thread keeps.
@@ -580,6 +664,7 @@ export interface ResidentQuery {
   sex: "m" | "f";
   role: string;
   home: number | null;
+  shelter?: TemporaryShelter;
   job: number | null;
   commute: number | null;
   idle: boolean; // their workplace is idle and they are with the construction artel
@@ -594,12 +679,19 @@ export interface ProductionInfo {
   yesterday: number; // units made yesterday (kg of grain for a gumno)
   site?: Site;
   missing?: string; // input the workshop lacks
+  hunting?: { text: string; cargo?: number };
   storage?: number; // kg of food a barn or cellar holds
   store?: { held: Partial<Stock>; room: Partial<Record<"food" | "wood" | "stone" | "goods", number>> }; // a store: what it holds and its room per group
   haul?: { metres: number; share: number }; // a producer: road metres to the store it carts to, share of its hours the carting takes
   full?: boolean; // a producer: no store has room for its output
   orchard?: { ripeDays: number; quality: number }; // days until the trees bear (0 = they do); share of the full yield this year allows
   fields?: { count: number; ha: number; sown: number; reaped: number; expected: number };
+  fieldWork?: {
+    kind: FieldWorkKind;
+    depleted: number;
+    recovering: number;
+    healthShare: number;
+  };
 }
 
 export type BuildingQuery =

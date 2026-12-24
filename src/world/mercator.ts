@@ -8,6 +8,11 @@ export function lngLatToTile(lng: number, lat: number, z: number): { x: number; 
   return { x: ((lng + 180) / 360) * n, y: ((1 - Math.asinh(Math.tan(phi)) / Math.PI) / 2) * n };
 }
 
+export function tileToLngLat(z: number, x: number, y: number): [number, number] {
+  const n = 2 ** z;
+  return [(x / n) * 360 - 180, (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI];
+}
+
 // Ground size of one 256 px tile pixel at the given latitude and zoom.
 export function metersPerPixel(lat: number, z: number): number {
   return (EQUATOR_M * Math.cos((lat * Math.PI) / 180)) / (256 * 2 ** z);

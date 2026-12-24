@@ -1,22 +1,38 @@
+import type { HunterView } from "../../sim/hunting";
+import { WildlifeMotion } from "./wildlifeMotion";
 import { effect, type ReadonlySignal } from "@preact/signals";
 import { START_MINUTE_OF_DAY } from "../../sim/clock";
 import type { Engine } from "../../engine/engine";
 import { packColor } from "../../engine/overlay/geometry";
 import { colourBits, DOT_FLOATS, Dots, writeDot } from "../../engine/scene/dots";
 import { FIGURE_VERTEX_FLOATS, FOOT_VERTEX_FLOATS, type TownMesh } from "../../engine/scene/townMesh";
-import { placeAt, standAt, type Rest, type Trip } from "../../map/life";
+import { BOAT_FLOOR_Y, boatBob, buildBoatRig, writeBoat } from "../../map/boatModel";
+import { buildCartRig, CART_PULLER_Z, writeCart, type CartRig } from "../../map/cartModel";
+import { buildCarryRig, writeCarryCargo, type CarryRig } from "../../map/carryModel";
+import { placeAt, standAt, unit, whereAt, type CarryCargo, type CartCargo, type Rest, type Trip } from "../../map/life";
 import { tool } from "../../map/tools";
-import { buildRig, orient, poseOf, villagerLook, writeVillager, type Action, type Detail, type Rig } from "../../map/villagerModel";
+import { bucketLip, bucketPose, bucketRelease, buildRig, firstPersonPose, orient, PART, poseOf, villagerLook, writeVillager, type Action, type Detail, type Rig } from "../../map/villagerModel";
 import { MAP_ONLY, PALETTE } from "../../ui/palette";
 import type { Frame } from "../../world/frame";
 import { mppAtZoom, type View } from "../view";
+import { settlementMix, workSound, type SettlementLevels } from "../settlement";
+import type { Building, RoadGraph } from "../../sim/types";
+import type { WeatherState } from "../../sim/weather";
+import { updateWater } from "./waterThrow";
+import { EvacuationMotion } from "./evacuationMotion";
+import { BucketMotion } from "./bucketMotion";
+import { LifeMotion, type LifeViewMode } from "./lifeMotion";
+import { residentEyeAt, type ResidentEye } from "./residentEye";
+import { ReleasedResidents, type ReleasePose } from "./releasedResident";
+
+export type { ResidentEye } from "./residentEye";
 
 // Visible life on the engine (the old map's life layer): walkers and carts moving along their trips, the residents
 // out of doors (in the camp, at open-air work) where they stay, the evening glows of lit buildings, a click
 // on a resident to follow them. Positions are recomputed ~20 times a second from the cosmetic trips and rests of the sim
-// worker, extrapolating the game clock between snapshots. A resident who would stand tall enough on screen is a figure
-// (map/villagerModel.ts) instead of a dot, the nearest first within a vertex budget, redrawn every frame so their
-// steps are smooth.
+// worker, extrapolating the game clock between snapshots. Nearby residents and carts are drawn as 3D models
+// (map/villagerModel.ts, map/boatModel.ts, map/cartModel.ts) instead of dots, the nearest first within a vertex
+// budget, redrawn every frame so their motion is smooth.
 
 const FRAME_MS = 50;
 const MAX_EXTRAP = 15; // game minutes the clock may run ahead of the last snapshot
@@ -25,6 +41,11 @@ const DOTS_MPP = mppAtZoom(13); // the old dots' minzoom
 const HIT_PX = 10;
 const TOUCH_HIT_PX = 24; // a fingertip
 const FIGURE_TALL = 1.7; // m
+const CART_SPAN = 2.2; // m, horizontal length of a cart for screen-size threshold
+const CART_PITCH_SAMPLE = 0.6; // m forward/back along heading for ground slope
+const CART_MAX_PITCH = 0.35; // rad (~20 deg)
+const CART_SHADOW_LEN = 1.05; // m half-length of cart contact shadow
+const CART_SHADOW_WID = 0.72; // m half-width of cart contact shadow
 const FIGURE_MIN_PX = 5; // a figure this tall on screen reads better than a dot
 const FIGURE_FINE_PX = 16; // from this tall on it is cut finely (villagerModel.ts Detail)
 const FIGURE_SLACK = 2.5; // the foreground of a tilted view is this much nearer the eye than the target, at most
@@ -39,15 +60,59 @@ const RIGS_KEPT = 1500; // looks remembered before the cache starts over
 const EQUATOR = 2 * Math.PI * 6378137;
 
 export interface LifeOptions {
+  roads?: ReadonlySignal<RoadGraph | null>;
+  buildings?: ReadonlySignal<Record<number, Building> | null>;
   trips: ReadonlySignal<Trip[]>;
   rests: ReadonlySignal<Rest[]>;
   gameMinutes: ReadonlySignal<number>;
   gameMinPerSec: () => number;
   frame: ReadonlySignal<Frame | null>;
   onWalker?: (residentId: number) => void;
+  hunters?: () => { poses: readonly HunterView[] | undefined; tick: number | undefined; clock: number };
 }
 
-export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOptions): void {
+export interface WalkerPos {
+  who: number;
+  x: number;
+  y: number;
+  heading: number;
+  moving: boolean;
+}
+
+export interface LifeLayer {
+  residentEye(who: number): ResidentEye | null;
+  hideResident(who: number | null): void;
+}
+
+export interface PlayerAvatarState {
+  residentId: number;
+  sex: "m" | "f";
+  age: number;
+  x: number;
+  y: number;
+  groundHeight: number;
+  heading: number;
+  walkPhase: number;
+  moving: boolean;
+  sprinting: boolean;
+  forwardDir: number;
+  strafeDir: number;
+  working: boolean;
+  workPhase: number;
+  showHead?: boolean;
+}
+
+export interface FirstPersonLife {
+  releaseResident(pose: ReleasePose): void;
+  takeResident(who: number): void;
+  residentPosition(who: number): { x: number; y: number; heading: number } | null;
+  walkersSnapshot(): readonly WalkerPos[];
+  setTalkTarget(who: number | null, faceX?: number, faceY?: number): void;
+  setPlayerAvatarHook(fn: ((now: number) => PlayerAvatarState | null) | null): void;
+  activeWalk(who: number): { trip: Trip; pos: [number, number] } | null;
+}
+
+export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOptions, conditions?: ReadonlySignal<WeatherState | null>): LifeLayer & FirstPersonLife {
   const dots = new Dots(engine.device, engine.target, engine.frameU.layout, 3); // glows, carts, walkers
   engine.drawables.push(dots);
   let base = { gm: o.gameMinutes.peek(), at: performance.now() };
@@ -55,8 +120,19 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
     base = { gm: o.gameMinutes.value, at: performance.now() };
   });
   let originKey = "";
-  let last = 0;
+  let last = -Infinity;
+  let lastNow: number | null = null;
+  let hidden: number | null = null;
+  let minute = (base.gm + START_MINUTE_OF_DAY) % DAY_MIN;
   let walkers: { who: number; lat: number; lng: number; h: number }[] = [];
+  let snapshot: WalkerPos[] = [];
+  let talkTarget: { who: number; x: number; y: number; faceX: number; faceY: number } | null = null;
+  let playerAvatarHook: ((now: number) => PlayerAvatarState | null) | null = null;
+  const motion = new LifeMotion();
+  const released = new ReleasedResidents();
+  const buckets = new BucketMotion();
+  const escape = new EvacuationMotion();
+  let spray: ReturnType<typeof updateWater>;
   const buf = [new Float32Array(64 * DOT_FLOATS), new Float32Array(64 * DOT_FLOATS), new Float32Array(64 * DOT_FLOATS)];
   const grow = (k: number, n: number) => {
     if (buf[k].length < n * DOT_FLOATS) buf[k] = new Float32Array(2 ** Math.ceil(Math.log2(n)) * DOT_FLOATS);
@@ -66,6 +142,9 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
   let figures = new Float32Array(64 * FIGURE_VERTEX_FLOATS);
   let feet = new Float32Array(64 * 6 * FOOT_VERTEX_FLOATS);
   const rigs = new Map<string, Rig>();
+  const cartRigs = new Map<string, CartRig>();
+  const carryRigs = new Map<string, CarryRig>();
+  const boatRig = buildBoatRig();
   // The look of a resident follows them as they grow: their id is the seed, their age rounds down to a year.
   const rigOf = (who: number, sex: "m" | "f", age: number, detail: Detail): Rig => {
     const key = `${who}:${sex}:${Math.floor(age)}:${detail}`;
@@ -76,87 +155,253 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
     }
     return rig;
   };
+  const cartRigOf = (cargo: CartCargo, detail: Detail): CartRig => {
+    const key = `${cargo}:${detail}`;
+    let rig = cartRigs.get(key);
+    if (!rig) cartRigs.set(key, (rig = buildCartRig(cargo, detail)));
+    return rig;
+  };
+  const carryRigOf = (cargo: CarryCargo, detail: Detail, filled = true): CarryRig => {
+    const key = `${cargo}:${detail}:${filled}`;
+    let rig = carryRigs.get(key);
+    if (!rig) carryRigs.set(key, (rig = buildCarryRig(cargo, detail, filled)));
+    return rig;
+  };
   // Each resident's walks of the day, for where they stand off them.
   let walksOf = new Map<number, Trip[]>();
   let walksFrom: Trip[] | null = null;
   const none: Trip[] = [];
+  const walksFor = (trips: Trip[]) => {
+    if (trips !== walksFrom) {
+      walksFrom = trips;
+      walksOf = new Map();
+      for (const trip of trips) if ((trip.kind === "walk" || trip.kind === "boat") && trip.who !== undefined) walksOf.set(trip.who, [...(walksOf.get(trip.who) ?? []), trip]);
+    }
+    return walksOf;
+  };
+  let restsFrom: Rest[] | null = null;
+  let restsById = new Map<number, Rest>();
+  const restOf = (who: number) => {
+    const rests = o.rests.peek();
+    if (restsFrom !== rests) {
+      restsFrom = rests;
+      restsById = new Map(rests.map(r => [r.who, r]));
+    }
+    return restsById.get(who);
+  };
+  const scheduledSpot = (rest: Rest, walks: readonly Trip[]) => {
+    const stand = standAt(rest, walks, minute);
+    if (stand) return stand;
+    const where = whereAt(rest, walks, minute);
+    const at = where.last?.pts.at(-1) ?? (where.where === "work" ? rest.workDoor ?? rest.homeDoor : rest.homeDoor);
+    return at ? { at, dir: [0, 1] as [number, number] } : null;
+  };
+  const headingOf = ([dx, dy]: readonly [number, number]) => (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+  const huntMotion = new WildlifeMotion();
   const cart = colourBits(packColor(MAP_ONLY.cart));
   const paper = colourBits(packColor(PALETTE.paperRaised));
+  const listeners = new Set<(levels: SettlementLevels) => void>();
+  let nextMix = 0;
+  view.onSettlementSound = listen => {
+    listeners.add(listen);
+    return () => listeners.delete(listen);
+  };
 
   engine.onBeforeFrame((now) => {
     const f = o.frame.peek();
-    if (!f) return;
+    if (!f) {
+      if (listeners.size && now >= nextMix) {
+        nextMix = now + 100;
+        listeners.forEach(fn => fn({}));
+      }
+      if (spray) spray.count = 0;
+      return;
+    }
+    const playerAvatar = playerAvatarHook ? playerAvatarHook(now) : null;
+    minute = (base.gm + Math.min(MAX_EXTRAP, (o.gameMinPerSec() * (performance.now() - base.at)) / 1000) + START_MINUTE_OF_DAY) % DAY_MIN;
     const [lng0, lat0] = f.toLngLat(0, 0);
     const key = `${lng0},${lat0}`;
     if (key !== originKey) {
       originKey = key;
       dots.setOrigin(lat0, lng0);
+      motion.reset();
+      // Do not discard a release before the very first frame of the town.
+      if (lastNow !== null) released.reset();
+      lastNow = null;
     }
     const mpp = engine.metersPerPixel();
-    // Figures: wherever a resident is FIGURE_MIN_PX tall for the eye (last frame's: the camera has not moved yet).
+    // Figures & carts: wherever one is FIGURE_MIN_PX on screen for the eye (last frame's: the camera has not moved yet).
     const v = engine.view;
     const figureReach = v ? (FIGURE_TALL * v.viewportH) / (2 * v.tanHalfY * FIGURE_MIN_PX) : 0;
-    const close = v !== null && engine.state.distance < figureReach * FIGURE_SLACK;
+    const cartReach = v ? (CART_SPAN * v.viewportH) / (2 * v.tanHalfY * FIGURE_MIN_PX) : 0;
+    const close = v !== null && (engine.state?.eyeAnchor || engine.state?.distance < Math.max(figureReach, cartReach) * FIGURE_SLACK);
     if (!close && now - last < FRAME_MS) return;
     last = now;
-    const minute = (base.gm + Math.min(MAX_EXTRAP, (o.gameMinPerSec() * (performance.now() - base.at)) / 1000) + START_MINUTE_OF_DAY) % DAY_MIN;
+    const listen = listeners.size > 0 && now >= nextMix;
+    if (listen) nextMix = now + 100;
+    const dtSec = lastNow === null ? 0 : Math.min(0.25, Math.max(0, (now - lastNow) / 1000));
+    lastNow = now;
     // The old dots grew from 1.5-2.5 px at zoom 13 to 3.5-6 px at zoom 19.
     const zoom = Math.log2((EQUATOR * Math.cos((lat0 * Math.PI) / 180)) / (512 * mpp));
     const t = Math.min(1, Math.max(0, (zoom - 13) / 6));
     const ground = (lat: number, lng: number) => engine.groundAt(lat, lng) ?? 0;
 
     // Walkers and carts on their trips, then those standing out of doors; the residents near the camera as figures.
-    const trips = mpp <= DOTS_MPP ? o.trips.peek() : [];
-    const rests = mpp <= DOTS_MPP ? o.rests.peek() : [];
-    if (trips !== walksFrom) {
-      walksFrom = trips;
-      walksOf = new Map();
-      for (const trip of trips) if (trip.kind === "walk" && trip.who !== undefined) walksOf.set(trip.who, [...(walksOf.get(trip.who) ?? []), trip]);
-    }
+    const show = mpp <= DOTS_MPP;
+    const trips = show || released.size ? o.trips.peek() : none;
+    const rests = show ? o.rests.peek() : [];
     const cb = grow(1, trips.length);
-    const wb = grow(2, trips.length + rests.length);
+    const huntFrame = o.hunters?.();
+    const hunts = huntFrame?.poses ?? [];
+    huntMotion.update(huntFrame?.poses, huntFrame?.tick, huntFrame?.clock ?? 0);
+    const wb = grow(2, trips.length + rests.length + hunts.length + released.size);
     let nc = 0;
     let nw = 0;
     walkers = [];
+    snapshot = [];
     const eye = close ? dots.toLocal(v!.eye) : null;
     const width = engine.width;
     const height = engine.height;
     const moving = o.gameMinPerSec() > 0;
+    const mix = listen && moving && eye ? settlementMix(eye, engine.state.heading) : null;
+    if (mix && eye && playerAvatar?.moving) mix.add("steps", eye);
     const seconds = now / 1000;
-    const tall: { d: number; who: number; sex: "m" | "f"; age: number; p: [number, number, number]; at: [number, number]; g: number; dir: [number, number]; action: Action; onModel: boolean }[] = [];
-    const person = (who: number | undefined, sex: "m" | "f" | undefined, age: number | undefined, at: [number, number], dir: [number, number], action: Action, heightAtFeet?: number) => {
+    const mode: LifeViewMode = playerAvatar ? "fp" : engine.state?.eyeAnchor ? "eye" : "map";
+    const params = { mode, mpp, gameMinPerSec: o.gameMinPerSec(), pausedWho: talkTarget?.who ?? null };
+    const placedTrips = motion.step(trips, minute, dtSec, params);
+    const weather = rests.length ? conditions?.peek() : undefined;
+    const orders = weather?.fireResponse === false ? undefined : weather?.fire?.buckets;
+    if (orders?.length || buckets.active.size) {
+      buckets.step(orders, rests, dtSec, params, o.buildings?.peek());
+      for (const carrier of buckets.active.values()) placedTrips.push(carrier);
+    }
+    const evacuees = weather?.fire?.evacuees;
+    if (evacuees?.length || escape.active.size) {
+      escape.step(evacuees, rests, dtSec, params, o.buildings?.peek());
+      for (const evacuee of escape.active.values()) placedTrips.push(evacuee);
+    }
+    released.step(dtSec, params, o.roads?.peek() ?? null, who => {
+      const rest = restOf(who);
+      if (!rest) return null;
+      const walk = motion.activeOf(who);
+      if (walk?.trip.kind === "walk") return { goal: walk.trip.pts.at(-1)!, walk };
+      const spot = scheduledSpot(rest, walksFor(o.trips.peek()).get(who) ?? none);
+      return { goal: spot?.at ?? released.position(who)!.at };
+    });
+    type TallItem =
+      | { kind: "person"; d: number; who: number; sex: "m" | "f"; age: number; p: [number, number, number]; at: [number, number]; g: number; dir: [number, number]; action: Action; carryCargo?: CarryCargo; onModel: boolean; boat?: boolean; isMoving: boolean; walked: number }
+      | { kind: "cart"; id: number; d: number; p: [number, number, number]; at: [number, number]; g: number; dir: [number, number]; cargo: CartCargo; walked: number };
+    const tall: TallItem[] = [];
+    const person = (who: number | undefined, sex: "m" | "f" | undefined, age: number | undefined, at: [number, number], dir: [number, number], action: Action, heightAtFeet?: number, boat?: boolean, isMoving = false, walked = 0, carryCargo?: CarryCargo) => {
+      if (who === hidden) return;
       const [lng, lat] = f.toLngLat(at[0], at[1]);
       const g = heightAtFeet ?? ground(lat, lng);
       const p = dots.local(lat, lng, g + 1);
-      if (who !== undefined) walkers.push({ who, lat, lng, h: g + 1 });
+      if (mix && !boat) {
+        mix.resident(p);
+        if (isMoving) mix.add("steps", p);
+        if (action === "work" && who !== undefined && !hunters.has(who)) {
+          const sound = workSound(restOf(who)?.work);
+          if (sound) mix.add(sound, p);
+        }
+      }
+      if (who !== undefined) {
+        walkers.push({ who, lat, lng, h: g + 1 });
+        snapshot.push({ who, x: at[0], y: at[1], heading: headingOf(dir), moving: isMoving });
+      }
       if (eye && who !== undefined && sex && age !== undefined) {
         const d = Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
         const s = d < figureReach ? engine.project(lat, lng, g + 1) : null;
         if (s && s[0] > -FIGURE_MARGIN_PX && s[0] < width + FIGURE_MARGIN_PX && s[1] > -FIGURE_MARGIN_PX && s[1] < height + FIGURE_MARGIN_PX) {
-          tall.push({ d, who, sex, age, p, at, g, dir, action, onModel: heightAtFeet !== undefined });
+          tall.push({ kind: "person", d, who, sex, age, p, at, g, dir, action, carryCargo, onModel: heightAtFeet !== undefined, boat, isMoving, walked });
           return;
         }
       }
-      writeDot(wb, nw++, p[0], p[1], p[2], 1.5 + 2 * t, ink, paper, 0.8, null);
+      if (boat) writeDot(cb, nc++, p[0], p[1], p[2], 2.2 + 2.8 * t, cart, paper, 0.8, null);
+      else writeDot(wb, nw++, p[0], p[1], p[2], 1.5 + 2 * t, ink, paper, 0.8, null);
     };
     const walking = new Set<number>();
-    for (const trip of trips) {
-      const placed = placeAt(trip, minute);
-      if (!placed) continue;
+    const hunters = new Set(hunts.map(h => h.id));
+    if (show) for (const h of hunts) {
+      if (buckets.active.has(h.id) || escape.active.has(h.id) || released.active.has(h.id)) { hunters.delete(h.id); continue; }
+      const strike = h.phase === "strike" || h.phase === "fight";
+      const carrying = h.phase === "carry";
+      const pose = huntMotion.at(h);
+      const walks = !strike && moving && huntMotion.moving(h);
+      person(h.id, h.sex, h.age, [pose.x, pose.y], [Math.cos(pose.heading), Math.sin(pose.heading)], strike ? "work" : carrying ? "carry" : walks ? "walk" : "idle", undefined, false, walks, moving ? seconds * 1.65 : 0, carrying ? "game" : undefined);
+    }
+    let talkHandled = false;
+    if (show) for (const pt of placedTrips) {
+      const trip = pt.trip;
+      if (trip.who !== undefined && (hunters.has(trip.who) || released.active.has(trip.who))) continue;
       if (trip.kind === "cart") {
-        const [lng, lat] = f.toLngLat(placed.at[0], placed.at[1]);
-        const p = dots.local(lat, lng, ground(lat, lng) + 1);
+        const [lng, lat] = f.toLngLat(pt.at[0], pt.at[1]);
+        const g = ground(lat, lng);
+        const p = dots.local(lat, lng, g + 1);
+        if (mix && pt.speedMps > 1e-3) mix.add("cart", p);
+        if (eye) {
+          const d = Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
+          const s = d < cartReach ? engine.project(lat, lng, g + 1) : null;
+          if (s && s[0] > -FIGURE_MARGIN_PX && s[0] < width + FIGURE_MARGIN_PX && s[1] > -FIGURE_MARGIN_PX && s[1] < height + FIGURE_MARGIN_PX) {
+            tall.push({ kind: "cart", id: trip.id, d, p, at: pt.at, g, dir: pt.dir, cargo: trip.cargo ?? "goods", walked: pt.walked });
+            continue;
+          }
+        }
         writeDot(cb, nc++, p[0], p[1], p[2], 2.5 + 3.5 * t, cart, paper, 0.8, null);
+        continue;
+      }
+      if (trip.who !== undefined) {
+        const duty = buckets.active.get(trip.who) ?? escape.active.get(trip.who);
+        if (duty && duty !== pt) continue;
+        walking.add(trip.who);
+        if (escape.pending.size && escape.pending.has(trip.who)) continue;
+      }
+      if (talkTarget && trip.who === talkTarget.who) {
+        talkHandled = true;
+        const dx = talkTarget.faceX - pt.at[0];
+        const dy = talkTarget.faceY - pt.at[1];
+        const l = Math.hypot(dx, dy);
+        const dir: [number, number] = l > 1e-4 ? [dx / l, dy / l] : pt.dir;
+        person(trip.who, trip.sex, trip.age, pt.at, dir, "idle", undefined, trip.kind === "boat", false, 0);
+        continue;
+      }
+      if (trip.kind === "boat") {
+        person(trip.who, trip.sex, trip.age, pt.at, pt.dir, "row", undefined, true, pt.speedMps > 1e-3, pt.walked);
       } else {
-        if (trip.who !== undefined) walking.add(trip.who);
-        person(trip.who, trip.sex, trip.age, placed.at, placed.dir, "walk");
+        person(trip.who, trip.sex, trip.age, pt.at, pt.dir, trip.carry ? "carry" : "walk", undefined, false, pt.speedMps > 1e-3, pt.walked, trip.carry ? (trip.carryCargo ?? "goods") : undefined);
       }
     }
-    for (const r of rests) {
-      if (walking.has(r.who)) continue;
-      const s = standAt(r, walksOf.get(r.who) ?? none, minute);
-      if (s) person(r.who, r.sex, r.age, s.at, s.dir, s.working ? "work" : "idle", s.height);
+    if (show) for (const [who, pt] of released.active) {
+      walking.add(who);
+      if (talkTarget?.who === who) {
+        talkHandled = true;
+        person(who, pt.trip.sex, pt.trip.age, pt.at, pt.dir, "idle");
+      } else {
+        person(who, pt.trip.sex, pt.trip.age, pt.at, pt.dir, "walk", undefined, false, pt.speedMps > 1e-3, pt.walked);
+      }
     }
+    const walks = rests.length ? walksFor(trips) : null;
+    for (const r of rests) {
+      if (hunters.has(r.who)) continue;
+      if (talkTarget && r.who === talkTarget.who) {
+        if (talkHandled) continue;
+        const dx = talkTarget.faceX - talkTarget.x;
+        const dy = talkTarget.faceY - talkTarget.y;
+        const l = Math.hypot(dx, dy);
+        const dir: [number, number] = l > 1e-4 ? [dx / l, dy / l] : [0, 1];
+        person(r.who, r.sex, r.age, [talkTarget.x, talkTarget.y], dir, "idle");
+        continue;
+      }
+      if (walking.has(r.who)) continue;
+      const routes = walks?.get(r.who) ?? none;
+      const s = standAt(r, routes, minute);
+      if (s) person(r.who, r.sex, r.age, s.at, s.dir, s.working ? "work" : "idle", s.height, s.boat);
+      else if (mix && r.work?.task === "forging" && r.workDoor && whereAt(r, routes, minute).where === "work") {
+        const [lng, lat] = f.toLngLat(...r.workDoor);
+        mix.add("hammer", dots.local(lat, lng, ground(lat, lng) + 1), 0.55);
+      }
+    }
+    if (listen) listeners.forEach(fn => fn(mix?.levels ?? {}));
     // The nearest as figures while the vertex budget lasts, the others as dots.
     tall.sort((a, b) => a.d - b.d);
     // Contact shadows point away from the sun and grow as it sinks (the town's light, in the same east/north/up frame).
@@ -166,38 +411,176 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
     const stretch = (town.look.sunStrength * flat) / Math.max(sun[2], 0.05);
     let nv = 0;
     let nf = 0;
-    for (const m of tall) {
-      const rig = rigOf(m.who, m.sex, m.age, m.d * FIGURE_FINE_PX < figureReach * FIGURE_MIN_PX ? 1 : 0);
-      if (nv + rig.vertices > FIGURE_VERTICES) {
-        writeDot(wb, nw++, m.p[0], m.p[1], m.p[2], 1.5 + 2 * t, ink, paper, 0.8, null);
-        continue;
-      }
-      if ((nv + rig.vertices) * FIGURE_VERTEX_FLOATS > figures.length) {
-        const bigger = new Float32Array(2 * Math.max(figures.length, (nv + rig.vertices) * FIGURE_VERTEX_FLOATS));
-        bigger.set(figures);
-        figures = bigger;
-      }
-      // The steps follow the wall clock, not the walker: at game speed the town crosses in seconds.
-      const pose = orient(poseOf(rig, moving ? m.action : "idle", seconds + m.who * 0.37), m.dir[0], m.dir[1]);
-      nv = writeVillager(rig, pose, [m.p[0], m.p[1], m.p[2] - 1], figures, nv * FIGURE_VERTEX_FLOATS) / FIGURE_VERTEX_FLOATS;
-
-      // Its shadow: from under the feet to `len` away, following the ground's slope that way.
-      const r = FOOT_R * rig.look.scale;
-      const len = Math.min(FOOT_REACH, rig.look.stature * stretch);
-      const [lng, lat] = f.toLngLat(m.at[0] + away[0] * (len + r), m.at[1] + away[1] * (len + r));
-      const slope = !m.onModel && len > 0.05 ? (ground(lat, lng) - m.g) / (len + r) : 0;
+    const ensureFeetRoom = () => {
       if ((nf + 6) * FOOT_VERTEX_FLOATS > feet.length) {
         const bigger = new Float32Array(2 * feet.length);
         bigger.set(feet);
         feet = bigger;
       }
+    };
+    const emitFootShadow = (atX: number, atY: number, baseG: number, px: number, py: number, footZ: number, rig: Rig, useGroundSlope: boolean) => {
+      const r = FOOT_R * rig.look.scale;
+      const len = Math.min(FOOT_REACH, rig.look.stature * stretch);
+      const [lng, lat] = f.toLngLat(atX + away[0] * (len + r), atY + away[1] * (len + r));
+      const slope = useGroundSlope && len > 0.05 ? (ground(lat, lng) - baseG) / (len + r) : 0;
+      ensureFeetRoom();
       for (let k = 0; k < 6; k++) {
         const u = FOOT_QUAD[k * 2];
         const w = FOOT_QUAD[k * 2 + 1];
         const along = len / 2 + u * (r + len / 2);
-        feet.set([m.p[0] + away[0] * along - away[1] * w * r, m.p[1] + away[1] * along + away[0] * w * r, m.p[2] - 1 + FOOT_LIFT + slope * along, u, w, FOOT_DARK], nf++ * FOOT_VERTEX_FLOATS);
+        feet.set([px + away[0] * along - away[1] * w * r, py + away[1] * along + away[0] * w * r, footZ + FOOT_LIFT + slope * along, u, w, FOOT_DARK], nf++ * FOOT_VERTEX_FLOATS);
       }
+    };
+    const emitCartShadow = (px: number, py: number, footZ: number, dir: readonly [number, number], pitch: number) => {
+      ensureFeetRoom();
+      const shift = Math.min(0.65, 0.35 * stretch);
+      const sx = px + away[0] * shift;
+      const sy = py + away[1] * shift;
+      const sideX = -dir[1];
+      const sideY = dir[0];
+      const slope = Math.tan(pitch);
+      for (let k = 0; k < 6; k++) {
+        const u = FOOT_QUAD[k * 2];
+        const w = FOOT_QUAD[k * 2 + 1];
+        const along = u * CART_SHADOW_LEN;
+        const across = w * CART_SHADOW_WID;
+        feet.set(
+          [sx + dir[0] * along + sideX * across, sy + dir[1] * along + sideY * across, footZ + FOOT_LIFT + slope * along, u, w, FOOT_DARK],
+          nf++ * FOOT_VERTEX_FLOATS,
+        );
+      }
+    };
+    if (playerAvatar) {
+      const rig = rigOf(playerAvatar.residentId, playerAvatar.sex, playerAvatar.age, 1);
+      if ((nv + rig.vertices) * FIGURE_VERTEX_FLOATS > figures.length) {
+        const bigger = new Float32Array(2 * Math.max(figures.length, (nv + rig.vertices) * FIGURE_VERTEX_FLOATS));
+        bigger.set(figures);
+        figures = bigger;
+      }
+      const [lng, lat] = f.toLngLat(playerAvatar.x, playerAvatar.y);
+      const p = dots.local(lat, lng, playerAvatar.groundHeight);
+      const rad = (playerAvatar.heading * Math.PI) / 180;
+      const pose = orient(
+        firstPersonPose(rig, {
+          time: seconds,
+          walkPhase: playerAvatar.walkPhase,
+          moving: playerAvatar.moving,
+          sprinting: playerAvatar.sprinting,
+          forwardDir: playerAvatar.forwardDir,
+          strafeDir: playerAvatar.strafeDir,
+          working: playerAvatar.working,
+          workPhase: playerAvatar.workPhase,
+        }),
+        Math.sin(rad),
+        Math.cos(rad),
+      );
+      nv = writeVillager(rig, pose, p, figures, nv * FIGURE_VERTEX_FLOATS, playerAvatar.showHead ? 0 : 1 << PART.head) / FIGURE_VERTEX_FLOATS;
+      emitFootShadow(playerAvatar.x, playerAvatar.y, playerAvatar.groundHeight, p[0], p[1], p[2], rig, true);
     }
+    buckets.effects.length = 0;
+    for (const m of tall) {
+      if (m.kind === "cart") {
+        const detail: Detail = m.d * FIGURE_FINE_PX < cartReach * FIGURE_MIN_PX ? 1 : 0;
+        const rig = cartRigOf(m.cargo, detail);
+        const pullerSex: "m" | "f" = unit(m.id, 71) < 0.5 ? "m" : "f";
+        const pullerAge = 22 + Math.floor(unit(m.id, 73) * 28);
+        const pullerRig = rigOf(m.id, pullerSex, pullerAge, detail);
+        const neededVerts = rig.vertices + pullerRig.vertices;
+        if (nv + neededVerts > FIGURE_VERTICES) {
+          writeDot(cb, nc++, m.p[0], m.p[1], m.p[2], 2.5 + 3.5 * t, cart, paper, 0.8, null);
+          continue;
+        }
+        if ((nv + neededVerts) * FIGURE_VERTEX_FLOATS > figures.length) {
+          const bigger = new Float32Array(2 * Math.max(figures.length, (nv + neededVerts) * FIGURE_VERTEX_FLOATS));
+          bigger.set(figures);
+          figures = bigger;
+        }
+        const [fLng, fLat] = f.toLngLat(m.at[0] + m.dir[0] * CART_PITCH_SAMPLE, m.at[1] + m.dir[1] * CART_PITCH_SAMPLE);
+        const [bLng, bLat] = f.toLngLat(m.at[0] - m.dir[0] * CART_PITCH_SAMPLE, m.at[1] - m.dir[1] * CART_PITCH_SAMPLE);
+        const gFront = ground(fLat, fLng);
+        const gBack = ground(bLat, bLng);
+        let pitch = 0;
+        let baseZ = m.p[2] - 1;
+        if (Math.abs(gFront - gBack) <= 1.2) {
+          pitch = Math.max(-CART_MAX_PITCH, Math.min(CART_MAX_PITCH, Math.atan2(gFront - gBack, 2 * CART_PITCH_SAMPLE)));
+          baseZ = m.p[2] - 1 + (0.5 * (gFront + gBack) - m.g);
+        }
+        nv = writeCart(rig, m.dir, [m.p[0], m.p[1], baseZ], m.walked, pitch, figures, nv * FIGURE_VERTEX_FLOATS) / FIGURE_VERTEX_FLOATS;
+        emitCartShadow(m.p[0], m.p[1], baseZ, m.dir, pitch);
+
+        const pullerAtX = m.at[0] + m.dir[0] * CART_PULLER_Z;
+        const pullerAtY = m.at[1] + m.dir[1] * CART_PULLER_Z;
+        const [pLng, pLat] = f.toLngLat(pullerAtX, pullerAtY);
+        const pullerG = ground(pLat, pLng);
+        const pullerP = dots.local(pLat, pLng, pullerG);
+        const stride = 1.4 * pullerRig.look.scale;
+        const pullerPose = orient(poseOf(pullerRig, "pull", m.walked / (stride * 0.9)), m.dir[0], m.dir[1]);
+        nv = writeVillager(pullerRig, pullerPose, pullerP, figures, nv * FIGURE_VERTEX_FLOATS) / FIGURE_VERTEX_FLOATS;
+        emitFootShadow(pullerAtX, pullerAtY, pullerG, pullerP[0], pullerP[1], pullerP[2], pullerRig, true);
+        continue;
+      }
+      const detail: Detail = m.d * FIGURE_FINE_PX < figureReach * FIGURE_MIN_PX ? 1 : 0;
+      const rig = rigOf(m.who, m.sex, m.age, detail);
+      const timeArg = seconds + m.who * 0.37;
+      let animAction: Action = m.action;
+      let animTime = timeArg;
+      if (m.action === "walk" || m.action === "carry") {
+        if (m.isMoving) {
+          const stride = 1.4 * rig.look.scale;
+          animTime = m.walked / (stride * 0.9) + m.who * 0.37;
+        } else {
+          animAction = "idle";
+        }
+      } else if (!moving) {
+        animAction = "idle";
+      }
+      const duty = buckets.active.size && talkTarget?.who !== m.who && !released.active.has(m.who) ? buckets.active.get(m.who) : undefined;
+      const filled = duty && (duty.phase === "carry" || (duty.phase === "fill" && duty.progress >= 0.4) ||
+        (duty.phase === "throw" && duty.progress < 0.46));
+      const carryRig = duty ? carryRigOf("water", detail, filled)
+        : animAction === "carry" ? carryRigOf(m.carryCargo ?? "goods", detail) : null;
+      const neededVerts = rig.vertices + (m.boat ? boatRig.vertices : 0) + (carryRig ? carryRig.vertices : 0);
+      if (nv + neededVerts > FIGURE_VERTICES) {
+        if (m.boat) writeDot(cb, nc++, m.p[0], m.p[1], m.p[2], 2.2 + 2.8 * t, cart, paper, 0.8, null);
+        else writeDot(wb, nw++, m.p[0], m.p[1], m.p[2], 1.5 + 2 * t, ink, paper, 0.8, null);
+        continue;
+      }
+      if ((nv + neededVerts) * FIGURE_VERTEX_FLOATS > figures.length) {
+        const bigger = new Float32Array(2 * Math.max(figures.length, (nv + neededVerts) * FIGURE_VERTEX_FLOATS));
+        bigger.set(figures);
+        figures = bigger;
+      }
+      // Keep the entire pail pose frozen on pause, including the stride.
+      const pose = orient(duty
+        ? bucketPose(rig, duty.phase, duty.progress, duty.walked / (1.4 * rig.look.scale * 0.9))
+        : poseOf(rig, animAction, animTime), m.dir[0], m.dir[1]);
+      if (m.boat) {
+        const boatTime = moving ? timeArg : m.who * 0.37;
+        const rowing = moving && m.action === "row";
+        nv = writeBoat(boatRig, m.dir, [m.p[0], m.p[1], m.p[2] - 1], rowing, boatTime, figures, nv * FIGURE_VERTEX_FLOATS) / FIGURE_VERTEX_FLOATS;
+        nv = writeVillager(rig, pose, [m.p[0], m.p[1], m.p[2] - 1 + BOAT_FLOOR_Y + boatBob(boatTime)], figures, nv * FIGURE_VERTEX_FLOATS) / FIGURE_VERTEX_FLOATS;
+        continue;
+      }
+      const figOrigin: [number, number, number] = [m.p[0], m.p[1], m.p[2] - 1];
+      nv = writeVillager(rig, pose, figOrigin, figures, nv * FIGURE_VERTEX_FLOATS) / FIGURE_VERTEX_FLOATS;
+      if (carryRig) {
+        const prop = duty ? pose[pose.length - 1] : pose[PART.torso];
+        nv = writeCarryCargo(carryRig, prop, rig.look.scale, figOrigin, figures, nv * FIGURE_VERTEX_FLOATS) / FIGURE_VERTEX_FLOATS;
+        if (duty && (duty.phase === "fill" || duty.phase === "throw")) {
+          const base: [number, number, number] = [m.at[0], m.at[1], m.g];
+          buckets.effects.push({
+            who: m.who, phase: duty.phase, progress: duty.progress, dir: duty.target,
+            wellId: duty.assignment.wellId, structureId: duty.assignment.structureId,
+            origin: bucketLip(prop, base, rig.look.scale),
+            release: duty.phase === "throw" ? bucketRelease(base, duty.target, rig.look.scale) : undefined,
+          });
+        }
+      }
+
+      // Its shadow: from under the feet to `len` away, following the ground's slope that way.
+      emitFootShadow(m.at[0], m.at[1], m.g, m.p[0], m.p[1], m.p[2] - 1, rig, !m.onModel);
+    }
+    if (spray || buckets.effects.length) spray = updateWater(engine, spray, buckets.effects, f, o.buildings?.peek(), mpp);
     dots.set(1, cb, nc);
     dots.set(2, wb, nw);
     town.setFigures(figures, nv);
@@ -208,7 +591,7 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
   // is attached before the map picks, which leave a prevented click alone, so the building under them is not selected.
   if (o.onWalker)
     view.on("click", (e) => {
-      if (tool.value) return;
+      if (tool.value || engine.state.eyeAnchor) return;
       let best: number | null = null;
       let bestD = e.pointerType === "touch" ? TOUCH_HIT_PX : HIT_PX;
       for (const w of walkers) {
@@ -221,4 +604,62 @@ export function attachLife(engine: Engine, view: View, town: TownMesh, o: LifeOp
       e.original.preventDefault();
       o.onWalker!(best);
     });
+
+  // The resident can be chosen from a list even when the map is too far out to draw any figures.
+  return {
+    residentEye(who) {
+      const active = released.position(who) ?? buckets.active.get(who) ?? escape.active.get(who) ?? motion.activeOf(who);
+      const liveWalk = active ? { at: active.at, dir: active.dir } : null;
+      return residentEyeAt(restOf(who), walksFor(o.trips.peek()).get(who) ?? none, minute, o.frame.peek(), engine.groundAt, liveWalk);
+    },
+    activeWalk(who) {
+      const active = released.active.get(who) ?? buckets.active.get(who) ?? escape.active.get(who) ?? motion.activeOf(who);
+      return active ? { trip: active.trip, pos: active.at } : null;
+    },
+    releaseResident(pose) {
+      released.add(pose);
+      last = -Infinity;
+    },
+    takeResident(who) { released.remove(who); },
+    residentPosition(who) {
+      const here = released.position(who);
+      if (here) return { x: here.at[0], y: here.at[1], heading: headingOf(here.dir) };
+      const rendered = snapshot.find(w => w.who === who);
+      if (rendered) return rendered;
+      const rest = restOf(who);
+      if (!rest) return null;
+      const walks = walksFor(o.trips.peek()).get(who) ?? none;
+      const active = motion.activeOf(who) ?? (engine.metersPerPixel() > DOTS_MPP ? walks.map(w => placeAt(w, minute)).find(Boolean) : null);
+      const pose = active ?? scheduledSpot(rest, walks);
+      return pose ? { x: pose.at[0], y: pose.at[1], heading: headingOf(pose.dir) } : null;
+    },
+    hideResident(who) {
+      if (hidden === who) return;
+      hidden = who;
+      last = -Infinity;
+    },
+    walkersSnapshot() {
+      return snapshot;
+    },
+    setTalkTarget(who, faceX = 0, faceY = 0) {
+      if (who === null) {
+        if (talkTarget !== null) {
+          talkTarget = null;
+          last = -Infinity;
+        }
+        return;
+      }
+      if (talkTarget && talkTarget.who === who) {
+        talkTarget = { ...talkTarget, faceX, faceY };
+      } else {
+        const hit = snapshot.find((w) => w.who === who);
+        if (!hit) return;
+        talkTarget = { who, x: hit.x, y: hit.y, faceX, faceY };
+      }
+      last = -Infinity;
+    },
+    setPlayerAvatarHook(fn) {
+      playerAvatarHook = fn;
+    },
+  };
 }

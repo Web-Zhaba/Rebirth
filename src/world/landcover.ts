@@ -1,6 +1,7 @@
 import { locate, metersPerPixel } from "./mercator";
 import { NATURE_MAXZOOM, WATERWAY_HALF_M, WATERWAY_ZOOM } from "./nature";
-import { getLandTile, getWaterwayTile, type Line } from "./tiles";
+import { getLandTile, getWaterwayTile, type Line, type Poly } from "./tiles";
+import type { Frame } from "./frame";
 
 export const LANDS = ["water", "forest", "meadow", "wetland", "sand", "rock", "ice"] as const;
 export type Land = (typeof LANDS)[number];
@@ -43,6 +44,118 @@ export async function landAt(lng: number, lat: number): Promise<Land> {
   if (await nearRiver(lng, lat, WATERWAY_HALF_M)) return "water";
   const lc = tile.land.find(hit);
   return (lc && CLASS_TO_LAND[lc.cls]) || "meadow";
+}
+
+// A regular local grid needs just two 1D Mercator transforms. Each axis is
+// split at tile boundaries so a polygon's buffered overhang cannot affect its neighbour.
+interface Axis {
+  tile: number;
+  first: number;
+  coord: number[]; // ascending fractions of one tile, west to east or north to south
+}
+
+function forestAxes(frame: Frame, side: number, step: number, z: number, limit: number) {
+  const columns: Axis[] = [], rows: Axis[] = [];
+  function add(groups: Axis[], tile: number, i: number, value: number) {
+    if (groups.at(-1)?.tile !== tile) groups.push({ tile, first: i, coord: [] });
+    groups[groups.length - 1].coord.push(value);
+  }
+  for (let i = 0; i < side; i++) {
+    const d = (i - (side - 1) / 2) * step;
+    if (Math.abs(d) > limit) continue;
+    const [lng, lat] = frame.toLngLat(d, -d);
+    const t = locate(lng, lat, z);
+    add(columns, t.x, i, t.u);
+    if (Math.abs(lat) < 85.051128) add(rows, t.y, i, t.v);
+  }
+  return { columns, rows };
+}
+
+// Index of the first grid point to the right of, or on, the edge.
+function lower(axis: number[], edge: number): number {
+  let lo = 0, hi = axis.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (axis[mid] < edge) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// The same even-odd rule as pointInRings, amortised across an entire row.
+function rasterPolygon(grid: Uint8Array, side: number, xs: Axis, ys: Axis, extent: number, p: Poly, value: number): void {
+  if (p.bbox[0] > xs.coord[xs.coord.length - 1] * extent || p.bbox[2] < xs.coord[0] * extent) return;
+  const cuts: number[] = [];
+  for (let j = lower(ys.coord, p.bbox[1] / extent); j < ys.coord.length; j++) {
+    const y = ys.coord[j] * extent;
+    if (y >= p.bbox[3]) break;
+    cuts.length = 0;
+    for (const ring of p.rings) {
+      for (let i = 0, prev = ring.length - 2; i < ring.length; prev = i, i += 2) {
+        const a = ring[i + 1], b = ring[prev + 1];
+        if ((a > y) !== (b > y)) cuts.push(ring[i] + (ring[prev] - ring[i]) * (y - a) / (b - a));
+      }
+    }
+    cuts.sort((a, b) => a - b);
+    const start = (side - 1 - ys.first - j) * side + xs.first;
+    for (let i = 1; i < cuts.length; i += 2)
+      grid.fill(value, start + lower(xs.coord, cuts[i - 1] / extent), start + lower(xs.coord, cuts[i] / extent));
+  }
+}
+
+// One background survey for fire and optional wildlife/forage habitats. No DEM reads or per-cell
+// promises. At very high latitudes cap the footprint to at most 4 × 4 river tiles.
+export async function forestGrid(frame: Frame, side: number, step: number, forageHabitat = false): Promise<Uint8Array> {
+  const grid = new Uint8Array(side * side);
+  const [, lat] = frame.toLngLat(0, 0);
+  if (Math.abs(lat) >= 85.051128) return grid;
+  const limit = 1.45 * 256 * metersPerPixel(lat, WATERWAY_ZOOM);
+  const land = forestAxes(frame, side, step, NATURE_MAXZOOM, limit);
+  await Promise.all(land.rows.flatMap(ys => land.columns.map(async xs => {
+    const tile = await getLandTile(xs.tile, ys.tile);
+    if (forageHabitat) for (let j = 0; j < ys.coord.length; j++) {
+      const row = (side - 1 - ys.first - j) * side + xs.first;
+      grid.fill(2, row, row + xs.coord.length); // meadow or wetland, distinct from water/rock/ice
+    }
+    // landAt chooses the first matching polygon, water always takes precedence.
+    for (let i = tile.land.length - 1; i >= 0; i--) {
+      const p = tile.land[i];
+      rasterPolygon(grid, side, xs, ys, tile.extent, p, p.cls === "wood" ? 1 : !forageHabitat ? 0 : ["sand", "rock", "ice"].includes(p.cls) ? 3 : 2);
+    }
+    for (const p of tile.water) rasterPolygon(grid, side, xs, ys, tile.extent, p, 0);
+  })));
+  const rivers = forestAxes(frame, side, step, WATERWAY_ZOOM, limit);
+  await Promise.all(rivers.rows.flatMap(ys => rivers.columns.map(async xs => {
+    let wooded = false;
+    for (let j = 0; !wooded && j < ys.coord.length; j++) {
+      const start = (side - 1 - ys.first - j) * side + xs.first;
+      const row = grid.subarray(start, start + xs.coord.length);
+      wooded = row.includes(1) || (forageHabitat && (row.includes(2) || row.includes(3)));
+    }
+    if (!wooded) return;
+    const { extent, lines } = await getWaterwayTile(xs.tile, ys.tile);
+    if (!lines.length) return;
+    for (let j = 0; j < ys.coord.length; j++) {
+      const y = ys.coord[j] * extent;
+      const start = (side - 1 - ys.first - j) * side + xs.first;
+      const [, rowLat] = frame.toLngLat(0, ((side - 1) / 2 - ys.first - j) * step);
+      const r = WATERWAY_HALF_M * extent / (metersPerPixel(rowLat, WATERWAY_ZOOM) * 256);
+      for (const line of lines) {
+        if (y < line.bbox[1] - r || y > line.bbox[3] + r) continue;
+        const p = line.pts;
+        for (let k = 0; k + 3 < p.length; k += 2) {
+          const ax = p[k], ay = p[k + 1], bx = p[k + 2], by = p[k + 3];
+          if (y < Math.min(ay, by) - r || y > Math.max(ay, by) + r) continue;
+          for (let i = lower(xs.coord, (Math.min(ax, bx) - r) / extent); i < xs.coord.length; i++) {
+            const x = xs.coord[i] * extent;
+            if (x > Math.max(ax, bx) + r) break;
+            if (grid[start + i] && distToSegment(x, y, ax, ay, bx, by) <= r) grid[start + i] = 0;
+          }
+        }
+      }
+    }
+  })));
+  return grid;
 }
 
 export async function nearRiver(lng: number, lat: number, meters = RIVER_DIST_M): Promise<boolean> {

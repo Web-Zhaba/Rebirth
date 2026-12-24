@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CALM, emptyWeather, type Weather, type WeatherState } from "../sim/weather";
 
@@ -71,6 +72,24 @@ describe("ambienceLevels", () => {
   });
 });
 
+describe("thunder and grit", () => {
+  it("plays each live cue once and skips a load or catch-up", async () => {
+    const { thunderCue, ambienceLevels } = await setup();
+    const storm: WeatherState = { ...ws({}), front: { kind: "thunderstorm", start: 0, peakStart: 60, peakEnd: 200, end: 260, strength: 1, direction: 0, dry: true, intensity: 1 } };
+    expect(thunderCue(storm, 50, 60)).toBe("far");
+    expect(thunderCue(storm, 60, 60)).toBeNull();
+    storm.strike = { id: 0, at: 80, x: 10, y: 20, buildingId: 1 };
+    expect(thunderCue(storm, 70, 80)).toBe("near");
+    expect(thunderCue(storm, 80, 90)).toBeNull();
+    expect(thunderCue(storm, null, 80)).toBeNull();
+    expect(thunderCue(storm, 10, 110)).toBeNull();
+    expect(thunderCue(storm, 100, 110)).toBe("far");
+    storm.front!.kind = "dustStorm";
+    expect(ambienceLevels(storm).hush).toBeGreaterThan(0);
+    expect(thunderCue(storm, 100, 110)).toBeNull();
+  });
+});
+
 describe("weather sound setting", () => {
   it("is off by default", async () => {
     const s = await setup();
@@ -106,5 +125,98 @@ describe("weather sound setting", () => {
     const s = await setup();
     expect(() => s.setWeatherSound(true)).not.toThrow();
     expect(() => s.setWeatherSound(false)).not.toThrow();
+  });
+});
+
+describe("recorded rain", () => {
+  function audio() {
+    const starts = vi.fn();
+    const decode = vi.fn().mockResolvedValue({ duration: 8.5 });
+    const param = () => ({ value: 0, setTargetAtTime: vi.fn() });
+    const node = () => {
+      const n = { connect: vi.fn(), start: starts, stop: vi.fn(), gain: param(), frequency: param(), Q: param() };
+      n.connect.mockImplementation((destination) => destination);
+      return n;
+    };
+    vi.stubGlobal("AudioContext", class {
+      state = "running";
+      currentTime = 0;
+      destination = {};
+      createBuffer = () => ({ getChannelData: () => new Float32Array(88200) });
+      createBufferSource = node;
+      createGain = node;
+      createOscillator = node;
+      createBiquadFilter = node;
+      close = () => Promise.resolve();
+      decodeAudioData = decode;
+    });
+    return { starts, decode };
+  }
+
+  it("lazily downloads and starts one recording after audible rain", async () => {
+    vi.useFakeTimers();
+    const { attachWeatherSound, setWeatherSound } = await setup();
+    const { starts, decode } = audio();
+    const fetch = vi.fn().mockResolvedValue({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(16)) });
+    vi.stubGlobal("fetch", fetch);
+    const weather = signal(ws({ precip: 0 }));
+    const detach = attachWeatherSound(weather);
+    try {
+      setWeatherSound(true);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(starts).toHaveBeenCalledTimes(3);
+      weather.value = ws({ precip: 3 });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(decode).toHaveBeenCalledTimes(1);
+      expect(starts).toHaveBeenCalledTimes(4);
+      weather.value = ws({ precip: 2 });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally { detach(); vi.useRealTimers(); }
+  });
+
+  it("fetches distant thunder only in a storm and plays one rumble at a time", async () => {
+    vi.useFakeTimers();
+    const { attachWeatherSound, setWeatherSound } = await setup();
+    const { starts } = audio();
+    const fetch = vi.fn().mockResolvedValue({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(16)) });
+    vi.stubGlobal("fetch", fetch);
+    const weather = signal(ws({}));
+    let minute = 40;
+    const detach = attachWeatherSound(weather, () => minute);
+    const storm: WeatherState = { ...ws({}), front: { kind: "thunderstorm", start: 0, peakStart: 60, peakEnd: 200, end: 260, strength: 1, direction: 0, dry: true, intensity: 1 } };
+    try {
+      setWeatherSound(true);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fetch).not.toHaveBeenCalled();
+      minute = 50;
+      weather.value = storm;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fetch).toHaveBeenCalledWith(expect.stringContaining("weather-thunder.ogg"), expect.anything());
+      expect(starts).toHaveBeenCalledTimes(3);
+      minute = 60;
+      weather.value = { ...storm };
+      expect(starts).toHaveBeenCalledTimes(4);
+      for (minute of [80, 90, 110]) weather.value = { ...storm };
+      expect(starts).toHaveBeenCalledTimes(4);
+    } finally { detach(); vi.useRealTimers(); }
+  });
+
+  it("retains synthesized sources when the recording is unavailable", async () => {
+    vi.useFakeTimers();
+    const { attachWeatherSound, setWeatherSound } = await setup();
+    const { starts, decode } = audio();
+    const fetch = vi.fn().mockRejectedValue(new Error("offline"));
+    vi.stubGlobal("fetch", fetch);
+    const detach = attachWeatherSound(signal(ws({ precip: 3 })));
+    try {
+      setWeatherSound(true);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(decode).not.toHaveBeenCalled();
+      expect(starts).toHaveBeenCalledTimes(3);
+    } finally { detach(); vi.useRealTimers(); }
   });
 });

@@ -1,15 +1,123 @@
 import { emptyGrowth, seedOf } from "./growth";
+import { MIN_DURABILITY } from "./buildings";
 import { SERVICE } from "./services";
-import { YEAR_MIN, YEAR_SCALE } from "./time";
+import { dayOf, DAY_MIN, YEAR_MIN, YEAR_SCALE } from "./time";
 import { emptyRoads } from "./roads";
 import { emptyZones } from "./zones";
-import { isNum, isRecord, parseCity } from "./saveChecks";
-import type { SaveV4 } from "./types";
+import { isNum, isPoint, isRecord, nonNegInt, parseCity } from "./saveChecks";
+import { FORMS } from "./government";
+import { REGION_LAT_LIMIT, REGION_LIMIT, type Neighbor, type Region, type RegionalLink, type RegionOrigin } from "./region";
+import { SPECIALTIES, startNeighborEconomy } from "./neighborEconomy";
+import { byGood } from "./goods";
+import type { Building, FieldPatch, SaveV4, SimState, TemporaryShelter } from "./types";
+import { HUNT_PHASES, type HuntingPost, type HuntOuting } from "./hunting";
+import { animalHealth, type CombatEncounters } from "./wildlifeCombat";
+import type { WildAnimal } from "./wildlife";
+import type { WildlifeLoot } from "./wildlifeFight";
+import { ANIMALS, type AnimalKind } from "../world/wildlifeCatalog";
 import { BIOMES, type BiomeKey } from "../world/biomeCatalog";
+import { FRONTS, frontIntensity, type FrontKind, type WeatherFront } from "./phenomena";
+import { restoreWildland, WILD_SIDE, type Wildland } from "./wildland";
+
+// Legacy v4 households have no site: the worker finds a shelter spot on load or after surveying.
+export function savedShelter(raw: unknown): TemporaryShelter | undefined {
+  if (!isRecord(raw) || !isNum(raw.x) || !isNum(raw.y) || !isNum(raw.angle)) return;
+  if (Math.max(Math.abs(raw.x), Math.abs(raw.y)) > 1e6 || Math.abs(raw.angle) > Math.PI * 2) return;
+  if (raw.kind !== "tent" && raw.kind !== "leanTo") return;
+  return { x: raw.x, y: raw.y, angle: raw.angle, kind: raw.kind };
+}
+
+// Legacy buildings have full durability. Reject values inconsistent with the
+// saved construction state so malformed damage cannot disable a working site.
+export function savedDurability(raw: unknown, b: Building): number | undefined {
+  if (!isNum(raw) || raw < 0 || raw >= 100) return;
+  if (b.state === "active" && raw >= MIN_DURABILITY) return raw;
+  if (b.state === "building" && b.done > 0 && raw < MIN_DURABILITY) return raw;
+}
+
+// Old towns and malformed surveys are sampled in the background. Derive the seed index
+// from the checked coverage so a corrupted candidate can never point outside the woods.
+export function savedWildland(raw: unknown): Wildland | undefined {
+  return isRecord(raw) ? restoreWildland(raw.cover, raw.open, raw.barren) : undefined;
+}
+
+// A legacy town starts without active incidents. Never replay a front for earlier game time.
+export function savedFront(v: unknown, minute: number): WeatherFront | undefined {
+  if (!isRecord(v) || typeof v.kind !== "string" || !Object.hasOwn(FRONTS, v.kind)) return;
+  const { duration } = FRONTS[v.kind as FrontKind];
+  const { start, peakStart, peakEnd, end, direction, strength, dry } = v;
+  if (!isNum(start) || !isNum(peakStart) || !isNum(peakEnd) || !isNum(end) || !isNum(direction) || !isNum(strength)) return;
+  if (!(0 <= start && start <= minute && minute < end && start < peakStart && peakStart < peakEnd && peakEnd < end && end - start <= Math.max(DAY_MIN, duration.approach + duration.peak[1] + duration.clearing))) return;
+  if (strength <= 0 || strength > 1 || direction < 0 || direction > Math.PI * 2 || typeof dry !== "boolean") return;
+  const front = { kind: v.kind as FrontKind, start, peakStart, peakEnd, end, direction, strength, dry, intensity: 0 };
+  front.intensity = frontIntensity(front, minute);
+  return front;
+}
 
 // Pre-biome v4 weather sites have no key. The handler resolves it on load without replaying past weather.
 export function savedBiome(value: unknown): BiomeKey | undefined {
   return BIOMES.find((biome) => biome.key === value)?.key;
+}
+
+// Before the region survey, saves have no neighbors. The worker surveys once after loading such a town.
+export function savedRegion(raw: unknown, city?: RegionOrigin): Region | undefined {
+  if (!isRecord(raw) || !Array.isArray(raw.neighbors) || raw.neighbors.length > REGION_LIMIT) return;
+  const ids = new Set<string>();
+  const coords = new Set<string>();
+  const neighbors: Neighbor[] = [];
+  for (const n of raw.neighbors) {
+    if (!isRecord(n)) continue;
+    const { id, name, lng, lat, population, form } = n;
+    if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(id) || ids.has(id)) continue;
+    if (!Array.isArray(name) || name.length !== 2 || ![name[0], name[1]].every((v) => typeof v === "string" && v.trim().length > 0 && v.length <= 64)) continue;
+    if (!isNum(lng) || lng < -180 || lng >= 180 || !isNum(lat) || Math.abs(lat) >= REGION_LAT_LIMIT) continue;
+    if (!isNum(population) || !nonNegInt(population) || population > 1e6 || !FORMS.some((v) => v === form)) continue;
+    const point = `${lng},${lat}`;
+    if (coords.has(point)) continue;
+    ids.add(id);
+    coords.add(point);
+    const neighbor: Neighbor = { id, name: [name[0], name[1]], lng, lat, population, form: form as Neighbor["form"], ...(n.mapped === true && { mapped: true }) };
+    const e = isRecord(n.economy) ? n.economy : null;
+    const order = SPECIALTIES[neighbors.length % SPECIALTIES.length];
+    const specialty = SPECIALTIES.find((sp) => sp === e?.specialty) ?? order;
+    const stock = isRecord(e?.stock) ? e.stock : null;
+    neighbor.economy = { specialty, stock: stock ? byGood((_, g) => {
+      const units = stock[g];
+      return isNum(units) && units >= 0 && units <= 1e9 ? units : 0;
+    }) : startNeighborEconomy(neighbor, specialty).stock };
+    neighbors.push(neighbor);
+  }
+  if (!neighbors.length && raw.neighbors.length) return;
+  const origin: Region["origin"] = city ? [city.lng, city.lat] : isPoint(raw.origin) && Math.abs(raw.origin[0]) <= 180 && Math.abs(raw.origin[1]) <= 90 ? raw.origin : undefined;
+  const links = savedRegionalLinks(raw.links, ids);
+  return { neighbors, ...(neighbors.length && origin && { origin }), ...(links && { links }) };
+}
+
+function savedRegionalLinks(raw: unknown, sites: Set<string>): RegionalLink[] | undefined {
+  if (!Array.isArray(raw)) return;
+  const links: RegionalLink[] = [];
+  const pairs = new Set<string>();
+  for (const link of raw.slice(0, REGION_LIMIT)) {
+    if (!isRecord(link) || typeof link.from !== "string" || typeof link.to !== "string" || link.from === link.to || !sites.has(link.from) || !sites.has(link.to)) continue;
+    if ((link.level !== "path" && link.level !== "dirt" && link.level !== "stone") || !Array.isArray(link.sections) || !link.sections.length || link.sections.length > 512) continue;
+    const pair = [link.from, link.to].sort().join(":");
+    if (pairs.has(pair)) continue;
+    const sections: RegionalLink["sections"] = [];
+    for (const s of link.sections) {
+      if (!isRecord(s) || typeof s.bridge !== "boolean" || !Array.isArray(s.points) || s.points.length < 2 || s.points.length > 1024) break;
+      const points: [number, number][] = [];
+      for (const p of s.points) {
+        if (!isPoint(p) || Math.abs(p[0]) > 180 || Math.abs(p[1]) >= REGION_LAT_LIMIT) break;
+        points.push([p[0], p[1]]);
+      }
+      if (points.length !== s.points.length) break;
+      sections.push({ bridge: s.bridge, points });
+    }
+    if (link.sections.length !== sections.length) continue;
+    pairs.add(pair);
+    links.push({ from: link.from, to: link.to, level: link.level, sections });
+  }
+  return links;
 }
 
 // The save format's history, one migration per change. A save must load in any later version, not only the next one
@@ -62,4 +170,141 @@ export function oldTrade(v: unknown): unknown {
   if (!isRecord(v)) return v;
   const fix = (g: unknown) => (g === "wares" ? "clothes" : g);
   return { ...v, give: fix(v.give), get: fix(v.get) };
+}
+
+// Saves from before universal fieldWork kept `sim.forestry` as ForestryPatch[] (`phase: "felled" | "growing"`, `growth`).
+export function migrateLegacyForestry(v: unknown): FieldPatch[] {
+  if (!Array.isArray(v)) return [];
+  const out: FieldPatch[] = [];
+  const seen = new Set<number>();
+  for (const p of v) {
+    if (!isRecord(p) || !Number.isInteger(p.id) || (p.id as number) < 1 || seen.has(p.id as number)) continue;
+    if (!Number.isInteger(p.buildingId) || (p.buildingId as number) < 1) continue;
+    if (!isNum(p.x) || !isNum(p.y) || Math.abs(p.x) >= 1e6 || Math.abs(p.y) >= 1e6) continue;
+    if (!isNum(p.r) || p.r <= 0 || p.r > 50) continue;
+    if (p.phase !== "felled" && p.phase !== "growing") continue;
+    if (!isNum(p.growth) || p.growth < 0 || p.growth >= 1) continue;
+    if (!isNum(p.at)) continue;
+    seen.add(p.id as number);
+    out.push({
+      id: p.id as number,
+      kind: "forestry",
+      buildingId: p.buildingId as number,
+      x: p.x,
+      y: p.y,
+      r: p.r,
+      phase: p.phase === "felled" ? "depleted" : "recovering",
+      progress: p.phase === "felled" ? 0 : Math.max(0.05, p.growth),
+      at: p.at,
+    });
+  }
+  return out;
+}
+
+// Saves from before universal fieldWork kept `prod.forestry[id] = { fell, plant }`.
+export function migrateLegacyForestryAcc(v: unknown): Record<number, { extract: number; tend: number }> {
+  if (!isRecord(v)) return {};
+  const out: Record<number, { extract: number; tend: number }> = {};
+  for (const [k, raw] of Object.entries(v)) {
+    const id = Number(k);
+    if (!Number.isInteger(id) || id < 1 || !isRecord(raw)) continue;
+    if (!isNum(raw.fell) || !isNum(raw.plant) || raw.fell < 0 || raw.plant < 0) continue;
+    out[id] = { extract: raw.fell, tend: raw.plant };
+  }
+  return out;
+}
+
+export function migrateFavorKind(kind: unknown): unknown {
+  return kind === "replant" ? "tend" : kind;
+}
+
+export function migrateFavors(rawFp: Record<string, unknown>): unknown[] {
+  if (Array.isArray(rawFp.favors)) return rawFp.favors;
+  if (isRecord(rawFp.activeFavor)) return [rawFp.activeFavor];
+  return [];
+}
+
+
+// Older saves simply have no harvested plants.
+export function savedForageUntil(raw: unknown, minutes: number): Record<number, number> | undefined {
+  if (!isRecord(raw)) return;
+  const today = dayOf(minutes);
+  const out: Record<number, number> = {};
+  for (const [k, until] of Object.entries(raw)) {
+    const id = Number(k);
+    if (String(id) === k && Number.isInteger(id) && id >= 0 && id < WILD_SIDE ** 2 && isNum(until) && Number.isInteger(until) && until > today && until <= today + 4) out[id] = until;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function savedWildlifeTaken(raw: unknown, now: number): SimState["wildlifeTaken"] {
+  if (!isRecord(raw)) return;
+  const out: NonNullable<SimState["wildlifeTaken"]> = {};
+  for (let id = 1; id <= 64; id++) {
+    const until = raw[id];
+    if (isNum(until) && until > now && until <= now + 4 * DAY_MIN) out[id] = until;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function savedHunting(raw: unknown, s: Pick<SimState, "buildings" | "residents">, now: number): SimState["hunting"] {
+  if (!isRecord(raw)) return;
+  const out: Record<number, HuntingPost> = {};
+  for (const [k, post] of Object.entries(raw)) {
+    const id = Number(k);
+    if (!nonNegInt(id) || !s.buildings[id] || !isRecord(post) || !isNum(post.effort)) continue;
+    const o = post.outing;
+    const retry = isNum(post.retry) && post.retry > now && post.retry <= now + DAY_MIN ? post.retry : undefined;
+    out[id] = { effort: Math.max(-100, Math.min(38, post.effort)), ...(retry !== undefined && { retry }) };
+    if (!isRecord(o) || !nonNegInt(o.hunter) || s.residents[o.hunter]?.job !== id || !nonNegInt(o.prey) || o.prey < 1 || o.prey > 64
+      || typeof o.kind !== "string" || !Object.hasOwn(ANIMALS, o.kind) || !HUNT_PHASES.includes(o.phase as HuntOuting["phase"])
+      || !isNum(o.x) || !isNum(o.y) || Math.max(Math.abs(o.x), Math.abs(o.y)) > 2000 || !isNum(o.heading)
+      || !isNum(o.until) || o.until < now - DAY_MIN || o.until > now + DAY_MIN) continue;
+    const kind = o.kind as AnimalKind;
+    const carry = o.phase === "carry";
+    if (carry && (!isNum(o.cargo) || o.cargo <= 0 || o.cargo > ANIMALS[kind].kg || !isPoint(o.drop) || o.drop.some(v => Math.abs(v) > 2000))) continue;
+    out[id].outing = { hunter: o.hunter, prey: o.prey, phase: o.phase as HuntOuting["phase"], kind, x: o.x, y: o.y,
+      heading: o.heading, until: o.until, ...(carry && { cargo: o.cargo as number, drop: o.drop as [number, number] }) };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function savedWildlifeCombat(
+  raw: Record<string, unknown>, s: Pick<SimState, "residents">, live: readonly WildAnimal[] | undefined, now: number,
+): Pick<SimState, "wildlifeLoot" | "wildlifeHealth" | "combatAnimals" | "wildlifePlayerStrike"> {
+  const combatAnimals: CombatEncounters = {};
+  const wildlifeHealth: Record<number, number> = {};
+  const wildlifeLoot: Record<number, WildlifeLoot> = {};
+  const alive = new Set(live?.map(a => a.id));
+  const encounter = raw.combatAnimals;
+  if (isRecord(encounter)) for (const a of live ?? []) {
+    const row = encounter[a.id];
+    if (!isRecord(row) || !isNum(row.hp) || row.hp <= 0 || !isNum(row.cooldown) || row.cooldown < 0 || row.cooldown > 100) continue;
+    const phase = row.phase;
+    if (phase !== "charge" && phase !== "attack" && phase !== "flee" && phase !== "cooldown") continue;
+    const target = nonNegInt(row.target) && s.residents[row.target] ? row.target : undefined;
+    combatAnimals[a.id] = { hp: Math.min(animalHealth(a.kind), row.hp), phase, cooldown: row.cooldown, ...(target !== undefined && { target }) };
+  }
+  const health = raw.wildlifeHealth;
+  if (isRecord(health)) for (const [k,v] of Object.entries(health)) {
+    const id = Number(k);
+    if (nonNegInt(id) && s.residents[id] && isNum(v) && v > 0 && v < 100) wildlifeHealth[id] = v;
+  }
+  const loot = raw.wildlifeLoot;
+  if (isRecord(loot)) for (let id = 1; id <= 64; id++) {
+    const a = loot[id];
+    if (alive.has(id) || !isRecord(a) || typeof a.kind !== "string" || !Object.hasOwn(ANIMALS,a.kind)
+      || !isNum(a.x) || !isNum(a.y) || Math.max(Math.abs(a.x),Math.abs(a.y)) > 768 || !isNum(a.heading)
+      || !isNum(a.kg) || a.kg <= 0 || !isNum(a.until) || a.until <= now || a.until > now + DAY_MIN) continue;
+    const kind = a.kind as AnimalKind;
+    wildlifeLoot[id] = { id, kind, x: a.x, y: a.y, heading: a.heading, kg: Math.min(a.kg, ANIMALS[kind].kg), until: a.until };
+  }
+  const hit = raw.wildlifePlayerStrike;
+  return {
+    ...(Object.keys(combatAnimals).length > 0 && { combatAnimals }),
+    ...(Object.keys(wildlifeHealth).length > 0 && { wildlifeHealth }),
+    ...(Object.keys(wildlifeLoot).length > 0 && { wildlifeLoot }),
+    ...(isRecord(hit) && nonNegInt(hit.id) && s.residents[hit.id] && isNum(hit.ready) && hit.ready > now && hit.ready <= now + 10
+      && { wildlifePlayerStrike: { id: hit.id, ready: hit.ready } }),
+  };
 }

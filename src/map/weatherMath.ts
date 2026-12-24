@@ -5,10 +5,9 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-// Snow on the ground: absent below a dusting, then a cold veil that thickens with the pack. It must read as snow over a
-// dark land — a half-opaque white over dark green is only pale green.
-export function snowOpacity(snowpack: number): number {
-  return 0.78 * smoothstep(0.01, 0.4, snowpack);
+// Exposed branches shed a thin layer while the ground is still covered. Convert ground depth (m) to crown cover.
+export function canopySnow(snowpack: number): number {
+  return smoothstep(0.012, 0.055, snowpack);
 }
 
 // The wind on the map, as the trees sway and the water ripples: westerly (the zonal wind of sim/weather.ts).
@@ -29,6 +28,12 @@ export function overcastOpacity(cloud: number, precip: number): number {
 // How many particles a given rain rate deserves.
 export function precipDensity(precip: number): number {
   return smoothstep(0.05, 3, precip);
+}
+
+// Most local showers stay below 1 mm/h. Reserve the upper range for downpours
+// without losing drizzle to the quadratic onset used by snow and smoke.
+export function rainDensity(rate: number): number {
+  return Math.sqrt(clamp((rate - 0.005) / 2.5, 0, 1));
 }
 
 // Horizontal drift per unit of fall, from wind speed in m/s.

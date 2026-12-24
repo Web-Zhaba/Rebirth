@@ -105,6 +105,7 @@ function Outline({ v }: { v: OutlineView }) {
       ) : (
         <>
           <div class="people-note">{L("Разведка показала только контур. Раскопанный фундамент откроет, что здесь стояло, даст старый камень, и на нём можно будет строить.", "The survey showed only an outline. Dug, the foundation tells what stood here, gives its old stone and can be built on.")}</div>
+          {v.exposed && <div class="people-note">{L("Ветер сдул слой песка. Трудозатраты уже снижены.", "Wind cleared the sand. The work estimate includes the saving.")}</div>}
           <Line label={L("Работа", "Work")} icon="hourglass">
             {num(v.labor)} {L("чел.-ч", "person-h")}
           </Line>

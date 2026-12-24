@@ -8,7 +8,7 @@ import { TOWN_COLORS } from "../../ui/palette";
 function market(c: Ctx): void {
   const wood = pick(c, TOWN_COLORS.planks);
   const dust = shade(pick(c, TOWN_COLORS.soil), 1.5);
-  prism(c.mesh, c.uv, 0, 0.03, dust, dust);
+  prism(c.mesh, c.uv, 0, 0.03, dust, dust, PATTERN.earth);
   const cols = Math.max(1, Math.floor((c.hl * 2 - 0.6) / 3));
   const sw = (c.hl * 2 - 0.6) / cols;
   const stallU = (k: number) => -c.hl + 0.3 + sw * (k + 0.5);
@@ -35,4 +35,4 @@ function market(c: Ctx): void {
     for (const side of [-1, 1]) c.workSpot(stallU(k), side * (frontV + 1.15), -side * Math.PI / 2, 0.03);
 }
 
-export const marketModel: TownModel = { build: market };
+export const marketModel: TownModel = { build: market, seat: "terrace" };

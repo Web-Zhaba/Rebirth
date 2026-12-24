@@ -1,6 +1,7 @@
 import { smoothstep } from "../../map/clouds/cloudQuality";
+import { frontIntensity, skyPulse } from "../../sim/phenomena";
 import type { WeatherState } from "../../sim/weather";
-import { SNOW_TEMP_FAR, SNOW_TEMP_NEAR, TOWN_FAR_M, TOWN_NEAR_M } from "../../engine/sky/weather";
+import { SNOW_TEMP_FAR, SNOW_TEMP_NEAR, TOWN_FAR_M, TOWN_NEAR_M, type FrontLook } from "../../engine/sky/weather";
 
 // The town's weather as the engine draws it (view/engine/weather.ts): pure, so tests need no worker or GPU.
 
@@ -11,6 +12,40 @@ export interface WeatherOverride {
   precip?: number; // mm/h
   snowing?: boolean;
   wind?: number; // m/s
+  dust?: number; // 0..1
+  thunder?: number;
+  direction?: number; // radians, east towards north
+  particleTime?: number; // DEV: freeze the particle field to inspect its anchoring
+  flash?: number;
+}
+
+// Interpolate the front on the same game clock as the sun. DEV previews leave the
+// simulation untouched, including when a real front is active.
+export function frontLook(
+  w: WeatherState | null | undefined, o: WeatherOverride, minute: number,
+  visibility: number, clouds: boolean, flashes: boolean, strike: number,
+): FrontLook | null {
+  const f = w?.front;
+  const preview = o.dust !== undefined || o.thunder !== undefined;
+  if (visibility <= 0 || (!preview && !f && !strike && !o.flash)) return null;
+  const intensity = f && !preview ? frontIntensity(f, minute) : 0;
+  const amount = (v: number) => visibility * Math.max(0, Math.min(1, v));
+  const dust = amount(o.dust ?? (f?.kind === "dustStorm" ? intensity : 0));
+  const thunder = clouds ? amount(o.thunder ?? (f?.kind === "thunderstorm" ? intensity : 0)) : 0;
+  const fog = amount(f?.kind === "fog" || f?.kind === "iceFog" ? intensity : 0) * (f?.kind === "iceFog" ? -1 : 1);
+  const hail = amount(f?.kind === "hail" ? intensity : 0);
+  const freezingRain = amount(f?.kind === "freezingRain" ? intensity : 0);
+  const sheet = f && !preview && thunder > 0 && flashes ? skyPulse(f, minute) : 0;
+  const flash = clouds && flashes ? amount(o.flash ?? Math.max(sheet, strike)) : 0;
+  if (Math.max(dust, thunder, flash, Math.abs(fog), hail, freezingRain) <= 0.001) return null;
+  const angle = o.direction ?? f?.direction ?? 0;
+  const cold = w?.site?.biome === "coldDesert";
+  return {
+    dust, thunder, flash, fog, hail, freezingRain,
+    wind: [Math.cos(angle), Math.sin(angle)],
+    tint: dust > 0 ? (cold ? [0.76, 0.68, 0.55] : [0.88, 0.62, 0.36]) : [0.52, 0.60, 0.69],
+    passage: f && !preview ? 1 - 2 * smoothstep(f.peakStart, f.peakEnd, minute) : 1,
+  };
 }
 
 // The town's weather now, with the DEV override on top.
@@ -46,11 +81,10 @@ const LAPSE = 0.0065; // °C per m
 // Share of the town's falling precipitation, wetness and ice at a distance (m) from its origin.
 export const townShare = (dist: number): number => 1 - smoothstep(TOWN_NEAR_M, TOWN_FAR_M, dist);
 
-// Blend settled snow by difference in seasonal mean at ground height, as in sky/weather.wgsl.
-export function snowAtTemp(own: number, local: number, temp: number, townTemp: number | null): number {
-  if (townTemp === null) return local;
-  const k = smoothstep(SNOW_TEMP_NEAR, SNOW_TEMP_FAR, Math.abs(temp - townTemp));
-  return own + (local - own) * k;
+// Blend snow depth by difference in seasonal mean, but use the actual town pack in and around town.
+export function snowAtTemp(own: number, local: number, temp: number, townTemp: number | null, townWeight = 0): number {
+  const k = townTemp === null ? 1 : smoothstep(SNOW_TEMP_NEAR, SNOW_TEMP_FAR, Math.abs(temp - townTemp));
+  return own + (local - own) * k * (1 - townWeight);
 }
 
 // A texel of the weather cube (map/clouds/weatherCube.ts): cover, precipitation share of precipMax, sea-level

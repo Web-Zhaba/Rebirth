@@ -5,10 +5,8 @@ import { TOWN_COLORS } from "../../ui/palette";
 // The orchard's 3D model (map/townKit.ts has the shared parts).
 
 // Orchard: one kind of fruit tree in straight rows inside a fence, trunks whitewashed, fruit on the crowns, a ladder
-// against one tree and a basket under it.
+// against one tree and a basket under it, standing directly on the hillside grass.
 function orchard(c: Ctx): void {
-  const grass = shade(pick(c, TOWN_COLORS.foliage), 1.2);
-  prism(c.mesh, c.uv, 0, 0.04, grass, grass);
   const step = 3;
   const nu = Math.max(1, Math.floor((c.hl * 2 - 0.6) / step)), nv = Math.max(1, Math.floor((c.hw * 2 - 0.6) / step));
   const leaf = pick(c, TOWN_COLORS.foliage), fruit = pick(c, TOWN_COLORS.fruit);
@@ -41,10 +39,10 @@ function orchard(c: Ctx): void {
     }
     revolve(c.mesh, tu + 1.4, tv + 0.7, 0, [[0.22, 0], [0.3, 0.32], [0, 0.32]], pick(c, TOWN_COLORS.thatch), 8);
     revolve(c.mesh, tu + 1.4, tv + 0.7, 0.32, [[0.28, 0], [0, 0.06]], fruit, 8);
-    c.workSpot(tu + 1.08, tv - 0.8, Math.PI / 2, 0.04);
+    c.workSpot(tu + 1.08, tv - 0.8, Math.PI / 2, 0);
   }
-  for (const [tu, tv] of trees.slice(1)) c.workSpot(tu, tv - 1.45, Math.PI / 2, 0.04);
+  for (const [tu, tv] of trees.slice(1)) c.workSpot(tu, tv - 1.45, Math.PI / 2, 0);
   fence(c, [-c.hl, -c.hw, c.hl, c.hw], streetEdge(c), true);
 }
 
-export const orchardModel: TownModel = { build: orchard };
+export const orchardModel: TownModel = { build: orchard, seat: "drape" };

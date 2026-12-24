@@ -1,5 +1,6 @@
-import { MODEL_COLORS, type ModelFamily } from "../ui/palette";
-import { band, clamp, domed, framed, Mesh, ledge, merlons, MIN_SIDE, NOFAC, offsetRing, PATTERN, planeRoof, pointInRing, prism, rgb, rng, ROOF_FAC, roofOf, roofSurface, shade, square, tower, triangulate, type DomeShape, type Model, type RGB, type RoofShape, type TowerCap, type XY } from "./modelGeometry";
+import { MODEL_COLORS, TOWN_COLORS, type ModelFamily } from "../ui/palette";
+import { band, clamp, domed, framed, Mesh, ledge, merlons, MIN_SIDE, NOFAC, offsetRing, PATTERN, pointInRing, prism, rgb, rng, ROOF_FAC, roofOf, roofSurface, shade, square, tower, triangulate, type DomeShape, type Model, type RGB, type RoofShape, type TowerCap, type XY } from "./modelGeometry";
+import { mix, stonePlinth } from "./townKit";
 
 // Models of restored old buildings: real ring + eaves height + OSM kind -> mesh, on the
 // shared geometry of modelGeometry.ts. Each building draws its roof shape, pitch, overhang, colours, chimneys, domes and
@@ -151,9 +152,8 @@ export function buildHeritageModel(ringIn: readonly XY[], height: number, kind: 
   const parapet = v.roof !== "flat" ? 0 : kind === "castle" ? 0.9 : 0.6;
   const wallPat = WALL_PATTERN[family];
   band(mesh, uv, h, roof, parapet, null, v.wall, wallPat, h);
-  // plinth course: a slightly darker, wider base
-  const plinth = offsetRing(uv, 0.08);
-  if (plinth) band(mesh, plinth, 0, planeRoof([]), 0.45, null, shade(v.wall, 0.78), PATTERN.plain, 0);
+  // coursed stone plinth with a projecting cap ledge
+  stonePlinth(mesh, uv, mix(rgb(TOWN_COLORS.stone[1]), shade(v.wall, 0.72), 0.35));
 
   if (v.roof === "flat") {
     roofSurface(mesh, tris, h, roof, v.roofC, NOFAC);

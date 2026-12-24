@@ -4,10 +4,12 @@ import { effect, untracked } from "@preact/signals";
 import { BUILDINGS, homesOf, materialsOf, scaledJobs } from "../sim/buildings";
 import { excavationSite } from "../sim/digging";
 import { foundationKindText, lotRing } from "../sim/foundationLots";
+import { cellCorners } from "../sim/zones";
 import { pointInRing } from "../sim/excavation";
-import { planStroke, strokeTemplate, type StrokeItem, type StrokePlan, type StrokeSpan } from "../sim/stroke";
+import { planStroke, strokeTemplate, type StrokeItem, type StrokePlan, type StrokeRejection, type StrokeSpan } from "../sim/stroke";
 import type { ClientState, FoundFoundation } from "../sim/types";
 import { frame, sendCmd, state } from "../simClient";
+import { NO_FRONTAGE, previewPolygon, unsnappedFootprint } from "./lotPreview";
 import { costText } from "./buildCost";
 import { placementCursor } from "./contextModel";
 import { itemLook, spansAlong, strokePad, strokeSummary } from "./strokeModel";
@@ -64,7 +66,8 @@ export function attachStrokeTool(view: View): void {
 
   // ----- text -----
 
-  const setLabel = (text: string | null) => {
+  const setLabel = (text: string | null, mood: "" | "bad" | "pending" = "") => {
+    label.className = mood ? `road-label is-${mood}` : "road-label";
     if (text === null || !cursor) {
       label.hidden = true;
       return;
@@ -124,7 +127,7 @@ export function attachStrokeTool(view: View): void {
 
   // ----- drawing -----
 
-  const draw = (plan: StrokePlan | null, dropped: ReadonlySet<string> = new Set()) => {
+  const draw = (plan: StrokePlan | null, dropped: ReadonlySet<string> = new Set(), fallback?: StrokeRejection) => {
     const f = frame.value;
     if (!f || !plan) {
       view.overlay("stroke-plan").setData(empty());
@@ -148,17 +151,23 @@ export function attachStrokeTool(view: View): void {
       const fd = foundationOf(k.foundationId);
       if (fd) skips.push({ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [ring(lotRing(fd))] } });
     }
+    for (const r of plan.rejected?.length ? plan.rejected : fallback ? [fallback] : []) {
+      const props = { invalid: true, pending: r.blocked?.block === "pending" };
+      skips.push(previewPolygon(f, r.footprint, props));
+      if (r.blocked) skips.push(previewPolygon(f, cellCorners(r.blocked), { ...props, blocker: true }));
+    }
     view.overlay("stroke-skip").setData({ type: "FeatureCollection", features: skips });
   };
 
   // The item or skipped foundation under a point of the plan.
-  const hit = (plan: StrokePlan, x: number, y: number): { item?: StrokeItem; skip?: StrokePlan["skipped"][number] } | null => {
+  const hit = (plan: StrokePlan, x: number, y: number): { item?: StrokeItem; skip?: StrokePlan["skipped"][number]; reject?: StrokeRejection } | null => {
     for (const it of plan.items) if (pointInRing(x, y, it.building.footprint)) return { item: it };
     for (const k of plan.skipped) {
       const fd = foundationOf(k.foundationId);
       if (fd && pointInRing(x, y, fd.ring)) return { skip: k };
     }
-    return null;
+    const reject = plan.rejected?.find((r) => pointInRing(x, y, r.footprint));
+    return reject ? { reject } : null;
   };
 
   // ----- planning -----
@@ -168,7 +177,7 @@ export function attachStrokeTool(view: View): void {
     const t = strokeTemplate(template);
     if (!st || !t) return null;
     const spans = spansAlong(st.roads, pts, strokePad(template), shift);
-    return { template, spans, plan: planStroke(st, t, spans, onlyFoundations.peek()) };
+    return { template, spans, plan: planStroke(st, t, spans, onlyFoundations.peek(), true) };
   };
 
   const clearAll = () => {
@@ -201,16 +210,27 @@ export function attachStrokeTool(view: View): void {
       const h = hit(p, local[0], local[1]);
       hover = h?.item?.key ?? (h?.skip ? `skip:${h.skip.foundationId}` : null);
     }
-    draw(p);
+    const t = live && strokeTemplate(live.template);
+    const reject = p?.rejected?.reduce<StrokeRejection | undefined>((best, r) => {
+      const distance = (at: Pt): number => Math.hypot(at[0] - local![0], at[1] - local![1]);
+      return !best || distance(r.at) < distance(best.at) ? r : best;
+    }, undefined);
+    const fallback = t && local && p && p.items.length === 0 && p.skipped.length === 0 && !reject
+      ? { footprint: unsnappedFootprint(t, local), at: local, reason: onlyFoundations.peek() ? L("Выбран режим «Только фундаменты»", "Foundations-only mode is on") : NO_FRONTAGE }
+      : undefined;
     const ok = !!p && p.items.length > 0;
-    view.canvas.style.cursor = placementCursor(true, ok ? "ok" : "bad");
-    if (!p || (p.items.length === 0 && p.skipped.length === 0)) setLabel(L("Здесь нет места вдоль дороги", "No room along the road here"));
-    else if (path) setLabel(summaryLines(p, new Set()).join("\n"));
-    else if (p.items.length === 1 && p.skipped.length === 0) setLabel(itemText(p.items[0], false));
-    else if (p.items.length === 0) setLabel(p.skipped[0].reason);
-    else setLabel(summaryLines(p, new Set()).join("\n"));
+    const dragging = (path?.length ?? 0) > 1;
+    draw(!dragging && p ? { ...p, rejected: !ok && reject ? [reject] : [] } : p, undefined, fallback);
+    const pending = !ok && reject?.blocked?.block === "pending";
+    view.canvas.style.cursor = placementCursor(true, ok ? "ok" : pending ? "pending" : "bad");
+    if (!ok) {
+      const reason = reject?.reason ?? p?.skipped[0]?.reason ?? fallback?.reason ?? NO_FRONTAGE;
+      setLabel(reason, pending ? "pending" : "bad");
+    } else if (p && path) setLabel(summaryLines(p, new Set()).join("\n"));
+    else if (p?.items.length === 1 && p.skipped.length === 0) setLabel(itemText(p.items[0], false));
+    else if (p) setLabel(summaryLines(p, new Set()).join("\n"));
   }
-  const schedule = () => {
+    const schedule = () => {
     if (!frameReq) frameReq = requestAnimationFrame(refresh);
   };
 
@@ -223,14 +243,14 @@ export function attachStrokeTool(view: View): void {
       hover = key;
       draw(held.plan, held.dropped);
     }
-    setLabel(h?.item ? itemText(h.item, held.dropped.has(h.item.key)) : h?.skip ? h.skip.reason : null);
+    setLabel(h?.item ? itemText(h.item, held.dropped.has(h.item.key)) : h?.skip ? h.skip.reason : h?.reject?.reason ?? null, h?.reject ? h.reject.blocked?.block === "pending" ? "pending" : "bad" : "");
   };
 
   // ----- placing -----
 
-  const send = (template: string, spans: StrokeSpan[], dropped: ReadonlySet<string>) => {
+  const send = (template: string, spans: StrokeSpan[], keep: string[]) => {
     busy = true;
-    sendCmd({ type: "placeStroke", template, spans, onlyFoundations: onlyFoundations.peek(), drop: [...dropped] })
+    sendCmd({ type: "placeStroke", template, spans, onlyFoundations: onlyFoundations.peek(), keep })
       .then((r) => {
         if (!r.ok) flash(r.reason ?? L("Не удалось поставить", "Could not place"));
         else {
@@ -291,7 +311,7 @@ export function attachStrokeTool(view: View): void {
     held = null;
     card.hidden = true;
     draw(null);
-    send(template, spans, dropped);
+    send(template, spans, p.items.filter((it) => !dropped.has(it.key)).map((it) => it.key));
   }
 
   function cancel(): void {
@@ -310,14 +330,14 @@ export function attachStrokeTool(view: View): void {
     if (!id || !done || !local) return;
     const r = plan(placeTemplate(id), done);
     if (!r || r.plan.items.length === 0) {
-      flash(r?.plan.skipped[0]?.reason ?? L("Здесь нет места вдоль дороги", "No room along the road here"));
+      flash(r?.plan.rejected?.[0]?.reason ?? r?.plan.skipped[0]?.reason ?? (onlyFoundations.peek() ? L("Выбран режим «Только фундаменты»", "Foundations-only mode is on") : NO_FRONTAGE));
       schedule();
       return;
     }
     // One building with a mouse goes down at once; a row, or anything by touch, is held for the player to confirm.
     if (r.plan.items.length === 1 && e.pointerType !== "touch") {
       draw(null);
-      send(r.template, r.spans, new Set());
+      send(r.template, r.spans, r.plan.items.map(it => it.key));
       return;
     }
     held = { ...r, dropped: new Set() };
@@ -481,6 +501,7 @@ export function attachStrokeTool(view: View): void {
     syncPan(view);
   };
 
+  view.on("moveend", schedule);
   view.on("pointermove", onMove);
   view.on("pointerdown", onDown);
   view.on("click", onClick);
@@ -512,7 +533,8 @@ export function attachStrokeTool(view: View): void {
         const st = town();
         const t = strokeTemplate(held.template);
         if (!st || !t) return;
-        held = { ...held, plan: planStroke(st, t, held.spans, only) };
+                const refreshed = planStroke(st, t, held.spans, only, true);
+        held = { ...held, plan: refreshed, dropped: new Set(refreshed.items.filter(it => held?.dropped.has(it.key)).map(it => it.key)) };
         draw(held.plan, held.dropped);
         showCard();
       } else schedule();

@@ -52,6 +52,8 @@ export function createGeoModels(engine: Engine, models: GeoModel[]): Drawable {
   });
   return {
     occluder: true,
+    // These meshes are static and follow the terrain height pages.
+    get depthVersion() { return engine.terrain.groundVersion; },
     update(view) {
       for (const [i, site] of sites.entries()) {
         const relative = sub(site.origin, view.eye);

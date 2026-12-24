@@ -1,20 +1,26 @@
-import { prism } from "../../map/modelGeometry";
-import { type Ctx, pick, range, inside, rect, type TownModel } from "../../map/townKit";
+import { PATTERN, prism } from "../../map/modelGeometry";
+import { type Ctx, pick, range, inside, rect, groundGrid, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
 
 // The vegetable garden's 3D model (map/townKit.ts has the shared parts).
 
-// Kitchen garden: soil with beds in rows.
+// Kitchen garden: soil with beds in rows, subdivided so the plot drapes cleanly over hillsides.
 function garden(c: Ctx): void {
   const soil = pick(c, TOWN_COLORS.soil);
-  prism(c.mesh, c.uv, 0, 0.06, soil, soil);
+  if (c.uv.length === 4) groundGrid(c.mesh, [-c.hl, -c.hw, c.hl, c.hw], 0, 0.06, soil, soil, PATTERN.earth, 3.5);
+  else prism(c.mesh, c.uv, 0, 0.06, soil, soil, PATTERN.earth);
   const rows = Math.max(1, Math.floor((c.hw * 2 - 0.4) / 0.9));
   const aisles: number[] = [];
+  const segs = Math.max(1, Math.round((c.hl * 2 - 0.5) / 3.2));
+  const u0 = -c.hl + 0.25, u1 = c.hl - 0.25, du = (u1 - u0) / segs;
   for (let k = 0; k < rows; k++) {
     const cv = -c.hw + 0.2 + 0.45 + k * 0.9;
-    const bed = rect(-c.hl + 0.25, cv - 0.25, c.hl - 0.25, cv + 0.25);
-    if (!bed.every(([a, b]) => inside(c, a, b))) continue;
-    prism(c.mesh, bed, 0.06, range(c, 0.2, 0.35), soil, pick(c, TOWN_COLORS.foliage));
+    const h = range(c, 0.2, 0.35), top = pick(c, TOWN_COLORS.foliage);
+    for (let s = 0; s < segs; s++) {
+      const bed = rect(u0 + s * du, cv - 0.25, u0 + (s + 1) * du, cv + 0.25);
+      if (!bed.every(([a, b]) => inside(c, a, b))) continue;
+      prism(c.mesh, bed, 0.06, h, soil, top);
+    }
     if (k + 1 < rows) aisles.push(cv + 0.45);
   }
   const lanes = Math.min(3, aisles.length);
@@ -24,4 +30,4 @@ function garden(c: Ctx): void {
   }
 }
 
-export const gardenModel: TownModel = { build: garden };
+export const gardenModel: TownModel = { build: garden, seat: "drape" };

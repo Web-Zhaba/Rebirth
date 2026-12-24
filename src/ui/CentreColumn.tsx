@@ -9,7 +9,7 @@ import { LANDMARK_LABELS } from "./semanticModel";
 export function CentreColumn({ view }: { view: View }) {
   return (
     <section class="centre-col" aria-label={LANDMARK_LABELS.summaries}>
-      <FollowCard />
+      <FollowCard view={view} />
       <DaySummary view={view} />
     </section>
   );

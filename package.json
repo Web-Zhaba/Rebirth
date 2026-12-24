@@ -19,6 +19,7 @@
     "@mapbox/vector-tile": "^3.0.0",
     "@preact/signals": "^2.11.3",
     "@vkontakte/vk-bridge": "^3.0.2",
+    "astronomy-engine": "2.1.19",
     "earcut": "^3.2.4",
     "pbf": "^5.1.2",
     "preact": "^11.0.2"

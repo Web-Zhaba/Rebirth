@@ -1,5 +1,5 @@
 import type { JobGroup, Materials, StoreRoom } from "../sim/buildings";
-import type { Stock, ZoneType } from "../sim/types";
+import type { FieldWorkKind, Stock, ZoneType } from "../sim/types";
 import type { WeatherState } from "../sim/weather";
 
 // The contracts between one building's folder (src/buildings/<id>/) and the game. A folder holds:
@@ -15,6 +15,7 @@ import type { WeatherState } from "../sim/weather";
 export interface BuildingRules {
   id: string; // the template id, a save key: never rename without a save migration
   name: string;
+  fireMaterial?: "wood" | "mixed" | "stone"; // override the default inferred from building materials
   zone: ZoneType | "placed"; // the class: res (house), craft (workshop), trade (shop), placed (any other)
   group: JobGroup | null; // job group of a workplace (houses and sites without workers: null)
   lot: { w: number; d: number }; // lot in cells: w along the road, d deep
@@ -25,6 +26,7 @@ export interface BuildingRules {
   materials: Materials; // m3 of logs, m3 of planks, t of stone
 
   // Optional parts: a building without one has none of it.
+  interior?: "dwelling"; // a supported, walkable room behind the exterior door
   job?: string; // what its worker is called in the resident card (default: "works — <name>")
   firstBuilt?: string; // the chronicle's line when the first one is finished
   store?: StoreRoom; // room of a finished store per group of goods (sim/storage.ts), in the units of the stock
@@ -44,6 +46,7 @@ export interface BuildingRules {
   water?: boolean; // a source of water: a lost bucket goes back to one (sim/items.ts)
   openGround?: boolean; // open ground or bound to its surroundings (a garden, a pier, a log yard): never on an old foundation
   outdoors?: boolean; // worked in the open: the workers show on the plot (sim/life.ts), the rest work indoors
+  fieldWork?: FieldWorkKind; // manages world work patches within reach (sim/fieldWork.ts)
   oldKinds?: readonly string[]; // kinds of old buildings (OpenStreetMap) that come back as this one, restored as they were
   manages?: number; // an office of the administration: residents it manages when all its clerks are at work
   seat?: boolean; // the seat of the town's head: once built it opens the government and the orders (sim/government.ts)
@@ -59,6 +62,8 @@ export interface Recipe {
   good: keyof Stock;
   perHour: number; // units per worker-hour (kg, m3, t, pieces)
   pace?: boolean; // a building material: PACE times faster than in history (sim/production.ts)
+  hunting?: boolean; // food arrives only with a successful wildlife outing
+  wildFood?: boolean; // requires wild food in reach of the site
   forest?: boolean; // times the forest share around its site (sampled when placed)
   season?: readonly [number, number, number, number]; // factor of each season, spring .. winter
   ripens?: boolean; // planted trees: nothing until they bear (sim/fields.ts ORCHARD_YEARS), then the year decides

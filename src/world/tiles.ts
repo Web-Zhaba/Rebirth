@@ -31,6 +31,7 @@ export interface Line {
   pts: number[]; // flat [x, y, ...]
 }
 export interface LandTile {
+  known?: true; // absent if the vector tile itself is not available
   extent: number;
   land: Poly[];
   water: Poly[];
@@ -125,6 +126,7 @@ export function getLandTile(x: number, y: number): Promise<LandTile> {
     const out: LandTile = { extent: 4096, land: [], water: [] };
     const vt = await loadVector(NATURE_MAXZOOM, x, y);
     if (!vt) return out;
+    out.known = true;
     const jobs: [string, Poly[], (p: Record<string, unknown>) => boolean][] = [
       ["landcover", out.land, isNatureLandcover],
       ["water", out.water, isNatureWater],

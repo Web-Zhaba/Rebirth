@@ -4,6 +4,8 @@ import { GOOD_INFO, STOCK_KEYS } from "./goods";
 import type { BuildingRules, Recipe } from "../buildings/types";
 import { L } from "../i18n";
 
+export const MIN_DURABILITY = 10; // a building still operates at this percentage
+
 export interface Materials {
   logs: number; // m3
   planks: number; // m3

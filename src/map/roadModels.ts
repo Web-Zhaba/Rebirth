@@ -15,7 +15,7 @@ import { Mesh, PATTERN, prism, rgb, shade, square, type Model, type RGB, type XY
 // - stonebridge: a cobbled deck on arches between piers, with parapets.
 
 const GROUND_Z: Partial<Record<RoadKind, number>> = { path: 0.02, dirt: 0.035, stone: 0.05 }; // apart, so junctions do not flicker
-const GROUND_STEP = 6; // m; ground ribbons get a point this often, so they can follow the relief (groundSeat.ts)
+const GROUND_STEP = 2; // m; ground ribbons get a point this often, so they can follow the relief (groundSeat.ts)
 const JOINT_TURN = 0.35; // rad: bends sharper than this get a round joint
 const FOOT = -0.3; // m: posts, piles and piers start this far down, so on the relief they stand in the ground (groundSeat.ts)
 
@@ -160,7 +160,9 @@ function groundRoad(mesh: Mesh, pts: readonly XY[], kind: RoadKind, joined: { st
     if (pts.length && Number.isFinite(pts[0][0] + pts[0][1]) && !joined.start && !joined.end) disc(mesh, pts[0], hw, z, col, pat, w);
     return;
   }
-  strip(mesh, st, hw, -hw, st.map(() => z), col, pat, w);
+  const zs = st.map(() => z);
+  strip(mesh, st, hw, 0, zs, col, pat, w);
+  strip(mesh, st, 0, -hw, zs, col, pat, w);
   for (let i = 0; i < st.length; i++) {
     const open = (i === 0 && joined.start) || (i === st.length - 1 && joined.end);
     if ((i === 0 || i === st.length - 1) && !open) disc(mesh, st[i].p, hw, z, col, pat, w);

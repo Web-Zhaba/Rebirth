@@ -12,13 +12,19 @@ import { lockReason } from "./tech";
 import { callSettlers, callToloka, chooseHeadCmd, setAdultSchool, setFormCmd, setJobPriority, setPriority, setRations, setSchedule, setStaff, setTermCmd, setTrade, grantSupplies, nameStall } from "./leverCmds";
 import { keepRevealed, recordFinds } from "./excavation";
 import { canPlace, canPlaceOnFoundation, placeOnFoundation, placeBuilding, reconcile } from "./growth";
-import { rebalanceJobs, syncPeople } from "./people";
+import { burningStructures, rebalanceJobs, syncPeople } from "./people";
 import { pruneFieldWork } from "./fields";
+import { dispatchBuckets } from "./bucketCrew";
 import { L } from "../i18n";
 import type { Cmd } from "./protocol";
 import { addRoad, effectiveSpans, finishedRoadsChanged, removeEdge, ROAD_KINDS, spanReason, upgradeRoads } from "./roads";
 import { nextFieldId, regenerateCells, validateField } from "./zones";
-import type { Clearing, Field, RoadGraph, RoadHouses, SimState, Site, ZoneState } from "./types";
+import { step } from "./clock";
+import { pruneFieldPatches } from "./fieldWork";
+import { enterFirstPerson, exitFirstPerson, finishFpSleep, performFpNeed, performFpWork, syncFirstPerson, updateFpMove, useFpDoor } from "./firstPerson";
+import { applyFpTalk } from "./dialogue";
+import { playerWildlife } from "./wildlifeFight";
+import type { Clearing, DialogueTopicId, Field, FpNeedAction, FpWorkTarget, RoadGraph, RoadHouses, SimState, Site, ZoneState } from "./types";
 
 export const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
@@ -31,12 +37,12 @@ export function rezone(z: ZoneState, roads: RoadGraph, fields: Field[]): ZoneSta
 // queue (`roads` marks them), placeStroke the ids of what it laid; `unchanged` says nothing new came of the command
 // (no snapshot, no save).
 export type CmdOutcome =
-  | { ok: true; sim: SimState; roads?: true; roadHouses?: RoadHouses[]; ids?: number[]; unchanged?: true }
+  | { ok: true; sim: SimState; roads?: true; roadHouses?: RoadHouses[]; ids?: number[]; unchanged?: true; detail?: string }
   | { ok: false; reason: string };
 
 // Applies one command of the protocol to the sim state. Session-level commands (setCityIdentity, the admin panel) and
 // the free-finish rule stay in handler.ts; everything a player sends goes through the domain's own rules here.
-export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | undefined): CmdOutcome {
+export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | undefined, firstPersonEnabled = false): CmdOutcome {
   const roads = sim.roads;
   const z = sim.zones;
   let next: RoadGraph = roads;
@@ -89,7 +95,8 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
     const v = validateClearing(cmd.pts, cmd.forest, roads, z.fields, sim.clearings);
     if (!v.ok) return { ok: false, reason: v.reason };
     const c: Clearing = { id: nextClearingId(sim.clearings), pts: v.pts, area: v.area, forest: cmd.forest, labor: v.labor, done: 0 };
-    return { ok: true, sim: { ...sim, clearings: [...sim.clearings, c] } };
+    const clearings = [...sim.clearings, c];
+    return { ok: true, sim: { ...sim, clearings, fieldPatches: pruneFieldPatches({ ...sim, clearings }) } };
   } else if (cmd.type === "removeClearing") {
     const c = sim.clearings.find((x) => x.id === cmd.id);
     if (!c) return { ok: false, reason: L("Вырубка уже убрана", "The clearing is already removed") };
@@ -105,7 +112,8 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
     }
     const ok = canPlace(sim, t, cmd.edge, cmd.side, cmd.i, cmd.site);
     if (!ok.ok) return { ok: false, reason: ok.reason };
-    return { ok: true, sim: placeBuilding(sim, t, cmd.edge, cmd.side, cmd.i, cmd.site) };
+    const placed = placeBuilding(sim, t, cmd.edge, cmd.side, cmd.i, cmd.site);
+    return { ok: true, sim: { ...placed, fieldPatches: pruneFieldPatches(placed) } };
   } else if (cmd.type === "placeOnFoundation") {
     const t = typeof cmd.template === "string" && Object.hasOwn(BUILDINGS, cmd.template) ? BUILDINGS[cmd.template] : null;
     if (!t) return { ok: false, reason: L("Это здание нельзя поставить", "This building can’t be placed") };
@@ -114,20 +122,22 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
     if (typeof cmd.foundationId !== "string") return { ok: false, reason: L("Некорректное место", "Invalid place") };
     const ok = canPlaceOnFoundation(sim, t, cmd.foundationId);
     if (!ok.ok) return { ok: false, reason: ok.reason };
-    return { ok: true, sim: placeOnFoundation(sim, t, cmd.foundationId) };
+    const placed = placeOnFoundation(sim, t, cmd.foundationId);
+    return { ok: true, sim: { ...placed, fieldPatches: pruneFieldPatches(placed) } };
   } else if (cmd.type === "placeStroke") {
     const t = strokeTemplate(cmd.template);
     if (!t) return { ok: false, reason: L("Это здание нельзя поставить", "This building can’t be placed") };
     const locked = lockReason(sim, t.zone) ?? lockReason(sim, t.id);
     if (locked) return { ok: false, reason: locked };
-    if (!validSpans(cmd.spans) || (cmd.drop !== undefined && !validKeys(cmd.drop))) return { ok: false, reason: L("Некорректное место", "Invalid place") };
-    const plan = planStroke(sim, t, cmd.spans, cmd.onlyFoundations === true);
+    if (!validSpans(cmd.spans) || (cmd.drop !== undefined && !validKeys(cmd.drop)) || (cmd.keep !== undefined && !validKeys(cmd.keep))) return { ok: false, reason: L("Некорректное место", "Invalid place") };
+    const plan = planStroke(sim, t, cmd.spans, cmd.onlyFoundations === true, true);
     const drop = new Set(cmd.drop ?? []);
-    const r = applyStroke(sim, plan.items.filter((it) => !drop.has(it.key)));
-    if (r.placed === 0) return { ok: false, reason: plan.skipped[0]?.reason ?? L("Вдоль дороги здесь нет места", "No room along the road here") };
+    const keep = cmd.keep && new Set(cmd.keep);
+    const r = applyStroke(sim, plan.items.filter((it) => (!keep || keep.has(it.key)) && !drop.has(it.key)));
+    if (r.placed === 0) return { ok: false, reason: plan.skipped[0]?.reason ?? plan.rejected?.[0]?.reason ?? L("Вдоль дороги здесь нет места", "No room along the road here") };
     const ids: number[] = [];
     for (let b = sim.nextBuildingId; b < r.sim.nextBuildingId; b++) ids.push(b);
-    return { ok: true, sim: r.sim, ids };
+    return { ok: true, sim: { ...r.sim, fieldPatches: pruneFieldPatches(r.sim) }, ids };
   } else if (cmd.type === "cancelStroke") {
     if (!Array.isArray(cmd.ids) || cmd.ids.length > 10_000 || !cmd.ids.every((x) => Number.isInteger(x))) return { ok: false, reason: L("Некорректные здания", "Invalid buildings") };
     const r = cancelPlans(sim, cmd.ids);
@@ -141,6 +151,21 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
     const r = cmd.type === "digFoundation" ? orderDig(sim, cmd.foundationId) : orderStreetDig(sim, cmd.streetId);
     if (!r.ok) return { ok: false, reason: r.reason };
     return { ok: true, sim: r.sim };
+  } else if (cmd.type === "setFireResponse") {
+    if (typeof cmd.on !== "boolean") return { ok: false, reason: L("Некорректный режим тушения", "Invalid fire response setting") };
+    if ((sim.weather.fireResponse !== false) === cmd.on) return { ok: true, sim, unchanged: true };
+    return { ok: true, sim: dispatchBuckets({ ...sim, weather: { ...sim.weather, fireResponse: cmd.on } }) };
+  } else if (cmd.type === "setFirePriority") {
+    const current = sim.weather.fire;
+    const id = cmd.id;
+    if (!current || (id !== null && (!Number.isInteger(id) || id <= 0 ||
+        (current.structureId !== id && !current.neighbors?.some(p => p.structureId === id))))) {
+      return { ok: false, reason: L("Здание уже не горит", "The building is no longer burning") };
+    }
+    const fire = { ...current };
+    if (id === null) delete fire.priority;
+    else fire.priority = id;
+    return { ok: true, sim: dispatchBuckets({ ...sim, weather: { ...sim.weather, fire } }) };
   } else if (cmd.type === "recordFinds") {
     const r = recordFinds(sim, cmd);
     if (!r.ok) return { ok: false, reason: r.reason };
@@ -178,14 +203,74 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
     const gone = sim.buildings[cmd.id];
     const rest = { ...sim.buildings };
     delete rest[cmd.id];
-    return { ok: true, sim: refreshServices(syncPeople(loseSite({ ...sim, buildings: rest, finds: keepRevealed(sim.finds, gone) }, gone))) };
+    return { ok: true, sim: syncFirstPerson(refreshServices(syncPeople(loseSite({ ...sim, buildings: rest, finds: keepRevealed(sim.finds, gone) }, gone)))) };
   } else {
-    // admin in a production build falls through here: the branch is compiled out of handler.ts
-    return { ok: false, reason: L("Неизвестная команда", "Unknown command") };
+    if (import.meta.env.DEV && firstPersonEnabled) return applyFirstPersonCmd(sim, cmd);
+    return unknownCommand();
   }
   const buildings = reconcile(sim.buildings, next);
   const updated = syncPeople({ ...sim, roads: next, zones, buildings, prod });
-  return { ok: true, sim: refreshServices(finishedRoadsChanged(roads, next) ? rebalanceJobs(updated) : updated), roads: true, roadHouses };
+  const fieldPatches = pruneFieldPatches(updated);
+  return { ok: true, sim: refreshServices(finishedRoadsChanged(roads, next) ? rebalanceJobs({ ...updated, fieldPatches }) : { ...updated, fieldPatches }), roads: true, roadHouses };
+}
+
+const unknownCommand = (): CmdOutcome => ({ ok: false, reason: L("Неизвестная команда", "Unknown command") });
+
+function applyFirstPersonCmd(sim: SimState, cmd: Cmd): CmdOutcome {
+  if (cmd.type === "fpEnter") {
+    const pos = validPointOpt(cmd.pos);
+    if (cmd.pos !== undefined && !pos) return { ok: false, reason: L("Некорректные координаты", "Invalid position") };
+    if (cmd.residentId !== undefined && !Number.isInteger(cmd.residentId)) return { ok: false, reason: L("Некорректный житель", "Invalid resident") };
+    if (cmd.heading !== undefined && !finite(cmd.heading)) return { ok: false, reason: L("Неверное направление", "Invalid heading") };
+    const r = enterFirstPerson(sim, cmd.residentId, pos, cmd.heading);
+    if (!r.ok) return { ok: false, reason: r.reason };
+    return { ok: true, sim: r.sim };
+  } else if (cmd.type === "fpExit") {
+    const pos = validPointOpt(cmd.pos);
+    if (cmd.pos !== undefined && !pos) return { ok: false, reason: L("Некорректные координаты", "Invalid position") };
+    if (cmd.heading !== undefined && !finite(cmd.heading)) return { ok: false, reason: L("Некорректное направление", "Invalid heading") };
+    return { ok: true, sim: exitFirstPerson(sim, pos, cmd.heading) };
+  } else if (cmd.type === "fpMove") {
+    if (!finite(cmd.x) || !finite(cmd.y) || !finite(cmd.heading) || !finite(cmd.dist) || typeof cmd.sprint !== "boolean") {
+      return { ok: false, reason: L("Некорректное перемещение", "Invalid movement") };
+    }
+    return { ok: true, sim: updateFpMove(sim, cmd.x, cmd.y, cmd.heading, cmd.dist, cmd.sprint) };
+  } else if (cmd.type === "fpDoor") {
+    if (!Number.isInteger(cmd.id)) return { ok: false, reason: L("Неверная дверь", "Invalid door") };
+    return useFpDoor(sim, cmd.id);
+  } else if (cmd.type === "fpWork") {
+    if (!validWorkTarget(cmd.target) || !finite(cmd.quality)) return { ok: false, reason: L("Некорректная цель работы", "Invalid work target") };
+    const r = performFpWork(sim, cmd.target, cmd.quality);
+    if (!r.ok) return { ok: false, reason: r.reason };
+    return { ok: true, sim: r.sim, detail: r.detail };
+  } else if (cmd.type === "fpNeed") {
+    if (!validNeedAction(cmd.action)) return { ok: false, reason: L("Некорректное действие", "Invalid action") };
+    const r = performFpNeed(sim, cmd.action);
+    if (!r.ok) return { ok: false, reason: r.reason };
+    if (r.sleepTicks && r.sleepTicks > 0) {
+      let cur = r.sim;
+      for (let i = 0; i < r.sleepTicks; i++) {
+        cur = step(cur, true);
+        if (cmd.action.buildingId && burningStructures(cur.weather.fire)?.has(cmd.action.buildingId)) {
+          return { ok: true, sim: cur, detail: L("Пожар! Пора покинуть дом.", "Fire! Leave the house.") };
+        }
+      }
+      const slept = finishFpSleep(cur, cmd.action.buildingId);
+      return { ok: true, sim: slept.sim, detail: slept.detail };
+    }
+    return { ok: true, sim: r.sim, detail: r.detail };
+  } else if (cmd.type === "fpWildlife") {
+    if (!Number.isInteger(cmd.animalId) || !["attack", "collect"].includes(cmd.action))
+      return { ok: false, reason: L("Неверное действие", "Invalid wildlife action") };
+    return playerWildlife(sim, cmd.animalId, cmd.action);
+  } else if (cmd.type === "fpTalk") {
+    if (!Number.isInteger(cmd.targetId) || !TOPIC_IDS.has(cmd.topic)) return { ok: false, reason: L("Некорректный разговор", "Invalid dialogue") };
+    const r = applyFpTalk(sim, cmd.targetId, cmd.topic, cmd.acceptFavor === true);
+    if (!r.ok) return { ok: false, reason: r.reason };
+    return { ok: true, sim: r.sim, detail: r.detail };
+  } else {
+    return unknownCommand();
+  }
 }
 
 const MAX_SPANS = 256;
@@ -198,6 +283,34 @@ const validKeys = (v: unknown): v is string[] => Array.isArray(v) && v.length <=
 
 const validSite = (v: unknown): v is Site =>
   typeof v === "object" && v !== null && ["forest", "water", "rock"].every((k) => finite((v as Record<string, unknown>)[k]) && (v as Record<string, number>)[k] >= 0 && (v as Record<string, number>)[k] <= 1);
+
+const validPointOpt = (v: unknown): [number, number] | undefined =>
+  Array.isArray(v) && v.length === 2 && finite(v[0]) && finite(v[1]) && Math.abs(v[0]) < 1e6 && Math.abs(v[1]) < 1e6
+    ? [v[0], v[1]]
+    : undefined;
+
+const TOPIC_IDS = new Set<DialogueTopicId>(["life", "work", "news", "favor", "turnin", "cheer"]);
+
+function validWorkTarget(v: unknown): v is FpWorkTarget {
+  if (typeof v !== "object" || v === null) return false;
+  const o = v as Record<string, unknown>;
+  if (o.kind === "forage") return Number.isInteger(o.patchId);
+  if (o.kind === "brushwood") return finite(o.x) && finite(o.y) && finite(o.hitX) && finite(o.hitY);
+  if (o.kind === "fieldTend") return Number.isInteger(o.patchId);
+  if (o.kind === "fieldExtract") {
+    return Number.isInteger(o.buildingId) && finite(o.x) && finite(o.y) && Math.abs(o.x) < 1e6 && Math.abs(o.y) < 1e6;
+  }
+  if (o.kind === "building" || o.kind === "road" || o.kind === "clearing" || o.kind === "field") return Number.isInteger(o.id);
+  return false;
+}
+
+function validNeedAction(v: unknown): v is FpNeedAction {
+  if (typeof v !== "object" || v === null) return false;
+  const o = v as Record<string, unknown>;
+  if (o.buildingId !== undefined && !Number.isInteger(o.buildingId)) return false;
+  if (o.kind === "socialize") return Number.isInteger(o.buildingId);
+  return o.kind === "eat" || o.kind === "rest" || o.kind === "sleep" || o.kind === "warm";
+}
 
 function validateUpgradeRoad(cmd: Extract<Cmd, { type: "upgradeRoad" }>): string | null {
   const { kind, edges, labor, span } = cmd;

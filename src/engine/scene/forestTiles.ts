@@ -1,3 +1,4 @@
+import type { Plane } from "../camera/frustum";
 import type { CameraView } from "../camera/camera";
 import { enuAt, geodeticToEcef, type Vec3 } from "../geo/ellipsoid";
 import { tileToLngLat } from "../geo/mercator";
@@ -5,8 +6,8 @@ import { tileToLngLat } from "../geo/mercator";
 // Which tiles the GPU tree scatter (scene/forest.ts) runs over this frame and how thinly.
 // Candidates sit on a jittered grid in web-mercator tiles of SCATTER_ZOOM, so a tree keeps its place wherever the camera
 // goes; far tiles run only every 2nd or 4th row and column (nested subsets: thinning drops trees, never moves them) and
-// the shader keeps each candidate with the distance's share, like the old layer's `keepAt`. A budget fixes the reach of
-// full density so the expected count stays under a cap (the old `thinReach`, fed by the cover pages' class shares).
+// the shader compares a fixed cell rank with the density at its distance. The cover pages provide the expected
+// number of trees per tile for the density budget.
 
 export const SCATTER_ZOOM = 15; // ~1.2 km tiles at the equator, ~770 m at 50 deg
 const MIN_VEGETATION_PX = 1.5;
@@ -15,41 +16,54 @@ const MIN_VEGETATION_PX = 1.5;
 export function vegetationReach(view: Pick<CameraView, "viewportH" | "tanHalfY">, height: number, cap: number): number {
   return Math.min(cap, height * 0.5 * view.viewportH / view.tanHalfY / MIN_VEGETATION_PX);
 }
+
 export const MIN_KEEP = 1 / 16;
-export const MAX_STRIDE_LEVEL = 2; // stride 4: a sixteenth of the candidates, the thinnest keep
 
-export const keepAt = (d: number, reach: number): number => Math.min(1, Math.max(MIN_KEEP, reach / d));
-
-// The coarsest stride level (stride 2^level, base keep 4^-level) whose candidates still hold every tree the keep of the
-// tile's nearest point asks for.
-export function strideLevel(dMin: number, reach: number): number {
-  if (!(reach < Infinity) || dMin <= reach) return 0;
-  return Math.max(0, Math.min(MAX_STRIDE_LEVEL, Math.floor(Math.log2(dMin / reach) / 2)));
+// A grazing tile contributes gradually to the density budget. Using the full tile as soon as its
+// bounding sphere touches the frustum makes a small turn change the density of the entire forest.
+export function tileMargin(planes: readonly Plane[], c: Vec3, radius: number): number {
+  let margin = radius;
+  for (const p of planes) {
+    const m = p[0] * c[0] + p[1] * c[1] + p[2] * c[2] + p[3] + radius;
+    if (m <= 0) return 0;
+    margin = Math.min(margin, m);
+  }
+  return margin;
 }
 
-// Reach of full density so that the expected count (`n` at full density per tile, `d` its distance) stays under `max`;
-// tiles nearer than `whole` always keep everything. Infinity when everything fits.
+export function budgetWeight(margin: number, radius: number, far: number, d: number): number {
+  const x = Math.max(0, Math.min(margin, far - d + radius) / radius);
+  return x * x * (3 - 2 * x);
+}
+
+// The near field stays intact even under pressure. Ease out its protection beyond the mesh
+// radius instead of jumping from full density to reach / d. Also used in forestScatter.wgsl.
+export function keepAt(d: number, reach: number, whole = 0): number {
+  if (d <= whole || d <= reach) return 1;
+  const near = whole / d;
+  return Math.max(MIN_KEEP, reach / d, near * near);
+}
+
+// Solve directly for this view. The weighted input changes continuously at tile boundaries,
+// so there is no need to quantize the answer or retain the previous camera's density.
 export function thinReach(tiles: readonly { n: number; d: number }[], max: number, whole: number): number {
-  const total = (reach: number) => tiles.reduce((a, c) => a + (c.d < whole ? c.n : c.n * keepAt(c.d, reach)), 0);
-  if (total(Infinity) <= max) return Infinity;
-  let lo = 1;
-  let hi = Math.max(whole, ...tiles.map((c) => c.d));
-  for (let k = 0; k < 30; k++) {
+  let full = 0;
+  let hi = whole;
+  for (const t of tiles) {
+    full += t.n;
+    hi = Math.max(hi, t.d);
+  }
+  if (full <= max) return Infinity;
+  let lo = 0;
+  // Below 0.2 m precision at the 12 km draw distance.
+  for (let k = 0; k < 16; k++) {
     const mid = (lo + hi) / 2;
-    if (total(mid) > max) hi = mid;
+    let total = 0;
+    for (const t of tiles) total += t.n * keepAt(t.d, mid, whole);
+    if (total > max) hi = mid;
     else lo = mid;
   }
   return lo;
-}
-
-// A reach that moves in steps of REACH_STEP and only when the wanted one leaves a band around it: a slowly turning
-// camera does not make the far trees flicker in and out.
-const REACH_STEP = 1.15;
-export function steadyReach(current: number, want: number): number {
-  const step = (r: number) => REACH_STEP ** Math.floor(Math.log(r) / Math.log(REACH_STEP));
-  if (want < current) return step(want);
-  if (want >= current * REACH_STEP * REACH_STEP) return want === Infinity ? Infinity : step(want) / REACH_STEP;
-  return current;
 }
 
 export interface TileFrame {

@@ -20,6 +20,8 @@ export const rainy = (w: WeatherState) => !w.now.snow && w.now.precip > SIGNS.ra
 export const heavy = (w: WeatherState) => !w.now.snow && w.now.precip > SIGNS.rainHeavy;
 export const stormy = (w: WeatherState) => w.now.wind > SIGNS.storm;
 
+// Wind and blowing dust restrict the same hours. Apply only the larger loss.
+export const dustWork = (w: WeatherState) => w.front?.kind === "dustStorm" ? 1 - 0.8 * w.front.intensity : 1;
 const FIELD_WORK = { heavy: 0.2, light: 0.6, storm: 0.7, hot: 0.8, mud: 0.5 };
 
 // Share of the field work done (farm hours): 0 on frozen or snowy ground.
@@ -30,7 +32,7 @@ export function fieldWork(w: WeatherState): number {
   let f = 1;
   if (heavy(w)) f *= F.heavy;
   else if (rainy(w)) f *= F.light;
-  if (stormy(w)) f *= F.storm;
+  f = Math.min(f, dustWork(w), stormy(w) ? F.storm : 1);
   if (w.now.temp > SIGNS.hot) f *= F.hot;
   if (w.soil > SIGNS.waterlogged) f *= F.mud;
   return f;

@@ -51,6 +51,7 @@ export function FollowCamera({ view }: { view: View }) {
     const onDrag = () => stopFollowing();
 
     const tick = (ts: number) => {
+      if (followed.peek()?.id !== target.id) return;
       raf = requestAnimationFrame(tick);
       if (ts - last < 50) return;
       last = ts;
@@ -60,7 +61,8 @@ export function FollowCamera({ view }: { view: View }) {
       const gm = gameNow();
       const minute = (((gm + START_MINUTE_OF_DAY) % 1440) + 1440) % 1440;
       const info = followInfo.peek();
-      const p = residentPlace(lifeTrips.peek(), displayedRests.peek(), target.id, minute);
+      const liveWalk = view.activeWalk ? view.activeWalk(target.id) : undefined;
+      const p = residentPlace(lifeTrips.peek(), displayedRests.peek(), target.id, minute, liveWalk);
       const at = p.walk?.pos ?? (info ? residentPoint(info, p.place, st.buildings) : null);
       if (!at) return;
       const key = `${at[0].toFixed(1)},${at[1].toFixed(1)}`;

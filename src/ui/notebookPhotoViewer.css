@@ -1,0 +1,45 @@
+.notebook-photo-viewer {
+  position: fixed; inset: 0; width: 100%; height: 100%;
+  max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  background: transparent; color: var(--frame-text);
+  overflow: clip; overscroll-behavior: contain;
+}
+.notebook-photo-viewer[open] { display: grid; place-items: center; }
+.notebook-photo-viewer::backdrop { background: #111713eb; }
+.book-dialog .notebook-photo-viewer .notebook-photo-close {
+  position: absolute; z-index: 1;
+  top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
+  width: 40px; height: 40px; display: grid; place-items: center;
+  background: var(--frame-deep); border: 1px solid var(--frame-line); color: var(--frame-text);
+}
+.book-dialog .notebook-photo-viewer .notebook-photo-close:hover { background: var(--frame-raise); }
+.book-dialog .notebook-photo-viewer :focus-visible { outline: 2px solid var(--frame-warn); }
+.notebook-photo-view { margin: 0; max-width: min(91vw, 1400px); text-align: center; }
+.notebook-photo-view img {
+  display: block; margin: 0 auto; aspect-ratio: var(--photo-aspect); object-fit: contain;
+  width: min(91vw, calc(min(76dvh, 100dvh - 106px) * var(--photo-aspect)), 1400px);
+  box-shadow: var(--shadow-panel);
+}
+.notebook-photo-caption { margin: .55em auto 0; overflow-wrap: anywhere; }
+.book-dialog .notebook-photo-viewer .notebook-photo-heading {
+  margin: 0; font-size: 1em;
+}
+.book-dialog .notebook-photo-viewer .notebook-photo-caption a {
+  color: var(--frame-text); text-decoration-color: var(--frame-dim);
+}
+.book-dialog .notebook-photo-viewer .notebook-photo-caption a:hover {
+  color: var(--frame-warn); text-decoration-color: currentColor;
+}
+.notebook-photo-viewer .heritage-photo-credit { color: var(--frame-dim); font-size: .82em; }
+@media (prefers-reduced-motion: no-preference) {
+  .notebook-photo-viewer::backdrop { animation: notebook-photo-fade 340ms ease-out both; }
+  .notebook-photo-caption { animation: notebook-photo-fade 340ms ease-out both; }
+  .notebook-photo-viewer[data-closing]::backdrop,
+  .notebook-photo-viewer[data-closing] .notebook-photo-caption {
+    animation: notebook-photo-fade 240ms ease-in reverse both;
+  }
+  @keyframes notebook-photo-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}

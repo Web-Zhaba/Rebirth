@@ -26,4 +26,4 @@ function hut(c: Ctx): void {
   revolve(c.mesh, fire[0], fire[1], 0.05, [[0.25, 0], [0, 0.02]], rgb(TOWN_COLORS.ember[0]), 8);
 }
 
-export const hunterModel: TownModel = { build: hut };
+export const hunterModel: TownModel = { build: hut, seat: "terrace" };

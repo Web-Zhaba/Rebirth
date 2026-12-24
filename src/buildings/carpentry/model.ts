@@ -22,4 +22,4 @@ function carpentry(c: Ctx): void {
   logStack(c, inYard(yard, 0.72, 0.5), inYard(yard, 0.97, 0.5), 3, 0.16);
 }
 
-export const carpentryModel: TownModel = { build: carpentry };
+export const carpentryModel: TownModel = { build: carpentry, seat: "terrace" };

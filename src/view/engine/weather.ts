@@ -1,26 +1,32 @@
 import type { ReadonlySignal } from "@preact/signals";
 import type { CameraView } from "../../engine/camera/camera";
 import type { Engine } from "../../engine/engine";
-import { enuAt, geodeticToEcef, WGS84_A, WGS84_B, type Vec3 } from "../../engine/geo/ellipsoid";
+import { madd, sub, dot, enuAt, geodeticToEcef, normalize, WGS84_A, WGS84_B, type Vec3 } from "../../engine/geo/ellipsoid";
 import { Clouds } from "../../engine/sky/clouds";
-import { Precip, PRECIP_MAX } from "../../engine/scene/precip";
+import { Fireflies } from "../../engine/scene/fireflies";
+import { Precip, PRECIP_MAX, RAIN_MAX, type PrecipAnchor } from "../../engine/scene/precip";
 import { requestCube, requestNoise } from "../../map/clouds/cloudData";
-import { cloudOpacity, MIN_OPACITY, needsMarch, PRESETS, targetSize, type MadeMarch } from "../../map/clouds/cloudQuality";
+import { smoothstep, cloudOpacity, MIN_OPACITY, needsMarch, PRESETS, targetSize, type MadeMarch } from "../../map/clouds/cloudQuality";
 import { CLOUD_BASE_M, CLOUD_TOP_M, CUBE_SIZE, FADE_TAU_MS, GLOBE_EXAGGERATION, interval, REBUILD_MIN } from "../../map/clouds/constants";
 import { activeFlashes, FLASH_MAX } from "../../map/clouds/lightning";
 import { cloudQuality, cloudsOn, type CloudSite } from "../../map/clouds/settings";
 import { DRIFT_DEG, driftPhases } from "../../map/clouds/shadowMath";
 import { cubeBlend, dirToTexel, STORM_MAX } from "../../map/clouds/weatherCube";
 import { EXAGGERATION } from "../../engine/terrain/terrain";
-import { precipDensity, precipSlant, precipVisibility, snowOpacity, weatherCoverVisibility, WIND_DIR } from "../../map/weatherMath";
+import { motionOn, motionTime } from "../../map/graphicsSettings";
+import { canopySnow, rainDensity, precipDensity, precipSlant, precipVisibility, weatherCoverVisibility, WIND_DIR } from "../../map/weatherMath";
+import { frontPreview, previewChannels } from "../../map/frontPreview";
 import { weatherMapOn } from "../../map/weatherSettings";
 import { rgb } from "../../map/modelGeometry";
 import { DAY_MIN } from "../../sim/time";
 import { climate, TUNING, yearFrac, type WeatherState } from "../../sim/weather";
-import { frame } from "../../simClient";
+import { frame, speed } from "../../simClient";
 import { MAP_ONLY, PALETTE, TREE_COLORS } from "../../ui/palette";
 import { zoomAtMpp } from "../view";
-import { climateGround, snowAtTemp, townShare, townWeather, wetness, type CubeWeather, type TownWeather, type WeatherOverride } from "./townWeather";
+import { CLIMATE_SNOW_M, SNOW_TOWN_FAR_M, SNOW_TOWN_NEAR_M } from "../../engine/sky/weather";
+import { climateGround, frontLook, snowAtTemp, townShare, townWeather, wetness, type CubeWeather, type TownWeather, type WeatherOverride } from "./townWeather";
+import { boltTop } from "../../engine/scene/bolt";
+import { incidentBolt, incidentFlash } from "./incident";
 
 // The sky and weather of the game on the engine: the weather cube pair and the noise volumes
 // from the cloud worker (map/clouds/cloudData.ts) into the engine's weather textures, the per-frame weather uniform
@@ -30,6 +36,8 @@ import { climateGround, snowAtTemp, townShare, townWeather, wetness, type CubeWe
 
 // Visual speed of the cloud noise drift relative to the sim wind (the old cloud layer's DRIFT_SCALE).
 const DRIFT_SCALE = 0.08;
+const FRONT_DETAIL = { low: 0, medium: 1, high: 2 };
+const GRIT_COUNT = { low: 720, medium: 1500, high: 2400 };
 
 export interface WeatherOptions {
   now: () => number; // interpolated game minutes shared with the sun
@@ -61,9 +69,10 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
   const gpu = engine.weather;
   const clouds = new Clouds(engine.device, engine.target, engine.frameU.layout, () => engine.frameU.bindGroup, gpu.detail);
   const precip = new Precip(engine.device, engine.target, engine.frameU.layout);
+  const fireflies = new Fireflies(engine);
   const override: WeatherOverride = {};
-  const reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const rainColour = srgb(PALETTE.info);
+  const reducedMotion = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+  const rainColour: Vec3 = [0.82, 0.91, 1];
   const flakeColour = srgb(MAP_ONLY.snowSheet);
   let slots: [Slot, Slot] = [emptySlot(), emptySlot()];
   let cubeMix = 0;
@@ -76,6 +85,23 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
   const flashes = new Float32Array(FLASH_MAX * 4);
   let snowOnTrees = 0;
   let rain = 0;
+  let freeAnchor: { origin: Vec3; east: Vec3; north: Vec3; up: Vec3 } | null = null;
+  let urbanBasis: { origin: Vec3; east: Vec3; north: Vec3; up: Vec3; lat: number; lng: number } | null = null;
+  // Anchor directly to the town when it is on screen. Free exploration keeps its own fixed
+  // tangent plane across normal pans; a jump to another region just creates a new local plane.
+  const particleAnchor = (view: CameraView, share: number): PrecipAnchor => {
+    let basis: { origin: Vec3; east: Vec3; north: Vec3; up: Vec3 } | null = share > 0 ? urbanBasis : null;
+    if (!basis) {
+      const { lat, lng } = engine.state;
+      const ground = geodeticToEcef(lat, lng, 0);
+      if (!freeAnchor || Math.hypot(...sub(ground, freeAnchor.origin)) > 12000) {
+        freeAnchor = { origin: ground, ...enuAt(lat, lng) };
+      }
+      basis = freeAnchor;
+    }
+    const eye = sub(view.eye, basis.origin);
+    return { east: basis.east, north: basis.north, up: basis.up, eye: [dot(eye, basis.east), dot(eye, basis.north), dot(eye, basis.up)] };
+  };
   const snowColour = srgb(TREE_COLORS.snow);
   const iceColour = srgb(PALETTE.mapIce);
 
@@ -154,18 +180,16 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
   };
 
   // Falling precipitation blends by distance from town. Snow on the trees follows the same temperature band as the ground.
-  const weatherAtTarget = (tw: TownWeather | null, town: Vec3 | null, townTemp: number | null, mix: number) => {
+  const weatherAtTarget = (tw: TownWeather | null, up: Vec3, k: number, snowTown: number, townTemp: number | null, mix: number) => {
     const s = engine.state;
-    const ground = geodeticToEcef(s.lat, s.lng, 0);
-    const k = !tw ? 0 : town ? townShare(Math.hypot(ground[0] - town[0], ground[1] - town[1], ground[2] - town[2])) : 1;
-    const c = sampleCube(ground.map((x) => x / Math.hypot(...ground)) as Vec3, mix);
+    const c = sampleCube(up, mix);
     const local = c && climateGround(c, s.h / EXAGGERATION, TUNING.precipMax);
-    if (!local) return tw ? { precip: tw.precip, snowing: tw.snowing, treeSnow: Math.min(1, tw.snowpack / 0.05) } : null;
-    if (!tw) return { precip: local.precip, snowing: local.snowing, treeSnow: Math.min(1, local.snow * 2) };
+    if (!local) return tw ? { precip: tw.precip, snowing: tw.snowing, treeSnow: canopySnow(tw.snowpack) } : null;
+    if (!tw) return { precip: local.precip, snowing: local.snowing, treeSnow: canopySnow(local.snow * CLIMATE_SNOW_M) };
     return {
       precip: local.precip + (tw.precip - local.precip) * k,
       snowing: k > 0.5 ? tw.snowing : local.snowing,
-      treeSnow: snowAtTemp(Math.min(1, tw.snowpack / 0.05), Math.min(1, local.snow * 2), local.temp, townTemp),
+      treeSnow: canopySnow(snowAtTemp(tw.snowpack, local.snow * CLIMATE_SNOW_M, local.temp, townTemp, snowTown)),
     };
   };
 
@@ -200,7 +224,9 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
     const clouded = cloudsOn.peek() && !!c?.ready;
     const ph = driftPhases(t / DAY_MIN);
     const weather = o.weather?.peek();
-    const own = townWeather(weather, override);
+    const preview = import.meta.env.DEV ? frontPreview.peek() : null;
+    const channels: WeatherOverride = preview ? previewChannels(preview, now) : override;
+    const own = townWeather(weather, channels);
     const townSite = weather?.site;
     const townTemp = townSite ? climate(townSite.lat, townSite.elev, yearFrac(t, townSite.phase), townSite.biome).mean : null;
     const shown = weatherMapOn.peek();
@@ -210,12 +236,44 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
     let origin: Vec3 | null = null;
     if (tf) {
       const [lng0, lat0] = tf.toLngLat(0, 0);
-      origin = geodeticToEcef(lat0, lng0, 0);
-      const { east, north } = enuAt(lat0, lng0);
-      town = { eye: [view.eye[0] - origin[0], view.eye[1] - origin[1], view.eye[2] - origin[2]] as Vec3, east, north };
-    }
+      if (!urbanBasis || urbanBasis.lat !== lat0 || urbanBasis.lng !== lng0) {
+        urbanBasis = { lat: lat0, lng: lng0, origin: geodeticToEcef(lat0, lng0, 0), ...enuAt(lat0, lng0) };
+      }
+      origin = urbanBasis.origin;
+      town = { eye: sub(view.eye, origin), east: urbanBasis.east, north: urbanBasis.north };
+    } else urbanBasis = null;
     const sunE = engine.light(engine.state).sun;
+    const ground = geodeticToEcef(engine.state.lat, engine.state.lng, 0);
+    const dist = origin ? Math.hypot(ground[0] - origin[0], ground[1] - origin[1], ground[2] - origin[2]) : 0;
+    const share = townShare(dist);
+    const snowTown = 1 - smoothstep(SNOW_TOWN_NEAR_M, SNOW_TOWN_FAR_M, dist);
+    const nearFade = weatherCoverVisibility(zoom);
+    // Once the weather cube is ready, ground snow/climate cover stays visible at every zoom (town to globe).
+    const groundFade = shown ? (c?.ready ? 1 : nearFade) : 0;
+    const moving = !reducedMotion?.matches && motionOn.peek();
+    // A paused clock can land on the crest of a pulse. Don't hold a flash on screen.
+    const flashesOn = moving && (speed.peek() > 0 || channels.flash !== undefined || incidentFlash() > 0);
+    const front = shown ? frontLook(weather, channels, t, share * nearFade, cloudsOn.peek(), flashesOn, incidentFlash()) : null;
+    const up = normalize(ground);
+    const sunHeight = dot(sunE, up);
+    const here = weatherAtTarget(own, up, share, snowTown, townTemp, c?.mix ?? 0);
+    rain = shown && here && !here.snowing ? here.precip : 0;
+    const drops = rainDensity(rain);
+    const localRain = drops * nearFade;
+    const bolt = front?.flash ? incidentBolt() : null;
+    let strike;
+    if (bolt) {
+      // Match the endpoints in boltVs. Subtract the eye before rounding to GPU precision.
+      const { east, north, up } = bolt.axes;
+      const base = madd(sub(bolt.origin, view.eye), up, bolt.height * 0.96);
+      const [x, y, z] = boltTop(bolt.seed);
+      strike = { base, top: madd(madd(madd(base, east, x), north, y), up, z) };
+    }
     gpu.write({
+      strike,
+      rain: cloudsOn.peek() ? localRain : 0,
+      impacts: moving ? localRain : 0,
+      rainWind: localRain ? WIND_DIR : undefined,
       weights: [ph[0].w, ph[1].w],
       ages: [ph[0].tau, ph[1].tau],
       offsets: [ph[0].off, ph[1].off],
@@ -224,37 +282,62 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
       wind: [TUNING.windDeg * DRIFT_SCALE, TUNING.tradeDeg * DRIFT_SCALE, TUNING.layerDays],
       days: t / DAY_MIN,
       shadowDrift: DRIFT_DEG,
-      snow: tw ? snowOpacity(tw.snowpack) / snowOpacity(1) : 0,
+      snow: tw ? tw.snowpack : 0,
       townTemp,
       wet: tw ? wetness(tw.precip, tw.snowing, tw.soil) : 0,
       ice: tw?.ice ?? 0,
       climate: shown && !!c?.ready,
       town,
-      groundFade: weatherCoverVisibility(zoom),
+      groundFade,
       snowColour,
       iceColour,
+      front,
+      frontTime: (front || localRain) && moving ? motionTime() : 0,
+      frontDetail: gpu.noiseReady ? FRONT_DETAIL[quality] : -1,
     });
 
-    const here = weatherAtTarget(own, origin, townTemp, c?.mix ?? 0);
-    snowOnTrees = here?.treeSnow ?? 0;
+    snowOnTrees = shown ? here?.treeSnow ?? 0 : 0;
+
+    const localTemp = weather?.now.temp ?? townTemp ?? -10;
+    const warmth = Math.max(0, Math.min(1, (localTemp - 7) / 9));
+    const twilight = Math.max(0, Math.min(1, (-sunHeight - 0.035) / 0.145));
+    fireflies.visibility = moving && shown && share > 0.5 && (here?.precip ?? 0) < 0.03 &&
+        (snowOnTrees < 0.03) && (front?.dust ?? 0) < 0.04 && (front?.thunder ?? 0) < 0.04
+      ? twilight * warmth * (1 - 0.85 * Math.abs(front?.fog ?? 0))
+      : 0;
 
     // Rain and snow where the camera looks, at town scale.
-    rain = shown && here && !here.snowing ? here.precip : 0;
-    const falling = shown && here && !reducedMotion ? here : null;
-    const density = falling ? precipDensity(falling.precip) : 0;
-    if (falling && density * precipVisibility(zoom) > 0.01) {
-      const slant = precipSlant(own?.wind ?? 2) * (falling.snowing ? 0.5 : 1);
-      const { up } = enuAt(engine.state.lat, engine.state.lng);
-      const daylight = Math.min(1, Math.max(0, (up[0] * sunE[0] + up[1] * sunE[1] + up[2] * sunE[2] + 0.12) / 0.32));
-      const colour = (falling.snowing ? flakeColour : rainColour).map((c) => c * (0.35 + 0.65 * daylight)) as Vec3;
+    const falling = shown && here && moving ? here : null;
+    const density = falling?.snowing ? Math.sqrt(precipDensity(falling.precip)) : drops;
+    const hail = (front?.hail ?? 0) > 0.03;
+    const freezingRain = (front?.freezingRain ?? 0) > 0.03;
+    const grit = moving && front ? front.dust * precipVisibility(zoom) : 0;
+    if (front && grit > 0.02) {
+      const day = Math.min(1, Math.max(0, (sunHeight + 0.12) / 0.32));
+      // Reuse the precipitation draw. Grit travels horizontally and lifts in gusts.
       precip.look = {
-        count: Math.max(1, PRECIP_MAX * density),
-        box: Math.min(1500, Math.max(20, engine.state.distance * 0.8)),
-        snow: falling.snowing,
-        opacity: (falling.snowing ? 0.8 : 0.5) * (0.35 + 0.65 * density) * precipVisibility(zoom),
-        drift: [WIND_DIR[0] * slant, WIND_DIR[1] * slant],
+        count: GRIT_COUNT[quality] * (0.32 + 0.68 * grit),
+        anchor: particleAnchor(view, share), distance: engine.state.distance,
+        snow: false, dust: true,
+        opacity: 0.64 * grit,
+        drift: front.wind,
+        colour: front.tint.map((v) => (v * 0.75 + 0.33) * (0.22 + 0.78 * day)) as Vec3,
+        time: channels.particleTime ?? motionTime(),
+      };
+    } else if (falling && density * precipVisibility(zoom) > 0.01) {
+      const slant = precipSlant(own?.wind ?? 2) * (falling.snowing ? 0.5 : 1);
+      const dir = front?.wind ?? WIND_DIR;
+      const daylight = Math.min(1, Math.max(0, (sunHeight + 0.12) / 0.32));
+      const colour = (hail ? [0.91, 0.96, 1] : freezingRain ? [0.71, 0.85, 1] : falling.snowing ? flakeColour : rainColour).map((c) => c * (0.35 + 0.65 * daylight)) as Vec3;
+      precip.look = {
+        count: (falling.snowing ? PRECIP_MAX : RAIN_MAX) * density,
+        anchor: particleAnchor(view, share), distance: engine.state.distance,
+        snow: falling.snowing && !hail && !freezingRain,
+        hail,
+        opacity: (falling.snowing ? 0.8 * (0.35 + 0.65 * density) : 0.64 + 0.21 * density) * precipVisibility(zoom),
+        drift: [dir[0] * slant, dir[1] * slant],
         colour,
-        time: now / 1000,
+        time: channels.particleTime ?? motionTime(),
       };
     } else precip.look = null;
 
@@ -269,7 +352,7 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
     const preset = PRESETS[quality];
     const sun: Vec3 = [sunE[1], sunE[2], sunE[0]];
     const cam: Vec3 = [view.eye[1] / WGS84_A, view.eye[2] / WGS84_B, view.eye[0] / WGS84_A];
-    const flashCount = strikes(c.storms, cam, sun);
+    const flashCount = moving ? strikes(c.storms, cam, sun) : 0;
     const size = targetSize(engine.canvas.width, engine.canvas.height, preset.scale);
     const key = {
       matrix: [...view.viewProj, ...view.eye],
@@ -299,7 +382,7 @@ export function attachWeather(engine: Engine, o: WeatherOptions): EngineWeather 
   };
 
   // The uniform writer goes first, so the cloud pass it decides is there for the clouds' own update.
-  engine.drawables.push({ update, draw: () => {} }, precip, clouds);
-  if (import.meta.env.DEV) Object.assign(window, { engineWeather: { override, clouds, info: () => ({ slots: slots.map((s) => ({ k: s.k, loaded: s.loaded })), fade, marches: clouds.marches }) } });
+  engine.drawables.push({ update, draw: () => {} }, precip, fireflies, clouds);
+  if (import.meta.env.DEV) Object.assign(window, { engineWeather: { override, clouds, precip, info: () => ({ slots: slots.map((s) => ({ k: s.k, loaded: s.loaded })), fade, marches: clouds.marches }) } });
   return { clouds, precip, override, snowOnTrees: () => snowOnTrees, rain: () => rain };
 }

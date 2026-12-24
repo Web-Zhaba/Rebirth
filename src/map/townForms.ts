@@ -1,5 +1,5 @@
 import { clamp, cornerPosts, DOOR, GATE, offsetRing, PATTERN, prism, shade, type RGB, type RoofShape } from "./modelGeometry";
-import { type Pal, type Ctx, pick, range, edgeBox, body, chimney, porch, roofPalette, splitLot, part, inRect, crate, sack, rebuildPosts } from "./townKit";
+import { type Pal, type Ctx, pick, range, edgeBox, edgeFrame, body, chimney, porch, roofPalette, splitLot, part, inRect, crate, sack, rebuildPosts, PLINTH_H } from "./townKit";
 import { TOWN_COLORS } from "../ui/palette";
 
 // The forms several buildings share (src/buildings/<id>/model.ts): the log house (houses, the tavern, the district
@@ -28,10 +28,11 @@ export function cabin(c: Ctx, look: CabinLook = {}): void {
   const rise = clamp(wid * range(c, p0, p1), 1.2, 4.5);
   const wall = pick(c, plastered ? TOWN_COLORS.plaster : TOWN_COLORS.logs);
   const pat = plastered ? PATTERN.hall : PATTERN.cabin;
-  const r = body(c, { eaves, roof, rise, overhang: range(c, 0.35, 0.6), wall, roofC: pick(c, roofPalette(c, wid < 6)), pat, doorPat: pat + DOOR, plinth: true });
-  // the logs' ends stand out of the corners as posts
+  const hasPorch = !look.atDoor && c.door >= 0 && eaves >= 2.4 && c.r() < 0.45 && edgeFrame(c.uv, c.door).len >= 3;
+  const r = body(c, { eaves, roof, rise, overhang: range(c, 0.35, 0.6), wall, roofC: pick(c, roofPalette(c, wid < 6)), pat, doorPat: pat + DOOR, plinth: true, noStep: hasPorch });
+  // the logs' ends stand out of the corners as posts resting on the stone plinth
   const corners = plastered ? null : offsetRing(c.uv, 0.13);
-  if (corners) cornerPosts(c.mesh, corners, eaves - 0.4, shade(c.tint ?? wall, 0.8), 0.3);
+  if (corners) cornerPosts(c.mesh, corners, eaves - 0.4, shade(c.tint ?? wall, 0.8), 0.3, PLINTH_H);
   const brick = pick(c, TOWN_COLORS.stone);
   const fu = range(c, -0.3, 0.3) * c.hl, fv = (c.r() < 0.5 ? 0.2 : -0.2) * c.hw;
   if (look.twoChimneys) {
@@ -40,7 +41,7 @@ export function cabin(c: Ctx, look: CabinLook = {}): void {
   } else if (c.r() < 0.85) chimney(c, r, eaves, eaves + rise + 0.5, fu, fv, 0.6, brick);
   const wood = pick(c, TOWN_COLORS.planks);
   if (look.atDoor && c.door >= 0) look.atDoor(c, wood);
-  else if (eaves >= 2.4 && c.r() < 0.45) porch(c, wood);
+  else if (hasPorch) porch(c, wood);
   if (c.opts.upgrading) rebuildPosts(c, c.uv, eaves, wood);
 }
 

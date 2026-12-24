@@ -19,6 +19,27 @@ export interface WorkSpot {
   facing: number; // radians, measured from east towards north
 }
 
+export interface DoorEntry {
+  at: XY;
+  tangent: XY;
+  normal: XY;
+  halfWidth: number;
+  depth: number;
+  topZ: number;
+  v0: number;
+  v1: number;
+  tread: RGB;
+  side: RGB;
+  kind: "step" | "porch" | "cellar";
+}
+
+export interface GroundProp {
+  v0: number;
+  v1: number;
+  at: XY;
+  mode: "rest" | "post";
+}
+
 export interface Model {
   positions: number[]; // x, y, z per vertex
   normals: number[];
@@ -28,6 +49,10 @@ export interface Model {
   lift?: number[]; // per vertex: how far groundSeat.ts raised it onto the relief (the facade keeps the height above that)
   smoke?: [number, number, number][]; // chimney tops (x, y, z in the model's metres, like positions): where the smoke comes out (view/engine/smoke.ts)
   workSpots?: WorkSpot[];
+  plinthColor?: RGB;
+  plinthEarth?: boolean;
+  entries?: DoorEntry[];
+  groundProps?: GroundProp[];
 }
 
 export const MAX_VERTS = 48; // rings with more vertices are simplified
@@ -275,7 +300,7 @@ export type TowerCap = "spire" | "onion" | "merlons";
 // What the shader paints on a face (engine/scene/townMesh.wgsl). A vertex's facade is (s, len, top, pattern): s and len are
 // the position along its wall and the wall's length in metres (windows are centred on the wall), `top` the height in
 // metres windows stay below.
-export const PATTERN = { plain: 0, house: 1, hall: 2, worship: 3, logs: 4, wide: 5, tower: 6, roof: 7, boards: 8, cabin: 9, track: 30, ruts: 31, cobbles: 32, deck: 33, ashlar: 34, junctionRuts: 35, junctionCobbles: 36, junctionPlain: 37 } as const;
+export const PATTERN = { plain: 0, house: 1, hall: 2, worship: 3, logs: 4, wide: 5, tower: 6, roof: 7, boards: 8, cabin: 9, track: 30, ruts: 31, cobbles: 32, deck: 33, ashlar: 34, junctionRuts: 35, junctionCobbles: 36, junctionPlain: 37, masonry: 38, earth: 39 } as const;
 // Road surfaces (30 and up, roadModels.ts) read the facade as (s along the road, offset across it, width, pattern); a
 // negative width marks a joint disc (no ruts). 35..37 are the junction aprons (roadJunctions.ts): the same surfaces
 // without the shoulder line, which an apron carries as a 0..1 band in the s field instead.
@@ -581,8 +606,8 @@ export function buildScaffold(ringIn: readonly XY[], height: number, progress: n
   return mesh.m;
 }
 
-// Square posts at the corners of a ring that really turn, a little inside the walls, from the ground to z1.
-export function cornerPosts(mesh: Mesh, uv: readonly XY[], z1: number, col: RGB, side = 0.24): void {
+// Square posts at the corners of a ring that really turn, a little inside the walls, from z0 to z1.
+export function cornerPosts(mesh: Mesh, uv: readonly XY[], z1: number, col: RGB, side = 0.24, z0 = 0): void {
   const inner = offsetRing(uv, -0.15) ?? uv;
   const n = uv.length;
   for (let i = 0; i < n; i++) {
@@ -591,7 +616,7 @@ export function cornerPosts(mesh: Mesh, uv: readonly XY[], z1: number, col: RGB,
     let turn = Math.abs(a2 - a1);
     if (turn > Math.PI) turn = 2 * Math.PI - turn;
     if (turn < 0.4) continue;
-    prism(mesh, square(inner[i][0], inner[i][1], side), 0, z1, col, col);
+    prism(mesh, square(inner[i][0], inner[i][1], side), z0, z1, col, col);
   }
 }
 

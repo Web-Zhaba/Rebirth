@@ -108,6 +108,11 @@ export const residentWorkFactor = (r: Resident, mood: number): number => Math.ma
 // Personal walking speed factor (0..1).
 export const residentMoveFactor = (r: Resident): number => needMoveFactor(needsOf(r));
 
+// Damage affects only the households living in this home. The daily mood
+// adjustment gradually approaches the lower target while repairs are pending.
+export const homeDamageMood = (home: Pick<Building, "durability"> | undefined): number =>
+  ((home?.durability ?? 100) - 100) / 5;
+
 // The mood-target term of unmet needs: 0 at full satisfaction, down to -moodWeight at none.
 export const needMoodTerm = (satisfactionValue: number): number => (satisfactionValue >= 100 ? 0 : (NEEDS.moodWeight * (satisfactionValue - 100)) / 100);
 

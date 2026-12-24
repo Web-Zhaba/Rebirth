@@ -4,7 +4,8 @@ import { advanceTo, BASE_TICK, step } from "./clock";
 import { BUILDINGS, startLevel } from "./buildings";
 import { emptyGrowth, seedOf } from "./growth";
 import { applyStroke, planStroke } from "./stroke";
-import { Handler, type Storage } from "./handler";
+import { Handler, type Storage, type TerrainSampler } from "./handler";
+import { makeWildland, WILD_SIDE } from "./wildland";
 import {
   rebalanceJobs,
   ageOf,
@@ -17,6 +18,7 @@ import {
   familyGenitive,
   FEMALE_NAMES,
   immigrationStep,
+  killResident,
   MALE_NAMES,
   peopleStats,
   queryBuilding,
@@ -415,6 +417,43 @@ describe("marriage", () => {
   });
 });
 
+describe("population structural sharing", () => {
+  it("only replaces the hired adult, then keeps a stable roster on repeated hiring", () => {
+    const s = custom(town([building(1, "izba", 100), building(2, "smithy", 400)]), [{ home: 1, people: [{}, { age: 8 }] }]);
+    s.residents[1].idleDays = 3;
+    const before = structuredClone(s);
+    const hired = rebalanceJobs(s);
+    expect(hired.residents[1]).toMatchObject({ job: 2, idleDays: 0 });
+    expect(hired.residents[2]).toBe(s.residents[2]);
+    expect(hired.households).toBe(s.households);
+    expect(rebalanceJobs(hired)).toBe(hired);
+    expect(s).toEqual(before);
+  });
+  it("reassigns the dismissed worker using the updated roster and leaves the original intact", () => {
+    const s = custom(town([building(1, "izba", 100), building(2, "smithy", 400), building(3, "smithy", 600)]),
+      [{ home: 1, people: Array.from({ length: 7 }, () => ({ job: 2 })) }]);
+    const before = structuredClone(s);
+    const next = rebalanceJobs(s);
+    expect(next.residents[7].job).toBe(3);
+    expect(rebalanceJobs(next)).toBe(next);
+    expect(s).toEqual(before);
+  });
+  it("shares unrelated families after a death and an arrival", () => {
+    const s = town([building(1, "izba", 100)]);
+    const before = structuredClone(s);
+    const after = killResident(s, 1);
+    expect(after.residents[1]).toBeUndefined();
+    expect(after.residents[2].spouse).toBeNull();
+    expect(after.households[1].members).not.toContain(1);
+    const arrival = immigrationStep({ ...after, incoming: [{ house: 1, arrive: s.gameMinutes }] }, BASE_TICK);
+    expect(arrival.households[s.nextHouseholdId].home).toBe(1);
+    expect(after.households[s.nextHouseholdId]).toBeUndefined();
+    expect(arrival.households[2]).toBe(s.households[2]);
+    expect(arrival.residents[s.households[2].members[0]]).toBe(s.residents[s.households[2].members[0]]);
+    expect(s).toEqual(before);
+  });
+});
+
 describe("jobs", () => {
   const adults = (n: number, home: number | null = 1): HSpec => ({ home, people: Array(n).fill({}) });
 
@@ -726,7 +765,7 @@ describe("query", () => {
 
 describe("handler: persistence and query channel", () => {
   const city: City = { name: "Череповец", lat: 59.12, lng: 37.9, foundedAt: NOW - 1000 };
-  function setup(initial?: unknown) {
+  function setup(initial?: unknown, sampler?: TerrainSampler) {
     let stored: unknown = initial;
     let puts = 0;
     const storage: Storage = {
@@ -740,7 +779,8 @@ describe("handler: persistence and query channel", () => {
       },
     };
     const out: FromWorker[] = [];
-    const h = new Handler(storage, (m) => out.push(m));
+    const h = new Handler(storage, (m) => out.push(m), sampler, undefined, sampler && (async () => "broadleaf"),
+      sampler && (async () => makeWildland(new Uint8Array(WILD_SIDE ** 2).fill(1))));
     return { h, out, puts: () => puts, get: () => stored as SaveV4 };
   }
 
@@ -765,6 +805,41 @@ describe("handler: persistence and query channel", () => {
     h.tick(NOW + 2500);
     await h.handle({ t: "flush" });
     expect(get().sim.residents[1].job).toBe(2);
+  });
+  it("hires the founders for the first forager when it finishes, without waiting for houses or a new day", async () => {
+    const { h, get, out } = setup(undefined, async () => ({ land: "forest", slope: 0 }));
+    await h.handle({ t: "found", city, now: NOW });
+    await h.idle();
+    await h.handle({ t: "cmd", id: 1, cmd: { type: "addRoad", kind: "dirt", pts: [[0, 0], [80, 0]], snapTol: 1, labor: [0.01] } });
+    await h.handle({ t: "cmd", id: 5, cmd: { type: "startResearch", techId: "foraging" } });
+    let now = NOW;
+    for (let k = 0; k < 60 && !get().sim.progress.techs.includes("foraging"); k++) {
+      h.tick(now += 30_000);
+      await h.handle({ t: "flush" });
+    }
+    await h.idle();
+    expect(get().sim.progress.techs).toContain("foraging");
+    const edge = Number(Object.keys(get().sim.roads.edges)[0]);
+    await h.handle({ t: "cmd", id: 2, cmd: { type: "placeBuilding", template: "forager", edge, side: 1, i: 1, site: { forest: 1, water: 0, rock: 0 } } });
+    expect(out.find(m => m.t === "cmdResult" && m.id === 2)).toMatchObject({ ok: true });
+    const job = Object.values(get().sim.buildings)[0];
+    expect(job.state).toBe("planned");
+    for (let k = 0; k < 120 && get().sim.buildings[job.id]?.state !== "active"; k++) {
+      h.tick(now += 5000);
+      await h.handle({ t: "flush" });
+    }
+    const workers = () => Object.values(get().sim.residents).filter(r => r.job === job.id);
+    expect(get().sim.levers.jobs.food).toBe(2);
+    expect(Object.values(get().sim.households).every(g => g.home === null)).toBe(true);
+    expect(get().sim.buildings[job.id].state).toBe("active");
+    expect(workers()).toHaveLength(BUILDINGS.forager.jobs);
+    expect(workers().every(r => r.commute !== null && r.commute > 0)).toBe(true);
+    expect(out.some(m => m.t === "life" && m.trips.filter(t => t.kind === "walk" && t.purpose === "work").length >= workers().length)).toBe(true);
+
+    await h.handle({ t: "cmd", id: 3, cmd: { type: "setJobPriority", group: "food", priority: 0 } });
+    expect(workers()).toHaveLength(0);
+    await h.handle({ t: "cmd", id: 4, cmd: { type: "setJobPriority", group: "food", priority: 1 } });
+    expect(workers()).toHaveLength(BUILDINGS.forager.jobs);
   });
   it("sends aggregates, not residents, in `loaded`", async () => {
     const { h, out } = setup();

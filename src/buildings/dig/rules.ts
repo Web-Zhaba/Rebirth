@@ -1,6 +1,6 @@
 import { L } from "../../i18n";
 import type { BuildingRules } from "../types";
-import { rainy } from "../../sim/weatherSigns";
+import { dustWork, rainy } from "../../sim/weatherSigns";
 
 // Weather: frozen ground slows the digging, and so does rain.
 const W = { frozen: 0.3, frozenBelow: -5, rain: 0.7 };
@@ -18,7 +18,7 @@ export const dig: BuildingRules = {
   materials: { logs: 2, planks: 0.5, stone: 0 },
   job: L("землекоп — Раскоп", "digger — Dig"),
   firstBuilt: L("Заложен первый раскоп", "The first dig is opened"),
-  weather: (w) => (w.frozen > 0.5 && w.now.temp < W.frozenBelow ? W.frozen : 1) * (rainy(w) ? W.rain : 1),
+  weather: (w) => (w.frozen > 0.5 && w.now.temp < W.frozenBelow ? W.frozen : 1) * Math.min(dustWork(w), rainy(w) ? W.rain : 1),
   openGround: true, // never on an old foundation
   outdoors: true, // worked in the open: the workers show on the plot
 };

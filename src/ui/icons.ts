@@ -48,6 +48,8 @@ import Sun from "~icons/game-icons/sun";
 import SunCloud from "~icons/game-icons/sun-cloud";
 import Raining from "~icons/game-icons/raining";
 import Snowing from "~icons/game-icons/snowing";
+import Sandstorm from "~icons/game-icons/sandstorm";
+import HeavyLightning from "~icons/game-icons/heavy-lightning";
 import LightningStorm from "~icons/game-icons/lightning-storm";
 import WindSlap from "~icons/game-icons/wind-slap";
 import Tornado from "~icons/game-icons/tornado";
@@ -156,6 +158,8 @@ export const ICONS = {
   weatherOvercast: PhCloud,
   weatherRain: Raining,
   weatherDownpour: LightningStorm,
+  weatherDust: Sandstorm,
+  weatherThunder: HeavyLightning,
   weatherSnow: Snowing,
   weatherBlizzard: WindSlap,
   weatherHurricane: Tornado,

@@ -23,4 +23,5 @@ export const fisher: BuildingRules = {
   weather: (w) => (stormy(w) ? W.storm : 1) * (w.ice > SIGNS.iceAbove ? W.ice : 1),
   openGround: true, // never on an old foundation
   outdoors: true, // worked in the open: the workers show on the plot
+  fieldWork: "fishing", // fishes water spots within reach and maintains traps/bait
 };

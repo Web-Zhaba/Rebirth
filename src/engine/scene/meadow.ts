@@ -5,10 +5,11 @@ import { DEM_SIZE, samplePage } from "../bake/terrarium";
 import type { CameraView } from "../camera/camera";
 import { frustumPlanes, sphereInView } from "../camera/frustum";
 import type { Drawable, Engine } from "../engine";
-import { ecefToGeodetic, sub } from "../geo/ellipsoid";
+import { ecefToGeodetic, type Vec3 } from "../geo/ellipsoid";
 import { lngLatToTile, tileWidthMeters } from "../geo/mercator";
 import { createShader } from "../gpu/wgsl";
-import { EXAGGERATION } from "../terrain/terrain";
+import type { Page as HeightPage } from "../terrain/heightPages";
+import { EXAGGERATION, type Terrain } from "../terrain/terrain";
 import type { Forest } from "./forest";
 import { SCATTER_ZOOM, tileFrame, type TileFrame } from "./forestTiles";
 import meadowWgsl from "./meadow.wgsl?raw";
@@ -89,7 +90,7 @@ const candidates = (patch: Patch) => Math.ceil(patch.grid / patch.stride) ** 2;
 
 // Each bilinear piece reaches its extrema at its corners. A patch is narrower than one DEM texel,
 // so include at most one interior grid line per axis. The terrain's coarser bounds can span a whole hillside.
-function patchBounds(cpu: Float32Array, page: Page, x: number, y: number): { min: number; max: number } {
+function patchBounds(cpu: Float32Array, page: Pick<Page, "z" | "x" | "y">, x: number, y: number): { min: number; max: number } {
   const step = 2 ** (page.z - PATCH_ZOOM);
   const samples = (start: number) => {
     const end = start + step;
@@ -107,7 +108,40 @@ function patchBounds(cpu: Float32Array, page: Page, x: number, y: number): { min
   return { min: Math.max(min, 0) * EXAGGERATION, max: Math.max(max, 0) * EXAGGERATION };
 }
 
+interface PatchGeometry {
+  x: number;
+  y: number;
+  tile: TileFrame;
+  version: number;
+  page: number;
+  hasCpu: boolean;
+  mid: number;
+  radius: number;
+}
+
+// A rolling window of z20 patches. Collisions replace only one entry, and no cached
+// geometry holds onto an evicted terrain page or its CPU height samples.
+export class MeadowPatchCache {
+  private readonly slots = new Array<PatchGeometry | undefined>(64 * 64);
+
+  get(x: number, y: number, h: Pick<HeightPage, "key" | "x" | "y" | "z" | "cpu">, terrain: Pick<Terrain, "groundVersion" | "ranges">): PatchGeometry | null {
+    const index = (y & 63) * 64 + (x & 63);
+    const old = this.slots[index];
+    const hit = old?.x === x && old.y === y;
+    const version = terrain.groundVersion;
+    // Neighbour uploads patch the DEM border in place. A CPU copy can also be dropped independently.
+    if (hit && old.version === version && old.page === h.key && old.hasCpu === !!h.cpu) return old;
+    const bounds = h.cpu ? patchBounds(h.cpu, h, x, y) : terrain.ranges.range(PATCH_ZOOM, x, y);
+    if (!bounds) return null;
+    const tile = hit ? old.tile : tileFrame(x, y, PATCH_ZOOM);
+    const mid = (bounds.min + bounds.max) * 0.5;
+    const radius = Math.hypot(tile.radius, (bounds.max - bounds.min) * 0.5) + 2;
+    return this.slots[index] = { x, y, tile, version, page: h.key, hasCpu: !!h.cpu, mid, radius };
+  }
+}
+
 export class Meadow implements Drawable {
+  private readonly nearGeometry = new MeadowPatchCache();
   private biomes: BiomeMap | null = null;
   private mask: Box | null = null;
   private scatterGroup: GPUBindGroup | null = null;
@@ -130,7 +164,7 @@ export class Meadow implements Drawable {
     const { device, target, terrain } = engine;
     this.frame = engine.frameU;
     const module = createShader(device, "meadow grass", meadowWgsl, {
-      MAX_CANDIDATES, GRASS_IDS: GRASS_COVER_MASK, UNMAPPED_ID,
+      MAX_CANDIDATES, GRASS_IDS: GRASS_COVER_MASK, UNMAPPED_ID, WOOD_ID: coverIdOf("wood", ""),
       COARSE_BANDS: COARSE_BANDS.map((distance) => distance.toFixed(1)).join(", "),
       WET_MEADOW_ID: coverIdOf("grass", "wet_meadow"), MSAA: target.sampleCount > 1 ? "true" : "false",
     });
@@ -268,6 +302,7 @@ export class Meadow implements Drawable {
     const span = Math.ceil(reachInTiles);
     const planes = frustumPlanes(view);
     const patches: Patch[] = [];
+    const centre: Vec3 = [0, 0, 0];
     for (let y = Math.max(0, Math.floor(at.y) - span); y <= Math.min(n - 1, Math.floor(at.y) + span); y++) {
       const dy = Math.max(0, Math.abs(y + 0.5 - at.y) - 0.5);
       for (let tx = Math.floor(at.x) - span; tx <= Math.floor(at.x) + span; tx++) {
@@ -278,13 +313,10 @@ export class Meadow implements Drawable {
         if (!h || h.z < 10) continue;
         const c = terrain.drape.best(z, x, y);
         if (!c || c.z < 14) continue;
-        const bounds = h.cpu ? patchBounds(h.cpu, h, x, y) : terrain.ranges.range(z, x, y);
-        if (!bounds) continue;
-        const tile = tileFrame(x, y, z);
-        const centre = sub(tile.centre, view.eye);
-        const mid = (bounds.min + bounds.max) * 0.5;
-        for (let i = 0; i < 3; i++) centre[i] += tile.up[i] * mid;
-        const radius = Math.hypot(tile.radius, (bounds.max - bounds.min) * 0.5) + 2;
+        const geometry = this.nearGeometry.get(x, y, h, terrain);
+        if (!geometry) continue;
+        const { tile, mid, radius } = geometry;
+        for (let i = 0; i < 3; i++) centre[i] = tile.centre[i] - view.eye[i] + tile.up[i] * mid;
         const d = Math.hypot(...centre) - radius;
         if (d >= far || !sphereInView(planes, centre, radius)) continue;
         // Nested grids keep the same roots. meadow.wgsl fades the skipped ranks before these distances.

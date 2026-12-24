@@ -4,18 +4,18 @@ import { dailyServices, refreshServices } from "./coverage";
 import { allocateClearings, clearingsFirst, CREW } from "./buildings";
 import { digDone, keepRevealed } from "./excavation";
 import { advanceBuildings, advanceClearings, releaseSites, reportBuilt } from "./growth";
-import { builderCount, dailyStep, immigrationStep, isWorkplace, productionScales, rebalanceJobs, syncPeople } from "./people";
+import { builderCount, burningStructures, dailyStep, immigrationStep, isWorkplace, productionScales, rebalanceJobs, resettleShelterJobs, syncPeople } from "./people";
 import { EVENING, eveningStep, isEvening } from "./evening";
 import { eraStep, researchStep } from "./research";
 import { completeRestorations } from "./restore";
-import { completeExcavations } from "./digging";
+import { advanceDustOffer, completeExcavations } from "./digging";
 import { recognise } from "./recognition";
 import { restoreStreets } from "./streets";
 import { museumDaily } from "./museum";
 import { buildSpeedMul } from "./tech";
 import { settleLevers } from "./leverCmds";
 import { daySummary } from "./summary";
-import { dailyEconomy, payMaterials, produceStep, reportShortages, say } from "./production";
+import { dailyEconomy, fireCrewHoursByBuilding, payMaterials, produceStep, reportShortages, say } from "./production";
 import { isWorkHour, tolokaActive, workHours, type Levers } from "./levers";
 import { crewEfficiency } from "./needs";
 import { finishedRoadsChanged, spendOnRoads } from "./roads";
@@ -24,13 +24,20 @@ import { adminFactor } from "./governance";
 import { calendar, dayOf, START_MINUTE_OF_DAY } from "./time";
 import type { SimState } from "./types";
 import { weatherStep } from "./weather";
+import { wildlifeStep } from "./hunting";
+import { wildlifeFightStep } from "./wildlifeFight";
+import { planBuckets } from "./bucketCrew";
+import { repairBuildings, weatherBuildings } from "./structureFire";
+import { incidentStep } from "./incidents";
 import { buildFactor } from "./weatherEffects";
+import { stepFirstPerson, syncFirstPerson } from "./firstPerson";
 import { L } from "../i18n";
 
 export { START_MINUTE_OF_DAY };
 
 export const BASE_TICK = 10; // game minutes
 export const LIVE_MS_PER_GAME_MINUTE = 250; // live play at 1x: 1 real second = 4 game minutes
+export const FP_MS_PER_GAME_MINUTE = 1000; // first-person play: 1 real second = 1 game minute
 export const OFFLINE_MS_PER_GAME_MINUTE = 1000; // catch-up: 1 real second = 1 game minute
 export const TICK_MS = BASE_TICK * OFFLINE_MS_PER_GAME_MINUTE; // one tick of a catch-up, real ms
 export const OFFLINE_CAP = 24 * 3600 * 1000; // real ms
@@ -45,6 +52,8 @@ export type Speed = 0 | 1 | 2 | 4;
 export interface Pace {
   speed: Speed;
   offline: boolean;
+  noNightBoost?: boolean;
+  firstPerson?: boolean;
 }
 export const OFFLINE: Pace = { speed: 1, offline: true };
 
@@ -57,7 +66,8 @@ export const isNight = (gameMinutes: number): boolean => {
 export function tickMs(gameMinutes: number, pace: Pace): number {
   if (pace.speed === 0) return Infinity;
   if (pace.offline) return TICK_MS;
-  return (BASE_TICK * LIVE_MS_PER_GAME_MINUTE) / (pace.speed * (isNight(gameMinutes) ? NIGHT_BOOST : 1));
+  if (pace.firstPerson) return BASE_TICK * FP_MS_PER_GAME_MINUTE;
+  return (BASE_TICK * LIVE_MS_PER_GAME_MINUTE) / (pace.speed * (!pace.noNightBoost && isNight(gameMinutes) ? NIGHT_BOOST : 1));
 }
 
 export const tickFraction = (gameMinutes: number, realTime: number, now: number, pace: Pace): number =>
@@ -66,9 +76,9 @@ export const tickFraction = (gameMinutes: number, realTime: number, now: number,
 // The game clock interpolated between snapshots (live play). A snapshot's realTime is when its tick fell due, so the
 // next one can come up to a tick plus a worker poll (and some message latency) later; the clock runs on through that
 // gap and stops only if the worker falls behind further.
-export function clockAt(gameMinutes: number, realTime: number, now: number, speed: Speed): number {
+export function clockAt(gameMinutes: number, realTime: number, now: number, speed: Speed, firstPerson = false): number {
   if (speed === 0) return gameMinutes;
-  const ms = tickMs(gameMinutes, { speed, offline: false });
+  const ms = tickMs(gameMinutes, { speed, offline: false, firstPerson, noNightBoost: firstPerson });
   return gameMinutes + (Math.min(Math.max(0, now - realTime), ms + 2 * POLL_MS) * BASE_TICK) / ms;
 }
 
@@ -93,9 +103,27 @@ function retireDigs(s: SimState): SimState {
   return refreshServices(syncPeople({ ...s, buildings, finds, events }));
 }
 
-export function step(s: SimState): SimState {
+export function step(s: SimState, sleeping = false): SimState {
   const hour = calendar(s.gameMinutes).hour;
   const working = isWorkHour(hour, s.levers);
+  const buckets = s.weather.fire ? planBuckets(s) : [];
+  // The roster is temporary. Keep households, jobs and the population intact
+  // outside this tick's construction, production and evening craft budgets.
+  const roster = s.residents;
+  const unsafe = burningStructures(s.weather.fire);
+  if (unsafe) {
+    let residents = roster;
+    for (const key in s.households) {
+      const h = s.households[key];
+      if (!h.home || !unsafe.has(h.home)) continue;
+      if (residents === roster) residents = { ...roster };
+      for (const id of h.members) delete residents[id];
+    }
+    if (buckets.length && residents === roster) residents = { ...roster };
+    for (const trip of buckets) delete residents[trip.residentId];
+    if (residents !== roster) s = { ...s, residents };
+  }
+  let repairHours = 0;
   let roads = s.roads;
   let buildings = s.buildings;
   let stock = s.stock;
@@ -120,24 +148,42 @@ export function step(s: SimState): SimState {
     const ledger = new Ledger({ ...s, stock: roadStock }); // sites fetch their materials from the nearest stores
     const paid = payMaterials(buildings, roadStock, r.left, crew, s.clearings, first, lever, ledger);
     clearUse = allocateClearings(paid.buildings, s.clearings, r.left, crew, first, lever);
-    buildings = advanceBuildings(paid.buildings, r.left, crew, s.clearings, first, lever);
+    const budget = { left: r.left };
+    buildings = advanceBuildings(paid.buildings, r.left, crew, s.clearings, first, lever, budget);
+    for (const used of clearUse.values()) budget.left -= used;
+    repairHours = budget.left;
     stock = paid.stock;
     stores = ledger.stores;
     events = reportShortages(s.buildings, paid.buildings, roadStock, events, s.gameMinutes);
     events = reportBuilt(s.buildings, buildings, events, s.gameMinutes);
   }
   let cur: SimState = advanceClearings({ ...s, roads, buildings, stock, stores, events }, clearUse);
-  if (working) cur = produceStep(cur, BASE_TICK / 60, productionScales(s));
-  else if (isEvening(hour, s.levers)) cur = eveningStep(cur, BASE_TICK / 60);
+  let response: number | ReadonlyMap<number, number> = 0;
+  if (working) {
+    const scales = productionScales(s);
+    if (cur.weather.fire) response = fireCrewHoursByBuilding(cur, BASE_TICK / 60, scales);
+    cur = produceStep(cur, BASE_TICK / 60, scales);
+  } else if (isEvening(hour, s.levers)) cur = eveningStep(cur, BASE_TICK / 60);
+  if (s.residents !== roster) {
+    cur = { ...cur, residents: roster };
+    s = { ...s, residents: roster };
+  }
+  if (repairHours > 1e-8) cur = repairBuildings(cur, repairHours);
   cur = completeRestorations(completeExcavations(retireDigs(cur)));
-  let next: SimState = researchStep(weatherStep({ ...cur, gameMinutes: s.gameMinutes + BASE_TICK }), BASE_TICK);
+  const sampled = wildlifeStep(wildlifeFightStep(weatherStep({ ...cur, gameMinutes: s.gameMinutes + BASE_TICK }), BASE_TICK));
+  let next = researchStep(advanceDustOffer(cur.weather, incidentStep(sampled, response, buckets)), BASE_TICK);
+  if (import.meta.env.DEV && next.fp?.active) next = stepFirstPerson(next, BASE_TICK, sleeping);
   // New roads and workplaces open jobs immediately, including existing workplaces reached for the first time.
   if (finishedRoadsChanged(s.roads, cur.roads) || (cur.buildings !== s.buildings && Object.values(cur.buildings).some((b) => b.state === "active" && s.buildings[b.id]?.state !== "active" && isWorkplace(b)))) {
     next = refreshServices(rebalanceJobs(next));
   }
   if (calendar(next.gameMinutes).hour === EVENING.to && hour !== EVENING.to) next = { ...next, summary: daySummary(next) }; // a tick crossed 22:00
   const midnight = dayOf(next.gameMinutes) !== dayOf(s.gameMinutes);
-  if (midnight) next = eraStep(museumDaily(restoreStreets(recognise(dailyServices(dailyStep(dailyEconomy(next))))))); // a tick crossed 00:00
+  if (!midnight && next.households !== s.households) next = resettleShelterJobs(next);
+  if (midnight) {
+    next = weatherBuildings(next);
+    next = syncFirstPerson(eraStep(museumDaily(restoreStreets(recognise(dailyServices(dailyStep(dailyEconomy(next))))))));
+  }
   if (midnight || (!next.gov && seatActive(next.buildings))) next = governStep(next); // the town hall opens the government at once
   // whatever moved on the stock alone this tick (roads, trade, arrivals, gifts) is taken into the stores
   return recordChronicle(s, settleStores(settleLevers(immigrationStep(next, BASE_TICK))));

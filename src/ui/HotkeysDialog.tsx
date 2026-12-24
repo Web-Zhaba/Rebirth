@@ -1,6 +1,7 @@
 import { signal } from "@preact/signals";
 import { Dialog } from "./kit";
-import { HOTKEY_SECTIONS } from "./hotkeysModel";
+import { hotkeySections } from "./hotkeysModel";
+import { fpEnabled } from "./firstPersonStore";
 import { L } from "../i18n";
 
 export const hotkeysOpen = signal(false);
@@ -10,7 +11,7 @@ export function HotkeysDialog() {
   return (
     <Dialog title={L("Горячие клавиши", "Keyboard shortcuts")} class="hotkeys-dialog" onClose={() => (hotkeysOpen.value = false)}>
       <div class="hotkeys-body">
-        {HOTKEY_SECTIONS.map((sec) => (
+        {hotkeySections(import.meta.env.DEV && fpEnabled.value).map((sec) => (
           <div key={sec.title} class="hotkeys-sec">
             <h3 class="hotkeys-sec-title">{sec.title}</h3>
             <div class="hotkeys-table">

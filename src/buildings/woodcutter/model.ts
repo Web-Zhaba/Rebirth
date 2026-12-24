@@ -25,4 +25,4 @@ function logYard(c: Ctx): void {
   for (const u of [-L * 0.6, -L * 0.18]) c.workSpot(u, shortV + 0.8, -Math.PI / 2);
 }
 
-export const woodcutterModel: TownModel = { build: logYard };
+export const woodcutterModel: TownModel = { build: logYard, seat: "drape" };

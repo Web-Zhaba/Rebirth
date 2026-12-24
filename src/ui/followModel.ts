@@ -1,5 +1,6 @@
 import { positionAt, whereAt, type Rest, type Trip, type Whereabouts } from "../map/life";
 import { buildingCentre } from "../sim/people";
+import { shelterDoor } from "../sim/shelters";
 import type { Building, ResidentQuery } from "../sim/types";
 import { L } from "../i18n";
 
@@ -18,15 +19,23 @@ export function residentWalk(trips: readonly Trip[], id: number, minuteOfDay: nu
 export interface ResidentPlace {
   walk: { trip: Trip; pos: [number, number] } | null; // on a walk
   place: Whereabouts | null; // off the walks; null without the day's life for them yet
+  builder?: true;
 }
 
 // Where a resident is at a minute of the day, read from the same trips and rests their figure is drawn from.
-export function residentPlace(trips: readonly Trip[], rests: readonly Rest[], id: number, minuteOfDay: number): ResidentPlace {
-  const walk = residentWalk(trips, id, minuteOfDay);
-  if (walk) return { walk, place: null };
+export function residentPlace(
+  trips: readonly Trip[],
+  rests: readonly Rest[],
+  id: number,
+  minuteOfDay: number,
+  liveWalk?: { trip: Trip; pos: [number, number] } | null,
+): ResidentPlace {
+  const walk = liveWalk !== undefined ? liveWalk : residentWalk(trips, id, minuteOfDay);
   const rest = rests.find((r) => r.who === id);
+  const role = rest?.work?.build ? { builder: true as const } : {};
+  if (walk) return { walk, place: null, ...role };
   if (!rest) return { walk: null, place: null };
-  return { walk: null, place: whereAt(rest, trips.filter((t) => t.kind === "walk" && t.who === id), minuteOfDay) };
+  return { walk: null, place: whereAt(rest, trips.filter((t) => t.kind === "walk" && t.who === id), minuteOfDay), ...role };
 }
 
 export interface FollowStatus {
@@ -38,18 +47,28 @@ export interface FollowStatus {
 // What the follow card says: where the resident is (or where they are heading).
 export function followStatus(info: ResidentQuery | null, p: ResidentPlace): FollowStatus {
   if (!info) return { key: "gone", text: L("Больше не в поселении", "No longer in the settlement") };
-  const note = info.role;
+  const note = p.builder ? L("Строитель артели", "Artel builder") : info.role;
   if (p.walk) {
     const purpose = p.walk.trip.purpose;
-    const key = purpose === "work" ? "walk" : purpose === "tavern" ? "tavern" : "home";
-    const text = purpose === "work" ? L("Идёт на работу", "Going to work") : purpose === "tavern" ? L("Идёт на вечерний сбор", "Going to the evening gathering") : L("Идёт домой", "Going home");
+    const key = purpose === "work" ? "walk" : purpose === "tavern" ? "tavern" : purpose === "errand" ? "walk" : "home";
+    const text =
+      purpose === "work"
+        ? p.builder ? L("Идёт на стройку", "Heading to the work site") : L("Идёт на работу", "Going to work")
+        : purpose === "tavern"
+          ? L("Идёт на вечерний сбор", "Going to the evening gathering")
+          : purpose === "errand"
+            ? L("Идёт по делам", "Out on an errand")
+            : L("Идёт домой", "Going home");
     return { key, text, note };
   }
   const where = p.place?.where;
+  if (where === "break") return { key: "site", text: L("Передышка на стройке", "Taking a break at the site"), note };
+  if (where === "sleep") return { key: "home", text: L("Спит", "Sleeping"), note };
   if (where === "site") return { key: "site", text: L("На стройке", "At a building site"), note };
   if (where === "work") return { key: "work", text: L("На работе", "At work"), note };
   if (where === "tavern") return { key: "tavern", text: L("На вечернем сборе", "At the evening gathering"), note };
   if (info.home !== null) return { key: "home", text: L("Дома", "At home"), note };
+  if (info.shelter) return { key: "camp", text: info.shelter.kind === "tent" ? L("У палатки", "At the tent") : L("У шалаша", "At the lean-to"), note };
   return { key: "camp", text: L("В лагере", "In the camp"), note };
 }
 
@@ -62,5 +81,5 @@ export function residentPoint(info: ResidentQuery, place: Whereabouts | null, bu
   if (pts && pts.length > 0) return pts[pts.length - 1];
   const job = place?.where === "work" && info.job !== null ? buildings[info.job] : undefined;
   const home = info.home !== null ? buildings[info.home] : undefined;
-  return job ? buildingCentre(job) : home ? buildingCentre(home) : [0, 0];
+  return job ? buildingCentre(job) : home ? buildingCentre(home) : shelterDoor(info) ?? [0, 0];
 }

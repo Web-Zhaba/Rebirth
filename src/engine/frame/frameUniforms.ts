@@ -9,7 +9,10 @@ import { MAX_CASCADES } from "../shadow/shadowMath";
 import { registerWgsl } from "../gpu/wgsl";
 import { WeatherGpu } from "../sky/weather";
 
-registerWgsl("frame", frameWgsl);
+const LOCAL_LIGHTS = 8; // nearby practical lights, not one per town building in the shaders
+const LAMP_RANGE = 6.5; // metres; match light.wgsl
+
+registerWgsl("frame", frameWgsl.replaceAll("${LOCAL_LIGHTS}", String(LOCAL_LIGHTS)));
 registerWgsl("shadow", shadowWgsl);
 registerWgsl("light", lightWgsl);
 registerWgsl("meadowPattern", meadowPatternWgsl);
@@ -19,7 +22,7 @@ registerWgsl("meadowPattern", meadowPatternWgsl);
 // shadow/shadow.wgsl. A cascade's shadow pass binds `castBindGroup(i)`: its own copy of the Frame, carrying that
 // cascade's matrix and sun, with a stand-in for the maps it draws into.
 
-const FLOATS = 16 + 7 * 4 + 16 * MAX_CASCADES + 4 + 4 + 16 + 4;
+const FLOATS = 16 + 7 * 4 + 16 * MAX_CASCADES + 4 + 4 + 16 + 4 + 4 + (2 + 2 * LOCAL_LIGHTS) * 4;
 const SHADOW_AT = 44;
 
 export interface FrameParams {
@@ -30,6 +33,7 @@ export interface FrameParams {
   time: number;
   highlight: Highlight | null;
   nightLift: number;
+  moon?: { direction: Vec3; fraction: number };
   meadowWind: number;
 }
 
@@ -43,7 +47,14 @@ export interface Highlight {
   opacity: number;
 }
 
+export interface LocalLight {
+  position: Vec3; // ECEF before subtraction in f64
+  facing: Vec3;   // unit ECEF
+  strength: number;
+}
+
 export class FrameUniforms {
+  localLights: readonly LocalLight[] = [];
   readonly layout: GPUBindGroupLayout;
   readonly weather: WeatherGpu;
   private buffer: GPUBuffer;
@@ -112,6 +123,28 @@ export class FrameUniforms {
     this.groupGeneration = generation;
   }
 
+  private writeLocalLights(v: CameraView, at: number): void {
+    const d = this.data;
+    const count = Math.min(this.localLights.length, LOCAL_LIGHTS);
+    d[at + 3] = count;
+    if (!count) return;
+    d.fill(Infinity, at, at + 3);
+    d.fill(-Infinity, at + 4, at + 7);
+    for (let i = 0; i < count; i++) {
+      const lamp = this.localLights[i];
+      const p = at + 8 + 4 * i;
+      const n = p + 4 * LOCAL_LIGHTS;
+      for (let axis = 0; axis < 3; axis++) {
+        const rel = lamp.position[axis] - v.eye[axis];
+        d[p + axis] = rel;
+        d[n + axis] = lamp.facing[axis];
+        d[at + axis] = Math.min(d[at + axis], rel - LAMP_RANGE);
+        d[at + 4 + axis] = Math.max(d[at + 4 + axis], rel + LAMP_RANGE);
+      }
+      d[p + 3] = lamp.strength;
+    }
+  }
+
   // This frame's uniforms, and the copies for the cascades the shadow pass draws (`cast`).
   write(v: CameraView, p: FrameParams, cast: readonly number[] = []): void {
     const d = this.data;
@@ -136,6 +169,9 @@ export class FrameUniforms {
     d[at + 25] = v.eye[0] % 2048;
     d[at + 26] = v.eye[1] % 2048;
     d[at + 27] = v.eye[2] % 2048;
+    const moon = p.moon;
+    d.set(moon ? [...moon.direction, moon.fraction] : [0, 0, 0, 0], at + 28);
+    this.writeLocalLights(v, at + 32);
     this.device.queue.writeBuffer(this.buffer, 0, d);
     // A cascade's copy: its matrix for the casters, and the sun it is drawn for (the impostors turn to face it).
     for (const i of cast) {

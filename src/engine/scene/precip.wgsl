@@ -1,25 +1,26 @@
 #include "frame"
 
-// Rain and snow (scene/precip.ts): particles in a box of air around the eye, positions from the instance index and
-// the time alone, so nothing lives on the CPU. The box is scaled with the camera distance and carried with the eye
-// (like the old 2D overlay over the screen), and the particles are depth-tested against the scene. Rain is a thin
-// streak along its fall, snow a soft flake drifting in the wind.
-
+// Each band repeats a fixed world lattice. Subtract the eye's phase before wrapping, so an existing
+// particle moves by exactly the opposite of any camera translation. The wrap only replaces it at a faded edge.
+// Billboard geometry faces the eye for legibility; it never changes the centre of a particle.
 struct Precip {
-  e: vec4f,     // east, north and up at the camera target
+  e: vec4f,
   n: vec4f,
   u: vec4f,
-  box: vec4f,   // x box edge (m), y time (s), z 1 = snow, w opacity 0..1
-  wind: vec4f,  // xy horizontal drift per metre of fall (east, north)
-  col: vec4f,   // rgb colour (display space)
+  box: vec4f,   // span in metres, time, 0 rain / 1 snow / 2 dust / 3 hail, opacity
+  wind: vec4f,  // direction, integrated drift in periods per m/s of particle speed
+  col: vec4f,
+  eye: vec4f,   // eye xyz within a world period, w band number
+  blend: vec4f, // instance activation fraction during scale transitions
 };
 
 @group(1) @binding(0) var<uniform> precip: Precip;
 
 struct VsOut {
   @builtin(position) pos: vec4f,
-  @location(0) q: vec2f, // across the quad -1..1
+  @location(0) q: vec2f,
   @location(1) a: f32,
+  @location(2) streak: f32,
 };
 
 fn hash3(i: u32) -> vec3f {
@@ -31,60 +32,86 @@ fn hash3(i: u32) -> vec3f {
 
 @vertex
 fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
-  let corners = array(vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(-1.0, 0.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
-  let c = corners[vi];
-  let B = precip.box.x;
-  let t = precip.box.y;
-  let snow = precip.box.z > 0.5;
-  let s = hash3(ii);
-  let s2 = hash3(ii + 7919u);
-  // fall speed in box edges per second: about the old overlay's 0.3..0.6 screen heights a second for rain
-  let speed = select(0.3 + 0.3 * s2.x, (0.3 + 0.3 * s2.x) * 0.22, snow);
-  let fall = fract(s.z + t * speed);           // 0 at the top of the box .. 1 at the bottom
-  let drop = fall * B;                         // metres fallen since the top
-  var x = s.x * B + precip.wind.x * drop;
-  var y = s.y * B + precip.wind.y * drop;
-  if (snow) {
-    let ph = s2.y * 6.2831;
-    x += sin(t * (0.8 + 0.6 * s2.z) + ph) * 0.012 * B;
-    y += cos(t * (0.7 + 0.5 * s2.y) + ph) * 0.012 * B;
-  }
-  // wrap into the box, centred a little ahead of the eye so fewer particles are spent behind it
-  let centre = frame.camF.xyz * (0.3 * B);
-  let lx = (fract(x / B) - 0.5) * B;
-  let ly = (fract(y / B) - 0.5) * B;
-  let lz = (0.5 - fall) * B;
-  let p = centre + precip.e.xyz * lx + precip.n.xyz * ly + precip.u.xyz * lz;
-
-  var w: vec3f;
-  if (snow) {
-    let size = B * (0.001 + 0.0008 * s2.z); // a few pixels at the box's middle distance, like the old 0.8..2.2 px
-    let r = normalize(frame.camR.xyz);
-    let up = normalize(frame.camU.xyz);
-    w = p + (r * c.x + up * (c.y * 2.0 - 1.0)) * size;
+  let quad = array(vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1), vec2f(-1, -1), vec2f(1, 1), vec2f(-1, 1));
+  let q = quad[vi];
+  let span = precip.box.x;
+  let time = precip.box.y;
+  let mode = precip.box.z;
+  let snow = mode == 1.0;
+  let dust = mode == 2.0;
+  let hail = mode == 3.0;
+  let salt = u32(precip.eye.w) * 97397u;
+  let seed = hash3(ii + salt);
+  let style = hash3(ii + salt + 7919u);
+  let ribbon = dust && (ii & 15u) == 0u;
+  let fast = select(10.0, 17.0, hail) + 10.0 * style.x;
+  let slow = 1.15 + 1.7 * style.x;
+  let dustSpeed = (5.0 + 13.0 * style.x) * select(1.0, 0.44, ribbon);
+  let speed = select(select(fast, slow, snow), dustSpeed, dust);
+  var phase = seed + vec3f(precip.wind.zw * speed, 0.0);
+  let gust = time * (0.8 + style.y * 1.6) + style.z * 6.283;
+  if (dust) {
+    phase.z += sin(gust) * select(0.017, 0.034, ribbon);
   } else {
-    let dir = normalize(precip.wind.x * precip.e.xyz + precip.wind.y * precip.n.xyz - precip.u.xyz);
-    let len = B * (0.004 + 0.005 * s2.z); // the old 6..16 px streaks
-    let side = normalize(cross(dir, p)) * (B * 0.00035);
-    w = p - dir * (len * c.y) + side * c.x;
+    phase.z -= time * speed / span;
+    if (snow) { phase += vec3f(sin(gust), cos(gust * 0.84), 0.0) * (0.7 + style.z) / span; }
   }
-  // nothing right at the eye (huge streaks) and a soft edge of the box
+  let local = fract(phase - precip.eye.xyz + 0.5) - 0.5;
+  let p = (precip.e.xyz * local.x + precip.n.xyz * local.y + precip.u.xyz * local.z) * span;
+
   let d = length(p);
-  let edge = max(max(abs(lx), abs(ly)), abs(lz)) / (0.5 * B);
+  let right = normalize(frame.camR.xyz);
+  let up = normalize(frame.camU.xyz);
+  let flow = select(-precip.u.xyz, precip.u.xyz * (0.06 * cos(gust)), dust)
+    + precip.e.xyz * precip.wind.x + precip.n.xyz * precip.wind.y;
+  let along = vec2f(dot(flow, right), dot(flow, up));
+  let extent = length(along);
+  let axis = select(vec2f(0.0, -1.0), along / max(extent, 0.001), extent > 0.001);
+  let side = vec2f(axis.y, -axis.x);
+  // From above, rain becomes oblong bright drops rather than disappearing end-on.
+  let cap = smoothstep(0.05, 0.74, extent);
+  let bead = min(span * (0.00062 + 0.00051 * style.y), d * 0.0048);
+  let streak = min(span * (0.0025 + 0.0040 * style.z), d * 0.013);
+  var uv = axis * q.y * mix(bead, streak, cap) + side * q.x * bead * mix(1.35, 0.77, cap);
+  if (snow || hail) {
+    let radius = min(span * select(0.0012 + 0.00069 * style.z, 0.0010 + 0.00064 * style.z, hail), d * 0.0065);
+    uv = q * radius;
+  }
+  if (dust) {
+    let width = span * select(0.00059, 0.012, ribbon) * (0.58 + 0.8 * style.z);
+    let len = span * select(0.0040, 0.052, ribbon) * (0.55 + 0.75 * style.z);
+    uv = axis * q.y * len + side * q.x * width;
+  }
+
+  let edge = max(max(abs(local.x), abs(local.y)), abs(local.z));
+  let fade = smoothstep(span * 0.045, span * 0.13, d) * (1.0 - smoothstep(0.36, 0.50, edge));
+  // Dim a band during the initial handover so newly visible fields do not flash into view.
+  let soft = smoothstep(0.0, 0.09, precip.blend.x) * select(0.56 + style.y * 0.44, 0.20, ribbon);
   var o: VsOut;
-  o.pos = frame.viewProj * vec4f(w, 1.0);
-  o.q = vec2f(c.x, c.y * 2.0 - 1.0);
-  o.a = precip.box.w * smoothstep(0.06 * B, 0.15 * B, d) * (1.0 - smoothstep(0.75, 1.0, edge)) * (0.6 + 0.4 * s2.x);
+  o.pos = frame.viewProj * vec4f(p + right * uv.x + up * uv.y, 1.0);
+  o.q = vec2f(q.x, -q.y);
+  o.a = precip.box.w * fade * soft;
+  o.streak = cap;
   return o;
 }
 
 @fragment
 fn fs(v: VsOut) -> @location(0) vec4f {
   var a = v.a;
-  if (precip.box.z > 0.5) {
+  if (precip.box.z == 2.0) {
+    let falloff = max(0.0, 1.0 - dot(v.q, v.q));
+    a *= falloff * falloff;
+  } else if (precip.box.z == 3.0) {
+    a *= 1.0 - smoothstep(0.62, 1.0, length(v.q));
+  } else if (precip.box.z == 1.0) {
     a *= 1.0 - smoothstep(0.4, 1.0, length(v.q));
   } else {
-    a *= 1.0 - abs(v.q.x);
+    // A bright leading bead and a soft, tapering wake.
+    let tail = v.q.y * 0.5 + 0.5;
+    let wake = (1.0 - smoothstep(0.05, 1.0, abs(v.q.x) * (1.0 + tail * 0.6)))
+       * (1.0 - smoothstep(0.12, 1.0, tail));
+    let bead = 1.0 - smoothstep(0.12, 1.0, length(v.q));
+    a *= mix(bead, wake, v.streak);
   }
   if (a < 0.003) {
     discard;

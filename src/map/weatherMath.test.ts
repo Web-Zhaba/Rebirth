@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { iceOpacity, overcastOpacity, precipDensity, precipSlant, precipVisibility, snowOpacity, sunAzimuth, weatherCoverVisibility } from "./weatherMath";
+import { rainDensity, iceOpacity, overcastOpacity, precipDensity, precipSlant, precipVisibility, canopySnow, sunAzimuth, weatherCoverVisibility } from "./weatherMath";
 
 const RAD = Math.PI / 180;
 
@@ -9,26 +9,23 @@ const sunAt = (lat: number, lng: number): [number, number, number] => [
   Math.sin(lat * RAD),
 ];
 
-describe("snow cover", () => {
-  it("stays invisible below a dusting and saturates at 0.4 m", () => {
-    expect(snowOpacity(-1)).toBe(0);
-    expect(snowOpacity(0)).toBe(0);
-    expect(snowOpacity(0.009)).toBe(0);
-    expect(snowOpacity(0.01)).toBe(0);
-    expect(snowOpacity(0.4)).toBeCloseTo(0.78, 12);
-    expect(snowOpacity(1)).toBeCloseTo(0.78, 12);
+describe("canopy snow", () => {
+  it("sheds a thin cover before the ground is clear", () => {
+    expect(canopySnow(0)).toBe(0);
+    expect(canopySnow(0.012)).toBe(0);
+    expect(canopySnow(0.035)).toBeGreaterThan(0.5);
+    expect(canopySnow(0.055)).toBe(1);
+    expect(canopySnow(0.4)).toBe(1);
   });
 
-  it("rises smoothly and monotonically between the thresholds", () => {
-    let prev = snowOpacity(0.01);
-    for (let m = 0.02; m <= 0.45; m += 0.01) {
-      const cur = snowOpacity(m);
-      expect(cur).toBeGreaterThanOrEqual(prev);
-      expect(cur).toBeLessThanOrEqual(0.78);
+  it("thins smoothly instead of vanishing when snowfall stops", () => {
+    let prev = canopySnow(0);
+    for (let m = 0.001; m <= 0.06; m += 0.001) {
+      const cur = canopySnow(m);
+      expect(cur - prev).toBeGreaterThanOrEqual(0);
+      expect(cur - prev).toBeLessThan(0.04);
       prev = cur;
     }
-    expect(snowOpacity(0.2)).toBeGreaterThan(0);
-    expect(snowOpacity(0.2)).toBeLessThan(0.78);
   });
 });
 
@@ -145,4 +142,13 @@ describe("sun azimuth", () => {
       }
     }
   });
+});
+
+it("keeps drizzle visible and leaves headroom for heavy rain", () => {
+  expect(rainDensity(0)).toBe(0);
+  expect(rainDensity(0.05)).toBeGreaterThan(0.1);
+  expect(rainDensity(0.25)).toBeGreaterThan(rainDensity(0.05));
+  expect(rainDensity(1)).toBeGreaterThan(0.5);
+  expect(rainDensity(1)).toBeLessThan(0.8);
+  expect(rainDensity(5)).toBe(1);
 });

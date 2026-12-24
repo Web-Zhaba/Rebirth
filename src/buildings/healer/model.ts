@@ -45,4 +45,4 @@ function healer(c: Ctx): void {
   fence(c, yard, street);
 }
 
-export const healerModel: TownModel = { build: healer };
+export const healerModel: TownModel = { build: healer, seat: "terrace" };

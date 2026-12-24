@@ -1,8 +1,10 @@
 import { BUILDINGS, familyCapacity, foodCapacity, homesOf, recipeOf } from "./buildings";
-import { buildFloor, buildingPriority, capacityOf } from "./jobs";
+import { buildFloor, buildingPriority, capacityOf, worksFromCamp } from "./jobs";
 import { isCleared } from "./clearing";
 import { assignFields, bears, expectedKg, FIELD, foodKgHour, idleGumnos, idleOrchards, haOf, HARVEST_END_DAY, idleFarmers, idleWorkers, idleWorkplaces, jobsOf, workOf } from "./fields";
 import { nextRandom } from "./rng";
+import { residentJobCounts } from "./residentJobs";
+import { settleShelters, shelterDoor } from "./shelters";
 import { countServices, covers, SERVICE, SERVICE_IDS, servicesIn } from "./services";
 import { attractionOf, inflowPerDay } from "./attraction";
 import { attractMul, headClerk } from "./government";
@@ -16,7 +18,9 @@ import { foodNeedFactor, mortalityFactor, orchardQuality } from "./weatherEffect
 import type { WeatherState } from "./weather";
 import { CELL_SIZE } from "./zones";
 import { isEn, L } from "../i18n";
-import { buildNet, MAX_COMMUTE, snapToRoad, spotTree, walkMetres, WALK_SPEED, type Spot } from "./walkNet";
+import { MAX_COMMUTE, snapToRoad, spotTree, walkMetres, WALK_SPEED, type Spot } from "./walkNet";
+import { roadNet } from "./roadNetCache";
+import { footRoutes, OFFROAD_SPEED } from "./footRoutes";
 
 export const FOUNDERS = 14;
 export const ADULT_MIN = 16;
@@ -105,6 +109,13 @@ export const isAdultAge = (age: number): boolean => age >= ADULT_MIN && age < AD
 
 export const emptyPeople = (): PeopleState => ({ residents: {}, households: {}, nextPersonId: 1, nextHouseholdId: 1, events: [] });
 
+// Arrivals and isolated deaths only add or remove entries. Existing records stay
+// shared unless the death changes the surviving family or spouse.
+function copyRoster(s: PeopleState, now: number): W {
+  return { residents: { ...s.residents }, households: { ...s.households }, nextPersonId: s.nextPersonId, nextHouseholdId: s.nextHouseholdId, events: s.events.slice(), now };
+}
+
+// The daily rules can change any family and resident, including their membership.
 function cloneW(s: PeopleState, now: number): W {
   const residents: Record<number, Resident> = {};
   for (const r of Object.values(s.residents)) residents[r.id] = { ...r };
@@ -193,23 +204,33 @@ export const isFinishedHouse = (b: Building | undefined): b is Building => !!b &
 export const isWorkplace = (b: Building | undefined): b is Building => !!b && b.zone !== "res" && b.state === "active";
 const houseCap = (b: Building): number => familyCapacity(b);
 
+// A burning house keeps its tenants until structural failure but cannot receive a family.
+export function burningStructures(fire?: WeatherState["fire"]): ReadonlySet<number> | undefined {
+  if (!fire) return;
+  let ids: Set<number> | undefined;
+  if (fire.structureId) ids = new Set([fire.structureId]);
+  if (fire.neighbors) for (const p of fire.neighbors) if (p.structureId) (ids ??= new Set()).add(p.structureId);
+  return ids;
+}
+
 // Free homes of the finished houses: a house id once per family it still has room for (a large house holds several).
-export function vacantHouses(buildings: Record<number, Building>, households: Record<number, Household>): number[] {
+export function vacantHouses(buildings: Record<number, Building>, households: Record<number, Household>, fire?: WeatherState["fire"]): number[] {
+  const unsafe = burningStructures(fire);
   const taken = new Map<number, number>();
   for (const h of Object.values(households)) if (h.home !== null) taken.set(h.home, (taken.get(h.home) ?? 0) + 1);
   const out: number[] = [];
   for (const b of Object.values(buildings)) {
-    if (!isFinishedHouse(b)) continue;
+    if (!isFinishedHouse(b) || unsafe?.has(b.id)) continue;
     for (let k = homesOf(b) - (taken.get(b.id) ?? 0); k > 0; k--) out.push(b.id);
   }
   return out;
 }
 
 // The free homes no family on its way has been promised.
-export function freeHomes(buildings: Record<number, Building>, households: Record<number, Household>, incoming: readonly Pick<Incoming, "house">[]): number[] {
+export function freeHomes(buildings: Record<number, Building>, households: Record<number, Household>, incoming: readonly Pick<Incoming, "house">[], fire?: WeatherState["fire"]): number[] {
   const promised = new Map<number, number>();
   for (const f of incoming) promised.set(f.house, (promised.get(f.house) ?? 0) + 1);
-  return vacantHouses(buildings, households).filter((id) => {
+  return vacantHouses(buildings, households, fire).filter((id) => {
     const n = promised.get(id) ?? 0;
     if (n === 0) return true;
     promised.set(id, n - 1);
@@ -265,26 +286,28 @@ export function countResidents(residents: Record<number, Resident>, now: number)
 export const FORAGE = { day: 1.2, winter: 0.4 };
 export const forageRate = (gameMinutes: number): number => (calendar(gameMinutes).season === 3 ? FORAGE.winter : FORAGE.day);
 
-export function idleResidents(s: ArtelState): Set<number> {
-  const out = new Set<number>();
-  if (constructionWork(s.buildings, s.roads, s.clearings, s.stock)) return out;
+function forEachIdle(s: ArtelState, visit: (r: Resident) => void): void {
+  if (constructionWork(s.buildings, s.roads, s.clearings, s.stock)) return;
   const farmless = idleGumnos(s);
   const orchards = idleOrchards(s);
   for (const r of Object.values(s.residents)) {
     if (!isAdultAge(ageOf(r.born, s.gameMinutes)) || r.inClass) continue;
-    if (r.job === null || farmless.has(r.job) || orchards.has(r.job)) out.add(r.id);
+    if (r.job === null || farmless.has(r.job) || orchards.has(r.job)) visit(r);
   }
+}
+
+export function idleResidents(s: ArtelState): Set<number> {
+  const out = new Set<number>();
+  forEachIdle(s, (r) => out.add(r.id));
   return out;
 }
 
 // A hungry, tired or unhappy adult gathers less: the day's forage is the sum of their strength, not a head count.
 export function forageKg(s: ArtelState): number {
   let hands = 0;
-  for (const id of idleResidents(s)) {
-    const r = s.residents[id];
-    if (!r) continue;
+  forEachIdle(s, (r) => {
     hands += residentWorkFactor(r, s.households?.[r.household]?.mood ?? MOOD_NEUTRAL);
-  }
+  });
   return hands * forageRate(s.gameMinutes);
 }
 
@@ -337,7 +360,7 @@ export function productionScale(s: ArtelState): number {
   return a.employed > 0 ? 1 - a.drafted / a.employed : 1;
 }
 
-export function foodOutlook(s: ArtelState & { households: SimState["households"] } & Partial<Pick<SimState, "weather">>): number {
+export function foodOutlook(s: ArtelState & { households: SimState["households"] } & Partial<Pick<SimState, "weather">>, income?: { forage: number; workers: ReadonlyMap<number, number> }): number {
   const need = foodPerDay(s.residents, s.gameMinutes, s.levers);
   if (need <= 0) return 1;
   const cal = calendar(s.gameMinutes);
@@ -353,8 +376,7 @@ export function foodOutlook(s: ArtelState & { households: SimState["households"]
     else if (w.sowH <= 0) projected += FIELD.yieldKgHa * haOf(f) * crop;
     else projected += Math.max(0, expectedKg(f, w, crop) - w.reaped);
   }
-  const workers = new Map<number, number>();
-  for (const r of Object.values(s.residents)) if (r.job !== null) workers.set(r.job, (workers.get(r.job) ?? 0) + 1);
+  const workers = income?.workers ?? residentJobCounts(s.residents);
   let daily = 0;
   for (const [id, n] of workers) {
     const b = s.buildings[id];
@@ -364,7 +386,7 @@ export function foodOutlook(s: ArtelState & { households: SimState["households"]
       if (bears(b, s.gameMinutes)) projected += n * p.perHour * workLength(s.levers) * DAYS_PER_SEASON * orchardQuality(s.prod.orchard);
     } else daily += n * foodKgHour(b.template, cal.season) * workLength(s.levers);
   }
-  projected += (daily + forageKg(s)) * days;
+  projected += (daily + (income?.forage ?? forageKg(s))) * days;
   return Math.min(1, Math.max(0, (projected / (need * days) - 0.9) / 0.3));
 }
 
@@ -421,11 +443,15 @@ function removePerson(w: W, r: Resident): void {
   delete w.residents[r.id];
 }
 
-export function killResident(s: SimState, id: number): SimState {
+export function killResident(s: SimState, id: number, cause?: { text: string; pos: [number, number] }): SimState {
   const r = s.residents[id];
   if (!r) return s;
-  const w = cloneW(s, s.gameMinutes);
-  say(w, "death", L(`${r.sex === "m" ? "Умер" : "Умерла"} ${fullName(r)}`, `${fullName(r)} died`), homePos(s.buildings[s.households[r.household]?.home ?? -1]));
+  const w = copyRoster(s, s.gameMinutes);
+  const family = w.households[r.household];
+  if (family) w.households[family.id] = { ...family };
+  if (r.spouse !== null && w.residents[r.spouse]) w.residents[r.spouse] = { ...w.residents[r.spouse] };
+  if (cause) say(w, "death", cause.text, cause.pos);
+  else say(w, "death", L(`${r.sex === "m" ? "Умер" : "Умерла"} ${fullName(r)}`, `${fullName(r)} died`), homePos(s.buildings[s.households[r.household]?.home ?? -1]));
   removePerson(w, w.residents[id]);
   return { ...s, residents: w.residents, households: w.households, events: w.events.slice(-MAX_EVENTS) };
 }
@@ -452,7 +478,23 @@ interface JobCand {
   m: number;
 }
 
-function jobsStep(w: W, s: SimState, work: boolean | null): void {
+function jobsStep(w: Pick<W, "residents" | "households" | "now">, s: SimState, work: boolean | null): void {
+  // The daily pass owns its records. A standalone rebalance starts with the
+  // saved roster and only copies the dictionary and records on the first edit.
+  const edit = (r: Resident): Resident => {
+    if (w.residents === s.residents) w.residents = { ...s.residents };
+    if (w.residents[r.id] === s.residents[r.id]) w.residents[r.id] = { ...r };
+    return w.residents[r.id];
+  };
+  const clearJob = (r: Resident) => {
+    if (r.job === null && r.commute === null) return;
+    const next = edit(r);
+    next.job = null;
+    next.commute = null;
+  };
+  const setCommute = (r: Resident, commute: number | null) => {
+    if (r.commute !== commute) edit(r).commute = commute;
+  };
   const { buildings } = s;
   const limit = MAX_COMMUTE * WALK_SPEED;
   const cap = new Map<number, number>();
@@ -468,112 +510,100 @@ function jobsStep(w: W, s: SimState, work: boolean | null): void {
   const workers = new Map<number, number>();
   const lose = (r: Resident) => {
     if (r.job !== null) workers.set(r.job, (workers.get(r.job) ?? 1) - 1);
-    r.job = null;
-    r.commute = null;
+    clearJob(r);
   };
   // The head of the town is a clerk of the town hall whatever their age: kept out of the hiring, their place taken first.
   const clerk = headClerk({ ...s, residents: w.residents });
-  const head = clerk ? w.residents[clerk.id] : undefined;
-  const atSeat = !!(clerk && head && cap.has(clerk.seat));
+  const atSeat = clerk && cap.has(clerk.seat);
   if (atSeat) {
-    head!.job = clerk!.seat;
-    head!.inClass = false;
-    workers.set(clerk!.seat, 1);
+    const r = w.residents[clerk.id];
+    if (r.job !== clerk.seat || r.inClass !== false) {
+      const hired = edit(r);
+      hired.job = clerk.seat;
+      hired.inClass = false;
+    }
+    workers.set(clerk.seat, 1);
   }
-  const pinned = (r: Resident) => atSeat && r === head;
+  const head = clerk ? w.residents[clerk.id] : undefined;
+  const pinned = (r: Resident) => atSeat && r.id === head?.id;
   for (const r of Object.values(w.residents)) {
     if (pinned(r)) continue;
     if (!isAdultAge(ageOf(r.born, w.now)) || r.inClass) {
-      r.job = null;
-      r.commute = null;
+      clearJob(r);
     } else if (r.job !== null) {
       if (cap.has(r.job)) workers.set(r.job, (workers.get(r.job) ?? 0) + 1);
-      else {
-        r.job = null;
-        r.commute = null;
-      }
+      else clearJob(r);
     }
   }
-  const net = buildNet(s.roads);
-  if (net.edges.length === 0 || wps.length === 0) {
+  if (wps.length === 0) {
     for (const r of Object.values(w.residents)) lose(r);
   } else {
-    const spot = new Map<number, Spot | null>();
-    const locate = (key: number, x: number, y: number) => {
-      let l = spot.get(key);
-      if (l === undefined) {
-        l = snapToRoad(net, x, y);
-        spot.set(key, l);
+    const net = roadNet(s.roads);
+    const foot = footRoutes({ ...s, households: w.households });
+    type Place = { door: [number, number]; spot: Spot | null };
+    const spots = new Map<string, Spot | null>();
+    const location = (door: [number, number]): Place => {
+      const key = door.join(":");
+      let spot = spots.get(key);
+      if (spot === undefined) {
+        spot = foot.roadAccess(s.roads, door, snapToRoad(net, ...door));
+        spots.set(key, spot);
       }
-      return l;
+      return { door, spot };
     };
-    const workAt: { id: number; spot: Spot }[] = [];
-    for (const b of wps) {
-      const [x, y] = lotFront(b);
-      const l = locate(b.id, x, y);
-      if (l) workAt.push({ id: b.id, spot: l });
-    }
-    const origin = locate(-1, 0, 0);
-    const groups: { spot: Spot; h: Household; adults: Resident[]; cands: JobCand[]; candMap: Map<number, number> }[] = [];
+    const workAt = wps.map((b) => ({ id: b.id, ...location(lotFront(b)), camp: worksFromCamp(b) }));
+    const origin = location([0, 0]);
+    // Keep ids across rounds so a dismissal or a hire is visible on the next pass.
+    const groups: (Place & { h: Household; camp: boolean; adults: number[]; cands: JobCand[]; candMap: Map<number, number> })[] = [];
     for (const h of Object.values(w.households)) {
-      // pupils in class do no work: they stay out of the hiring; so does the head, who keeps the town hall
-      const all = h.members.map((m) => w.residents[m]);
-      const adults = all.filter((r) => isAdultAge(ageOf(r.born, w.now)) && !r.inClass && !pinned(r));
-      if (adults.length === 0) continue;
-      if (h.home === null) {
-        for (const r of adults) lose(r);
-        continue;
-      }
-      const home = buildings[h.home];
-      let l: Spot | null;
-      if (home) {
-        const [x, y] = lotFront(home);
-        l = locate(-2 - home.id, x, y);
-      } else l = origin;
-      if (l) groups.push({ spot: l, h, adults, cands: [], candMap: new Map() });
-      else for (const r of adults) lose(r);
+      // Pupils and the town head stay out of normal hiring.
+      const adults = h.members.filter((id) => {
+        const r = w.residents[id];
+        return isAdultAge(ageOf(r.born, w.now)) && !r.inClass && !pinned(r);
+      });
+      if (adults.length === 0 && h.id !== head?.household) continue;
+      const home = h.home === null ? undefined : buildings[h.home];
+      const door = isFinishedHouse(home) ? lotFront(home) : shelterDoor(h);
+      groups.push({ ...(door ? location(door) : origin), camp: !door, h, adults, cands: [], candMap: new Map() });
     }
-    groups.sort((p, q) => p.spot.edge.id - q.spot.edge.id || p.spot.t - q.spot.t || p.h.id - q.h.id);
+    groups.sort((p, q) => (p.spot?.edge.id ?? Infinity) - (q.spot?.edge.id ?? Infinity) || (p.spot?.t ?? 0) - (q.spot?.t ?? 0) || p.h.id - q.h.id);
 
-    // Оптимизированный поиск доступных вакансий:
-    // Если рабочих мест меньше, чем семей, строим дерево Дейкстры от рабочих мест!
-    if (workAt.length < groups.length) {
-      for (const wk of workAt) {
-        const tree = spotTree(net, wk.spot, limit);
-        for (const g of groups) {
-          const m = walkMetres(tree, wk.spot, g.spot);
-          if (m <= limit) g.cands.push({ id: wk.id, m });
-        }
+    // Dijkstra from the smaller side; nearby destinations without a road route use the same pathfinder as animations.
+    const treeFor = new Map<Spot, ReturnType<typeof spotTree>>();
+    const distance = (a: Place, b: Place) => {
+      if (a.spot && b.spot) {
+        let tree = treeFor.get(a.spot);
+        if (!tree) { tree = spotTree(net, a.spot, limit); treeFor.set(a.spot, tree); }
+        const road = walkMetres(tree, a.spot, b.spot);
+        if (road <= limit) return road;
       }
-      for (const g of groups) {
-        g.cands.sort((p, q) => p.m - q.m || p.id - q.id);
-        g.candMap = new Map(g.cands.map((c) => [c.id, c.m]));
-      }
-    } else {
-      for (const g of groups) {
-        const tree = spotTree(net, g.spot, limit);
-        for (const wk of workAt) {
-          const m = walkMetres(tree, g.spot, wk.spot);
-          if (m <= limit) g.cands.push({ id: wk.id, m });
-        }
-        g.cands.sort((p, q) => p.m - q.m || p.id - q.id);
-        g.candMap = new Map(g.cands.map((c) => [c.id, c.m]));
-      }
-    }
-
+      const path = foot.between(a.door, b.door, limit * OFFROAD_SPEED);
+      return path ? path.metres / OFFROAD_SPEED : Infinity;
+    };
+    const fromWork = workAt.length < groups.length;
     for (const g of groups) {
-      for (const r of g.adults) {
+      for (const wk of workAt) {
+        if (g.camp && !wk.camp) continue;
+        const m = fromWork ? distance(wk, g) : distance(g, wk);
+        if (m <= limit) g.cands.push({ id: wk.id, m });
+      }
+      g.cands.sort((p, q) => p.m - q.m || p.id - q.id);
+      g.candMap = new Map(g.cands.map((c) => [c.id, c.m]));
+    }
+    for (const g of groups) {
+      for (const id of g.adults) {
+        const r = w.residents[id];
         if (r.job === null) continue;
         const m = g.candMap.get(r.job);
         const t = m === undefined ? Infinity : m / (WALK_SPEED * residentMoveFactor(r));
-        if (t <= MAX_COMMUTE) r.commute = Math.round(t * 10) / 10;
+        if (t <= MAX_COMMUTE) setCommute(r, Math.round(t * 10) / 10);
         else lose(r);
       }
     }
 
     if (head && atSeat) {
       const m = groups.find((g) => g.h.id === head.household)?.candMap.get(head.job!);
-      head.commute = m === undefined ? null : Math.round((m / (WALK_SPEED * residentMoveFactor(head))) * 10) / 10;
+      setCommute(head, m === undefined ? null : Math.round((m / (WALK_SPEED * residentMoveFactor(head))) * 10) / 10);
     }
 
     const staff = new Map<number, Resident[]>();
@@ -591,7 +621,8 @@ function jobsStep(w: W, s: SimState, work: boolean | null): void {
     const round = (): boolean => {
       let moved = false;
       for (const g of groups) {
-        for (const r of g.adults) {
+        for (const id of g.adults) {
+          const r = w.residents[id];
           const had = r.job !== null;
           let best: JobCand | null = null;
           let bp = had ? pri.get(r.job!)! : -1;
@@ -611,8 +642,9 @@ function jobsStep(w: W, s: SimState, work: boolean | null): void {
             moved = true;
           }
           workers.set(best.id, (workers.get(best.id) ?? 0) + 1);
-          r.job = best.id;
-          r.commute = Math.round((best.m / speed) * 10) / 10;
+          const hired = edit(r);
+          hired.job = best.id;
+          hired.commute = Math.round((best.m / speed) * 10) / 10;
         }
       }
       return moved;
@@ -621,18 +653,26 @@ function jobsStep(w: W, s: SimState, work: boolean | null): void {
   }
   for (const r of Object.values(w.residents)) {
     if (!isAdultAge(ageOf(r.born, w.now)) || r.inClass) continue;
-    if (r.job !== null) r.idleDays = 0;
-    else if (work === false) r.idleDays++;
+    if (r.job !== null) {
+      if (r.idleDays !== 0) edit(r).idleDays = 0;
+    } else if (work === false) edit(r).idleDays++;
   }
 }
 
 export function rebalanceJobs(s: SimState): SimState {
-  const w = cloneW(s, s.gameMinutes);
+  s = settleShelters(s);
+  const w = { residents: s.residents, households: s.households, now: s.gameMinutes };
   jobsStep(w, s, null);
-  return { ...s, residents: w.residents, households: w.households };
+  return w.residents === s.residents ? s : { ...s, residents: w.residents };
+}
+
+export function resettleShelterJobs(s: SimState): SimState {
+  const settled = settleShelters(s);
+  return settled === s ? s : rebalanceJobs(settled);
 }
 
 export function dailyStep(s: SimState, opts: RuleOpts = {}): SimState {
+  s = settleShelters(s);
   const w = cloneW(s, s.gameMinutes);
   const { buildings } = s;
   let stock = s.stock;
@@ -690,7 +730,7 @@ export function dailyStep(s: SimState, opts: RuleOpts = {}): SimState {
   }
 
   // homes promised to families on their way stay theirs
-  const freeHouses = () => freeHomes(buildings, w.households, s.incoming);
+  const freeHouses = () => freeHomes(buildings, w.households, s.incoming, s.weather.fire);
 
   if (on("marriage")) {
     const vacant = freeHouses();
@@ -736,6 +776,7 @@ export function dailyStep(s: SimState, opts: RuleOpts = {}): SimState {
       const i = vacant.findIndex((b) => houseCap(buildings[b]) >= h.members.length);
       if (i < 0) continue;
       h.home = vacant.splice(i, 1)[0];
+      delete h.shelter;
       say(w, "movein", L(`Семья ${familyGenitive(h.last)} (${h.members.length} чел.) заселилась в дом`, `The ${h.last} family (${h.members.length} ${h.members.length === 1 ? "person" : "people"}) moved into a house`), homePos(buildings[h.home]));
     }
   }
@@ -763,7 +804,10 @@ export function dailyStep(s: SimState, opts: RuleOpts = {}): SimState {
     for (const r of Object.values(w.residents)) {
       if (!isAdultAge(ageOf(r.born, now))) continue;
       adults++;
-      if (r.job === null && !r.inClass) jobless++;
+      // Jobs opened merely by a temporary shelter are not a draw for newcomers.
+      const h = w.households[r.household];
+      const job = r.job === null ? undefined : s.buildings[r.job];
+      if (!r.inClass && (r.job === null || (h?.shelter && job && !worksFromCamp(job)))) jobless++;
     }
     let moodSum = 0;
     for (const h of Object.values(w.households)) moodSum += h.mood;
@@ -816,11 +860,11 @@ export function immigrationStep(s: SimState, dt: number): SimState {
   let w: W | null = null;
   let stock = s.stock;
   if (incoming.some((f) => f.arrive <= now)) {
-    const wk = (w = cloneW(s, now));
+    const wk = (w = copyRoster(s, now));
     for (const f of incoming) {
       if (f.arrive > now) continue;
-      const free = vacantHouses(s.buildings, wk.households);
-      const house = free.includes(f.house) ? f.house : (freeHomes(s.buildings, wk.households, incoming)[0] ?? null);
+      const free = vacantHouses(s.buildings, wk.households, s.weather.fire);
+      const house = free.includes(f.house) ? f.house : (freeHomes(s.buildings, wk.households, incoming, s.weather.fire)[0] ?? null);
       const room = house === null ? 3 : Math.max(0, houseCap(s.buildings[house]) - 2);
       const kids = Math.floor(rand() * (Math.min(3, room) + 1));
       const h = makeFamily(wk, rand, 18, 45, kids, house);
@@ -832,17 +876,18 @@ export function immigrationStep(s: SimState, dt: number): SimState {
     incoming = incoming.filter((f) => f.arrive > now);
   }
   // a family decides to come at the town's rate (attraction.ts), and takes the first free home
-  const free = freeHomes(s.buildings, w ? w.households : s.households, incoming);
+  const free = freeHomes(s.buildings, w ? w.households : s.households, incoming, s.weather.fire);
   const p = 1 - Math.exp((-inflowPerDay(s.attraction, free.length) * dt) / 1440);
   if (p > 0 && rand() < p) incoming = [...incoming, { house: free[0], arrive: now + ARRIVE_MIN + rand() * ARRIVE_SPAN } satisfies Incoming];
   if (!w && incoming === s.incoming && rng === s.rng) return s;
-  return {
+  const next = {
     ...s,
     rng,
     stock,
     incoming,
     ...(w && { residents: w.residents, households: w.households, nextPersonId: w.nextPersonId, nextHouseholdId: w.nextHouseholdId, events: w.events.slice(-MAX_EVENTS) }),
   };
+  return w ? resettleShelterJobs(next) : next;
 }
 
 export function syncPeople<T extends Pick<SimState, "buildings" | "residents" | "households">>(s: T): T {
@@ -868,7 +913,7 @@ export function syncPeople<T extends Pick<SimState, "buildings" | "residents" | 
 
 // ---------- inspector ----------
 
-function roleOf(s: Pick<SimState, "buildings">, r: Resident, age: number, work: boolean, idle: ReadonlySet<number>): string {
+export function roleOf(s: Pick<SimState, "buildings">, r: Resident, age: number, work: boolean, idle: ReadonlySet<number>): string {
   if (age < ADULT_MIN) return r.inClass ? L("школьник", "pupil") : L("ребёнок", "child");
   if (age >= ADULT_MAX) return r.sex === "m" ? L("старик", "old man") : L("старуха", "old woman");
   if (r.inClass) return L("учится в школе", "studies at school");
@@ -948,6 +993,7 @@ export function queryResident(s: SimState, id: number): ResidentQuery | null {
     sex: r.sex,
     role: roleOf(s, r, age, work, idle),
     home: s.households[r.household]?.home ?? null,
+    ...(s.households[r.household]?.shelter && { shelter: s.households[r.household].shelter }),
     job: r.job,
     commute: r.commute,
     idle: r.job !== null && idle.has(r.job),

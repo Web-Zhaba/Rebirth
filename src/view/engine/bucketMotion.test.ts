@@ -1,0 +1,61 @@
+import { expect, it } from "vitest";
+import type { Rest } from "../../map/life";
+import { BucketMotion } from "./bucketMotion";
+
+it("carries water to the door, returns empty and freezes during pause and dialogue", () => {
+  const motion = new BucketMotion();
+  const who = 12;
+  const rests: Rest[] = [{ who, age: 30, sex: "f", home: null }];
+  const pts: [number, number][] = [[0, 0], [1, 0], [1, 1]];
+  const orders = [{ wellId: 1, residentId: who, structureId: 25, pts, water: 0.1 }];
+  const params = { mode: "fp", mpp: 0.1, gameMinPerSec: 1 } as const;
+  motion.step(orders, rests, 0.5, params);
+  const filling = motion.active.get(who)!;
+  expect(filling.at).toEqual([0, 0]);
+  expect(filling.phase).toBe("fill");
+  expect(filling.progress).toBeCloseTo(0.4);
+  motion.step([...orders], rests, 0.2, { ...params, gameMinPerSec: 0 });
+  expect(motion.active.get(who)?.progress).toBeCloseTo(0.4);
+  motion.step(orders, rests, 1.75, params);
+  const a = motion.active.get(who)!;
+  expect(a.trip.carryCargo).toBe("water");
+  expect(a.at[0]).toBe(1);
+  expect(a.at[1]).toBeCloseTo(0.65);
+  motion.step([...orders], rests, 1, { ...params, gameMinPerSec: 0 });
+  expect(motion.active.get(who)?.at).toEqual(a.at);
+  motion.step(orders, rests, 1, { ...params, pausedWho: who });
+  expect(motion.active.get(who)?.at).toEqual(a.at);
+  motion.step(orders, rests, 1, params);
+  const casting = motion.active.get(who)!;
+  expect(casting.at).toEqual([1, 1]);
+  expect(casting.phase).toBe("throw");
+  expect(casting.speedMps).toBe(0);
+  expect(casting.dir).toEqual([0, 1]);
+  motion.step(orders, rests, 1.65, params);
+  const back = motion.active.get(who)!;
+  expect(back.trip.carry).toBeUndefined();
+  expect(back.at[0]).toBeCloseTo(0.7);
+  expect(back.dir[0]).toBe(-1);
+  motion.step(undefined, rests, 1, params);
+  expect(motion.active.size).toBe(0);
+});
+
+it("stages the first two adults at the well rim and short of the house entrance", () => {
+  const motion = new BucketMotion();
+  const rests: Rest[] = [1, 2].map(who => ({ who, age: 35, sex: "m", home: null }));
+  const pts: [number, number][] = [[0, 1], [0, 0], [12, 0], [12, 3]];
+  const orders = rests.map(r => ({ wellId: 1, residentId: r.who, structureId: 2, pts, water: 0.1 }));
+  const buildings = { 1: { lot: { cx: 0, cy: 6 }, footprint: [[-1, 4], [1, 4], [1, 6], [-1, 6]] }, 2: { lot: { cx: 12, cy: 7 } } };
+  motion.step(orders, rests, 0, { mode: "map", mpp: 0.1, gameMinPerSec: 4 },
+    buildings as unknown as Record<number, import("../../sim/types").Building>);
+  const fill = motion.active.get(1)!;
+  const cast = motion.active.get(2)!;
+  expect(fill.phase).toBe("fill");
+  expect(fill.at[1]).toBeCloseTo(4.04);
+  expect(cast.phase).toBe("throw");
+  expect(cast.at[0]).toBeCloseTo(10.78);
+  expect(cast.at[1]).toBeCloseTo(1.35);
+  expect(fill.dir).toEqual([0, 1]);
+  expect(cast.dir).toEqual([0, 1]);
+  expect(pts).toEqual([[0, 1], [0, 0], [12, 0], [12, 3]]);
+});

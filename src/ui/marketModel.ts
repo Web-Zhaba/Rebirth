@@ -1,5 +1,5 @@
 import { MAX_TRADE_SLOTS, TECHS, tradeLimits, tradeSlots, type TechDef } from "../sim/tech";
-import { TRADE, type TradeOrder, type TradeSwap } from "../sim/trade";
+import { TRADE, tradePair, type TradeOrder, type TradeSwap } from "../sim/trade";
 import type { ProgressState } from "../sim/types";
 import { L } from "../i18n";
 
@@ -25,8 +25,6 @@ export interface MarketView {
   used: number; // share of it the orders used yesterday, 0..1
 }
 
-const pair = (o: { give: string; get: string }) => `${o.give}>${o.get}`;
-
 export function marketView(p: Pick<ProgressState, "techs" | "research"> | undefined, orders: readonly TradeOrder[], swaps: readonly TradeSwap[] | undefined, traders: number): MarketView {
   const slots = tradeSlots(p);
   const volume = TRADE.perWorker * Math.max(0, traders);
@@ -37,8 +35,8 @@ export function marketView(p: Pick<ProgressState, "techs" | "research"> | undefi
   let used = 0;
   for (let i = 0; i < MAX_TRADE_SLOTS; i++) {
     const order = orders[i] ?? null;
-    const swap = order ? (swaps?.find((w) => pair(w) === pair(order)) ?? null) : null;
-    const points = swap ? swap.gave * TRADE.value[swap.give] : 0;
+    const swap = order ? (swaps?.find((w) => tradePair(w) === tradePair(order)) ?? null) : null;
+    const points = swap ? swap.points ?? swap.gave * TRADE.value[swap.give] : 0;
     used += points;
     const tech = i >= slots ? (shut[i - slots] ?? null) : null;
     stalls.push({

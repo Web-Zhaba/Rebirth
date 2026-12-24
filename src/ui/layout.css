@@ -1,8 +1,8 @@
-﻿/* Layout and access. Loaded after the component stylesheets, so it wins at equal specificity.
+/* Layout and access. Loaded after the component stylesheets, so it wins at equal specificity.
 
    The frame is a set of tar plates on the field: the town plate top-left, the ledger in the middle, the actions
    top-right, the build dock at the foot, the builders' tag bottom-left. The right column belongs to the right slot
-   (inspector, town panel, notebook); the map controls step aside while a sheet is open.
+   (inspector, town panel); the map controls step aside while a sheet is open.
 
    Breakpoints
      >= 1400 px        wide: everything on one line; the right sheet runs down to the foot of the screen.
@@ -53,9 +53,6 @@
   z-index: var(--z-slot);
 }
 
-.notebook .notebook-panel {
-  max-height: min(520px, max(160px, calc(100vh - var(--topbar-h) - 140px - var(--bb-reserve))));
-}
 
 .engine-nav {
   top: calc(var(--topbar-h) + var(--sp-2));
@@ -234,7 +231,7 @@ button.link {
     max-height: calc(100vh - var(--topbar-h) - 70px - var(--bb-reserve));
   }
 
-  #ui:has(.rs-panel, .notebook-panel) .centre-col {
+  #ui:has(.rs-panel) .centre-col {
     width: min(380px, calc(100vw - 670px));
   }
 }
@@ -387,8 +384,7 @@ button.link {
   }
 
   /* The right slot as a sheet: above the dock and the tags, under dialogs. */
-  .rs-panel,
-  .notebook .notebook-panel {
+  .rs-panel {
     position: fixed;
     z-index: var(--z-drawer);
     max-height: none;
@@ -621,8 +617,7 @@ button.link {
   }
 
   /* The right slot rises from the foot over the dock: the map stays visible above it. */
-  .rs-panel,
-  .notebook .notebook-panel {
+  .rs-panel {
     top: auto;
     left: 0;
     right: 0;
@@ -646,8 +641,8 @@ button.link {
   }
 
   /* Under an open sheet the tags and the left column would only peek out: they wait until it closes. */
-  #ui:has(.rs-panel, .notebook-panel) :is(.side-col, .builder-tasks),
-  #ui:has(.centre-col > *) :is(.side-col, .rs-panel, .notebook, .notebook-panel) {
+  #ui:has(.rs-panel) :is(.side-col, .builder-tasks),
+  #ui:has(.centre-col > *) :is(.side-col, .rs-panel, .notebook:not(:has(.book-dialog[open]))) {
     visibility: hidden;
   }
 }
@@ -785,8 +780,7 @@ button.link {
   }
 
   /* The right slot as a side sheet from the band down to the foot, over the dock. */
-  .rs-panel,
-  .notebook .notebook-panel {
+  .rs-panel {
     top: calc(var(--topbar-h) + 6px);
     right: 0;
     bottom: 0;
@@ -851,5 +845,20 @@ html.screenshot-mode #ui {
 }
 html.screenshot-mode .engine-nav,
 html.screenshot-mode .engine-markers {
+  display: none;
+}
+
+/* First-person mode: hide city-builder chrome while keeping the FP HUD active. */
+html.fp-mode .topbar,
+html.fp-mode .side-col,
+html.fp-mode .build-bar,
+html.fp-mode .builder-tasks,
+html.fp-mode .cell-panel,
+html.fp-mode .centre-col,
+html.fp-mode .rs-panel,
+html.fp-mode .notebook,
+html.fp-mode .fps,
+html.fp-mode .engine-nav,
+html.fp-mode .engine-markers {
   display: none;
 }

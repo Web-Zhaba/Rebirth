@@ -16,9 +16,8 @@ export const schoolSeats = (s: Pick<SimState, "buildings">): number =>
 // Who is in class today, by resident id. Children 7–14 in a house a school covers come first; when the town sends its
 // grown-ups to school, illiterate adults in covered houses come next. Teachers stay at their post. Taken in id order,
 // up to the seats of the active schools.
-export function classPupils(s: SchoolState): Set<number> {
+export function classPupils(s: SchoolState, seats = schoolSeats(s)): Set<number> {
   const out = new Set<number>();
-  const seats = schoolSeats(s);
   if (seats === 0) return out;
   const inReach = (r: Resident) => {
     const home = s.households[r.household]?.home;

@@ -1,5 +1,5 @@
-import { cylinder, prism, revolve, rgb, shade, type XY } from "../../map/modelGeometry";
-import { type Ctx, pick, rect, beam, type TownModel } from "../../map/townKit";
+import { cylinder, PATTERN, prism, revolve, rgb, shade, type XY } from "../../map/modelGeometry";
+import { type Ctx, pick, rect, beam, groundGrid, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
 
 // The dig's 3D model (map/townKit.ts has the shared parts).
@@ -8,10 +8,11 @@ import { TOWN_COLORS } from "../../ui/palette";
 // bucket and a ladder down into the trench.
 function dig(c: Ctx): void {
   const soil = pick(c, TOWN_COLORS.soil);
-  prism(c.mesh, c.uv, 0, 0.03, shade(soil, 1.15), shade(soil, 1.15));
+  if (c.uv.length === 4) groundGrid(c.mesh, [-c.hl, -c.hw, c.hl, c.hw], 0, 0.03, shade(soil, 1.15), shade(soil, 1.15), PATTERN.earth, 2);
+  else prism(c.mesh, c.uv, 0, 0.03, shade(soil, 1.15), shade(soil, 1.15), PATTERN.earth);
   const tu = c.hl * 0.62, tv = c.hw * 0.55, cu = -c.hl * 0.12;
   const pit = rgb(TOWN_COLORS.pit[0]), wood = pick(c, TOWN_COLORS.planks);
-  prism(c.mesh, rect(cu - tu, -tv, cu + tu, tv), 0.03, 0.05, pit, pit);
+  groundGrid(c.mesh, [cu - tu, -tv, cu + tu, tv], 0.03, 0.05, pit, pit, PATTERN.plain, 2);
   const T = rect(cu - tu, -tv, cu + tu, tv);
   for (let i = 0; i < 4; i++) beam(c, T[i], T[(i + 1) % 4], 0.03, 0.16, 0.22, wood);
   // pegs on the rim and strings across, every metre or so
@@ -49,4 +50,4 @@ function dig(c: Ctx): void {
   c.workSpot(su + 1.75, sv, Math.PI, 0.03);
 }
 
-export const digModel: TownModel = { build: dig };
+export const digModel: TownModel = { build: dig, seat: "drape" };

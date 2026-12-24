@@ -1,0 +1,35 @@
+import { expect, it, vi } from "vitest";
+import { buildView, clampState, defaultCamera } from "../../engine/camera/camera";
+import { enuAt, geodeticToEcef, dot } from "../../engine/geo/ellipsoid";
+import { createResidentCamera } from "./residentCamera";
+
+it("rotates about a moving eye, switches residents and restores the map on loss", () => {
+  const state = defaultCamera();
+  const original = { ...state };
+  const eye = { lat: 54, lng: 18, h: 31.4, heading: 90 };
+  const life = { residentEye: (id: number) => id < 2 ? eye : null, hideResident: vi.fn() };
+  const camera = createResidentCamera(state, life, { jumpTo: vi.fn() });
+  expect(camera.enter(2)).toBe(false);
+  expect(state).toEqual(original);
+  expect(camera.enter(0)).toBe(true);
+  const view = () => buildView(state, 1280, 720, () => 30);
+  clampState(state);
+  expect(view().eye).toEqual(geodeticToEcef(54, 18, 31.4));
+  expect(dot(view().forward, enuAt(54, 18).east)).toBeCloseTo(1);
+  eye.lng += 0.01;
+  camera.look(30, 45);
+  camera.update();
+  clampState(state);
+  expect(state.heading).toBe(120);
+  geodeticToEcef(54, eye.lng, 31.4).forEach((value, i) => expect(view().eye[i]).toBeCloseTo(value, 6));
+  expect(dot(view().forward, enuAt(54, eye.lng).up)).toBeCloseTo(Math.SQRT1_2);
+  expect(camera.enter(1)).toBe(true);
+  expect(life.hideResident).toHaveBeenLastCalledWith(1);
+  expect(camera.enter(2)).toBe(false);
+  expect(camera.resident).toBe(1);
+  life.residentEye = () => null;
+  camera.update();
+  expect(life.hideResident).toHaveBeenLastCalledWith(null);
+  expect(state).toEqual(original);
+  expect(camera.resident).toBeNull();
+});

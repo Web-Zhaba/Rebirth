@@ -109,7 +109,7 @@ const cross = (o: P, a: P, b: P) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]
 const within = (a: number, b: number, v: number) => v >= Math.min(a, b) - EPS && v <= Math.max(a, b) + EPS;
 
 // Closed segments (touching counts).
-function segmentsIntersect(p1: P, p2: P, p3: P, p4: P): boolean {
+export function segmentsIntersect(p1: P, p2: P, p3: P, p4: P): boolean {
   const d1 = cross(p3, p4, p1);
   const d2 = cross(p3, p4, p2);
   const d3 = cross(p1, p2, p3);

@@ -102,6 +102,16 @@ describe("standAt", () => {
     expect(whereAt(builder, [tavern, home], 1350)).toMatchObject({ where: "home", at: [5, 5], last: home });
     expect(whereAt(builder, [tavern, home], 300)).toMatchObject({ where: "home", at: [5, 5] }); // home since last night
   });
+  it("rests briefly at the site and sleeps indoors across midnight", () => {
+    const builder: Rest = { ...rest, sleep: { from: 1320, to: 330 }, work: { ...rest.work!, build: true, pause: { from: 720, to: 744 } } };
+    expect(whereAt(builder, [], 722)).toEqual({ where: "break", at: [500, 0] });
+    expect(standAt(builder, [], 722)?.working).toBe(false);
+    expect(standAt(builder, [], 745)?.working).toBe(true);
+    expect(whereAt(builder, [], 1400).where).toBe("sleep");
+    expect(whereAt(builder, [], 100).where).toBe("sleep");
+    expect(standAt(builder, [], 100)).toBeNull();
+    expect(standAt(builder, [], 360)?.at).toEqual([5, 5]);
+  });
   it("the same resident always faces the same way", () => {
     expect(standAt(rest, [], 1200)).toEqual(standAt(rest, [], 1300));
   });

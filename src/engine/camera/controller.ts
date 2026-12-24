@@ -2,7 +2,7 @@ import { gestureIntent, trackpadCameraDelta, WHEEL_GESTURE_MS, type WheelGesture
 import type { Engine } from "../engine";
 import { buildView, clampState, rayDir, MAX_DISTANCE, MAX_PITCH, MIN_DISTANCE, type CameraState } from "./camera";
 import type { CameraControl, CameraEvents, CameraTarget } from "./cameraControl";
-import { easeFly, easeOutCubic } from "./ease";
+import { descentPitch, easeDescent, easeFly, easeOutCubic } from "./ease";
 import { fitBounds as fitBoundsDistance } from "./fit";
 import { angleDelta, flyDuration, flyPath, groundDistance, slerpLatLng } from "./fly";
 import { panAboutCentre, panByPixels, rotateByPixels, solveGrab, zoomAbout, type PickFn } from "./grab";
@@ -166,6 +166,7 @@ export function createCameraControl(engine: Engine): CameraControl {
       return;
     }
     const travels = to.lat !== from.lat || to.lng !== from.lng;
+    const descent = from.distance >= 50_000 && to.distance * 32 < from.distance;
     anim = {
       t0: null,
       dur,
@@ -173,7 +174,7 @@ export function createCameraControl(engine: Engine): CameraControl {
       long: u1 > 20_000,
       centre: travels,
       update(k) {
-        const e = easeFly(k);
+        const e = descent ? easeDescent(k) : easeFly(k);
         if (k >= 1) {
           if (travels) Object.assign(s, to);
           else Object.assign(s, { distance: to.distance, heading: to.heading, pitch: to.pitch });
@@ -186,7 +187,8 @@ export function createCameraControl(engine: Engine): CameraControl {
           }
           s.distance = p.w / kW;
           s.heading = from.heading + dh * e;
-          s.pitch = from.pitch + (to.pitch - from.pitch) * e;
+          const tilt = descent && to.pitch > from.pitch ? descentPitch(e) : e;
+          s.pitch = from.pitch + (to.pitch - from.pitch) * tilt;
         }
         clampState(s);
       },
@@ -296,6 +298,7 @@ export function createCameraControl(engine: Engine): CameraControl {
   };
 
   const frame = (now: number): void => {
+    if (s.eyeAnchor) return;
     const dt = lastNow ? Math.min(100, Math.max(0, now - lastNow)) : 16;
     lastNow = now;
     // Moves solved with pickAt put the target on the ground: draw it there too, not easing in from the old height.
@@ -399,6 +402,7 @@ export function createCameraControl(engine: Engine): CameraControl {
   };
 
   const onDown = (e: PointerEvent): void => {
+    if (s.eyeAnchor) return;
     const [x, y] = local(e);
     if (e.pointerType === "touch") {
       touches.set(e.pointerId, { x, y });
@@ -477,6 +481,7 @@ export function createCameraControl(engine: Engine): CameraControl {
   };
 
   const onWheel = (e: WheelEvent): void => {
+    if (s.eyeAnchor) return;
     e.preventDefault();
     const now = performance.now();
     wheelGesture = gestureIntent(wheelGesture, e, now);
@@ -500,6 +505,7 @@ export function createCameraControl(engine: Engine): CameraControl {
   };
 
   const onDblClick = (e: MouseEvent): void => {
+    if (s.eyeAnchor) return;
     if (!dblEnabled) return;
     e.preventDefault();
     const [x, y] = local(e);
@@ -510,6 +516,7 @@ export function createCameraControl(engine: Engine): CameraControl {
   };
 
   const onKey = (e: KeyboardEvent): void => {
+    if (s.eyeAnchor) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target;
     if (t !== document.body && t !== canvas && t !== document.documentElement) return;

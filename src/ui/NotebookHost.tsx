@@ -1,51 +1,48 @@
 import type { View } from "../view/view";
-import { articleMapMpp, articleMapTarget } from "./articleMapModel";
 import { computed } from "@preact/signals";
-import { useState } from "preact/hooks";
-import { articles, buildings, chronicle, digs, finds, sendCmd, visibleArticles } from "../simClient";
+import { useLayoutEffect, useState } from "preact/hooks";
+import { articles, buildings, chronicle, city, finds, sendCmd, setSpeed, speed, visibleArticles } from "../simClient";
 import { findsView } from "./findsModel";
-import { flash } from "../map/tools";
 import { L } from "../i18n";
 import { Notebook } from "./Notebook";
-import { findsToEntries, readSeen, writeSeen } from "./notebookLogic";
+import { readSeen, writeSeen } from "./notebookLogic";
+import { notebookPlaces } from "./notebookPlaces";
 import { openPanel, rightPanel } from "./panels";
+import { articleMapMpp } from "./articleMapModel";
 
-// Recomputed only when the finds change (the worker sends them only then) or a dig appears.
-const entries = computed(() =>
-  findsToEntries(
-    finds.value,
-    digs.value.map((d) => d.id),
-  ),
-);
-
-// The finds found so far, by theme: recomputed when the finds, the buildings or the articles change.
-const items = computed(() => {
-  const f = finds.value;
-  const b = buildings.value;
-  return f && b ? findsView({ finds: f, buildings: b, articles: articles.value }) : [];
+// Build the catalogue only while reading. The worker keeps sending snapshots while the HUD is visible.
+const places = computed(() => {
+  const f = finds.value, b = buildings.value;
+  const items = f && b ? findsView({ finds: f, buildings: b, articles: articles.value }) : [];
+  return notebookPlaces({ finds: f, buildings: b, items, articles: visibleArticles.value });
 });
 
-// Wires the notebook to the town. It shares the right slot with the inspector and the town panel (panels.ts).
 export function NotebookHost({ view }: { view: View }) {
   const open = rightPanel.value === "notebook";
   const [seen, setSeen] = useState(readSeen);
+  const total = visibleArticles.value.length;
+  useLayoutEffect(() => {
+    if (!open) return;
+    const previous = speed.peek();
+    setSpeed(0);
+    return () => { if (speed.peek() === 0) setSpeed(previous); };
+  }, [open]);
+  useLayoutEffect(() => {
+    if (open && total !== seen) {
+      setSeen(total);
+      writeSeen(total);
+    }
+  }, [open, total, seen]);
 
-  const onOpenChange = (next: boolean) => openPanel(next ? "notebook" : null);
-  const onSeen = (n: number) => {
-    setSeen(n);
-    writeSeen(n);
-  };
-
-  const onArticleMap = (article: (typeof articles.value)[number]) => {
-    const target = articleMapTarget(article);
-    if (!target) return;
-    view.flyTo({ center: target, mpp: articleMapMpp(view.metersPerPixel()) });
-  };
-
-  const onItem = async (action: "return" | "use", id: string) => {
-    const r = await sendCmd(action === "return" ? { type: "returnFind", id } : { type: "useFind", id });
-    if (!r.ok) flash(r.reason ?? L("Не вышло", "That didn't work"));
-  };
-
-  return <Notebook finds={entries.value} items={items.value} onItem={(a, id) => void onItem(a, id)} articles={visibleArticles.value} chronicle={chronicle.value} seen={seen} onSeen={onSeen} open={open} onOpenChange={onOpenChange} onArticleMap={onArticleMap} />;
+  return <Notebook open={open} unseen={Math.max(0, total - seen)} city={city.value!}
+    places={open ? places.value : []} chronicle={open ? chronicle.value : []}
+    onOpenChange={next => openPanel(next ? "notebook" : null)}
+    onMap={center => {
+      openPanel(null);
+      view.flyTo({ center, mpp: articleMapMpp(view.metersPerPixel()) });
+    }}
+    onItem={async (action, id) => {
+      const r = await sendCmd(action === "return" ? { type: "returnFind", id } : { type: "useFind", id });
+      return r.ok ? null : r.reason ?? L("Не вышло", "That didn't work");
+    }} />;
 }

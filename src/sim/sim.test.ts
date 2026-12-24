@@ -309,6 +309,49 @@ describe("handler", () => {
     h.tick(NOW + 5000);
     expect(out[0]?.t).toBe("snapshot");
   });
+  it("persists every change from concurrent commands before their acknowledgements, then reloads the merged save", async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    const saves: SaveV4[] = [];
+    const out: FromWorker[] = [];
+    const initial = saveForLoad();
+    const h = new Handler({
+      get: async () => initial,
+      put: async (save) => {
+        saves.push(structuredClone(save));
+        if (saves.length === 1) await hold;
+      },
+      clear: async () => {},
+    }, (m) => out.push(m));
+    await h.handle({ t: "load", legacy: null, now: NOW });
+    const road = (id: number) => h.handle({ t: "cmd", id, cmd: {
+      type: "addRoad", kind: "path", pts: [[(id - 1) * 50, 0], [id * 50, 0]], snapTol: 5, labor: [10],
+    } });
+    const first = road(1);
+    await Promise.resolve();
+    const pending = [first, road(2), road(3), road(4)];
+    expect(saves).toHaveLength(1);
+    expect(out.some((m) => m.t === "cmdResult")).toBe(false);
+    release();
+    await Promise.all(pending);
+    expect(saves.map((s) => Object.keys(s.sim.roads.edges).length)).toEqual([1, 4]);
+    expect(out.filter((m) => m.t === "cmdResult" && m.ok).map((m) => m.id)).toEqual([1, 2, 3, 4]);
+    const reopened = setup(saves[1]);
+    await reopened.h.handle({ t: "load", legacy: null, now: NOW });
+    expect(reopened.out[0]).toMatchObject({ t: "loaded", save: { sim: { roads: saves[1].sim.roads } } });
+  });
+  it("counts a command save toward the next autosave and still honors explicit flush", async () => {
+    const { h, puts } = setup(saveForLoad());
+    await h.handle({ t: "load", legacy: null, now: NOW });
+    h.tick(NOW + 7500);
+    await h.handle({ t: "cmd", id: 1, cmd: { type: "admin", op: { k: "stock" } } });
+    h.tick(NOW + 10000);
+    await h.handle({ t: "flush" });
+    expect(puts()).toBe(2);
+    h.tick(NOW + 20000);
+    await h.handle({ t: "flush" });
+    expect(puts()).toBe(4);
+  });
   it("keeps a portal pause during founding and uses the surveyed elevation", async () => {
     const out: FromWorker[] = [];
     const elevation = vi.fn(async () => 900);
@@ -317,7 +360,8 @@ describe("handler", () => {
     await h.handle({ t: "load", legacy: null, now: NOW });
     await h.handle({ t: "found", city, now: NOW, elevation: 120 });
     expect(elevation).not.toHaveBeenCalled();
-    expect(out.at(-1)).toMatchObject({ t: "loaded", save: { sim: { gameMinutes: 0, weather: { site: { elev: 120 } } } } });
+    expect(out.filter(m => m.t === "loaded").at(-1)).toMatchObject({ t: "loaded", save: { sim: { gameMinutes: 0, weather: { site: { elev: 120 } } } } });
+    expect(out.at(-1)).toMatchObject({ t: "life", day: 0 });
     const before = out.length;
     h.tick(NOW + 10_000);
     expect(out).toHaveLength(before);
@@ -330,7 +374,7 @@ describe("handler", () => {
       const founding = h.handle({ t: "found", city, now: NOW });
       await vi.advanceTimersByTimeAsync(3000);
       await founding;
-      expect(out.at(-1)).toMatchObject({ t: "loaded", save: { sim: { weather: { site: { elev: 0 } } } } });
+      expect(out.filter(m => m.t === "loaded").at(-1)).toMatchObject({ t: "loaded", save: { sim: { weather: { site: { elev: 0 } } } } });
     } finally {
       vi.useRealTimers();
     }
@@ -354,21 +398,21 @@ describe("handler", () => {
     h.tick(NOW + 2000);
     expect(out).toEqual([]);
     h.tick(NOW + 2500);
-    expect(out.map((m) => m.t)).toEqual(["snapshot", "life"]); // the first tick of a day also brings the visual life
+    expect(out.map((m) => m.t)).toEqual(["snapshot"]); // the visual life already arrived on founding
     const snap = out[0] as Extract<FromWorker, { t: "snapshot" }>;
     expect(snap.sim).toMatchObject({ realTime: NOW + 2500, gameMinutes: 10 });
     // only what changed since the town was loaded: the roads did not
     for (const k of ["roads", "residents", "households", "zones", "nextPersonId"]) expect(snap.sim).not.toHaveProperty(k);
     h.tick(NOW + 3000);
-    expect(out.length).toBe(2);
+    expect(out.length).toBe(1);
   });
   it("addRoad command: persisted, snapshot posted, result ok", async () => {
     const { h, out, get } = setup();
     await h.handle({ t: "found", city, now: NOW });
     out.length = 0;
     await h.handle({ t: "cmd", id: 7, cmd: { type: "addRoad", kind: "path", pts: [[0, 0], [50, 0]], snapTol: 5, labor: [10] } });
-    expect(out.map((m) => m.t)).toEqual(["snapshot", "cmdResult"]);
-    expect(out[1]).toEqual({ t: "cmdResult", id: 7, ok: true });
+    expect(out.map((m) => m.t)).toEqual(["snapshot", "life", "cmdResult"]);
+    expect(out[2]).toEqual({ t: "cmdResult", id: 7, ok: true });
     const snap = out[0] as Extract<FromWorker, { t: "snapshot" }>;
     expect(Object.keys(snap.sim.roads!.edges)).toHaveLength(1);
     expect((get() as SaveV4).sim.roads).toEqual(snap.sim.roads);
@@ -425,7 +469,8 @@ describe("handler", () => {
     await h.handle({ t: "cmd", id: 1, cmd: { type: "addRoad", kind: "dirt", pts: [[0, 0], [50, 0]], snapTol: 5, labor: [10] } });
     out.length = 0;
     await h.handle({ t: "cmd", id: 2, cmd: { type: "removeRoad", edgeId: 3 } });
-    expect(out[1]).toEqual({ t: "cmdResult", id: 2, ok: true });
+    expect(out.map((m) => m.t)).toEqual(["snapshot", "life", "cmdResult"]);
+    expect(out[2]).toEqual({ t: "cmdResult", id: 2, ok: true });
     expect((out[0] as Extract<FromWorker, { t: "snapshot" }>).sim.roads).toEqual({ nodes: {}, edges: {}, nextId: 4 });
   });
   it("reset clears", async () => {

@@ -27,7 +27,10 @@ const xyRange = (m: Model) => {
 // Walls (vertices) carrying a door or gate code, with their outward normal.
 const doorWalls = (m: Model) => {
   const out: { code: number; n: [number, number] }[] = [];
-  for (let i = 0; i < m.facade.length / 4; i++) if (m.facade[i * 4 + 3] >= DOOR) out.push({ code: m.facade[i * 4 + 3], n: [m.normals[i * 3], m.normals[i * 3 + 1]] });
+  for (let i = 0; i < m.facade.length / 4; i++) {
+    const code = m.facade[i * 4 + 3];
+    if (code >= DOOR && code < 30) out.push({ code, n: [m.normals[i * 3], m.normals[i * 3 + 1]] });
+  }
   return out;
 };
 

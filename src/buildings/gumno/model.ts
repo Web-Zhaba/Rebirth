@@ -20,4 +20,4 @@ function farm(c: Ctx): void {
   if (c.opts.upgrading) rebuildPosts(c, h.uv, eaves, pick(c, TOWN_COLORS.planks));
 }
 
-export const gumnoModel: TownModel = { build: farm };
+export const gumnoModel: TownModel = { build: farm, seat: "terrace" };

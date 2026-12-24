@@ -17,6 +17,7 @@ import type { HintParts } from "../buildings/uiKit";
 import { touchScreen } from "../map/motion";
 import { pickTool } from "../map/toolPick";
 import { searchOpen, ToolSearch } from "./ToolSearch";
+import { fpActive } from "./firstPersonStore";
 
 const CATEGORY_STORE = "rebirth.build.category";
 const CATEGORY_IDS = CATEGORIES.map((c) => c.id);
@@ -115,7 +116,7 @@ const HINTS = { mouse: hints(false), touch: hints(true) };
 
 // The house tool's line: who waits for a home and what is on the way.
 const housingLine = (h: Housing): string =>
-  L(`Семей в палатках: ${h.tents} · свободных домов: ${h.free} · домов строится: ${h.underway}`, `Households in tents: ${h.tents} · free homes: ${h.free} · houses under way: ${h.underway}`);
+  L(`Семей без дома: ${h.tents} · свободных домов: ${h.free} · домов строится: ${h.underway}`, `Families without a permanent home: ${h.tents} · free homes: ${h.free} · houses under way: ${h.underway}`);
 
 // Why a tool is closed (the tech that opens it), or null. Before the town is loaded nothing is locked.
 const lockOf = (t: Tool): string | null => {
@@ -130,6 +131,7 @@ const RECENT_KEYS = ["Digit1", "Digit2", "Digit3", "Digit4"];
 // F1-F6 pick a category, Q W E R T Y U I an item of it, B demolish, Alt+1–4 a recent tool, / the search line. Layout
 // independent (key codes).
 function onKey(e: KeyboardEvent): void {
+  if (fpActive.peek()) return;
   const el = e.target as HTMLElement | null;
   if (e.repeat || isTyping(el)) return;
   const r = RECENT_KEYS.indexOf(e.code);

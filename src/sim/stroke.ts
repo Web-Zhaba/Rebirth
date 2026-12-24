@@ -2,10 +2,10 @@ import { BUILDINGS, type BuildingTemplate } from "./buildings";
 import { orderDig } from "./digging";
 import { centroid } from "./excavation";
 import { foundationBuilding, foundationIndex, foundationKindText, FOUNDATION_LOT, lotCheck } from "./foundationLots";
-import { canPlace, canPlaceIn, canPlaceOnFoundation, cellIndex, placeBuilding, placeCtx, placedIn, placeOnFoundation, roadReady, type PlaceState } from "./growth";
+import { canPlaceIn, canPlaceOnFoundation, cellIndex, placeBuilding, placeCtx, placedIn, placeOnFoundation, previewBuilding, roadReady, type PlaceState } from "./growth";
 import { asItWasTemplate, isHeritage, siteTitle } from "./heritage";
 import { distToEdge, ROAD_KINDS } from "./roads";
-import type { Building, FoundFoundation, RoadGraph, Site, SimState } from "./types";
+import type { Building, FoundFoundation, LotCell, RoadGraph, Site, SimState } from "./types";
 import { L } from "../i18n";
 
 // Building in strokes: the player drags along a road and gets a row of buildings of one
@@ -37,6 +37,14 @@ export interface StrokeSkip {
 export interface StrokePlan {
   items: StrokeItem[]; // in stroke order: the order they are built in
   skipped: StrokeSkip[]; // foundations along the stroke left alone, with the reason
+  rejected?: StrokeRejection[]; // opt-in preview details for regular lots
+}
+
+export interface StrokeRejection {
+  reason: string;
+  footprint: Pt[];
+  at: Pt;
+  blocked?: LotCell;
 }
 
 const NO_SITE: Site = { forest: 0, water: 0, rock: 0 }; // the stroke templates ask nothing of their surroundings
@@ -125,10 +133,11 @@ const byOrder = (p: { order: [number, number] }, q: { order: [number, number] })
 // What a stroke of template `t` along the spans would build now. Foundations claim their ground first, then the lots fill
 // the gaps; each is checked against the ones before it, so the plan never overlaps itself. The road may be one not built
 // yet: a building along it waits for it (`awaitsRoad`).
-export function planStroke<S extends PlaceState>(s: S, t: BuildingTemplate, spans: readonly StrokeSpan[], onlyFoundations = false): StrokePlan {
+export function planStroke<S extends PlaceState>(s: S, t: BuildingTemplate, spans: readonly StrokeSpan[], onlyFoundations = false, explain = false): StrokePlan {
   const fr = frames(s, spans);
   const items: (StrokeItem & { order: [number, number] })[] = [];
   const skipped: StrokeSkip[] = [];
+  const rejected: StrokeRejection[] = [];
   // The town's cells and its buildings' occupancy, prepared once: every candidate below is checked against them, and
   // each item the plan keeps is added to them (canPlaceIn would rebuild both per candidate).
   const ctx = placeCtx(s);
@@ -183,7 +192,19 @@ export function planStroke<S extends PlaceState>(s: S, t: BuildingTemplate, span
         const start = sp.dir === 1 ? i : i - t.w + 1;
         let inside = true;
         for (let a = 0; a < t.w && inside; a++) inside = row.has(start + a) && !used.has(start + a);
-        if (!inside || !canPlaceIn(ctx, cur, t, sp.edge, sp.side, start, NO_SITE, true).ok) continue;
+        let blocked: LotCell | undefined;
+        const checked = inside || explain ? canPlaceIn(ctx, cur, t, sp.edge, sp.side, start, NO_SITE, true, explain ? (c) => { blocked = c; } : undefined) : null;
+        if (!inside || !checked?.ok) {
+          if (explain) {
+            const c0 = cellIndex(cur.zones).at(sp.edge, sp.side, start, 0) ?? cellIndex(cur.zones).at(sp.edge, sp.side, i, 0);
+            if (c0) {
+              const b = previewBuilding(t, c0);
+              const reason = checked && !checked.ok ? checked.reason : L("Продлите участок вдоль дороги", "Extend the stroke along the road");
+              rejected.push({ reason, footprint: b.footprint, at: [b.lot.cx, b.lot.cy], blocked });
+            }
+          }
+          continue;
+        }
         cur = placeBuilding(cur, t, sp.edge, sp.side, start);
         placedIn(ctx, cur);
         for (let a = 0; a < t.w; a++) used.add(start + a);
@@ -193,7 +214,7 @@ export function planStroke<S extends PlaceState>(s: S, t: BuildingTemplate, span
     }
   }
 
-  return { items: items.sort(byOrder).map(({ order: _o, ...it }) => it as StrokeItem), skipped };
+  return { items: items.sort(byOrder).map(({ order: _o, ...it }) => it as StrokeItem), skipped, ...(explain && { rejected }) };
 }
 
 // ---------- a road with houses ----------
@@ -217,11 +238,12 @@ export function roadSpans(roads: RoadGraph, edges: readonly number[]): StrokeSpa
 export function applyStroke<S extends PlaceState>(s: S, items: readonly StrokeItem[]): { sim: S; placed: number } {
   let cur = s;
   let placed = 0;
+  const ctx = placeCtx(s);
   for (const it of items) {
     const t = BUILDINGS[it.building.template];
     if (!t) continue;
     if (it.kind === "lot") {
-      if (!canPlace(cur, t, it.edge, it.side, it.i, NO_SITE, true).ok) continue;
+      if (!canPlaceIn(ctx, cur, t, it.edge, it.side, it.i, NO_SITE, true).ok) continue;
       cur = placeBuilding(cur, t, it.edge, it.side, it.i);
     } else if (it.kind === "foundation") {
       if (!canPlaceOnFoundation(cur, t, it.foundationId, true).ok) continue;
@@ -232,6 +254,7 @@ export function applyStroke<S extends PlaceState>(s: S, items: readonly StrokeIt
       if (!r.ok) continue;
       cur = { ...r.sim, buildings: { ...r.sim.buildings, [id]: { ...r.sim.buildings[id], then: t.id } } };
     }
+    placedIn(ctx, cur);
     placed++;
   }
   return { sim: cur, placed };

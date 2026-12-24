@@ -1,6 +1,6 @@
 import { signal } from "@preact/signals";
 import type { View } from "../view/view";
-import { atLeastAsClose, CLOSE_UP_MPP, TOWN_VIEW_MPP } from "../view/scale";
+import { atLeastAsClose, CLOSE_UP_MPP, TOWN_START_MPP, TOWN_VIEW_MPP } from "../view/scale";
 import { clearingLogs, isCleared } from "../sim/clearing";
 import { calendar } from "../sim/clock";
 import { JOB_GROUPS, JOB_NAMES, type JobKey, type Priority } from "../sim/buildings";
@@ -14,12 +14,13 @@ import { Icon } from "./Icon";
 import { act, Line, plural } from "./InspectorParts";
 import { jobNotes, JOB_ICON, PRIORITY_LONG, PRIORITY_SHORT } from "./jobsModel";
 import { Button, IconButton, ProgressBar, Segmented, Tabs, type TabItem } from "./kit";
-import { closePanel, rightPanel } from "./panels";
+import { closePanel, openPanel, rightPanel } from "./panels";
 import { amount, harvestText, pad, roadQueue } from "./topbarModel";
 import { effectLines, weatherReason } from "./weatherModel";
 import { tabId, tabPanelId } from "./tabSemantics";
 import { SEMANTIC_IDS } from "./semanticIds";
 import { placesView } from "./placesModel";
+import { stopFollowing } from "./follow";
 import { openTownhall, hallReady } from "./TownhallPanel";
 import { decimal, L } from "../i18n";
 
@@ -36,6 +37,11 @@ const TABS: TabItem<Tab>[] = [
 const ORDERS = L("Приказы", "Orders");
 
 const tab = signal<Tab>("people");
+
+export function openTownPlaces(): void {
+  tab.value = "places";
+  openPanel("town");
+}
 
 const families = (n: number) => plural(n, "семья", "семьи", "семей", "family", "families");
 const PRIORITIES: Priority[] = [0, 1, 2, 3];
@@ -148,9 +154,10 @@ function PeopleTab() {
         </Line>
       )}
       {eco?.admin && eco.admin.factor < 1 && <div class="prod-warn">{L("Перегрузка управления: нужна ратуша или районная управа с писарями", "The administration is overloaded: a town hall or a district office with clerks is needed")}</div>}
-      <Line icon="tent" label={L("В палатках", "In tents")}>
+      <Line icon="tent" label={L("Без постоянного дома", "Without permanent homes")}>
         {p.tents}
       </Line>
+      {p.tents > 0 && <div class="prod-warn">{L("Палатки и шалаши не дают мест для переселенцев, а их скопление ухудшает настроение соседей.", "Tents and lean-tos do not make room for newcomers. Clusters lower the mood of nearby households.")}</div>}
       <Line label={L("В пути", "On the way")}>{incomingCount.value > 0 ? `${incomingCount.value} ${families(incomingCount.value)}` : L("никого", "no one")}</Line>
       <AttractionBlock />
       <CallSettlers />
@@ -281,6 +288,37 @@ function ServicesTab() {
   );
 }
 
+// A map destination takes over from the resident-follow camera.
+export function flyToTownLocation(view: View, lng: number, lat: number, mpp = TOWN_START_MPP): void {
+  stopFollowing();
+  view.flyTo({ center: [lng, lat], mpp });
+}
+
+function Neighbors({ city, view }: { city: City; view: View }) {
+  const region = state.value?.region;
+  return (
+    <section class="rs-list" aria-label={L("Соседние поселения", "Neighboring settlements")}>
+      <h3 class="rs-sub">{L("Соседние поселения", "Neighboring settlements")}</h3>
+      {!region ? <p class="people-note">{L("Карта соседей пока недоступна.", "The map of neighbors is not available yet.")}</p> : region.neighbors.length === 0 ? (
+        <p class="people-note">{L("Подходящих мест для поселений поблизости нет.", "No suitable settlement sites nearby.")}</p>
+      ) : (
+        <>
+          {region.neighbors.map((n) => (
+            <div class="orders-row" key={n.id}>
+              <div>
+                <strong>{L(...n.name)}</strong>
+                <div class="people-note">{n.form === "monarchy" ? L("Монархия", "Monarchy") : L("Республика", "Republic")}{L(` · жителей: ${n.population}`, ` · population: ${n.population}`)}</div>
+              </div>
+              <Button aria-label={L(`На карте: ${n.name[0]}`, `On the map: ${n.name[1]}`)} onClick={() => flyToTownLocation(view, n.lng, n.lat)}>{L("На карте", "On the map")}</Button>
+            </div>
+          ))}
+          <Button onClick={() => flyToTownLocation(view, city.lng, city.lat, TOWN_VIEW_MPP)}>{L("Вернуться домой", "Back home")}</Button>
+        </>
+      )}
+    </section>
+  );
+}
+
 // How recognisable the dug places are again, and the old streets on their way to getting their names back.
 function PlacesTab() {
   const st = state.value;
@@ -367,7 +405,7 @@ export function TownPanel({ city, view }: { city: City; view: View }) {
         {tab.value === "work" && <WorkTab city={city} view={view} />}
         {tab.value === "services" && <ServicesTab />}
         {tab.value === "events" && <EventsTab view={view} />}
-        {tab.value === "places" && <PlacesTab />}
+        {tab.value === "places" && <><Neighbors city={city} view={view} /><PlacesTab /></>}
       </div>
     </aside>
   );

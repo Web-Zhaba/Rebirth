@@ -40,4 +40,11 @@ export const HOTKEY_SECTIONS: HotkeySection[] = [
   },
 ];
 
+export function hotkeySections(firstPersonEnabled = false): HotkeySection[] {
+  if (!import.meta.env.DEV || !firstPersonEnabled) return HOTKEY_SECTIONS;
+  const [movement, ...rest] = HOTKEY_SECTIONS;
+  const firstPerson = { keys: ["V"], desc: L("Режим от первого лица (WASD, Shift, E, Esc)", "First-person mode (WASD, Shift, E, Esc)") };
+  return [{ ...movement, rows: [...movement.rows, firstPerson] }, ...rest];
+}
+
 export const hasHotkey = (key: string): boolean => HOTKEY_SECTIONS.some((s) => s.rows.some((r) => r.keys.includes(key)));

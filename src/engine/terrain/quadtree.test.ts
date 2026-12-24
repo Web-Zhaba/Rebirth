@@ -3,7 +3,7 @@ import { buildView, defaultCamera, type CameraState } from "../camera/camera";
 import { ecefToGeodetic } from "../geo/ellipsoid";
 import { lngLatToTile, tileAt } from "../geo/mercator";
 import { buildNodeVertices, GRID_VERTS, NODE_FLOATS, nodeOrigin } from "./nodeMesh";
-import { DEFAULT_TAU, MAX_ZOOM, NodeCache, nodeDistance, outOfView, screenSpaceError, selectNodes, type HeightRanges, type SelectView } from "./quadtree";
+import { aboveHorizon, DEFAULT_TAU, MAX_ZOOM, NodeCache, nodeDistance, outOfView, screenSpaceError, selectNodes, type HeightRanges, type SelectView } from "./quadtree";
 
 const flat: HeightRanges = { range: () => ({ min: 0, max: 0, z: 11 }) };
 const opts = { tau: DEFAULT_TAU, maxZoom: MAX_ZOOM, maxNodes: 4000 };
@@ -76,6 +76,57 @@ describe("quadtree selection", () => {
     const e1 = screenSpaceError(node, selectView({ lat: 47.27, lng: 11.4, distance: 5000 }));
     const e2 = screenSpaceError(node, selectView({ lat: 47.27, lng: 11.4, distance: 50_000 }));
     expect(e1 / e2).toBeGreaterThan(5);
+  });
+});
+
+describe("ellipsoid horizon", () => {
+  it("keeps potential summits across the antimeridian, including unknown pages and the parent morph", () => {
+    const v = selectView({ lat: 0, lng: 179, distance: 2 });
+    const cache = new NodeCache();
+    const t = tileAt(-179.2, 0, 12); // ~200 km: a 5 km peak is visible, sea level is not
+    const parent = cache.get(12, t.x, t.y);
+    const n = cache.child(parent, 0);
+    expect(aboveHorizon(n, v)).toBe(true);
+    parent.hmax = n.hmax = 0;
+    expect(aboveHorizon(n, v)).toBe(false);
+    expect(aboveHorizon(n, v, true)).toBe(true);
+    parent.hmax = 5000;
+    expect(aboveHorizon(n, v)).toBe(true);
+    parent.hmax = 0;
+    n.hmax = 5000;
+    expect(aboveHorizon(n, v)).toBe(true);
+  });
+
+  it("keeps the eye's horizon at both high and low latitudes", () => {
+    for (const lat of [-80, 0, 80]) {
+      const v = selectView({ lat, lng: 0, distance: 1000 });
+      // A 1 km eye sees sea level ~113 km away. The whole near tile is visible.
+      for (const [offset, visible] of [[0.98, true], [1.5, false]] as const) {
+        const t = tileAt(0, lat + offset, 14);
+        const n = new NodeCache().get(14, t.x, t.y);
+        n.hmax = 0;
+        expect(aboveHorizon(n, v)).toBe(visible);
+      }
+    }
+  });
+
+  it("bounds grazing terrain work without cutting the visible plain", () => {
+    const s = { ...defaultCamera(), lat: 59.12, lng: 37.92, h: 150, distance: 150, pitch: 80 };
+    const view = buildView(s, 1920, 1080, () => s.h);
+    const g = ecefToGeodetic(view.eye);
+    const v = { ...view, eyeLat: g.lat, eyeLng: g.lng };
+    const at = { eye: view.target, eyeLat: s.lat, eyeLng: s.lng, eyeAlt: s.h };
+    const plain: HeightRanges = { range: (z) => ({ min: 120, max: 180, z: Math.min(z, 11) }) };
+    const { nodes } = selectNodes(v, new NodeCache(), plain, new Set(), { ...opts, maxNodes: 1020, casters: { at, radius: 4000 } });
+    // The old 25 km inset selected 895 grids, reaching more than 1100 km behind the horizon.
+    expect(nodes.length).toBeLessThan(650);
+    expect(Math.max(...nodes.map((n) => n.dist))).toBeLessThan(120_000);
+    for (const km of [0, 1, 5, 10, 15]) {
+      expect(nodes.some((n) => {
+        const t = tileAt(s.lng, s.lat + km / 111, n.z);
+        return t.x === n.x && t.y === n.y;
+      })).toBe(true);
+    }
   });
 });
 

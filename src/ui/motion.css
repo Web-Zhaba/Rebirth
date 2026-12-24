@@ -18,7 +18,6 @@
   .tab,
   .build-btn,
   .chip-btn,
-  .notebook-tab,
   .tr-f,
   .tr-era,
   .seg-btn,
@@ -53,18 +52,7 @@
     }
   }
 
-  /* 4. The notebook page unfolds downward, because it grows out of the toggle above it. */
-  .notebook-panel {
-    animation: page-in var(--dur-2) var(--ease-out) both;
-    transform-origin: top right;
-  }
-
-  @keyframes page-in {
-    from {
-      opacity: 0;
-      transform: translateY(-6px) scaleY(0.97);
-    }
-  }
+  /* 4. The notebook turns its own leaves in notebookMotion.css. */
 
   /* 5. Toasts come in from the edge they are read from. */
   .toast {

@@ -9,7 +9,8 @@ import { massText } from "./units";
 import { say } from "./production";
 import { classPupils } from "./school";
 import { nextRandom } from "./rng";
-import { cleanOrder, isTradeOrder, STALL_NAME_MAX, TRADE_NAME, type TradeOrder } from "./trade";
+import { cleanOrder, isTradeOrder, STALL_NAME_MAX, TRADE_EPS, TRADE_NAME, tradePair, type TradeOrder } from "./trade";
+import { offers } from "./neighborEconomy";
 import { MAX_TRADE_SLOTS, tradeLimits, tradeSlots } from "./tech";
 import { calendar } from "./time";
 import { chooseHead, seatActive, setForm, setTerm, type Form, type GovResult, type Term } from "./government";
@@ -100,15 +101,27 @@ export function setTrade(s: SimState, orders: TradeOrder[]): LeverResult {
   if (!Array.isArray(orders) || !orders.every(isTradeOrder)) return fail(L("Некорректный обмен", "Invalid trade"));
   const slots = tradeSlots(s.progress);
   if (orders.length > slots) return fail(L(`Рынок ведёт не больше ${slots} обм.`, `The market keeps at most ${slots} orders`));
-  const pairs = new Set(orders.map((o) => `${o.give}>${o.get}`));
+  const pairs = new Set(orders.map(tradePair));
   if (pairs.size < orders.length) return fail(L("Такой обмен уже есть", "This trade is already set"));
   const next = orders.map((o) => cleanOrder(o, tradeLimits(s.progress)));
   const was = s.levers.trade;
+  const existing = new Set(was.map(tradePair));
+  for (const o of next) {
+    if (existing.has(tradePair(o))) continue;
+    const partner = s.region?.neighbors.find((n) => n.id === o.partnerId);
+    if (!partner?.economy) return fail(L("Выберите соседнее поселение для обмена", "Choose a neighboring settlement to trade with"));
+    const quote = offers(partner, partner.economy);
+    if (quote.buys[o.give] <= TRADE_EPS || quote.sells[o.get] <= TRADE_EPS)
+      return fail(L("У соседа сейчас нет такого спроса или предложения", "The settlement does not currently offer this exchange"));
+  }
   if (JSON.stringify(was) === JSON.stringify(next)) return { ok: true, sim: s };
-  const pairsOf = (list: TradeOrder[]) => list.map((o) => `${o.give}>${o.get}`).join(",");
+  const pairsOf = (list: TradeOrder[]) => list.map(tradePair).join(",");
   if (pairsOf(was) === pairsOf(next)) return { ok: true, sim: set(s, { trade: next }) };
-  const list = next.map((o) => L(`${TRADE_NAME[o.give]} на ${TRADE_NAME[o.get]}`, `${TRADE_NAME[o.give]} for ${TRADE_NAME[o.get]}`)).join("; ");
-  return done(set(s, { trade: next }), next.length > 0 ? L(`Рынок меняет ${list}`, `The market trades ${list}`) : L("Обмен на рынке остановлен", "Market trade stopped"));
+  const list = next.filter((o) => o.partnerId).map((o) => {
+    const p = s.region?.neighbors.find((n) => n.id === o.partnerId);
+    return L(`${p?.name[0] ?? ""}: ${TRADE_NAME[o.give]} на ${TRADE_NAME[o.get]}`, `${p?.name[1] ?? ""}: ${TRADE_NAME[o.give]} for ${TRADE_NAME[o.get]}`);
+  }).join("; ");
+  return done(set(s, { trade: next }), list ? L(`Рынок меняет ${list}`, `The market trades ${list}`) : L("Обмен на рынке остановлен", "Market trade stopped"));
 }
 
 // The player's name for a market stall, quiet (no chronicle line); blank gives the generated name back.
@@ -156,17 +169,19 @@ export const setFormCmd = (s: SimState, form: Form, force = false): LeverResult 
 export const setTermCmd = (s: SimState, term: Term): LeverResult => governed(setTerm(s, term));
 
 // Why a call for settlers cannot be made now, or null.
-export function callBlock(s: Pick<SimState, "stock" | "buildings" | "households" | "incoming">): string | null {
-  if (freeHomes(s.buildings, s.households, s.incoming).length === 0) return L("Нет свободного дома для новой семьи", "No free house for a new family");
+export function callBlock(s: Pick<SimState, "stock" | "buildings" | "households" | "incoming" | "weather">,
+  free = freeHomes(s.buildings, s.households, s.incoming, s.weather.fire).length): string | null {
+  if (free === 0) return L("Нет свободного дома для новой семьи", "No free house for a new family");
   if (s.stock.food < CALL.food) return L(`Не хватает еды: нужно ${CALL.food} кг`, `Not enough food: ${CALL.food} kg needed`);
   if (homeGoods(s.stock) < CALL.goods) return L(`Не хватает одежды, посуды и утвари: нужно ${CALL.goods} шт`, `Not enough clothing, dishes and furnishings: ${CALL.goods} pcs needed`);
   return null;
 }
 
 export function callSettlers(s: SimState): LeverResult {
-  const bad = callBlock(s);
+  const free = freeHomes(s.buildings, s.households, s.incoming, s.weather.fire);
+  const bad = callBlock(s, free.length);
   if (bad) return fail(bad);
-  const house = freeHomes(s.buildings, s.households, s.incoming)[0];
+  const house = free[0];
   const [r, rng] = nextRandom(s.rng);
   const arrive = s.gameMinutes + CALL.minMinutes + r * (CALL.maxMinutes - CALL.minMinutes);
   const incoming = [...s.incoming, { house, arrive }].sort((a, b) => a.arrive - b.arrive);

@@ -190,7 +190,8 @@ export function paintDrape(colour: Ctx, water: Ctx, src: DrapeSource, z: number,
     paddedWater.fillStyle = "#fff";
   }
 
-  const waters: Path2D[] = [];
+  const waters = new Path2D();
+  let hasWater = false;
   for (const f of src.features) {
     if (f.kind === "land") {
       colour.fillStyle = f.color;
@@ -201,16 +202,23 @@ export function paintDrape(colour: Ctx, water: Ctx, src: DrapeSource, z: number,
       colour.clip(p, "evenodd"); // inside only: the edge of the forest reads as a gradient into it
       band(colour, p, f.color, FOREST_EDGE_M, 0.6);
       colour.restore();
-    } else if (f.kind === "water") waters.push(path(f.rings, true));
+    } else if (f.kind === "water") {
+      const p = path(f.rings, true);
+      // The vector tile keeps all exterior rings wound alike and holes in reverse.
+      waters.addPath(p);
+      hasWater = true;
+    }
   }
   // Shore under the water fill, so only its outer half shows; then the water itself, in colour and in the mask.
-  for (const p of waters) band(colour, p, C.shore, SHORE_M, 1);
-  colour.fillStyle = C.water;
-  water.fillStyle = "#fff";
-  for (const p of waters) {
-    colour.fill(p, "evenodd");
-    water.fill(p, "evenodd");
-    paddedWater?.fill(p, "evenodd");
+  if (hasWater) {
+    band(colour, waters, C.shore, SHORE_M, 1);
+    colour.fillStyle = C.water;
+    // Rasterise the union before antialiasing. Painting adjoining polygons separately
+    // leaves partially covered pixels at their shared edges, which seed fake shallows.
+    colour.fill(waters, "nonzero");
+    water.fillStyle = "#fff";
+    water.fill(waters, "nonzero");
+    paddedWater?.fill(waters, "nonzero");
   }
   const river = Math.max(1, px(RIVER_M));
   const riverContexts = paddedWater ? [colour, water, paddedWater] : [colour, water];

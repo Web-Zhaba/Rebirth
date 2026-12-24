@@ -3,16 +3,71 @@ import type { ArticleInput } from "./protocol";
 import type { SimState, StoredArticle } from "./types";
 import { L, lang as gameLang, type Lang } from "../i18n";
 import type { ChronicleEntry } from "./types";
+import { PHOTO_SOURCES, type HeritagePhoto } from "../heritagePhoto";
 
 // Wikipedia articles unlocked by digs.
 export const ARTICLE_CAP = 500;
 export const EXTRACT_MAX = 800;
 const BATCH_MAX = 100;
+const PHOTO_CATALOG_VERSION = 1;
 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStr = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
 const ID = /^(ru|en):[1-9]\d{0,11}$/;
+const COMMONS = /^https:\/\/commons\.wikimedia\.org\/wiki\/File:/;
+const WIKIMEDIA_IMAGE = /^https:\/\/(?:upload|thumb)\.wikimedia\.org\/wikipedia\/commons\//;
+const PASTVU = /^https:\/\/pastvu\.com\/p\/[1-9]\d*$/;
+const PASTVU_IMAGE = /^https:\/\/img\.pastvu\.com\/(?:[adh])\//;
+const LICENSE = /^https:\/\/(?:creativecommons\.org|www\.creativecommons\.org|commons\.wikimedia\.org)\//;
+
+function cleanPhoto(value: unknown): HeritagePhoto | null {
+  if (!isRec(value) || !isStr(value.title, 300) || !isStr(value.url, 2000) || typeof value.thumbnail !== "string") return null;
+  const { source, title, url, thumbnail } = value;
+  if (source !== "wikipedia" && source !== "archive" && source !== "pastvu") return null;
+  if (source === "pastvu" ? !PASTVU.test(url) : !COMMONS.test(url)) return null;
+  if (thumbnail && (!isStr(thumbnail, 2000) || !(source === "pastvu" ? PASTVU_IMAGE : WIKIMEDIA_IMAGE).test(thumbnail))) return null;
+  const [lng, lat] = Array.isArray(value.coordinates) ? value.coordinates : [];
+  const coordinates: HeritagePhoto["coordinates"] = finite(lng) && finite(lat) && Math.abs(lng) <= 180 && Math.abs(lat) <= 90 ? [lng, lat] : undefined;
+  return {
+    source, title, url, thumbnail,
+    ...(isStr(value.credit, 500) ? { credit: value.credit } : {}),
+    ...(isStr(value.license, 100) ? { license: value.license } : {}),
+    ...(isStr(value.licenseUrl, 500) && LICENSE.test(value.licenseUrl) ? { licenseUrl: value.licenseUrl } : {}),
+    ...(isStr(value.year, 40) ? { year: value.year } : {}),
+    ...(coordinates ? { coordinates } : {}),
+  };
+}
+
+function mergePhotos(current: readonly HeritagePhoto[], incoming: readonly HeritagePhoto[]): HeritagePhoto[] {
+  const seen = new Set<string>();
+  const updates = new Map(incoming.map((photo) => [photo.url, photo]));
+  const photos = current.map((photo) => {
+    const update = updates.get(photo.url);
+    return update?.source === photo.source && update.thumbnail && update.thumbnail !== photo.thumbnail ? { ...photo, ...update } : photo;
+  }).concat(incoming);
+  // Article images take precedence over a spatial search returning the same Commons file.
+  return PHOTO_SOURCES.flatMap((source) => photos.filter((photo) => {
+    if (photo.source !== source || seen.has(photo.url)) return false;
+    seen.add(photo.url);
+    return true;
+  }));
+}
+
+function cleanGallery(v: Record<string, unknown>): Pick<StoredArticle, "photos" | "photoSources" | "photoCatalogVersion" | "photosSeen"> {
+  const photos = Array.isArray(v.photos) ? v.photos.flatMap((raw) => {
+    const photo = cleanPhoto(raw);
+    return photo ? [photo] : [];
+  }) : [];
+  const sources = Array.isArray(v.photoSources) ? v.photoSources : [];
+  const photoSources = PHOTO_SOURCES.filter((source) => sources.includes(source));
+  // Legacy saves lack these optional fields. The client can retrieve missing sources when it next loads the article.
+  return {
+    ...(photos.length ? { photos: mergePhotos([], photos) } : {}),
+    ...(photoSources.length ? { photoSources, photoCatalogVersion: PHOTO_CATALOG_VERSION } : {}),
+    ...(v.photosSeen === true ? { photosSeen: true } : {}),
+  };
+}
 
 // One article record as sent or saved (without `at`); null when malformed. The extract is trimmed to the cap.
 function clean(v: unknown): Omit<StoredArticle, "at"> | null {
@@ -26,7 +81,7 @@ function clean(v: unknown): Omit<StoredArticle, "at"> | null {
     ...(typeof v.wikidata === "string" && /^Q[1-9]\d{0,15}$/.test(v.wikidata) ? { wikidata: v.wikidata } : {}),
     ...(isStr(v.alternateTitle, 300) ? { alternateTitle: v.alternateTitle } : {}),
   };
-  return { id: v.id, title: v.title, extract: v.extract.slice(0, EXTRACT_MAX), url: v.url, lang: v.lang, lat: v.lat, lng: v.lng, ...local, ...identity };
+  return { id: v.id, title: v.title, extract: v.extract.slice(0, EXTRACT_MAX), url: v.url, lang: v.lang, lat: v.lat, lng: v.lng, ...local, ...identity, ...cleanGallery(v) };
 }
 
 type ArticleIdentity = Pick<StoredArticle, "id" | "lang" | "title" | "wikidata" | "alternateTitle">;
@@ -50,9 +105,12 @@ export const archivePageName = (title: string): string => L(`Архивная с
 
 export function articlesInLanguage(all: readonly StoredArticle[], lang: Lang): StoredArticle[] {
   const seen = new Set<string>();
-  return all.filter((a) => {
+  const collected = all.filter((a) => a.lang !== lang && a.photosSeen);
+  return all.flatMap((a) => {
     const key = a.wikidata ?? a.id;
-    return a.lang === lang && !seen.has(key) && !!seen.add(key);
+    if (a.lang !== lang || seen.has(key)) return [];
+    seen.add(key);
+    return [!a.photosSeen && collected.some((original) => sameTopic(a, original)) ? { ...a, photosSeen: true } : a];
   });
 }
 
@@ -95,8 +153,20 @@ export function addArticles(s: SimState, cmd: { articles: ArticleInput[] }): Art
     const existing = have.get(a.id);
     if (existing) {
       const { wikidata = existing.wikidata, alternateTitle = existing.alternateTitle } = a;
-      if (wikidata === existing.wikidata && alternateTitle === existing.alternateTitle) continue;
-      have.set(a.id, { ...existing, wikidata, alternateTitle });
+      const currentPhotos = existing.photos ?? [];
+      const photos = a.photos ? mergePhotos(currentPhotos, a.photos) : currentPhotos;
+      const currentSources = existing.photoSources ?? [];
+      const photoSources = PHOTO_SOURCES.filter((source) => currentSources.includes(source) || a.photoSources?.includes(source));
+      const photosSeen = existing.photosSeen || a.photosSeen;
+      if (wikidata === existing.wikidata && alternateTitle === existing.alternateTitle
+          && photosSeen === existing.photosSeen && photos.length === currentPhotos.length
+          && photos.every((p, i) => p === currentPhotos[i]) && photoSources.length === currentSources.length) continue;
+      have.set(a.id, {
+        ...existing, wikidata, alternateTitle,
+        ...(photos.length ? { photos } : {}),
+        ...(photoSources.length ? { photoSources, photoCatalogVersion: PHOTO_CATALOG_VERSION } : {}),
+        ...(photosSeen ? { photosSeen } : {}),
+      });
       changed = true;
       continue;
     }
@@ -117,8 +187,10 @@ export function parseArticles(v: unknown): StoredArticle[] {
   const seen = new Set<string>();
   const counts = { ru: 0, en: 0 };
   for (const r of v) {
-    const c = clean(r);
-    if (!c || counts[c.lang] >= ARTICLE_CAP || seen.has(c.id) || !isRec(r) || !finite(r.at)) continue;
+    if (!isRec(r) || !finite(r.at)) continue;
+    // Older v4 saves cached only three photos per source. Keep the saved photos and allow fresh lookups.
+    const c = clean(r.photoCatalogVersion === PHOTO_CATALOG_VERSION ? r : { ...r, photoSources: undefined });
+    if (!c || counts[c.lang] >= ARTICLE_CAP || seen.has(c.id)) continue;
     seen.add(c.id);
     out.push({ ...c, at: r.at });
     counts[c.lang]++;

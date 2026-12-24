@@ -1,4 +1,4 @@
-import { geodeticToEcef, WGS84_A, WGS84_E2, type Vec3 } from "../geo/ellipsoid";
+import { geodeticToEcef, WGS84_A, WGS84_B, WGS84_E2, type Vec3 } from "../geo/ellipsoid";
 import { lngToMx, latToMy, mxToLng, myToLat, tileKey, tileWidthMeters } from "../geo/mercator";
 import { GRID, nodeOrigin } from "./nodeMesh";
 
@@ -9,16 +9,15 @@ import { GRID, nodeOrigin } from "./nodeMesh";
 // Level changes do not pop: vertices geomorph towards the parent grid (morph.ts, whose band depends on MERGE), and
 // skirts stay as a safety net for what the morph bounds do not cover.
 //
-// Per frame the walk does no trig and no allocation for nodes it has seen before: edges' sin/cos, sample radii and
+// Per frame the walk does no trig and no allocation for nodes it has seen before: edges' sin/cos and
 // bounds are cached on the node, bounds are recomputed only when the height page behind them changes.
 
 export const MAX_ZOOM = 17; // beyond the z11 DEM the grid only refines the bilinear surface; z17 cells are ~5-10 m
 export const DEFAULT_TAU = 8; // px per grid cell
 export const MERGE = 0.9; // hysteresis: a split node merges only when its error falls below tau * MERGE
-const SAMPLES = 5; // per edge, for bounds and the horizon test
+const SAMPLES = 5; // per edge, for bounds
 const UNKNOWN_RANGE: [number, number] = [-500, 9000 * 1.6];
-const EQUATOR_R = 6378137;
-const HORIZON_SLACK = 25_000; // m the horizon sphere is shrunk by, so the ellipsoid's flattening never over-culls
+const POLAR_SCALE = WGS84_A / WGS84_B;
 const RAD = Math.PI / 180;
 const HULL = [0, 2, 4, 10, 12, 14, 20, 22, 24]; // the corner, edge-middle and centre samples: a 3 x 3 grid over the tile
 const HULL_FROM = 4; // zoom from which the hull test is used: wider tiles bulge too far over their samples
@@ -49,7 +48,6 @@ export interface NodeInfo {
   cell: number; // geometric error: widest grid cell (m)
   samples: Float64Array; // SAMPLES^2 surface points (ECEF)
   ups: Float64Array; // their geodetic up vectors
-  radii: Float64Array; // |sample| - HORIZON_SLACK, for the horizon test
   edges: Float64Array; // sin/cos of the north and south latitudes, west and east longitudes
   rangeZ: number; // zoom of the height range the bounds use, -1 = unknown
   rangeSource: number; // `HeightRanges.source` the bounds came from, NaN = not yet
@@ -146,7 +144,6 @@ function makeNode(key: number, z: number, x: number, y: number): NodeInfo {
   const n = 2 ** z;
   const samples = new Float64Array(SAMPLES * SAMPLES * 3);
   const ups = new Float64Array(SAMPLES * SAMPLES * 3);
-  const radii = new Float64Array(SAMPLES * SAMPLES);
   const p: Vec3 = [0, 0, 0];
   for (let j = 0; j < SAMPLES; j++) {
     const lat = myToLat((y + j / (SAMPLES - 1)) / n);
@@ -155,7 +152,6 @@ function makeNode(key: number, z: number, x: number, y: number): NodeInfo {
       geodeticToEcef(lat, lng, 0, p);
       const k = j * SAMPLES + i;
       samples.set(p, k * 3);
-      radii[k] = Math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]) - HORIZON_SLACK;
       const phi = lat * RAD;
       const lam = lng * RAD;
       ups[k * 3] = Math.cos(phi) * Math.cos(lam);
@@ -189,7 +185,6 @@ function makeNode(key: number, z: number, x: number, y: number): NodeInfo {
     cell,
     samples,
     ups,
-    radii,
     edges,
     rangeZ: -2,
     rangeSource: NaN,
@@ -231,7 +226,7 @@ function setBounds(node: NodeInfo, hmin: number, hmax: number, rangeZ: number): 
     }
   // The surface bulges between samples; add the sagitta of one sample spacing.
   const spacing = (node.cell * (GRID - 1)) / (SAMPLES - 1);
-  node.radius = Math.sqrt(r2) + (spacing * spacing) / (8 * EQUATOR_R) + 1;
+  node.radius = Math.sqrt(r2) + (spacing * spacing) / (8 * WGS84_A) + 1;
 }
 
 function refreshBounds(node: NodeInfo, heights: HeightRanges, version: number): void {
@@ -368,28 +363,28 @@ export function outOfView(node: NodeInfo, v: SelectView): boolean {
   return true;
 }
 
-// Hidden behind the planet if no sample (lifted to the node's max height) has a clear line to the eye. The earth is
-// treated as a sphere through each sample, shrunk a little so the ellipsoid's flattening never over-culls.
-export function aboveHorizon(node: NodeInfo, v: SelectView): boolean {
+// Stretch WGS84 into a sphere. The longest unobstructed segment between two heights is tangent to the sphere:
+// its length is the sum of the two tangent lengths. The bound covers the whole tile, including between samples.
+export function aboveHorizon(node: NodeInfo, v: SelectView, refining = false): boolean {
   if (node.z < 3) return true;
-  const s = node.samples;
-  const u = node.ups;
-  const rad = node.radii;
+  const cap = node.y === 0 || node.y === 2 ** node.z - 1;
+  // Allow for rounding and the sag of a diagonal in a grid twice as coarse, morphed to its parent (4 cells).
+  const inset = 8 + (4 * node.cell * node.cell) / 6.3e6;
+  const r = WGS84_A - inset;
   const e = v.eye;
-  const ee = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
-  const hm = node.hmax;
-  for (let k = 0; k < SAMPLES * SAMPLES; k++) {
-    const dx = s[k * 3] + u[k * 3] * hm - e[0];
-    const dy = s[k * 3 + 1] + u[k * 3 + 1] * hm - e[1];
-    const dz = s[k * 3 + 2] + u[k * 3 + 2] * hm - e[2];
-    const dd = dx * dx + dy * dy + dz * dz;
-    const ed = e[0] * dx + e[1] * dy + e[2] * dz;
-    const t = -ed / dd;
-    if (t <= 0 || t >= 1) return true; // closest approach outside the segment: the planet cannot be in between
-    const closest = ee + 2 * t * ed + t * t * dd;
-    if (closest > rad[k] * rad[k]) return true;
-  }
-  return false;
+  const ez = e[2] * POLAR_SCALE;
+  const eyeTangent2 = e[0] * e[0] + e[1] * e[1] + ez * ez - r * r;
+  if (eyeTangent2 <= 0) return true;
+  // A finer page can reveal a summit missing from its ancestor. For leaves include both ends of the geomorph.
+  const h = Math.max(node.hmax, node.parent?.hmax ?? 0, refining || cap ? UNKNOWN_RANGE[1] : 0) * POLAR_SCALE;
+  const terrainTangent = Math.sqrt((h + inset) * (2 * WGS84_A + h - inset));
+  // Half a tile diagonal at its widest latitude, padded for WGS84 curvature and the polar stretch.
+  // A polar row extends from the Mercator limit (85.05 degrees) to the pole.
+  const reach = Math.sqrt(eyeTangent2) + terrainTangent + 0.72 * (GRID - 1) * node.cell + h + (cap ? 560_000 : 0);
+  const dx = node.origin[0] - e[0];
+  const dy = node.origin[1] - e[1];
+  const dz = node.origin[2] * POLAR_SCALE - ez;
+  return dx * dx + dy * dy + dz * dz <= reach * reach;
 }
 
 // `split` is cleared and refilled (pass last frame's other set to avoid allocating); `prevSplit` must be a different set.
@@ -408,13 +403,15 @@ export function selectNodes(v: SelectView, cache: NodeCache, heights: HeightRang
   const visit = (node: NodeInfo) => {
     visited++;
     refreshBounds(node, heights, version);
-    if (!inFrustum(node, v, sx, sy) || !aboveHorizon(node, v)) return;
+    if (!inFrustum(node, v, sx, sy)) return;
     if (outOfView(node, v) && !(casters && nodeDistance(node, casters.at, castersAt) <= casters.radius)) return;
     node.dist = nodeDistance(node, v, e);
     const sse = (node.cell / Math.max(node.dist, near)) * k;
     node.sse = sse;
     const limit = prevSplit.has(node.key) ? opt.tau * MERGE : opt.tau;
-    if (node.z < opt.maxZoom && sse > limit && nodes.length < opt.maxNodes) {
+    const refining = node.z < opt.maxZoom && sse > limit && nodes.length < opt.maxNodes;
+    if (!aboveHorizon(node, v, refining)) return;
+    if (refining) {
       split.add(node.key);
       for (let i = 0; i < 4; i++) visit(cache.child(node, i));
     } else nodes.push(node);

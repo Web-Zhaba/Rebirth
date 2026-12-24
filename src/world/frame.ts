@@ -15,7 +15,11 @@ export function makeFrame(lat0: number, lng0: number): Frame {
   const N = A / Math.sqrt(w); // prime-vertical radius
   const kx = N * Math.cos(phi0);
   return {
-    toLocal: (lng, lat) => [(lng - lng0) * RAD * kx, (lat - lat0) * RAD * M],
+    toLocal(lng, lat) {
+      const delta = lng - lng0;
+      const east = Math.abs(delta) <= 180 ? delta : delta - 360 * Math.round(delta / 360);
+      return [east * RAD * kx, (lat - lat0) * RAD * M];
+    },
     toLngLat: (x, y) => [lng0 + x / kx / RAD, lat0 + y / M / RAD],
   };
 }

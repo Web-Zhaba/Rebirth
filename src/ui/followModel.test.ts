@@ -46,6 +46,7 @@ describe("following a resident", () => {
     expect(followStatus(person(), on("work")).text).toBe("Идёт на работу");
     expect(followStatus(person(), on("home")).text).toBe("Идёт домой");
     expect(followStatus(person(), on("tavern")).text).toBe("Идёт на вечерний сбор");
+    expect(followStatus(person(), on("errand")).text).toBe("Идёт по делам");
     expect(followStatus(person(), off({ where: "work", at: null }))).toMatchObject({ key: "work", text: "На работе" });
     expect(followStatus(person(), off({ where: "site", at: [1, 1] }))).toMatchObject({ key: "site", text: "На стройке" });
     expect(followStatus(person(), off({ where: "tavern", at: null }))).toMatchObject({ key: "tavern", text: "На вечернем сборе" });
@@ -62,6 +63,10 @@ describe("following a resident", () => {
     expect(followStatus(person({ job: null }), at(600)).key).toBe("site");
     expect(followStatus(person({ job: null }), at(1200)).key).toBe("home");
     expect(residentPlace([], [], 7, 600)).toEqual({ walk: null, place: null });
+    const live = { trip: walk({ purpose: "errand" }), pos: [25, 0] as [number, number] };
+    expect(residentPlace([], [builder], 7, 600, live)).toEqual({ walk: live, place: null, builder: true });
+    expect(followStatus(person({ home: null }), at(1200)).note).toBe("Строитель артели");
+    expect(residentPlace([walk({ depart: 600 })], [builder], 7, 600.5, null).place).toMatchObject({ where: "site", at: [50, 50] });
   });
 
   it("points the camera where they show, else where their walk ended, else at the building they are in", () => {

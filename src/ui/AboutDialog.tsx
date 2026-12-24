@@ -17,9 +17,14 @@ const LINKS: { name: string; href: string; what: string }[] = [
   { name: "RESOLVE Ecoregions 2017", href: "https://ecoregions.appspot.com", what: L("карта биомов (Dinerstein и др., 2017), лицензия CC BY 4.0", "biome map (Dinerstein et al., 2017), CC BY 4.0 license") },
   { name: "MapLibre GL JS", href: "https://maplibre.org", what: L("образец поведения камеры, лицензия BSD-3-Clause", "reference for camera behaviour, BSD-3-Clause license") },
   { name: L("Звуки интерфейса", "Interface sounds"), href: "https://developer.mozilla.org/docs/Web/API/Web_Audio_API", what: L("синтезируются в игре средствами Web Audio API, без сторонних файлов", "synthesized in the game with the Web Audio API, no third-party files") },
+  { name: L("Звуки природы", "Nature sounds"), href: "https://freesound.org/", what: L("деревья — jordir, птицы — Sheyvan, ветер в горах — kyles, прибой — jakobhandersen, чайки — Soojay (Freesound, CC0 1.0)", "trees by jordir, birds by Sheyvan, mountain wind by kyles, surf by jakobhandersen, gulls by Soojay (Freesound, CC0 1.0)") },
+  { name: L("Звуки погоды", "Weather sounds"), href: "https://creativecommons.org/publicdomain/zero/1.0/", what: L("дождь — Ylmir, гром — TRP (CC0 1.0)", "rain by Ylmir, thunder by TRP (CC0 1.0)") },
   { name: "Photon (komoot)", href: "https://photon.komoot.io", what: L("поиск мест и адресов, данные OpenStreetMap", "place and address search, OpenStreetMap data") },
   { name: L("Википедия", "Wikipedia"), href: L("https://ru.wikipedia.org", "https://en.wikipedia.org"), what: L("статьи о найденных местах, CC BY-SA 4.0", "articles about places found, CC BY-SA 4.0") },
   { name: L("Викиданные", "Wikidata"), href: "https://www.wikidata.org/wiki/Wikidata:Licensing", what: L("годы и охранные статусы, CC0", "dates and heritage designations, CC0") },
+  { name: "HYG 4.1 (David Nash / Astronomy Nexus)", href: "https://github.com/astronexus/HYG-Database/blob/main/hyg/README.md", what: L("адаптированный каталог звёзд, CC BY-SA 4.0", "adapted star catalogue, CC BY-SA 4.0") },
+  { name: "NASA SVS / Ernie Wright", href: "https://science.nasa.gov/svs/cgi-moon-kit/", what: L("карта поверхности Луны по данным LRO", "lunar surface map from LRO data") },
+  { name: "Astronomy Engine (Don Cross)", href: "https://github.com/cosinekitty/astronomy", what: L("эфемериды Солнца и Луны, MIT", "solar and lunar ephemerides, MIT") },
   { name: "Wikimedia Commons", href: "https://commons.wikimedia.org/", what: L("фотографии с указанием автора и лицензии", "photos with individual credits and licenses") },
 ];
 

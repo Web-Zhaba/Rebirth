@@ -29,13 +29,15 @@ function shop(c: Ctx): void {
   const wood = pick(c, TOWN_COLORS.planks);
   for (const s of [-half, half]) {
     const p = byEdge(c.uv, c.door, s, out - 0.05);
-    prism(c.mesh, square(p[0], p[1], 0.08), 0, zo, wood, wood);
+    c.grounded(p, "post", () => prism(c.mesh, square(p[0], p[1], 0.08), 0, zo, wood, wood));
   }
   for (const s of [-1.5, 1.5]) {
     if (Math.abs(s) > half - 0.3) continue;
     const p = byEdge(c.uv, c.door, s, 0.5);
-    crate(c, p, 0.6);
-    prism(c.mesh, square(p[0], p[1], 0.35), 0.6, 0.85, pick(c, TOWN_COLORS.goods), pick(c, TOWN_COLORS.goods));
+    c.grounded(p, "rest", () => {
+      crate(c, p, 0.6);
+      prism(c.mesh, square(p[0], p[1], 0.35), 0.6, 0.85, pick(c, TOWN_COLORS.goods), pick(c, TOWN_COLORS.goods));
+    });
   }
 }
 

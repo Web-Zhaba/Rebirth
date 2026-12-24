@@ -20,7 +20,7 @@ export const forager: BuildingRules = {
   firstBuilt: L("Начат первый сбор в лесу", "Foraging in the forest begins"),
   reach: 150,
   needs: { forest: 0.2 },
-  produce: { good: "food", perHour: 0.13, season: [0.3, 1, 1.4, 0] }, // kg; a staffed forager feeds about 4 adults a year
+  produce: { good: "food", wildFood: true, perHour: 0.13, season: [0.3, 1, 1.4, 0] }, // kg; a staffed forager feeds about 4 adults a year
   weather: (w) => {
     if (w.snowpack > SIGNS.groundSnow) return 0;
     return stormy(w) ? W.storm : rainy(w) ? W.rain : 1;

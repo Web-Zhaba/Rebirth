@@ -19,18 +19,24 @@ fn shadowClip(i: i32, rel: vec3f, n: vec3f, graze: f32) -> vec3f {
   return (frame.shadowProj[i] * vec4f(p, 1.0)).xyz;
 }
 
-// PCF 3x3 over the hardware's 2x2 comparison filter, weighted as a tent so an edge ramps evenly instead of in steps.
+// The 1:2:1 tent over linear comparisons gives four texel weights per axis at fraction f:
+// (1-f, 2-f, 1+f, f). Pair adjacent weights and let the sampler interpolate within each
+// pair. Their sums a and b weight the four comparisons that cover the original 4x4 footprint.
 fn shadowPcf(i: i32, c: vec3f) -> f32 {
   let uv = vec2f(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
   let du = frame.shadowData.z; // 1 / map size
-  var sum = 0.0;
-  for (var dy = -1; dy <= 1; dy++) {
-    for (var dx = -1; dx <= 1; dx++) {
-      let w = f32((2 - abs(dx)) * (2 - abs(dy)));
-      sum += w * textureSampleCompareLevel(shadowMap, shadowCompare, uv + vec2f(f32(dx), f32(dy)) * du, i, c.z);
-    }
-  }
-  return sum / 16.0;
+  let p = uv / du - vec2f(0.5);
+  let f = fract(p);
+  let base = floor(p) + vec2f(0.5);
+  let a = vec2f(3.0) - 2.0 * f;
+  let b = vec2f(1.0) + 2.0 * f;
+  let lo = (base - vec2f(1.0) + (vec2f(2.0) - f) / a) * du;
+  let hi = (base + vec2f(1.0) + f / b) * du;
+  let top = a.x * textureSampleCompareLevel(shadowMap, shadowCompare, lo, i, c.z)
+          + b.x * textureSampleCompareLevel(shadowMap, shadowCompare, vec2f(hi.x, lo.y), i, c.z);
+  let bottom = a.x * textureSampleCompareLevel(shadowMap, shadowCompare, vec2f(lo.x, hi.y), i, c.z)
+             + b.x * textureSampleCompareLevel(shadowMap, shadowCompare, hi, i, c.z);
+  return (a.y * top + b.y * bottom) / 16.0;
 }
 
 fn inCascade(c: vec3f, limit: f32) -> bool {

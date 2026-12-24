@@ -5,23 +5,30 @@ import { WebGpuUnavailable } from "../../engine/gpu/device";
 import type { CameraControl } from "../../engine/camera/cameraControl";
 import type { ReadonlySignal } from "@preact/signals";
 import { defaultLight, SUN_INTENSITY } from "../../engine/engine";
-import { sunDirection } from "../../sim/weather";
-import type { View } from "../view";
+import { celestialAt, gameEphemerisDate } from "../../engine/sky/astronomy";
+import { DAY_MIN, START_MINUTE_OF_DAY, YEAR_MIN } from "../../sim/time";
+import type { View, FirstPersonApi } from "../view";
 import type { WeatherState } from "../../sim/weather";
 import { attachToolContext } from "./context";
 import { attachGameLabels } from "./gameLabels";
 import { attachGameLayers } from "./gameLayers";
 import { attachFields } from "./fields";
 import { attachForest } from "./forest";
+import { createFirstPerson, type FirstPersonDeps } from "./firstPerson";
+import { createResidentCamera } from "./residentCamera";
+import { buildings, gameNow, state } from "../../simClient";
 import { attachLife, type LifeOptions } from "./life";
 import { attachModels } from "./models";
 import { attachPlaceLabels } from "./placeLabels";
 import { attachStatsHud } from "./statsHud";
 import { attachSmoke } from "./smoke";
+import { attachIncident } from "./incident";
 import { attachWeather } from "./weather";
 import type { CloudSite } from "../../map/clouds/settings";
 import { attachControls, credits } from "./controls";
 import { createEngineView } from "./view";
+import { ruinWallPieces } from "../layers/ruins";
+import { ruinsAutoShown, ruinsShown } from "../ruinsShown";
 import { mppAtZoom, zoomAtMpp } from "../view";
 import { L } from "../../i18n";
 import { antialias, shadowQuality } from "../../map/graphicsSettings";
@@ -38,12 +45,14 @@ export interface EngineMountOptions {
   cloudSite?: ReadonlySignal<CloudSite | null>; // the weather site the clouds are drawn for (seed and phase)
   debug3dModels?: boolean;
   life?: LifeOptions; // walkers, carts and the evening glows
+  fp?: FirstPersonDeps; // walkable first-person camera
 }
 
 export interface EngineMount {
   view: View;
   engine: Engine;
   camera: CameraControl;
+  residentCamera: ReturnType<typeof createResidentCamera> | null;
 }
 
 // Builds the engine in a full-size canvas inside the container and returns the View the game talks to. Rejects when
@@ -73,29 +82,52 @@ export async function mountEngineView(o: EngineMountOptions): Promise<EngineMoun
       else clock += (target - clock) * (1 - Math.exp(-(now - clockAt) / 250));
       clockAt = now;
     });
+    let cached: ReturnType<typeof celestialAt> | undefined;
+    let sampleClock = NaN;
+    let samplePhase = NaN;
+    let sampleLng = NaN;
     engine.light = (s) => {
       const phase = light.phase.peek();
       if (phase === null) return defaultLight(s);
-      // sim/weather's sun vector is in ECEF axes (x to 0°E 0°N, y to 90°E, z north) with noon over Greenwich. The game
-      // clock is the town's own time (night and day follow sim/clock.ts daylight by its hour), so the sun is turned to
-      // stand over the town's meridian at the clock's noon.
-      const [x, y, z] = sunDirection(clock, phase);
-      const a = (light.lng.peek() * Math.PI) / 180;
-      return { sun: [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a), z], intensity: SUN_INTENSITY };
+      const lng = light.lng.peek();
+      if (!cached || sampleClock !== clock || samplePhase !== phase || sampleLng !== lng) {
+        sampleClock = clock;
+        samplePhase = phase;
+        sampleLng = lng;
+        const total = clock + START_MINUTE_OF_DAY;
+        // The compressed date controls the orbit. Keep noon on the settlement's meridian, regardless of latitude.
+        cached = celestialAt(gameEphemerisDate(total, YEAR_MIN, phase), { lng, minuteOfDay: total % DAY_MIN });
+      }
+      return { sun: cached.sun, intensity: SUN_INTENSITY, sky: cached };
     };
   }
   const camera = createCameraControl(engine);
-  const view = createEngineView(engine, camera, container);
+  let firstPerson: FirstPersonApi | undefined;
+  let lifeRef: ReturnType<typeof attachLife> | undefined;
+  const view = createEngineView(engine, camera, container, () => firstPerson, (id) => lifeRef?.activeWalk(id) ?? null);
   if (import.meta.env.DEV) keepCameraInHash(engine, view, camera);
   const town = attachModels(engine, { light: o.light, debug: o.debug3dModels });
   const wonders = (Object.keys(WONDERS) as WonderId[]).map((id) => ({ ...WONDERS[id], mesh: wonderModel(id) }));
   engine.drawables.push(createGeoModels(engine, wonders));
-  if (o.life) attachLife(engine, view, town, o.life);
+  const life = o.life && attachLife(engine, view, town, { buildings, ...o.life, hunters: () => { const s = state.peek(); return { poses: s?.hunters, tick: s?.gameMinutes, clock: gameNow() }; } }, o.weather);
+  lifeRef = life;
+  const residentCamera = life ? createResidentCamera(engine.state, life, camera) : null;
+  if (residentCamera) engine.onBeforeFrame(residentCamera.update);
   attachGameLayers(engine);
   attachToolContext(engine);
   const weather = light && o.cloudSite ? attachWeather(engine, { now: () => clock, site: o.cloudSite, weather: o.weather }) : null;
   attachFields(engine, { clock: o.light?.clock });
-  const forest = attachForest(engine, { clock: o.light?.clock, weather: o.weather, snow: weather?.snowOnTrees });
+  const anchor = attachIncident(engine, o.weather);
+  const forest = attachForest(engine, { clock: o.light?.clock, weather: o.weather, snow: weather?.snowOnTrees, anchor });
+  if (import.meta.env.DEV && life && o.fp) {
+    firstPerson = createFirstPerson(engine, camera, life, {
+      ...o.fp,
+      ruins: ruinWallPieces,
+      ruinsVisible: () => ruinsShown.peek() || ruinsAutoShown.peek(),
+      nearbyTrees: (lat, lng, r) => forest.nearbyTrees(lat, lng, r),
+      pickTree: (s, range) => forest.pickNearbyTree(s, range),
+    });
+  }
   attachSmoke(engine, { clock: o.light?.clock, weather: o.weather });
   attachPlaceLabels(engine, container);
   attachGameLabels(engine, container);
@@ -103,7 +135,7 @@ export async function mountEngineView(o: EngineMountOptions): Promise<EngineMoun
   container.append(credits());
   attachStatsHud(engine, container, forest);
   engine.start();
-  return { view, engine, camera };
+  return { view, engine, camera, residentCamera };
 }
 
 // DEV: the camera in the URL hash (#zoom/lat/lng/heading/pitch, the old map's format), so a reload keeps the view.
@@ -112,6 +144,7 @@ function keepCameraInHash(engine: Engine, view: View, camera: CameraControl): vo
   if ([zoom, lat, lng].every(Number.isFinite)) view.jumpTo({ center: [lng, lat], mpp: mppAtZoom(zoom), heading: heading || 0, pitch: pitch || 0 });
   camera.on("moveend", () => {
     const s = engine.state;
+    if (s.eyeAnchor) return;
     const zoomNow = zoomAtMpp(engine.metersPerPixel());
     history.replaceState(history.state, "", `#${zoomNow.toFixed(2)}/${s.lat.toFixed(5)}/${s.lng.toFixed(5)}/${s.heading.toFixed(1)}/${s.pitch.toFixed(0)}`);
   });

@@ -4,9 +4,13 @@ import { useEffect } from "preact/hooks";
 import { ADMIN } from "../sim/admin";
 import type { AdminOp } from "../sim/admin";
 import { revealRadius } from "../map/revealTool";
+import { frontPreview, showFront } from "../map/frontPreview";
+import { weatherMapOn } from "../map/weatherSettings";
 import { flash } from "../map/tools";
 import { SEASON_NAMES, seasonPreview } from "../map/seasonPreview";
 import { sendCmd, setSpeed, speed } from "../simClient";
+import type { View } from "../view/view";
+import { fpEnabled, fpTogglePending, setFirstPersonEnabled } from "./firstPersonStore";
 import { Button } from "./kit";
 import { L } from "../i18n";
 
@@ -27,7 +31,7 @@ async function setFree(on: boolean): Promise<void> {
 }
 
 // Cheats for testing: instant free construction, finishing everything, goods, unlocks and revealing the old city by a click.
-export function AdminPanel() {
+export function AdminPanel({ view }: { view: View }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "Backquote" || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
@@ -36,7 +40,10 @@ export function AdminPanel() {
       adminOpen.value = !adminOpen.value;
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      showFront(null);
+    };
   }, []);
   if (!adminOpen.value) return null;
   const r = revealRadius.value;
@@ -51,6 +58,15 @@ export function AdminPanel() {
       <label class="admin-row">
         <input type="checkbox" checked={adminFree.value} onChange={(e) => void setFree((e.target as HTMLInputElement).checked)} />
         <span>{L("Строить бесплатно и сразу", "Build free and instantly")}</span>
+      </label>
+      <label class="admin-row">
+        <input type="checkbox" checked={fpEnabled.value} disabled={fpTogglePending.value} onChange={(e) => {
+          const input = e.currentTarget;
+          const on = input.checked;
+          input.checked = fpEnabled.peek(); // reflect the worker's reply, not the browser's optimistic toggle
+          void setFirstPersonEnabled(on, view);
+        }} />
+        <span>{L("Режим от первого лица (V)", "First-person mode (V)")}</span>
       </label>
       <div class="admin-grid">
         <Button onClick={() => void run({ k: "finish" })}>{L("Достроить всё", "Finish everything")}</Button>
@@ -79,6 +95,20 @@ export function AdminPanel() {
           </Button>
         ))}
       </div>
+      <div class="admin-sub">{L("Погода на карте · 20 секунд без последствий", "Weather preview · 20 seconds, no damage")}</div>
+      {weatherMapOn.value ? (
+        <div class="admin-grid">
+          {([
+            [null, L("Как в игре", "As in the game")],
+            ["dust", L("Песчаная буря", "Sandstorm")],
+            ["storm", L("Гроза", "Thunderstorm")],
+            ["strike", L("Лесной пожар", "Forest fire")],
+          ] as const).map(([kind, label]) => {
+            const active = (frontPreview.value?.kind ?? null) === kind;
+            return <Button key={kind ?? "live"} variant={active ? "primary" : "default"} aria-pressed={active} onClick={() => showFront(kind)}>{label}</Button>;
+          })}
+        </div>
+      ) : <div class="admin-sub">{L("Включите слой погоды для просмотра.", "Enable the weather layer to preview.")}</div>}
       <div class="admin-sub">{L("Открыть панель: клавиша ё / `", "Open the panel: the ` key")}</div>
     </div>
   );

@@ -9,7 +9,7 @@ import { loadBiomeMap } from "../../world/biomeMap";
 import { latToMy, lngToMx } from "../../engine/geo/mercator";
 import type { Engine } from "../../engine/engine";
 import { enuAt, type Vec3 } from "../../engine/geo/ellipsoid";
-import { Forest, type ForestKind, type ForestMask } from "../../engine/scene/forest";
+import { Forest, type ForestKind, type ForestMask, type PinnedTree } from "../../engine/scene/forest";
 import { Meadow } from "../../engine/scene/meadow";
 import { sunStrength } from "../../map/clouds/shadowMath";
 import { oldWorld } from "../../map/excavation";
@@ -17,8 +17,9 @@ import { forest3dOn, motionTime } from "../../map/graphicsSettings";
 import { rgb } from "../../map/modelGeometry";
 import { buildTree, crownAt, KIND_INFO, leafOf, reedAt } from "../../map/treeModels";
 import { TREE_KINDS, TREES_FROM_ZOOM } from "../../map/treeScatter";
-import { WIND_DIR } from "../../map/weatherMath";
+import { canopySnow, WIND_DIR } from "../../map/weatherMath";
 import { ruinsShown } from "../ruinsShown";
+import { shelterClearings } from "../layers/shelters";
 import { mppAtZoom } from "../view";
 
 // The forest on the engine (engine/scene/forest.ts): the old tree layer's models, look and rules, grown on the GPU
@@ -42,6 +43,7 @@ const norm = (v: Vec3): Vec3 => {
 const lerp3 = (a: number[], b: number[], t: number): [number, number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 export interface ForestOptions {
+  anchor?: () => readonly (PinnedTree & { x: number; y: number })[];
   clock?: ReadonlySignal<number>;
   weather?: ReadonlySignal<WeatherState | null>;
   snow?: () => number; // 0..1 snow on the trees where the camera looks (view/engine/weather.ts); the town's otherwise
@@ -71,19 +73,25 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
     void roadShape.value;
     void zones.value;
     void clearingSteps.value;
+    void shelterClearings.value;
+    void forestrySteps.value;
     void ruins.value;
     dirty = true;
   });
 
+  const noPins: never[] = [];
   const bare = rgb(TREE_COLORS.bare) as [number, number, number];
   const snowColour = rgb(TREE_COLORS.snow) as [number, number, number];
   const summer = rgb(TREE_COLORS.summer);
   const seasonalTint = (colour: Vec3, leaf: Vec3): Vec3 => colour.map((v, i) => Math.min(1, v * leaf[i] / summer[i])) as Vec3;
   engine.onBeforeFrame(() => {
+    const pins = o.anchor?.() ?? noPins;
+    if (pins !== forest.pinned) dirty = true;
+    forest.pinned = pins;
     if (dirty) {
       dirty = false;
       const tf = frame.peek();
-      const mask = tf ? buildMask(tf, ruins.peek()) : null;
+      const mask = tf ? buildMask(tf, ruins.peek(), pins) : null;
       meadow.setMask(engine.device, forest.setMask(mask), mask?.box ?? null);
     }
     const s = engine.state;
@@ -91,6 +99,7 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
     const g = Math.min(1, Math.max(0, (zoom - TREES_FROM_ZOOM) / GROW_ZOOMS));
     const w = o.weather?.peek();
     const wind = Math.min(1, (w?.now.wind ?? 2) / WIND_FULL);
+    const direction = w?.front?.direction ?? w?.fire?.direction;
     engine.meadowWind = wind;
     forest.grow = forest3dOn.peek() ? g * g * (3 - 2 * g) : 0;
     if (forest.grow <= 0) return;
@@ -105,7 +114,7 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
     const clock = o.clock?.peek() ?? 0;
     const crown = crownAt(clock);
     const reed = reedAt(clock);
-    const snow = o.snow ? o.snow() : Math.min(1, (w?.snowpack ?? 0) / 0.05);
+    const snow = o.snow ? o.snow() : canopySnow(w?.snowpack ?? 0);
     const leafA = lerp3(rgb(crown.a), rgb(crown.b), crown.t);
     const leafB = rgb(crown.b) as [number, number, number];
     const reedA = lerp3(rgb(reed.a), rgb(reed.b), reed.t);
@@ -116,7 +125,7 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
       daylight: Math.min(1, Math.max(0, (sun[2] + 0.12) / 0.32)),
       time: motionTime(),
       wind,
-      windDir: WIND_DIR,
+      windDir: direction == null ? WIND_DIR : [Math.cos(direction), Math.sin(direction)],
       bare,
       snowColour,
       kinds: kinds.map((k) =>
@@ -145,11 +154,17 @@ const roadShape = computed(() => {
 
 // The clearings' progress in steps, so cutting a tree does not redraw the mask every tick.
 const clearingSteps = computed(() => (state.value?.clearings ?? []).map((c) => `${c.id}:${Math.floor((c.done / Math.max(c.labor, 1e-9)) * PROGRESS_STEPS)}`).join(","));
+const forestrySteps = computed(() =>
+  (state.value?.fieldPatches ?? [])
+    .filter((p) => p.kind === "forestry")
+    .map((p) => `${p.id}:${p.phase}:${Math.floor(p.progress * 10)}`)
+    .join(","),
+);
 
 type Box = [number, number, number, number];
 
 // The mask over the town (town metres, y north), or null when nothing in the town keeps the forest away.
-function buildMask(tf: Frame, ruins: readonly { ring: [number, number][] }[] | null): ForestMask | null {
+function buildMask(tf: Frame, ruins: readonly { ring: [number, number][] }[] | null, pins: readonly { x: number; y: number }[]): ForestMask | null {
   const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
   const grow = (x: number, y: number, r: number) => {
     box[0] = Math.min(box[0], x - r);
@@ -175,12 +190,16 @@ function buildMask(tf: Frame, ruins: readonly { ring: [number, number][] }[] | n
     }
   const z = zones.peek();
   const polys = [
+    ...shelterClearings.peek().map((pts) => ({ pts, share: 1 })),
     ...(z?.fields ?? []).map((f) => ({ pts: f.pts, share: 1 })),
     ...(state.peek()?.clearings ?? []).map((c) => ({ pts: c.pts, share: Math.floor((c.done / Math.max(c.labor, 1e-9)) * PROGRESS_STEPS) / PROGRESS_STEPS })),
   ].filter((p) => p.share > 0 && p.pts.length > 2);
   const rings = (ruins ?? []).map((f) => f.ring).filter((r) => r.length > 2);
+  const forestry = (state.peek()?.fieldPatches ?? []).filter((p) => p.kind === "forestry");
   for (const l of lines) (grow(l.a[0], l.a[1], l.w / 2), grow(l.b[0], l.b[1], l.w / 2));
   for (const p of [...lots, ...polys.map((q) => q.pts), ...rings]) for (const [x, y] of p) grow(x, y, 0);
+  for (const p of forestry) grow(p.x, p.y, p.r + 2);
+  for (const pin of pins) grow(pin.x, pin.y, 3);
   if (!(box[0] <= box[2])) return null;
   box[0] -= MARGIN;
   box[1] -= MARGIN;
@@ -216,6 +235,27 @@ function buildMask(tf: Frame, ruins: readonly { ring: [number, number][] }[] | n
   for (const l of lots) fill(l, red(1));
   for (const p of polys) fill(p.pts, red(p.share));
   for (const r of rings) fill(r, "rgb(0,255,0)");
+  for (const p of forestry) {
+    ctx.fillStyle =
+      p.phase === "depleted"
+        ? red(1)
+        : `rgb(0,0,${Math.round(Math.max(0, Math.min(1, 1 - p.progress)) * 255)})`;
+    if (p.burned) {
+      // Cover the whole sampled cell, including the corners between adjoining scars.
+      const r = Math.max(1, p.r * k);
+      ctx.fillRect(Math.floor(px(p.x) - r), Math.floor(py(p.y) - r), Math.ceil(2 * r) + 1, Math.ceil(2 * r) + 1);
+      continue;
+    }
+    ctx.beginPath();
+    ctx.arc(px(p.x), py(p.y), Math.max(1, p.r * k), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const pin of pins) {
+    ctx.fillStyle = red(1);
+    ctx.beginPath();
+    ctx.arc(px(pin.x), py(pin.y), Math.max(1, 3 * k), 0, Math.PI * 2);
+    ctx.fill();
+  }
   const rgba = new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer);
 
   // The box in web mercator: town metres are conformal with it over a town, so the corners place it.

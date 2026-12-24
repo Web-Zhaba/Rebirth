@@ -8,10 +8,10 @@ export const foragerUi: BuildingUi = {
   tool: {
     icon: "forager",
     color: "#5f7a52",
-    purpose: L("Ягоды, грибы и орехи: летом и осенью, весной немного, зимой и под снегом ничего", "Berries, mushrooms and nuts: summer and autumn, a little in spring, nothing in winter or under snow"),
-    site: L(`В лесу: от ${Math.round(BUILDINGS.forager.needs!.forest! * 100)} % леса в ${BUILDINGS.forager.reach} м вокруг`, `In forest: at least ${Math.round(BUILDINGS.forager.needs!.forest! * 100)}% forest within ${BUILDINGS.forager.reach} m`),
+    purpose: L("Собирают спелые дикоросы своего биома. Если поблизости нет готовых к сбору растений, добыча останавливается.", "Workers gather ripe wild food native to the biome. No food is produced when local patches are absent, dormant or depleted."),
+    site: L("У мест, где растут дикоросы", "Near surveyed wild plants"),
     reach: () => radiusText("forager"),
-    hint: (h) => `${h.place}. ${L(`Круг — лес вокруг (${BUILDINGS.forager.reach} м)`, `Circle — forest around (${BUILDINGS.forager.reach} m)`)}`,
+    hint: (h) => `${h.place}. ${L("Круг — радиус сбора", "Circle: gathering radius")}`,
     context: "forest",
   },
 };

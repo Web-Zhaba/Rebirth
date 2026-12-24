@@ -1,4 +1,5 @@
 import { BUILDINGS, floorArea, scaledJobs } from "./buildings";
+import { residentJobCounts } from "./residentJobs";
 import { DOMAIN_IDS, domainName, type DomainId } from "./domains";
 import { catalogue, foundIds, type Item } from "./items";
 import type { Building, Resident, SimState, StoredArticle } from "./types";
@@ -174,8 +175,7 @@ export function setExhibition(s: SimState, buildingId: unknown, hall: unknown, t
 
 // The share of each finished museum's jobs filled: the strength its halls work at.
 export function museumStaff(s: Pick<SimState, "buildings"> & { residents: Record<number, Pick<Resident, "job">> }): Record<number, number> {
-  const workers = new Map<number, number>();
-  for (const r of Object.values(s.residents)) if (r.job !== null) workers.set(r.job, (workers.get(r.job) ?? 0) + 1);
+  const workers = residentJobCounts(s.residents);
   const out: Record<number, number> = {};
   for (const b of Object.values(s.buildings)) {
     if (!isMuseum(b)) continue;

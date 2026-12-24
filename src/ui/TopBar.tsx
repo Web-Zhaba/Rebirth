@@ -34,6 +34,7 @@ import { SEMANTIC_IDS } from "./semanticIds";
 import { decimal, L, plural } from "../i18n";
 import { SettlementFlag } from "./SettlementFlag";
 import { hallReady, openTownhall } from "./TownhallPanel";
+import { enterFirstPersonMode, fpActive, fpEnabled } from "./firstPersonStore";
 
 const families = (n: number) => plural(n, "семья", "семьи", "семей", "family", "families");
 const SPEEDS: { v: Speed; label: string; key: string }[] = [
@@ -46,6 +47,7 @@ const KEY_SPEED: Record<string, Speed> = { "1": 1, "2": 2, "3": 4 };
 
 // 1/2/3 pick a speed, P pauses; Space too, unless a map tool is active (drawing tools pan with Space).
 function onSpeedKey(e: KeyboardEvent): void {
+  if (e.defaultPrevented || fpActive.peek()) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   const el = e.target as HTMLElement | null;
   if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
@@ -100,12 +102,14 @@ const figure = (st: Stock, id: Good): number => (id === "wares" ? goodsTotal(st)
 export function TopBar({ city, view }: { city: City; view?: View }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || fpActive.peek()) return;
       onSpeedKey(e);
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       const el = e.target as HTMLElement | null;
       if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
       if (e.key === "?") {
         e.preventDefault();
+        if (rightPanel.peek() === "menu") openPanel(null);
         hotkeysOpen.value = true;
         return;
       }
@@ -207,7 +211,7 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
             tip={
               <>
                 <Row label={L("Семей", "Families")} value={p.households} />
-                <Row label={L("В палатках", "In tents")} value={p.tents} />
+                <Row label={L("Без постоянного дома", "Without permanent homes")} value={p.tents} />
                 {incomingCount.value > 0 && <Row label={L("В пути", "On the way")} value={`${incomingCount.value} ${families(incomingCount.value)}`} />}
                 <Row label={L("Работают", "Working")} value={p.employed} />
                 <Row label={L("На стройке", "Building")} value={p.builders} />
@@ -288,6 +292,12 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
       )}
       <div class="tb-end" role="toolbar" aria-label={L("Основные действия", "Main actions")}>
         <ResearchButton />
+        {import.meta.env.DEV && fpEnabled.value && (
+          <button type="button" class="tb-btn" title={L("Режим от первого лица (V)", "First-person mode (V)")} aria-keyshortcuts="V" onClick={() => void enterFirstPersonMode(undefined, view)}>
+            <Icon name="traffic" size={20} />
+            <span class="tb-btn-label">{L("От 1-го лица", "Walk")}</span>
+          </button>
+        )}
         <button type="button" class="tb-btn" title={L("Город", "Town")} aria-controls={SEMANTIC_IDS.townPanel} aria-pressed={rightPanel.value === "town"} onClick={() => togglePanel("town")}>
           <Icon name="town" size={20} />
           <span class="tb-btn-label">{L("Город", "Town")}</span>
@@ -343,14 +353,14 @@ const MENU: { icon: IconName; label: string; key?: string; run: () => void }[] =
 
 // The rare actions folded behind one button: a menu button with arrow keys, Esc and a click outside to close it.
 function MainMenu() {
-  const [open, setOpen] = useState(false);
+  const open = rightPanel.value === "menu";
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     wrap.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     const outside = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+      if (rightPanel.peek() === "menu" && !wrap.current?.contains(e.target as Node)) openPanel(null);
     };
     window.addEventListener("pointerdown", outside);
     return () => window.removeEventListener("pointerdown", outside);
@@ -367,13 +377,17 @@ function MainMenu() {
       // Before the window handler that would also close the right panel.
       e.preventDefault();
       e.stopPropagation();
-      setOpen(false);
+      openPanel(null);
       button.current?.focus();
-    } else if (e.key === "Tab") setOpen(false);
+    } else if (e.key === "Tab") {
+      // Let Tab continue from the opener, not a menu item that is about to unmount.
+      button.current?.focus();
+      openPanel(null);
+    }
   };
   return (
     <div class="tb-menu-wrap" ref={wrap} onKeyDown={onKey}>
-      <button ref={button} type="button" class="tb-btn tb-menu-btn" title={L("Меню", "Menu")} aria-label={L("Меню", "Menu")} aria-haspopup="menu" aria-expanded={open} aria-controls="tb-menu" onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" class="tb-btn tb-menu-btn" title={L("Меню", "Menu")} aria-label={L("Меню", "Menu")} aria-haspopup="menu" aria-expanded={open} aria-controls="tb-menu" onClick={() => togglePanel("menu")}>
         <Icon name="menu" size={20} />
       </button>
       {open && (
@@ -386,7 +400,7 @@ function MainMenu() {
                 tabIndex={-1}
                 aria-keyshortcuts={m.key}
                 onClick={() => {
-                  setOpen(false);
+                  openPanel(null);
                   button.current?.focus();
                   m.run();
                 }}

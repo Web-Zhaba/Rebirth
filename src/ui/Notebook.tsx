@@ -1,260 +1,195 @@
-import { useEffect, useState } from "preact/hooks";
-import "./notebook.css";
-import { Icon } from "./Icon";
-import { ArticleHistory } from "./ArticleHistory";
-import { IconButton } from "./kit";
-import { calendar } from "../sim/clock";
-import { formatDate, newestFirst, type Article, type ChronicleEntry, type Find } from "./notebookLogic";
-import { foundCount, type FindGroup } from "./findsModel";
-import { articleDomId, notebookTabForArticle } from "./notebookFocusModel";
-import { notebookArticleFocus } from "./notebookFocus";
-import { tabId, tabPanelId } from "./tabSemantics";
-import { SEMANTIC_IDS } from "./semanticIds";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { L } from "../i18n";
 import { externalLinksAllowed } from "../platform";
+import { Icon } from "./Icon";
+import { SEMANTIC_IDS } from "./semanticIds";
+import { notebookArticleFocus } from "./notebookFocus";
+import { notebookPhotos } from "./notebookLogic";
+import { firstPage, pageForArticle, nextPage, pageKey, searchChronicle, type NotebookTab, type Page } from "./notebookFocusModel";
+import { Compass, PHOTOS_PER_PAGE, spreadCount, type Layout } from "./NotebookLeaf";
+import { Spread, type BookData } from "./NotebookPages";
+import { PhotoCredit, type OpenPhoto } from "./HeritagePhotos";
+import { NotebookPhotoViewer } from "./NotebookPhotoViewer";
+import type { HeritagePhoto } from "../heritagePhoto";
+import { play } from "./sound";
+import "./notebook.css";
 
-export type { Article, ChronicleEntry, Find } from "./notebookLogic";
-
-export interface NotebookProps {
-  finds: Find[];
-  items: FindGroup[]; // the finds found, by theme (findsModel.ts)
-  onItem: (action: "return" | "use", id: string) => void;
-  articles: Article[];
-  chronicle: ChronicleEntry[];
-  seen: number;
-  onSeen: (count: number) => void;
+interface NotebookProps extends BookData {
   open: boolean;
+  unseen: number;
   onOpenChange: (open: boolean) => void;
-  onArticleMap: (article: Article) => void;
 }
 
-// What the place was, what was found of it, and what the town did. Dug foundations and streets are not listed — the
-// player sees those on the map, so the book keeps only what cannot be read there.
-type Tab = "history" | "finds" | "chronicle";
+const title = L("Записная книжка", "Notebook");
+const tabs = { finds: L("Находки", "Finds"), chronicle: L("Хроника", "Chronicle") };
+const reduce = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const TABS: [Tab, string][] = [
-  ["history", L("История", "History")],
-  ["finds", L("Находки", "Finds")],
-  ["chronicle", L("Хроника", "Chronicle")],
-];
-
-const FATE_TEXT = { returned: L("на своём месте", "back in its place"), used: L("пущена в дело", "put to use") };
-
-const yearOf = (at: number): number => calendar(at).year;
-
-// Entries split by game year, newest first, years newest first too; empty years never appear.
-function byYear<T extends { at: number }>(list: readonly T[]): [number, T[]][] {
-  const map = new Map<number, T[]>();
-  for (const item of newestFirst(list)) {
-    const y = yearOf(item.at);
-    const bucket = map.get(y);
-    if (bucket) bucket.push(item);
-    else map.set(y, [item]);
-  }
-  return [...map.entries()].sort((a, b) => b[0] - a[0]);
+function Bookmark({ tab, active, select }: { tab: NotebookTab; active: boolean; select: () => void }) {
+  const start = useRef<number | null>(null);
+  const release = (e: PointerEvent & { currentTarget: HTMLButtonElement }, cancelled = false) => {
+    if (start.current === null) return;
+    const pulled = Math.abs(e.clientY - start.current) >= 12;
+    start.current = null;
+    const el = e.currentTarget;
+    el.style.removeProperty("--pull");
+    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    if (!cancelled && pulled) select();
+  };
+  return <button type="button" class="book-ribbon" data-section={tab} aria-pressed={active}
+    title={L("Потянуть или нажать", "Pull or click")} onClick={select}
+    onPointerDown={e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      start.current = e.clientY;
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }}
+    onPointerMove={e => {
+      if (start.current !== null && e.isPrimary) e.currentTarget.style.setProperty("--pull",
+        Math.min(20, Math.max(-28, (e.clientY - start.current) * .75)) + "px");
+    }}
+    onPointerUp={e => release(e)} onPointerCancel={e => release(e, true)} onLostPointerCapture={e => release(e, true)}>
+    {tabs[tab]}
+  </button>;
 }
 
-const hit = (q: string, ...parts: string[]): boolean => {
-  const needle = q.trim().toLowerCase();
-  if (!needle) return true;
-  return parts.some((p) => p.toLowerCase().includes(needle));
-};
+function Corner({ forward, turn }: { forward: boolean; turn: () => void }) {
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const title = forward ? L("Перелистнуть вперёд", "Turn forward") : L("Перелистнуть назад", "Turn back");
+  return <button type="button" class={"book-corner " + (forward ? "book-next" : "book-prev")} aria-label={title} title={title}
+    onPointerDown={e => {
+      if (e.button || !e.isPrimary) return;
+      start.current = { x: e.clientX, y: e.clientY };
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }}
+    onPointerMove={e => {
+      if (!start.current || !e.isPrimary) return;
+      const dx = (start.current.x - e.clientX) * (forward ? 1 : -1);
+      const dy = start.current.y - e.clientY;
+      e.currentTarget.style.setProperty("--lift", Math.max(0, Math.min(60, (dx + dy) * .6)) + "px");
+    }}
+    onLostPointerCapture={e => {
+      start.current = null;
+      e.currentTarget.style.removeProperty("--lift");
+    }}
+    onClick={turn} />;
+}
 
-export function Notebook({ articles, items, onItem, chronicle, seen, onSeen, open, onOpenChange, onArticleMap }: NotebookProps) {
-  const [tab, setTab] = useState<Tab>("history");
-  const [q, setQ] = useState("");
-  const total = articles.length;
-  const unseen = Math.max(0, total - seen);
-  const focusedArticle = notebookArticleFocus.value;
-  const counts: Record<Tab, number> = { history: articles.length, finds: foundCount(items), chronicle: chronicle.length };
-
+const narrow = "(max-width: 760px), (max-aspect-ratio: 1/1)";
+function Reader(props: NotebookProps) {
+  const { places, chronicle, onOpenChange } = props;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState("");
+  const [preview, setPreview] = useState<{ photo: HeritagePhoto; origin: HTMLImageElement } | null>(null);
+  const [page, setPage] = useState<Page>(() => pageForArticle(notebookArticleFocus.peek(), places));
+  const [outgoing, setOutgoing] = useState<{ page: Page; query: string; layout: Layout; forward: boolean } | null>(null);
+  const [single, setSingle] = useState(() => matchMedia(narrow).matches);
+  const [columns, setColumns] = useState({ left: 1, right: 1 });
+  const placeIndex = page.tab === "finds" ? places.findIndex(p => p.id === page.id) : -1;
+  const { gallery } = notebookPhotos(externalLinksAllowed ? places[placeIndex]?.article.photos : undefined);
+  const galleryPages = Math.ceil(gallery.length / PHOTOS_PER_PAGE);
+  const layout: Layout = { ...columns, single, galleryPages, chronicle: page.tab === "chronicle", index: page.index };
+  const count = spreadCount(layout);
+  layout.index = Math.min(page.index, count - 1);
+  layout.measure = (side, n) => setColumns(prev => prev[side] === n ? prev : { ...prev, [side]: n });
+  const prev = nextPage(page, -1, count, places);
+  const next = nextPage(page, 1, count, places);
   useEffect(() => {
-    if (!open || !focusedArticle) return;
-    const next = notebookTabForArticle(focusedArticle, tab);
-    if (next !== tab) setTab(next as Tab);
-  }, [open, focusedArticle, tab]);
+    const media = matchMedia(narrow);
+    const resize = () => setSingle(media.matches);
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
+  const [opening, setOpening] = useState(() => !reduce());
+  const [closing, setClosing] = useState(false);
+  const entries = useMemo(() => searchChronicle(chronicle, page.tab === "chronicle" ? query : ""), [chronicle, query, page.tab]);
+  const number = placeIndex + 1;
+  const focused = notebookArticleFocus.value;
 
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    const opener = document.activeElement;
+    el.showModal();
+    return () => {
+      el.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!focused) return;
+    setPage(pageForArticle(focused, places));
+    setQuery("");
+    notebookArticleFocus.value = null;
+  }, [focused, places]);
   useEffect(() => {
-    if (!open || tab !== "history" || !focusedArticle) return;
-    const frame = requestAnimationFrame(() => {
-      document.getElementById(articleDomId(focusedArticle))?.scrollIntoView({ block: "nearest" });
-      notebookArticleFocus.value = null;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [open, tab, focusedArticle]);
+    if (!opening && !outgoing && !closing) return;
+    const id = window.setTimeout(() => {
+      if (closing) onOpenChange(false);
+      else if (outgoing) setOutgoing(null);
+      else setOpening(false);
+    }, closing ? 385 : outgoing ? 500 : 920);
+    return () => clearTimeout(id);
+  }, [opening, outgoing, closing]);
 
-  // While the book is open everything that arrives counts as seen.
-  useEffect(() => {
-    if (open && total !== seen) onSeen(total);
-  }, [open, total, seen, onSeen]);
+  const close = () => {
+    if (reduce() || opening) return onOpenChange(false);
+    setOutgoing(null);
+    setClosing(true);
+  };
+  const turn = (target: Page | null, forward: boolean, reset = false) => {
+    if (!target || closing) return;
+    if (reset) setQuery("");
+    if (pageKey(target) === pageKey(page) && target.index === layout.index) return;
+    setOpening(false);
+    setOutgoing(reduce() ? null : { page, query, layout: { ...layout, measure: undefined }, forward });
+    if (pageKey(target) !== pageKey(page)) setColumns({ left: 1, right: 1 });
+    setPage(target);
+    play("page");
+    if (dialog.current?.querySelector(".book-current")?.contains(document.activeElement)) dialog.current.focus({ preventScroll: true });
+  };
+  const go = (n: number) => turn({ tab: "finds", id: places[n - 1]?.id, index: 0 }, true);
+  const search = (value: string) => {
+    setQuery(value);
+    setPage({ ...page, index: single && !layout.chronicle ? layout.left : 0 });
+  };
+  const onZoom: OpenPhoto = (photo, origin) => setPreview({ photo, origin });
+  const state = closing ? "closing" : opening ? "opening" : outgoing ? (outgoing.forward ? "forward" : "backward") : "still";
+  return <dialog ref={dialog} class="book-dialog" id={SEMANTIC_IDS.notebookPanel} aria-label={title} data-motion={state}
+    onClick={e => { if (e.target === e.currentTarget) close(); }}
+    onCancel={e => { e.preventDefault(); close(); }}
+    onKeyDown={e => {
+      e.stopPropagation();
+      if (e.target instanceof HTMLInputElement || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); turn(next, true); }
+      if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); turn(prev, false); }
+      if (e.key === "Home") { e.preventDefault(); turn(firstPage(page.tab), false, true); }
+    }}>
+    <div class="book-stage">
+      <nav class="book-tabs" aria-label={L("Разделы записной книжки", "Notebook sections")}>
+        {(["finds", "chronicle"] as const).map(tab => <Bookmark key={tab} tab={tab} active={page.tab === tab}
+          select={() => turn(firstPage(tab), tab !== page.tab && tab === "chronicle", true)} />)}
+      </nav>
+      <button class="book-close" type="button" onClick={close} title={L("Закрыть", "Close")} aria-label={L("Закрыть записную книжку", "Close the notebook")}><Icon name="close" size={21} /></button>
+      {outgoing && <Spread key={"old:" + pageKey(outgoing.page)} {...props} layout={outgoing.layout} previous page={outgoing.page} query={outgoing.query}
+        entries={searchChronicle(chronicle, outgoing.query)} search={search} go={go} onZoom={onZoom} />}
+      <Spread key={pageKey(page)} {...props} layout={layout} page={page} query={query} entries={entries} search={search} go={go} onZoom={onZoom} />
+      <div class="book-foot" aria-live="polite">
+        {number > 0 && <span>{L("Запись №", "Entry no. ")}{number}</span>}
+        {count > 1 && <span>{layout.index + 1} / {count}</span>}
+      </div>
+      {prev && <Corner forward={false} turn={() => turn(prev, false)} />}
+      {next && <Corner forward turn={() => turn(next, true)} />}
+      {(opening || closing) && <div class="book-cover" aria-hidden="true"><Compass /></div>}
+    </div>
+    {preview && <NotebookPhotoViewer {...preview} credit={<PhotoCredit photo={preview.photo} />} onClose={() => setPreview(null)} />}
+  </dialog>;
+}
 
-  const matches = (a: Article): boolean => hit(q, a.title, a.extract, formatDate(a.at));
-  const matchedArticles = articles.filter(matches);
-  const matchedChronicle = chronicle.filter((c) => hit(q, c.text, formatDate(c.at)));
-  const matchedItems = items.map((g) => ({ ...g, rows: g.rows.filter((r) => hit(q, r.name, g.name)) })).filter((g) => g.rows.length > 0);
-  const shown = tab === "history" ? matchedArticles.length : tab === "finds" ? foundCount(matchedItems) : matchedChronicle.length;
-
-  return (
-    <aside class="notebook" aria-label={L("Записная книжка", "Notebook")}>
-      <button
-        class="notebook-toggle panel"
-        title={L("Записная книжка", "Notebook")}
-        aria-label={L("Записная книжка", "Notebook")}
-        aria-expanded={open}
-        aria-controls={SEMANTIC_IDS.notebookPanel}
-        onClick={() => onOpenChange(!open)}
-      >
-        <Icon name="notebook" size={22} />
-        {unseen > 0 && !open && <span class="notebook-badge">{unseen > 99 ? "99+" : unseen}</span>}
-      </button>
-      {open && (
-        <section class="notebook-panel panel" id={SEMANTIC_IDS.notebookPanel} aria-labelledby={SEMANTIC_IDS.notebookTitle}>
-          <div class="notebook-head">
-            <Icon name="notebook" size={20} />
-            <h2 class="notebook-title" id={SEMANTIC_IDS.notebookTitle}>
-              {L("Записная книжка", "Notebook")}
-            </h2>
-            <IconButton icon="close" size={16} label={L("Закрыть записную книжку", "Close the notebook")} onClick={() => onOpenChange(false)} />
-          </div>
-          <div class="notebook-tabs" role="tablist" aria-label={L("Разделы записной книжки", "Notebook sections")}>
-            {TABS.map(([id, label]) => (
-              <button
-                key={id}
-                role="tab"
-                id={tabId("notebook", id)}
-                aria-controls={tabPanelId("notebook", id)}
-                aria-selected={tab === id}
-                tabIndex={tab === id ? 0 : -1}
-                class={tab === id ? "notebook-tab active" : "notebook-tab"}
-                onClick={() => setTab(id)}
-              >
-                {label}
-                {counts[id] > 0 && <span class="notebook-tab-n">{counts[id]}</span>}
-              </button>
-            ))}
-          </div>
-          <div class="notebook-search">
-            <Icon name="search" size={14} />
-            <input
-              type="search"
-              aria-label={L("Поиск по записной книжке", "Search the notebook")}
-              placeholder={L("Найти запись", "Find an entry")}
-              value={q}
-              onInput={(e) => setQ((e.target as HTMLInputElement).value)}
-            />
-            {q && (
-              <IconButton icon="close" size={12} label={L("Очистить поиск", "Clear search")} onClick={() => setQ("")} />
-            )}
-          </div>
-          <div class="notebook-body" role="tabpanel" id={tabPanelId("notebook", tab)} aria-labelledby={tabId("notebook", tab)}>
-            {shown === 0 && (
-              <div class="notebook-empty">
-                {q
-                  ? L("Ничего не найдено.", "Nothing found.")
-                  : tab === "history"
-                    ? L("Ведите раскопки — здесь появятся статьи о том, что стояло на этом месте.", "Run digs — articles about what once stood here will appear.")
-                    : tab === "finds"
-                      ? L("Раскапывайте фундаменты: вокруг них находятся вещи старого места.", "Dig foundations: the things of the old place turn up around them.")
-                      : L("Хроника пуста: история города только начинается.", "The chronicle is empty: the town’s story is just beginning.")}
-              </div>
-            )}
-            {tab === "history" &&
-              byYear(matchedArticles).map(([year, list]) => (
-                <section class="notebook-year-group" key={year} aria-label={`${L("Год", "Year")} ${year}`}>
-                  <div class="notebook-year">{L("Год", "Year")} {year}</div>
-                  {list.map((a) => (
-                    <div class="notebook-entry" id={articleDomId(a.id)} key={a.id}>
-                      <span class="notebook-kind">
-                        <Icon name="scroll" size={18} />
-                      </span>
-                      <div class="notebook-main">
-                        <button
-                          type="button"
-                          class="link notebook-entry-title notebook-map-link"
-                          title={L("Показать место статьи на карте", "Show the article’s place on the map")}
-                          onClick={() => onArticleMap(a)}
-                        >
-                          {a.title}
-                        </button>
-                        <div class="notebook-text">
-                          {a.extract}
-                          {externalLinksAllowed && <a
-                            class="wiki-full-link"
-                            href={a.url}
-                            target="_blank"
-                            rel="noopener"
-                            lang={a.lang}
-                            title={L("Открыть полную статью", "Open the full article")}
-                            aria-label={L(`Открыть полную статью «${a.title}»`, `Open the full article “${a.title}”`)}
-                          >
-                            ^
-                          </a>}
-                        </div>
-                        <div class="notebook-date">{formatDate(a.at)} · {L("Википедия", "Wikipedia")}, CC BY-SA 4.0</div>
-                        <ArticleHistory article={a} />
-                      </div>
-                    </div>
-                  ))}
-                </section>
-              ))}
-            {tab === "finds" &&
-              matchedItems.map((g) => (
-                <section class="notebook-year-group" key={g.theme} aria-label={g.name}>
-                  <div class="notebook-year">
-                    {g.name}
-                    {g.hall ? ` · ${g.hall}${g.complete ? L(", выставка полная", ", the exhibition is complete") : ""}` : ""}
-                    {g.unfound > 0 ? L(` · ещё ${g.unfound} не найдено`, ` · ${g.unfound} more not found`) : ""}
-                  </div>
-                  {g.rows.map((r) => (
-                    <div class="notebook-entry" key={r.id}>
-                      <span class="notebook-kind">
-                        <Icon name="foundations" size={18} />
-                      </span>
-                      <div class="notebook-main">
-                        <div class="notebook-entry-title">{r.name}</div>
-                        <div class="notebook-date">
-                          {r.fate === "found" ? (r.beyond ? L("лежит за раскопом: место ещё не открыто", "lies beyond the dig: its place is not open yet") : L("найдена", "found")) : FATE_TEXT[r.fate]} · {r.source}
-                        </div>
-                        {r.fate === "found" && (r.hasPlace || r.usable) && (
-                          <div class="notebook-actions">
-                            {r.hasPlace && (
-                              <button type="button" class="link" disabled={r.returnWhy !== null} title={r.returnWhy ?? undefined} onClick={() => onItem("return", r.id)}>
-                                {L("Вернуть на место", "Return to its place")}
-                              </button>
-                            )}
-                            {r.usable && (
-                              <button type="button" class="link" onClick={() => onItem("use", r.id)}>
-                                {L("Пустить в дело", "Put to use")}
-                              </button>
-                            )}
-                          </div>
-                        )}
-                        {r.fate === "found" && r.hasPlace && r.returnWhy && <div class="notebook-date">{r.returnWhy}</div>}
-                      </div>
-                    </div>
-                  ))}
-                </section>
-              ))}
-            {tab === "chronicle" &&
-              byYear(matchedChronicle).map(([year, list]) => (
-                <section class="notebook-year-group" key={year} aria-label={`${L("Год", "Year")} ${year}`}>
-                  <div class="notebook-year">{L("Год", "Year")} {year}</div>
-                  {list.map((c, i) => (
-                    <div class="notebook-entry" key={`${c.at}-${i}`}>
-                      <span class="notebook-kind notebook-pen">
-                        <Icon name="quill" size={18} />
-                      </span>
-                      <div class="notebook-main">
-                        <div class="notebook-date">{formatDate(c.at)}</div>
-                        <div class="notebook-text notebook-ink">{c.text}</div>
-                      </div>
-                    </div>
-                  ))}
-                </section>
-              ))}
-          </div>
-        </section>
-      )}
-    </aside>
-  );
+export function Notebook(props: NotebookProps) {
+  return <aside class="notebook" aria-label={title}>
+    <button class="notebook-toggle" title={title} aria-label={title} aria-expanded={props.open} aria-haspopup="dialog"
+      aria-controls={SEMANTIC_IDS.notebookPanel} onClick={() => props.onOpenChange(true)}>
+      <Icon name="notebook" size={23} />
+      {props.unseen > 0 && !props.open && <span class="notebook-badge">{props.unseen > 99 ? "99+" : props.unseen}</span>}
+    </button>
+    {props.open && <Reader {...props} />}
+  </aside>;
 }

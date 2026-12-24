@@ -1,4 +1,8 @@
 import { needsAt, TOOL_WEAR, TOOLLESS } from "./goods";
+import { makeFrame } from "../world/frame";
+import type { Neighbor } from "./region";
+import { startNeighborEconomy } from "./neighborEconomy";
+import { setTrade } from "./leverCmds";
 import { ADMIN, adminOf, overload } from "./governance";
 import { goodsTotal } from "./goods";
 import { allUnlocked, cropOf } from "./tech";
@@ -21,6 +25,10 @@ import { haulHours, haulMetres, Ledger, settleStores, spreadStores, withStock } 
 import { DAYS_PER_SEASON, YEAR_DAYS, YEAR_MIN } from "./time";
 import type { Building, City, Field, Household, Resident, RoadGraph, SaveV4, SimState, Site, TerrainInfo } from "./types";
 import { qkey, regenerateCells } from "./zones";
+import { makeWildland, WILD_SIDE } from "./wildland";
+import { hunterViews } from "./hunting";
+import { wildlifeFightStep } from "./wildlifeFight";
+import { ANIMALS } from "../world/wildlifeCatalog";
 
 const LOGS = recipeOf("woodcutter")!.perHour; // m3 per worker-hour
 
@@ -310,9 +318,67 @@ describe("producers", () => {
     expect(work(staffed("garden", 3, NO_SITE)).stock.food - 1750).toBeCloseTo(0.6);
     expect(work(staffed("garden", 3, NO_SITE, WINTER_NOON)).stock.food - 1750).toBeCloseTo(0);
   });
-  it("hunter: 0.15 kg per hour, most in winter", () => {
-    expect(work(staffed("hunter", 2, NO_SITE)).stock.food - 1750).toBeCloseTo(0.15);
-    expect(work(staffed("hunter", 2, NO_SITE, WINTER_NOON)).stock.food - 1750).toBeCloseTo(0.6);
+  it("hunters do not conjure food without real prey", () => {
+    expect(work(staffed("hunter", 2, NO_SITE)).stock.food).toBe(1750);
+    expect(work(staffed("hunter", 2, NO_SITE, WINTER_NOON)).stock.food).toBe(1750);
+  });
+  const deer = { id: 1, kind: "deer", x: 124, y: 7, heading: 0, homeX: 124, homeY: 7, state: "idle" } as const;
+  const huntingTown = (cells: Uint8Array, hunters = 2): SimState => {
+    const s = staffed("hunter", hunters, NO_SITE);
+    return { ...s, wildland: makeWildland(cells, true), wildlife: [deer], stores: { 0: { food: s.stock.food } }, hunting: { 1: { effort: 10 } } };
+  };
+  it("a hunt reserves game, takes it once and credits food only once it reaches storage", () => {
+    let s = huntingTown(new Uint8Array(WILD_SIDE ** 2).fill(2));
+    const phases: string[] = [];
+    for (let i = 0; i < 17; i++) {
+      s = wildlifeFightStep(work(s, 1 / 6), 10);
+      const h = hunterViews(s)[0];
+      if (h) {
+        phases.push(h.phase);
+        expect(s.stock.food).toBe(1750);
+      }
+      if (h?.phase === "carry") {
+        expect(s.wildlifeTaken?.[deer.id]).toBeGreaterThan(s.gameMinutes);
+        const roundtrip = parseSave({ version: 4, city: { lat: 60, lng: 30, name: "Test", foundedAt: NOW }, sim: s }, NOW);
+        expect(roundtrip?.sim.hunting?.[1].outing).toEqual(s.hunting?.[1].outing);
+        expect(roundtrip?.sim.wildlifeTaken).toEqual(s.wildlifeTaken);
+      }
+      s = { ...s, gameMinutes: s.gameMinutes + 10 };
+    }
+    expect(phases).toEqual(expect.arrayContaining(["search", "stalk", "fight", "carry"]));
+    expect(s.stock.food).toBe(1750 + ANIMALS.deer.kg);
+    expect(s.stores[0].food).toBe(s.stock.food);
+    expect(s.prod.today[1]).toBe(ANIMALS.deer.kg);
+    expect(s.events).toHaveLength(1);
+  });
+  it("a water barrier blocks the hunt rather than producing virtual food", () => {
+    const cells = new Uint8Array(WILD_SIDE ** 2).fill(2);
+    for (let y = 0; y < WILD_SIDE; y++) cells.fill(0, y * WILD_SIDE + 105, y * WILD_SIDE + 111);
+    let s = huntingTown(cells);
+    for (let i = 0; i < 16; i++) s = { ...work(s, 1 / 6), gameMinutes: s.gameMinutes + 10 };
+    expect(s.stock.food).toBe(1750);
+    expect(s.wildlifeTaken).toBeUndefined();
+  });
+  it("a charging predator can drive a lone hunter back without a catch", () => {
+    let s = huntingTown(new Uint8Array(WILD_SIDE ** 2).fill(2), 1);
+    s = work(s, 1 / 6);
+    const h = hunterViews(s)[0];
+    const predator = { ...deer, id: 2, kind: "wolf" as const, x: h.x + 2, y: h.y, state: "charge" as const };
+    s = work({ ...s, wildlife: [deer, predator], wildlifeHealth: { [h.id]: 18 }, gameMinutes: s.gameMinutes + 10 }, 1 / 6);
+    expect(hunterViews(s)[0].phase).toBe("retreat");
+    expect(s.stock.food).toBe(1750);
+  });
+  it("an ambushed hunter can die and drops carried game instead of depositing it", () => {
+    const s = huntingTown(new Uint8Array(WILD_SIDE ** 2).fill(2), 1);
+    const hunter = Object.values(s.residents)[0].id;
+    const ambush = { ...deer, id:2, kind:"bear" as const, x:122, y:7, homeX:122, homeY:7 };
+    const after = wildlifeFightStep({ ...s, wildlife:[ambush], wildlifeHealth:{ [hunter]: 25 },
+      hunting:{ 1:{ effort:0, outing:{ hunter, phase:"carry", prey:deer.id, kind:deer.kind, x:124, y:7, heading:Math.PI,
+        cargo: ANIMALS.deer.kg, drop:[0,0], until:s.gameMinutes+120 } } },
+    },10);
+    expect(after.residents[hunter]).toBeUndefined();
+    expect(after.stock.food).toBe(s.stock.food);
+    expect(after.wildlifeLoot?.[deer.id]).toMatchObject({ kg:ANIMALS.deer.kg, x:124, y:7 });
   });
   it("sawpit: 0.02 m3 per hour x PACE, 1.6 m3 of logs per m3; stops without logs", () => {
     let s = staffed("sawpit", 2);
@@ -570,6 +636,34 @@ describe("mood", () => {
     expect(d.households[1].mood).toBeCloseTo(60 + (65 - 60) / 4);
     expect(d.households[2].mood).toBeCloseTo(60 + (55 - 60) / 4);
   });
+  it("settles the regional market into both physical ledgers and reloads the same order and receipt", () => {
+    const roads = roadAlong(200);
+    const city: City = { lat: 55, lng: 36, name: "Тест", foundedAt: NOW };
+    const [lng, lat] = makeFrame(city.lat, city.lng).toLngLat(200, 0);
+    const neighbor: Neighbor = { id: "farm", name: ["Ферма", "Farm"], form: "republic", population: 40, lng, lat };
+    neighbor.economy = startNeighborEconomy(neighbor, "farm");
+    const s = busy(folk(town([bld(1, "market", 30)], { roads }), [{ home: null, adults: 2, job: 1 }]));
+    const shared = { ...s, stock: { ...s.stock, logs: 100 }, region: { origin: [city.lng, city.lat] as [number, number], neighbors: [neighbor] } };
+    const configured = setTrade(shared, [{ partnerId: "farm", give: "logs", get: "food", keep: 10 }]);
+    expect(configured.ok).toBe(true);
+    if (!configured.ok) return;
+    expect(setTrade(shared, [{ partnerId: "missing", give: "logs", get: "food" }]).ok).toBe(false);
+    expect(setTrade(shared, [{ partnerId: "farm", give: "logs", get: "tools" }]).ok).toBe(false);
+    const control = dailyEconomy(shared);
+    const day = dailyEconomy(configured.sim);
+    const transfer = day.prod.trade?.[0];
+    expect(transfer?.partnerId).toBe("farm");
+    expect(transfer!.gave).toBeGreaterThan(0);
+    expect(day.stock.logs - control.stock.logs).toBeCloseTo(-transfer!.gave);
+    expect(day.stock.food - control.stock.food).toBeCloseTo(transfer!.got);
+    expect(day.region!.neighbors[0].economy!.stock.food - control.region!.neighbors[0].economy!.stock.food).toBeCloseTo(-transfer!.got);
+    expect(day.region!.neighbors[0].economy!.stock.logs - control.region!.neighbors[0].economy!.stock.logs).toBeCloseTo(transfer!.gave);
+    const durable = parseSave({ version: 4, city, sim: day } satisfies SaveV4, NOW + 100);
+    expect(durable?.sim.levers.trade).toEqual(day.levers.trade);
+    expect(durable?.sim.prod.trade).toEqual(day.prod.trade);
+    expect(durable?.sim.region).toEqual(day.region);
+  });
+
   it("goods from trade workers lift it: 12 households a day per trader, the clothing of a tent 0.03 per person", () => {
     const specs: HSpec[] = [{ home: null, adults: 1, job: 1 }, ...Array.from({ length: 13 }, () => ({ home: null, adults: 2, kids: 2 }))];
     let s = busy(folk(town([bld(1, "shop", 50)]), specs));
@@ -761,8 +855,8 @@ describe("handler: placeBuilding and demolish", () => {
     const e = Number(Object.keys(s.roads.edges)[0]);
     const { h, out, get } = await boot(s);
     await h.handle({ t: "cmd", id: 1, cmd: { type: "placeBuilding", edge: e, ...spec } });
-    expect(out.map((m) => m.t)).toEqual(["snapshot", "cmdResult"]);
-    expect(out[1]).toEqual({ t: "cmdResult", id: 1, ok: true });
+    expect(out.map((m) => m.t)).toEqual(["snapshot", "life", "cmdResult"]);
+    expect(out[2]).toEqual({ t: "cmdResult", id: 1, ok: true });
     expect(Object.values(get().sim.buildings)).toHaveLength(1);
     expect(Object.values(get().sim.buildings)[0]).toMatchObject({ template: "barn", state: "planned", zone: "placed" });
     out.length = 0;
@@ -785,7 +879,9 @@ describe("handler: placeBuilding and demolish", () => {
     const { h, out, get } = await boot(s);
     expect(Object.values(get().sim.residents)[0].job).toBe(1);
     await h.handle({ t: "cmd", id: 1, cmd: { type: "demolish", id: 1 } });
-    expect(out[1]).toEqual({ t: "cmdResult", id: 1, ok: true });
+    expect(out.map((m) => m.t)).toEqual(["snapshot", "life", "cmdResult"]);
+    expect(out[1]).toMatchObject({ t: "life", rests: [expect.not.objectContaining({ work: expect.anything() })] });
+    expect(out[2]).toEqual({ t: "cmdResult", id: 1, ok: true });
     expect(Object.keys(get().sim.buildings)).toEqual(["2"]);
     expect(Object.values(get().sim.residents)[0].job).toBeNull();
     await h.handle({ t: "cmd", id: 2, cmd: { type: "demolish", id: 2 } });

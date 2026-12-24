@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { BUILDINGS } from "./buildings";
 import { emptyGrowth } from "./growth";
 import { Handler, type Storage } from "./handler";
-import { CAMP_CLEAR, CART_SPEED, computeLife, LOAD, MAX_CARTS, MAX_WALKERS, scheduleOf } from "./life";
+import { CAMP_CLEAR, CART_SPEED, computeLife, LOAD, MAX_CARTS, MAX_ERRANDS, MAX_WALKERS, scheduleOf } from "./life";
+import { OFFROAD_SPEED } from "./footRoutes";
+import { rebalanceJobs } from "./people";
+import { makeWildland, WILD_SIDE } from "./wildland";
+import { shelterDoor } from "./shelters";
 import { emptyLevers } from "./levers";
 import { WALK_SPEED } from "./walkNet";
 import type { FromWorker } from "./protocol";
@@ -91,7 +95,8 @@ function town(bs: Building[], homes: Home[], roads: RoadGraph = roadAlong()): Si
   };
 }
 
-const walks = (trips: Trip[]) => trips.filter((t) => t.kind === "walk");
+const walks = (trips: Trip[]) => trips.filter((t) => t.kind === "walk" && !t.midday);
+const errands = (trips: Trip[]) => trips.filter((t) => t.kind === "walk" && t.purpose === "errand");
 const carts = (trips: Trip[]) => trips.filter((t) => t.kind === "cart");
 const edgeBetween = (g: RoadGraph, x0: number, x1: number) =>
   Object.values(g.edges).find((e) => [g.nodes[e.a].x, g.nodes[e.b].x].sort((p, q) => p - q).join() === [x0, x1].join())!.id;
@@ -150,7 +155,7 @@ describe("walkers", () => {
     expect(w.find((t) => t.purpose === "work")!.depart).toBeGreaterThanOrEqual(sch.toWork);
     expect(w.find((t) => t.purpose === "work")!.depart).toBeLessThan(sch.workFrom);
     expect(w.find((t) => t.purpose === "home")!.depart).toBeGreaterThanOrEqual(sch.homeAt);
-    expect(computeLife(long).rests[0].work).toEqual({ at: null, from: sch.workFrom, to: sch.workTo });
+    expect(computeLife(long).rests[0].work).toEqual({ at: null, from: sch.workFrom, to: sch.workTo, task: "forging" });
   });
   it("a pupil in class does not commute", () => {
     const s = town([building(1, "izba", 100), building(2, "smithy", 1000)], [{ home: 1, jobs: [2] }]);
@@ -160,7 +165,7 @@ describe("walkers", () => {
   it("skips commuters without a finished home", () => {
     const bs = [building(1, "izba", 100), building(2, "izba", 200, 0, "building"), building(3, "smithy", 1000)];
     const s = town(bs, [{ home: 1, jobs: [3, null] }, { home: 2, jobs: [3] }, { home: null, jobs: [3] }]);
-    expect(walks(computeLife(s).trips)).toHaveLength(2);
+    expect(walks(computeLife(s).trips).map((t) => t.who).sort()).toEqual([1, 1, 2, 2]);
   });
 });
 
@@ -173,8 +178,8 @@ describe("rests", () => {
     expect(l.rests.map((r) => r.who).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
     const by = (id: number) => l.rests.find((r) => r.who === id)!;
     expect(by(1).home).toBeNull(); // in the house, out of sight
-    expect(by(1).work).toEqual({ at: null, from: WORK_FROM, to: WORK_TO }); // the smithy is worked indoors
-    expect(by(2).work!.at).not.toBeNull(); // jobless with a house going up: a builder on its site
+    expect(by(1).work).toEqual({ at: null, from: WORK_FROM, to: WORK_TO, task: "forging" }); // the smithy is worked indoors
+    expect(by(2).work).toBeUndefined(); // no surveyed approach to the construction site
     expect([by(1).sex, typeof by(1).age]).toEqual(["m", "number"]);
     for (const id of [4, 5, 6]) {
       const d = Math.hypot(...by(id).home!);
@@ -184,18 +189,56 @@ describe("rests", () => {
   });
   it("builders work on the construction sites in work hours, the jobless rest only while there is none", () => {
     const site = building(2, "izba", 300, 0, "building");
-    const s = town([building(1, "izba", 100), site, building(3, "smithy", 1000)], [{ home: 1, jobs: [null, null, 3] }], emptyRoads());
+    const s = { ...town([building(1, "izba", 100), site, building(3, "smithy", 200)], [{ home: 1, jobs: [null, null, 3] }], emptyRoads()),
+      wildland: makeWildland(new Uint8Array(WILD_SIDE * WILD_SIDE).fill(2), true) };
     s.residents[2].born = GM - 5 * YEAR_MIN; // a child: no builder
     const by = (l: ReturnType<typeof computeLife>, id: number) => l.rests.find((r) => r.who === id)!;
     const l = computeLife(s);
     const at = by(l, 1).work!.at!;
-    expect(pointInPolygon(at[0], at[1], site.footprint)).toBe(true);
+    const [out, back] = walks(l.trips).filter((t) => t.who === 1);
+    expect(out.pts[0]).toEqual(by(l, 1).homeDoor);
+    expect(out.pts.at(-1)).toEqual(at);
+    expect(back.pts).toEqual([...out.pts].reverse());
+    expect(back.depart).toBeGreaterThanOrEqual(WORK_TO);
     expect(by(l, 1).work!.build).toBe(true); // what the follow card calls a building site
     expect(by(l, 2).work).toBeUndefined();
     expect(by(l, 3).work!.at).toBeNull(); // the smith stays at the forge
     expect(by(l, 3).work!.build).toBeUndefined();
     const done = computeLife({ ...s, buildings: { ...s.buildings, 2: { ...site, state: "active" } } });
     expect(by(done, 1).work).toBeUndefined();
+  });
+  it("road builders leave and return on foot; a long site starts at the accessible end", () => {
+    const roads = lay(emptyRoads(), [[-245, 0], [0, 0]], 98);
+    const s = town([], [{ home: null, jobs: [null] }], roads);
+    s.wildland = makeWildland(new Uint8Array(WILD_SIDE * WILD_SIDE).fill(2), true);
+    const l = computeLife(s);
+    const [out, back] = walks(l.trips);
+    expect(out.pts[0]).toEqual(l.rests[0].home);
+    expect(out.pts.at(-1)).toEqual(l.rests[0].work!.at);
+    expect(out.pts.at(-1)![0]).toBeGreaterThanOrEqual(-24);
+    expect(back.pts).toEqual([...out.pts].reverse());
+    expect(l.rests[0].sleep).toBeUndefined(); // not indoors if there is no shelter
+  });
+  it("routes sheltered builders from outside their tent and back", () => {
+    const s = town([building(1, "izba", 38, 0, "building")], [{ home: null, jobs: [null, null] }], emptyRoads());
+    s.households[1].shelter = { x: 0, y: 0, angle: Math.PI / 2, kind: "tent" };
+    s.wildland = makeWildland(new Uint8Array(WILD_SIDE * WILD_SIDE).fill(2), true);
+    const door = shelterDoor(s.households[1])!;
+    const l = computeLife(s);
+    for (const rest of l.rests) {
+      expect(rest.homeDoor).toEqual(door);
+      expect(rest.home![0]).toBeGreaterThan(door[0]); // further outside along the door normal
+      const [out, back] = walks(l.trips).filter((t) => t.who === rest.who);
+      expect(out?.pts[0]).toEqual(rest.home);
+      expect(back?.pts.at(-1)).toEqual(rest.home);
+    }
+  });
+
+  it("marks the saw crew only while the workshop can run", () => {
+    const s = town([building(1, "izba", 100), building(2, "sawpit", 200)], [{ home: 1, jobs: [2] }]);
+    expect(computeLife(s).rests[0].work?.task).toBe("sawing");
+    s.stock = { ...s.stock, logs: 0 };
+    expect(computeLife(s).rests[0].work?.task).toBeUndefined();
   });
   it("open-air workers stand on their plot, each at a spot of their own", () => {
     const bs = [building(1, "izba", 100), building(4, "garden", 1500)];
@@ -236,12 +279,20 @@ describe("carts", () => {
     return { ...s, prod: { ...s.prod, yesterday: { [id]: made } } };
   };
   it("one cart per load, producer to camp at 3 km/h", () => {
-    const cases: [string, number, number][] = [["woodcutter", 11, 3], ["sawpit", 4, 2], ["quarry", 9.5, 4], ["fisher", 501, 2], ["pottery", 20, 1], ["smithy", 41, 3]];
-    for (const [template, made, n] of cases) {
+    const cases: [string, number, number, string][] = [
+      ["woodcutter", 11, 3, "logs"],
+      ["sawpit", 4, 2, "planks"],
+      ["quarry", 9.5, 4, "stone"],
+      ["fisher", 501, 2, "food"],
+      ["pottery", 20, 1, "goods"],
+      ["smithy", 41, 3, "goods"],
+    ];
+    for (const [template, made, n, cargo] of cases) {
       const t = carts(computeLife(withMade(1, template, made)).trips);
       expect(t, template).toHaveLength(n);
       for (const c of t) {
         expect(c.speed).toBeCloseTo(CART_SPEED, 9);
+        expect(c.cargo).toBe(cargo);
         expect(c.depart).toBeGreaterThanOrEqual(WORK_FROM);
         expect(c.depart).toBeLessThan(WORK_TO);
         expect(c.pts[0][0]).toBe(500);
@@ -310,6 +361,48 @@ describe("cost and purity", () => {
   });
 });
 
+describe("daytime errands and strolls", () => {
+  it("sends idle residents and workers on short errands along roads without altering traffic", () => {
+    const bs = [
+      building(1, "izba", 100),
+      building(2, "izba", 200),
+      building(3, "well", 300),
+      building(4, "smithy", 400),
+    ];
+    const s = town(bs, [
+      { home: 1, jobs: [null, 4] },
+      { home: 2, jobs: [4, null] },
+    ]);
+    const life = computeLife(s);
+    const err = errands(life.trips);
+    expect(err.length).toBeGreaterThan(0);
+    for (const t of err) {
+      expect(t.midday).toBe(true);
+      expect(t.purpose).toBe("errand");
+      if (t.carry) expect(t.carryCargo).toBeTruthy();
+    }
+    expect(err.some((t) => t.carry && t.carryCargo === "water")).toBe(true);
+    // Without the idle residents and without errands, traffic comes solely from the two smithy commuters (100->400, 200->400)
+    const noRoadsErrandTraffic = life.traffic;
+    expect(noRoadsErrandTraffic[edgeBetween(s.roads, 0, 100)] ?? 0).toBe(0);
+    expect(noRoadsErrandTraffic[edgeBetween(s.roads, 100, 200)]).toBe(1);
+    expect(noRoadsErrandTraffic[edgeBetween(s.roads, 200, 300)]).toBe(2);
+    expect(noRoadsErrandTraffic[edgeBetween(s.roads, 300, 400)]).toBe(2);
+  });
+
+  it("skips pupils in class and respects MAX_ERRANDS", () => {
+    const bs = [
+      ...Array.from({ length: 40 }, (_, i) => building(i + 1, "izba", 100 + (i % 3) * 100)),
+      building(100, "well", 200),
+    ];
+    const s = town(bs, Array.from({ length: 40 }, (_, i) => ({ home: i + 1, jobs: [null, null] })));
+    s.residents[1].inClass = true;
+    const err = errands(computeLife(s).trips);
+    expect(err.some((t) => t.who === 1)).toBe(false);
+    expect(new Set(err.map((t) => t.who)).size).toBeLessThanOrEqual(MAX_ERRANDS);
+  });
+});
+
 describe("handler: life message", () => {
   const city: City = { name: "Череповец", lat: 59.12, lng: 37.9, foundedAt: NOW - 1000 };
   function setup(initial?: unknown) {
@@ -320,10 +413,31 @@ describe("handler: life message", () => {
   }
   const lives = (out: FromWorker[]) => out.filter((m) => m.t === "life");
 
-  it("posts after load, then once per new game day, and stores nothing of it", async () => {
+  it("moves the visual crew to the next site when a road job is cancelled while paused", async () => {
+    let roads = lay(emptyRoads(), [[0, 0], [100, 0]], 98);
+    roads = lay(roads, [[0, 0], [0, 100]], 98);
+    const first = Object.values(roads.edges).find((e) => roads.nodes[e.b].x === 100)!;
+    const sim = town([], [{ home: null, jobs: [null] }], roads);
+    sim.gameMinutes = 300; // 11:00, no day transition and no work-hour change
+    sim.wildland = makeWildland(new Uint8Array(WILD_SIDE * WILD_SIDE).fill(2), true);
+    const { h, out } = setup({ version: 4, city, sim });
+    await h.handle({ t: "load", legacy: null, now: NOW });
+    await h.handle({ t: "speed", speed: 0, now: NOW });
+    expect(lives(out).at(-1)?.rests[0]?.work?.at?.[0]).toBeGreaterThan(0);
+    await h.handle({ t: "cmd", id: 1, cmd: { type: "removeRoad", edgeId: first.id } });
+    expect(out).toContainEqual({ t: "cmdResult", id: 1, ok: true });
+    expect(lives(out)).toHaveLength(2);
+    const after = lives(out).at(-1)!;
+    expect(after.rests[0]?.work?.at?.[0]).toBe(0);
+    expect(after.rests[0]?.work?.at?.[1]).toBeGreaterThan(0);
+    expect(walks(after.trips).find((t) => t.purpose === "work")?.pts.at(-1)).toEqual(after.rests[0]?.work?.at);
+  });
+
+  it("posts immediately on founding and after load, refreshes each day, and stays out of saves", async () => {
     const { h, out, get } = setup();
     await h.handle({ t: "found", city, now: NOW });
-    expect(lives(out)).toHaveLength(0);
+    expect(lives(out)).toHaveLength(1);
+    expect(lives(out)[0]).toMatchObject({ day: 0, rests: expect.arrayContaining([expect.objectContaining({ who: 1 })]) });
     h.tick(NOW + 2500);
     expect(lives(out)).toHaveLength(1);
     h.tick(NOW + 5000);
@@ -352,6 +466,7 @@ describe("families on their way", () => {
     const c = carts(computeLife(s).trips);
     expect(c).toHaveLength(1);
     expect(c[0].speed).toBeCloseTo(CART_SPEED, 9);
+    expect(c[0].cargo).toBe("settlers");
     expect(c[0].pts[0]).toEqual([3000, 0]);
     expect(c[0].pts.at(-1)![1]).toBeCloseTo(3, 6); // the door
     const mod = (m: number) => ((m % 1440) + 1440) % 1440;
@@ -383,5 +498,29 @@ describe("families on their way", () => {
     out.length = 0;
     h.tick(NOW + 5000); // nothing changed, same day
     expect(out.map((m) => m.t)).toEqual(["snapshot"]);
+  });
+});
+
+describe("walking without an available road", () => {
+  const dry = () => makeWildland(new Uint8Array(WILD_SIDE * WILD_SIDE).fill(2), true);
+  it("hires and walks a route on dry ground before there are roads", () => {
+    const b = [building(1, "izba", 12), building(2, "smithy", 72)];
+    const s = { ...town(b, [{ home: 1, jobs: [null] }], emptyRoads()), wildland: dry() };
+    const hired = rebalanceJobs(s);
+    expect(hired.residents[1].job).toBe(2);
+    const life = computeLife(hired);
+    const trip = life.trips.find(t => t.purpose === "work");
+    expect(trip?.pts).toEqual([[12, 3], [72, 3]]);
+    expect(trip?.speed).toBeCloseTo(WALK_SPEED * OFFROAD_SPEED);
+    expect(life.traffic).toEqual({});
+    expect(carts(life.trips)).toEqual([]);
+  });
+
+  it("prefers finished roads and keeps road traffic and their speed", () => {
+    const b = [building(1, "izba", 12), building(2, "smithy", 72)];
+    const s = { ...town(b, [{ home: 1, jobs: [2] }], roadAlong(100)), wildland: dry() };
+    const life = computeLife(s);
+    expect(life.trips.find(t => t.purpose === "work")?.speed).toBeCloseTo(WALK_SPEED);
+    expect(Object.values(life.traffic)).toEqual([1]);
   });
 });

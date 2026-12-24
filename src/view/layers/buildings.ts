@@ -1,5 +1,7 @@
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
+import { fireMaterial } from "../../sim/fireSpread";
 import { BUILDINGS } from "../../sim/buildings";
+import { facadeDirection } from "../../buildings/facade";
 import type { Feature, FeatureCollection } from "geojson";
 import { covers } from "../../sim/services";
 import type { Building, ClientState, FoundFoundation } from "../../sim/types";
@@ -56,16 +58,7 @@ function tintOf(b: Building, ov: Overlay, st: ClientState): string {
   return covers(st.coverage[b.id], ov) ? GOOD : BAD;
 }
 
-// Unit vector from a lot towards its road (the door side): the opposite of growth.ts `away`; towards its door when it has one.
-const towardsRoad = (b: Building): [number, number] => {
-  if (b.door) {
-    const dx = b.door[0] - b.lot.cx;
-    const dy = b.door[1] - b.lot.cy;
-    const l = Math.hypot(dx, dy);
-    if (l > 1e-6) return [dx / l, dy / l];
-  }
-  return [Math.sin(b.lot.angle) * b.side, -Math.cos(b.lot.angle) * b.side];
-};
+
 
 // What the model layer draws of the buildings: every one that is not just planned. A restored old building is drawn by its OSM class.
 // The same list comes back while nothing visible changed, so the layer does not rebuild every tick.
@@ -117,7 +110,17 @@ export const buildingItems: ReadonlySignal<ModelItem[]> = computed(() => {
     }
     const item: ModelItem = heritage
       ? { id: b.id, ring: b.footprint, height: b.height, kind: foundations.get(b.foundationId!)?.cls ?? "", progress, style: "heritage", lamp }
-      : { id: b.id, ring: b.footprint, height: b.height, kind: b.template, progress, style: "town", level: b.level, front: towardsRoad(b), tint: key.tint, upgrading: !!b.upgrade, lamp, flag: flies };
+      : { id: b.id, ring: b.footprint, height: b.height, kind: b.template, progress, style: "town", level: b.level, front: facadeDirection(b), tint: key.tint, upgrading: !!b.upgrade, lamp, flag: flies };
+    if (b.durability !== undefined && b.durability < 100) {
+      // The low byte keeps the fire-scar encoding. Six extra bits carry separate weathered patina.
+      const material = fireMaterial(b);
+      const loss = 100 - b.durability;
+      const wear = Math.min(loss, b.weathered ?? 0);
+      const show = b.state === "active" ? 1 : (1 - progress);
+      const scorch = Math.round((loss - wear) * 0.63 * show);
+      const age = Math.round(wear * 0.63 * show);
+      item.damage = scorch + (scorch ? (material === "wood" ? 0 : material === "mixed" ? 64 : 128) : 0) + (age << 8) || undefined;
+    }
     itemMemos.set(b.id, { key, item });
     out.push(item);
     changed = true;

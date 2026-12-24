@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WeatherState } from "../../sim/weather";
 import { mppAtZoom, zoomAtMpp } from "../view";
-import { climateGround, snowAtTemp, townShare, townWeather, wetness } from "./townWeather";
+import { climateGround, frontLook, snowAtTemp, townShare, townWeather, wetness } from "./townWeather";
 
 const state = (now: Partial<WeatherState["now"]>, rest: Partial<WeatherState> = {}): WeatherState =>
   ({ now: { temp: 5, cloud: 0.5, precip: 0, snow: false, wind: 3, ...now }, snowpack: 0, ice: 0, soil: 0.3, ...rest }) as WeatherState;
@@ -15,6 +15,54 @@ describe("town weather", () => {
     expect(townWeather(w, {})).toEqual({ snowpack: 0.3, ice: 0.4, precip: 1.2, snowing: true, wind: 7, soil: 0.9 });
     expect(townWeather(w, { precip: 3, snowing: false })).toMatchObject({ precip: 3, snowing: false, snowpack: 0.3 });
     expect(townWeather(null, { snowpack: 0.5 })).toMatchObject({ snowpack: 0.5, precip: 0, snowing: false });
+  });
+});
+
+describe("local atmospheric fronts", () => {
+  const front = {
+    kind: "dustStorm", start: 0, peakStart: 60, peakEnd: 180, end: 240,
+    intensity: 0, strength: 0.8, direction: Math.PI / 2, dry: true,
+  } as const;
+  const w = state({}, { front });
+  const storm = state({}, { front: { ...front, kind: "thunderstorm" } });
+  it("draws dense fog independently of cloud settings and distinguishes colder-front particles", () => {
+    const look = (kind: "fog" | "iceFog" | "hail" | "freezingRain", minute = 120, visibility = 1) =>
+      frontLook(state({}, { front: { ...front, kind } }), {}, minute, visibility, false, false, 0);
+    expect(look("fog")).toMatchObject({ fog: 0.8, dust: 0, thunder: 0 });
+    expect(look("iceFog", 120, 0.5)).toMatchObject({ fog: -0.4 });
+    expect(look("fog", 240)).toBeNull();
+    expect(look("hail")).toMatchObject({ hail: 0.8, freezingRain: 0 });
+    expect(look("freezingRain")).toMatchObject({ hail: 0, freezingRain: 0.8 });
+  });
+
+
+  it("uses the interpolated clock for approach and clearance and fades at map scale", () => {
+    expect(frontLook(w, {}, 0, 1, true, true, 0)).toBeNull();
+    const approach = frontLook(w, {}, 30, 1, true, true, 0)!;
+    expect(approach.dust).toBeCloseTo(0.4);
+    expect(approach.wind[0]).toBeCloseTo(0);
+    expect(approach.wind[1]).toBeCloseTo(1);
+    expect(approach.passage).toBe(1);
+    expect(frontLook(w, {}, 120, 0.5, true, true, 0)).toMatchObject({ dust: 0.4, passage: 0 });
+    expect(frontLook(w, {}, 210, 1, true, true, 0)).toMatchObject({ dust: 0.4, passage: -1 });
+    expect(frontLook(w, {}, 240, 1, true, true, 0)).toBeNull();
+    expect(frontLook(storm, {}, 60, 0, true, true, 1)).toBeNull();
+  });
+
+  it("keeps local dust when clouds are hidden and disables flashes with reduced motion", () => {
+    expect(frontLook(w, {}, 60, 1, false, false, 0)).toMatchObject({ dust: 0.8 });
+    expect(frontLook(storm, {}, 60, 1, false, true, 1)).toBeNull();
+    expect(frontLook(storm, {}, 60, 1, true, false, 1)).toMatchObject({ thunder: 0.8, flash: 0 });
+    expect(frontLook(storm, {}, 60, 1, true, true, 0)?.flash).toBeGreaterThan(0);
+    expect(frontLook(storm, {}, 60, 1, true, true, 1)?.flash).toBe(1);
+  });
+
+  it("supports visual-only overrides without inheriting a live storm or mutating it", () => {
+    expect(frontLook(storm, { dust: 2, direction: 0 }, 60, 1, true, true, 0)).toMatchObject({
+      dust: 1, thunder: 0, wind: [1, 0], flash: 0,
+    });
+    expect(frontLook(null, { thunder: 1, flash: 0.75 }, 60, 1, true, true, 0)).toMatchObject({ thunder: 1, flash: 0.75 });
+    expect(storm.front?.kind).toBe("thunderstorm");
   });
 });
 
@@ -70,5 +118,8 @@ describe("settled snow", () => {
     expect(snowAtTemp(0.4, 0, 5, -2)).toBe(0);
     expect(snowAtTemp(0.4, 1, -5.5, -2)).toBeCloseTo(0.7);
     expect(snowAtTemp(0.4, 0, 2, null)).toBe(0);
+    expect(snowAtTemp(0.024, 0.2, -8, 1, 1)).toBe(0.024); // actual local pack wins over a cold cube
+    expect(snowAtTemp(0, 0.2, -8, 1, 1)).toBe(0); // no phantom snow in a town after a thaw
+    expect(snowAtTemp(0, 0.2, -8, 1, 0.5)).toBeCloseTo(0.1);
   });
 });

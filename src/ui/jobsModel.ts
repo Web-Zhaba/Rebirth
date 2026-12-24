@@ -24,8 +24,8 @@ export function jobNotes(r: JobReport): string[] {
     out.push(L(`Свободных мест: ${open}`, `Open jobs: ${open}`));
     if (r.jobless === 0) out.push(L("Все взрослые при деле: людей не хватает на открытые места", "All adults are busy: not enough people for the open jobs"));
     else {
-      if (r.tentAdults > 0) out.push(L(`${r.tentAdults} ${plural(r.tentAdults, "взрослый живёт", "взрослых живут", "взрослых живут")} в палатках: пока нет дома, работы им не дают`, `${r.tentAdults} ${plural(r.tentAdults, "", "", "", "adult lives", "adults live")} in tents: no jobs for them until they have a house`));
-      if (r.jobless > r.tentAdults) out.push(L(`Остальные не дойдут до свободных мест за ${MAX_COMMUTE} мин: нужно жильё ближе к работе или дорога короче`, `The rest can’t reach the open jobs within ${MAX_COMMUTE} min: they need housing closer to work or a shorter road`));
+      if (r.tentAdults > 0) out.push(L(`${r.tentAdults} ${plural(r.tentAdults, "взрослый живёт", "взрослых живут", "взрослых живут")} в лагере без укрытия: пока не найдено сухое место для времянки`, `${r.tentAdults} ${plural(r.tentAdults, "", "", "", "adult lives", "adults live")} at the camp without shelter: no dry site has been found yet`));
+      if (r.jobless > r.tentAdults) out.push(L(`До свободных мест не дойти за ${MAX_COMMUTE} мин: нужно жильё ближе к работе или дорога короче`, `The open jobs are more than ${MAX_COMMUTE} minutes away on foot: they need housing closer to work or a shorter route`));
     }
   }
   if (byPriority > 0) out.push(L(`${byPriority} ${plural(byPriority, "место закрыто", "места закрыто", "мест закрыто")} приоритетом «Нет»`, `${byPriority} ${plural(byPriority, "", "", "", "job is", "jobs are")} closed by priority “None”`));

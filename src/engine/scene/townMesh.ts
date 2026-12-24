@@ -53,6 +53,7 @@ export class TownMesh implements Drawable {
   private feet: { buffer: GPUBuffer | null; capacity: number; vertices: number } = { buffer: null, capacity: 0, vertices: 0 };
   ruinsShown = false; // the old city's broken walls (setRuins), drawn with the buildings' pipeline while shown
   private meshVersion = 0;
+  private figureVersion = 0;
   private shadowPipe: GPURenderPipeline;
   private uniform: GPUBuffer;
   private bindGroup: GPUBindGroup;
@@ -91,7 +92,7 @@ export class TownMesh implements Drawable {
         ],
       },
     ];
-    const pipe = (label: string, fs: string, depthWrite: boolean, blend?: GPUBlendState, depthBias = 0) =>
+    const pipe = (label: string, fs: string, depthWrite: boolean, blend?: GPUBlendState, depthBias = 0, depthBiasSlopeScale = depthBias ? 1 : 0) =>
       device.createRenderPipeline({
         label,
         layout: pl,
@@ -103,13 +104,13 @@ export class TownMesh implements Drawable {
           depthWriteEnabled: depthWrite,
           depthCompare: "greater-equal", // reversed Z: LEQUAL of the old layer
           depthBias,
-          depthBiasSlopeScale: depthBias ? 1 : 0,
+          depthBiasSlopeScale,
         },
         multisample: { count: target.sampleCount },
       });
-    // Roads ride 8 cm over the ground (groundSeat.ts ROAD_LIFT); a little bias keeps them over the terrain's own
+    // Roads ride 12 cm over the ground (groundSeat.ts ROAD_LIFT); a bias keeps them over the terrain's own
     // triangles, which follow the DEM a few centimetres differently from our samples.
-    this.roadPipe = pipe("town roads", "fs", false, undefined, 4);
+    this.roadPipe = pipe("town roads", "fs", false, undefined, 16, 2);
     this.buildingPipe = pipe("town buildings", "fs", true);
     const add: GPUBlendState = { color: { srcFactor: "one", dstFactor: "one" }, alpha: { srcFactor: "one", dstFactor: "one" } };
     this.lampPipe = pipe("town lamps", "lampFs", false, add);
@@ -170,6 +171,7 @@ export class TownMesh implements Drawable {
 
   // The town origin (the founding point): every vertex is east/north/up metres from it, at height 0 on the ellipsoid.
   setOrigin(lat: number, lng: number): void {
+    this.meshVersion++;
     this.origin = geodeticToEcef(lat, lng, 0);
     this.axes = enuAt(lat, lng);
   }
@@ -185,6 +187,11 @@ export class TownMesh implements Drawable {
     this.meshVersion++;
   }
 
+  // Material-only edit to an existing building. No geometry, depth or shadow changes.
+  patchBuilding(byteOffset: number, vertices: Float32Array<ArrayBuffer>): void {
+    if (this.buildings && vertices.length) this.device.queue.writeBuffer(this.buildings.vertices, byteOffset, vertices);
+  }
+
   // The broken walls of the buried old city: a mesh of its own, so showing and hiding them rebuilds nothing.
   setRuins(ruins: TownMeshData): void {
     this.free(this.ruins);
@@ -197,8 +204,14 @@ export class TownMesh implements Drawable {
     return this.meshVersion * 2 + (this.ruinsShown ? 1 : 0);
   }
 
+  // Figures write depth but do not cast shadows. Roads, lamps and contact shadows leave depth untouched.
+  get depthVersion(): number {
+    return this.shadowVersion + 2 * this.figureVersion;
+  }
+
   // The figures to draw now, `vertices` of them from the start of `data` (the last ones are replaced).
   setFigures(data: Float32Array<ArrayBuffer>, vertices: number): void {
+    if (vertices || this.figures.vertices) this.figureVersion++;
     this.fill(this.figures, "town figures", FIGURE_VERTEX_FLOATS, data, vertices);
   }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { geodeticToEcef } from "../geo/ellipsoid";
 import { tileToLngLat } from "../geo/mercator";
-import { keepAt, MIN_KEEP, SCATTER_ZOOM, steadyReach, strideLevel, thinReach, tileFrame, vegetationReach } from "./forestTiles";
+import { budgetWeight, keepAt, MIN_KEEP, SCATTER_ZOOM, thinReach, tileFrame, tileMargin, vegetationReach } from "./forestTiles";
 
 describe("forest tiles", () => {
   it("keeps the same projected silhouette cutoff for tall and short vegetation", () => {
@@ -18,30 +18,34 @@ describe("forest tiles", () => {
     expect(keepAt(1e6, 500)).toBe(MIN_KEEP);
   });
 
-  it("strides only as far as the nearest point's keep allows", () => {
-    expect(strideLevel(400, 500)).toBe(0);
-    expect(strideLevel(1900, 500)).toBe(0); // keep 0.26 > 1/4
-    expect(strideLevel(2100, 500)).toBe(1); // keep 0.24 <= 1/4
-    expect(strideLevel(1e6, 500)).toBe(2);
-    expect(strideLevel(1e6, Infinity)).toBe(0);
-    for (const d of [600, 2000, 5000, 9000]) expect(4 ** -strideLevel(d, 500)).toBeGreaterThanOrEqual(keepAt(d, 500));
+  it("protects the near field continuously even when the budget is exhausted", () => {
+    expect(keepAt(699, 0, 700)).toBe(1);
+    expect(keepAt(700.01, 0, 700)).toBeGreaterThan(0.999);
+    expect(keepAt(1400, 0, 700)).toBe(0.25);
+    expect(keepAt(1400, 900, 700)).toBeCloseTo(900 / 1400);
   });
 
   it("finds the reach that fits the budget, everything when it fits", () => {
     const tiles = Array.from({ length: 40 }, (_, i) => ({ n: 1000, d: 200 + i * 300 }));
     expect(thinReach(tiles, 1e9, 450)).toBe(Infinity);
     const r = thinReach(tiles, 15000, 450);
-    const total = tiles.reduce((a, t) => a + (t.d < 450 ? t.n : t.n * keepAt(t.d, r)), 0);
+    const total = tiles.reduce((a, t) => a + t.n * keepAt(t.d, r, 450), 0);
     expect(total).toBeLessThanOrEqual(15000);
     expect(total).toBeGreaterThan(14900);
   });
 
-  it("moves the reach in steps, only past a band", () => {
-    const r = steadyReach(Infinity, 1000);
-    expect(r).toBeLessThanOrEqual(1000);
-    expect(steadyReach(r, r * 1.2)).toBe(r);
-    expect(steadyReach(r, r * 1.5)).toBeGreaterThan(r);
-    expect(steadyReach(r, Infinity)).toBe(Infinity);
+  it("ramps the budget in at the sides and far edge without a whole tile jump", () => {
+    const weight = (x: number, d: number) =>
+      budgetWeight(tileMargin([[1, 0, 0, 0]], [x, 0, 0], 500), 500, 12000, d);
+    expect(weight(-500, 1000)).toBe(0);
+    expect(weight(-250, 1000)).toBe(0.5);
+    expect(weight(0, 1000)).toBe(1);
+    expect(weight(0, 12250)).toBe(0.5);
+    expect(weight(0, 12500)).toBe(0);
+    const reach = (x: number) => thinReach([{ d: 4000, n: 30000 }, { d: 4000, n: 10000 * weight(x, 4000) }], 15000, 700);
+    expect(reach(-499)).toBeCloseTo(reach(-501), 0);
+    expect(reach(-249)).toBeLessThan(reach(-250));
+    expect(reach(-249)).toBeGreaterThan(reach(-250) * 0.998);
   });
 
   it("maps a tile onto a flat square that meets its corners", () => {

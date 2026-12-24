@@ -1,0 +1,814 @@
+/* First-person classic RPG HUD: Skyrim-style compass, top-right errands tracker, slim vitals, no green top bar. */
+
+.fp-interior-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.fp-door-fade {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  background: #100d08;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .16s ease-in-out;
+}
+
+.fp-door-fade.is-dark { opacity: 1; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { .fp-door-fade { transition: none; } }
+
+.fp-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.fp-hud.is-critical {
+  box-shadow: inset 0 0 0 3px var(--bad);
+}
+
+/* Top-left floating identity & clock cluster */
+.fp-corner-left {
+  position: fixed;
+  top: 10px;
+  left: 12px;
+  max-width: min(320px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.fp-identity-pill {
+  padding: 6px 10px;
+  background: rgba(12, 15, 11, 0.78);
+  color: var(--frame-text);
+  border: var(--bw-hair) solid rgba(233, 236, 223, 0.16);
+  box-shadow: var(--shadow-hard-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fp-who-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  line-height: 1.15;
+}
+
+.fp-who-line b {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--paper-raised);
+}
+
+.fp-who-role {
+  color: var(--frame-dim);
+  font-size: var(--fs-xs);
+}
+
+.fp-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--frame-dim);
+}
+
+.fp-temp {
+  font-variant-numeric: tabular-nums;
+}
+
+.fp-exit-btn {
+  margin-left: auto;
+  padding: 2px 7px;
+  border: var(--bw-hair) solid rgba(233, 236, 223, 0.24);
+  border-radius: 0;
+  background: rgba(25, 29, 23, 0.9);
+  color: var(--frame-text);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.fp-exit-btn:hover {
+  border-color: var(--resin);
+  color: var(--resin);
+}
+
+/* Top-center Skyrim-style horizontal compass */
+.fp-skyrim-compass {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(460px, calc(100vw - 680px));
+  min-width: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.fp-compass-rail {
+  position: relative;
+  width: 100%;
+  height: 30px;
+  overflow: hidden;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(12, 15, 11, 0.72) 14%,
+    rgba(12, 15, 11, 0.72) 86%,
+    transparent 100%
+  );
+  border-top: var(--bw-hair) solid rgba(233, 236, 223, 0.22);
+  border-bottom: var(--bw-hair) solid rgba(233, 236, 223, 0.22);
+}
+
+.fp-compass-needle {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  fill: var(--resin);
+  z-index: 3;
+}
+
+.fp-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.fp-tick-mark {
+  width: 1px;
+  height: 4px;
+  background: rgba(233, 236, 223, 0.35);
+}
+
+.fp-tick.has-label .fp-tick-mark {
+  height: 6px;
+  background: rgba(233, 236, 223, 0.65);
+}
+
+.fp-tick.is-major .fp-tick-mark {
+  height: 8px;
+  width: 1.5px;
+  background: var(--paper-raised);
+}
+
+.fp-tick-label {
+  margin-top: 2px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--frame-dim);
+  line-height: 1;
+}
+
+.fp-tick.is-major .fp-tick-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--paper-raised);
+}
+
+.fp-marker {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(12, 15, 11, 0.88);
+  border: var(--bw-hair) solid rgba(233, 236, 223, 0.28);
+  color: var(--frame-text);
+  z-index: 2;
+}
+
+.fp-marker.is-favor-active {
+  color: var(--on-resin);
+  background: var(--resin);
+  border-color: var(--paper-raised);
+  z-index: 4;
+}
+
+.fp-marker.is-favor-ready {
+  color: #10150d;
+  background: var(--frame-up);
+  border-color: var(--paper-raised);
+  z-index: 5;
+}
+
+.fp-marker.is-work {
+  color: var(--frame-warn);
+  border-color: rgba(232, 194, 122, 0.45);
+}
+
+.fp-marker.is-home {
+  color: var(--frame-night);
+  border-color: rgba(169, 200, 221, 0.45);
+}
+
+.fp-compass-focus {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 1px 8px;
+  background: rgba(12, 15, 11, 0.66);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  color: var(--frame-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.fp-focus-name {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--paper-raised);
+}
+
+.fp-focus-name.is-favor-active {
+  color: var(--resin);
+}
+
+.fp-focus-name.is-favor-ready {
+  color: var(--frame-up);
+}
+
+.fp-focus-dist {
+  color: var(--frame-dim);
+}
+
+.fp-focus-heading {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--frame-dim);
+}
+
+/* Top-right errands tracker */
+.fp-quests {
+  position: fixed;
+  top: 10px;
+  right: 12px;
+  width: min(310px, calc(100vw - 24px));
+  max-height: calc(100vh - 160px);
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: rgba(12, 15, 11, 0.8);
+  color: var(--frame-text);
+  border: var(--bw-hair) solid rgba(233, 236, 223, 0.16);
+  box-shadow: var(--shadow-hard-sm);
+  pointer-events: auto;
+}
+
+.fp-quests-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--resin);
+  padding-bottom: 5px;
+  border-bottom: var(--bw-hair) solid rgba(233, 236, 223, 0.14);
+}
+
+.fp-quests-count {
+  margin-left: auto;
+  padding: 0 5px;
+  background: var(--resin);
+  color: var(--on-resin);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.fp-quests-empty {
+  padding-top: 6px;
+  font-size: var(--fs-xs);
+  color: var(--frame-dim);
+  line-height: 1.35;
+}
+
+.fp-quest-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.fp-quest-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: var(--bw-hair) dashed rgba(233, 236, 223, 0.14);
+}
+
+.fp-quest-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.fp-quest-row-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fp-quest-what {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  color: var(--paper-raised);
+}
+
+.fp-quest-what svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--resin);
+}
+
+.fp-quest-item.is-ready .fp-quest-what svg {
+  color: var(--frame-up);
+}
+
+.fp-quest-badge {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  border: var(--bw-hair) solid rgba(233, 236, 223, 0.24);
+  color: var(--frame-dim);
+}
+
+.fp-quest-badge.is-ready {
+  background: var(--frame-up);
+  color: #10150d;
+  border-color: var(--frame-up);
+}
+
+.fp-quest-detail {
+  padding-left: 18px;
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  color: var(--frame-dim);
+}
+
+.fp-quest-detail span:first-child {
+  color: rgba(233, 236, 223, 0.56);
+}
+
+.fp-quest-detail.is-turnin-ready {
+  color: var(--frame-up);
+  font-weight: 700;
+}
+
+.fp-quest-dist {
+  font-variant-numeric: tabular-nums;
+  color: var(--paper-raised);
+}
+
+/* Classic subtle crosshair */
+.fp-reticle {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  margin-top: -7px;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fp-ret-dot {
+  width: 4px;
+  height: 4px;
+  background: rgba(233, 236, 223, 0.72);
+  border: 1px solid rgba(12, 15, 11, 0.8);
+}
+
+.fp-reticle.is-active {
+  border: 1px solid rgba(201, 143, 34, 0.78);
+}
+
+.fp-reticle.is-active .fp-ret-dot {
+  width: 5px;
+  height: 5px;
+  background: var(--resin);
+}
+
+/* Bottom-center interaction prompt */
+.fp-prompt {
+  pointer-events: auto;
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  min-width: 260px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 8px 12px;
+  background: rgba(12, 15, 11, 0.84);
+  color: var(--frame-text);
+  border: var(--bw-hair) solid rgba(233, 236, 223, 0.22);
+  box-shadow: var(--shadow-hard-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fp-prompt-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fp-prompt-head strong {
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  color: var(--paper-raised);
+}
+
+.fp-prompt-head span {
+  font-size: var(--fs-xs);
+  color: var(--frame-dim);
+}
+
+.fp-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fp-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: var(--bw-hair) solid rgba(233, 236, 223, 0.24);
+  border-radius: 0;
+  background: rgba(30, 36, 28, 0.92);
+  color: var(--frame-text);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.fp-act-btn:hover {
+  border-color: var(--resin);
+}
+
+.fp-act-btn.is-disabled {
+  opacity: 0.6;
+}
+
+.fp-act-tag {
+  margin-left: 2px;
+  padding: 1px 5px;
+  background: rgba(233, 236, 223, 0.1);
+  color: var(--frame-dim);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.fp-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 1px 4px;
+  background: var(--resin);
+  color: var(--on-resin);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--fs-xs);
+}
+
+.fp-controls-hint {
+  font-size: var(--fs-xs);
+  color: var(--frame-dim);
+}
+
+/* Bottom-left slim classic RPG vitals gauges */
+.fp-vitals {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  width: min(250px, calc(100vw - 24px));
+  padding: 7px 9px;
+  background: rgba(12, 15, 11, 0.78);
+  color: var(--frame-text);
+  border: var(--bw-hair) solid rgba(233, 236, 223, 0.16);
+  box-shadow: var(--shadow-hard-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: auto;
+}
+
+.fp-vital-row {
+  display: grid;
+  grid-template-columns: 74px 1fr 26px auto;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+}
+
+.fp-vital-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--frame-dim);
+  white-space: nowrap;
+}
+
+.fp-vital-track {
+  height: 5px;
+  background: rgba(233, 236, 223, 0.14);
+  overflow: hidden;
+}
+
+.fp-vital-fill {
+  display: block;
+  height: 100%;
+  background: var(--frame-up);
+}
+
+.fp-vital-row.is-warn .fp-vital-fill {
+  background: var(--resin);
+}
+
+.fp-vital-row.is-bad .fp-vital-fill {
+  background: var(--frame-down);
+}
+
+.fp-vital-val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--paper-raised);
+}
+
+.fp-hearth-tag {
+  padding: 0 4px;
+  background: rgba(201, 143, 34, 0.22);
+  color: var(--frame-warn);
+  font-size: 10px;
+}
+
+.fp-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  padding-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--frame-down);
+  line-height: 1.25;
+}
+
+.fp-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fp-feed-item {
+  padding: 5px 8px;
+  background: rgba(12, 15, 11, 0.82);
+  color: var(--frame-up);
+  border: var(--bw-hair) solid rgba(169, 210, 154, 0.35);
+  font-size: var(--fs-xs);
+}
+
+.fp-feed-item.is-warn {
+  border-color: rgba(232, 194, 122, 0.45);
+  color: var(--frame-warn);
+}
+
+/* Modal birch-bark cards (dialogue & work minigame) */
+.fp-work-card,
+.fp-dialogue-card {
+  pointer-events: auto;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(460px, calc(100vw - 24px));
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 8;
+}
+
+.fp-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.fp-card-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: var(--fs-lg);
+}
+
+.fp-dlg-sub {
+  font-size: var(--fs-xs);
+  color: var(--pencil);
+}
+
+.fp-dlg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fp-chip {
+  padding: 2px 6px;
+  border: var(--bw-hair) solid var(--rule-soft);
+  background: var(--paper-shade);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+.fp-dlg-speech {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--paper-raised);
+  border: var(--bw-hair) solid var(--rule-soft);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+.fp-dlg-note {
+  font-size: var(--fs-xs);
+  color: var(--ok-text);
+  font-weight: 700;
+}
+
+.fp-dlg-note.is-warn {
+  color: var(--warn-text);
+}
+
+.fp-dlg-note.is-muted {
+  color: var(--pencil);
+  font-weight: 400;
+}
+
+.fp-favor-box {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--warn-fill);
+  border: var(--bw-hair) solid var(--warn);
+  font-size: var(--fs-sm);
+}
+
+.fp-favor-details {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--fs-xs);
+  color: var(--ink);
+}
+
+.fp-dlg-topics {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fp-topic-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: var(--bw-hair) solid var(--rule-soft);
+  border-radius: 0;
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.fp-topic-btn:hover {
+  border-color: var(--ink);
+  background: var(--paper-shade);
+}
+
+.fp-topic-btn.is-turnin {
+  background: var(--ok-fill);
+  border-color: var(--ok);
+  font-weight: 700;
+}
+
+.fp-topic-btn.is-disabled {
+  opacity: 0.6;
+}
+
+.fp-topic-tag {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--pencil);
+}
+
+.fp-topic-bye {
+  background: var(--paper-shade);
+}
+
+.fp-work-hint {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.fp-meter {
+  position: relative;
+  height: 20px;
+  background: var(--paper-sunk);
+  border: var(--bw-hair) solid var(--rule);
+}
+
+.fp-meter-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--resin);
+}
+
+.fp-meter-needle {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 4px;
+  margin-left: -2px;
+  background: var(--ink);
+}
+
+.fp-work-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+@media (max-width: 1060px) {
+  .fp-skyrim-compass {
+    top: 66px;
+    width: min(440px, calc(100vw - 24px));
+  }
+}
+
+@media (max-width: 680px) {
+  .fp-corner-left {
+    max-width: calc(100vw - 24px);
+  }
+  .fp-skyrim-compass {
+    top: 64px;
+    width: calc(100vw - 24px);
+  }
+  .fp-quests {
+    top: 122px;
+    max-width: 240px;
+  }
+  .fp-vitals {
+    bottom: auto;
+    top: 122px;
+    left: 12px;
+    width: 190px;
+  }
+}

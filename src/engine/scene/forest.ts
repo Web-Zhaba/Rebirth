@@ -1,30 +1,52 @@
-import type { CameraView } from "../camera/camera";
-import { frustumPlanes, sphereInView as inside } from "../camera/frustum";
+import { MAX_EMITTERS } from "./incidentBatch";
+import { cameraAxes, type CameraState, type CameraView } from "../camera/camera";
+import { frustumPlanes } from "../camera/frustum";
 import type { Drawable, Engine } from "../engine";
-import { ecefToGeodetic, enuAt, type Vec3 } from "../geo/ellipsoid";
-import { lngLatToTile } from "../geo/mercator";
+import { dot, ecefToGeodetic, enuAt, sub, type Vec3 } from "../geo/ellipsoid";
+import { lngLatToTile, mxToLng, myToLat } from "../geo/mercator";
 import type { RenderTarget } from "../gpu/device";
 import type { HiZ } from "../frame/hiz";
 import { GpuTimer } from "../gpu/timer";
 import { createShader } from "../gpu/wgsl";
 import { SHADOW_DEPTH, type ShadowMap } from "../shadow/shadowMap";
-import { COVER_BLOCKS, COVER_CHANNELS } from "../bake/drape";
+import { COVER_BLOCKS, COVER_CHANNELS, DRAPE_SIZE } from "../bake/drape";
+import { samplePage } from "../bake/terrarium";
+import type { Resident } from "../terrain/drapePages";
 import { EXAGGERATION, NO_PAGE, type Terrain } from "../terrain/terrain";
 import { COVER_TABLE, DETAIL_KINDS, DETAIL_SIZE, DETAIL_SPACING, RUIN_ADD, TREE_SPACING } from "../../world/forestMix";
 import { SPECIES, TREE_KINDS } from "../../world/trees";
 import type { BiomeMap } from "../../world/biomeMap";
 import { forestChoices, forestSlotCaps, gpuProfiles, tileForest } from "./forestProfiles";
 import "../frame/frameUniforms";
-import { keepAt, SCATTER_ZOOM, steadyReach, strideLevel, thinReach, tileFrame, vegetationReach, type TileFrame } from "./forestTiles";
+import { CASTER_MARGIN, ForestVisibility } from "./forestVisibility";
+import { rayTreeSurface } from "./forestPicking";
+import { candidateStride, fitCandidates } from "./forestBudget";
+import { TREE_SCATTER_PAD, treeScatterUv } from "./forestScatterPosition";
+import { budgetWeight, keepAt, SCATTER_ZOOM, thinReach, tileFrame, tileMargin, vegetationReach, type TileFrame } from "./forestTiles";
 import forestWgsl from "./forest.wgsl?raw";
 import scatterWgsl from "./forestScatter.wgsl?raw";
 import { bakeTreeAtlas, IMPOSTOR_STEP, IMPOSTOR_VIEWS, TREE_VERTEX_LAYOUT, uploadTreeMeshes, type TreeAtlas, type TreeMeshes, type TreeModelData } from "./treeAtlas";
 
-// The forest on the GPU: trees, bushes, reeds and boulders grown every frame by a compute
+// The forest on the GPU: trees, bushes, reeds and boulders grown on demand by a compute
 // pass (forestScatter.wgsl) from the cover pages (bake/drape.ts rasterCover), the height pages and the game's mask,
 // over the tiles around the eye that lie in view (scene/forestTiles.ts), culled per candidate against the frustum and
-// the reach of their kind, then drawn with indirect draws: models near, impostors far. Nothing about a tree lives on
-// the CPU; the CPU picks tiles, sets the thinning so the expected count fits the budget, and hands over a job table.
+// the reach of their kind, then drawn with indirect draws: models near, impostors far. The CPU picks tiles, sets
+// the thinning, and can pin trees to precise locations independently of the scatter.
+
+export interface PinnedTree {
+  origin: Vec3; // absolute ECEF
+  kind: number;
+  height: number;
+  shade: number;
+  variation: number;
+}
+
+interface NearbyTree {
+  lat: number;
+  lng: number;
+  radius: number;
+  mesh?: { origin: Vec3; kind: number; height: number; rotation: number; hash: number; woodland: boolean };
+}
 
 // Species first, then small details, with a slot per (kind, level of detail).
 export const FOREST_KINDS = TREE_KINDS.length;
@@ -34,8 +56,10 @@ const INSTANCE_BYTES = 32;
 const MAX_TREES = 120_000; // expected trees in view
 const MAX_DETAILS = 60_000;
 const CAPS = forestSlotCaps(MAX_TREES, MAX_DETAILS);
+// Leave room for partial tiles, varying cover and the out-of-view trees that still cast shadows.
+const BUDGET_SHARE = 0.9;
 const MAX_CANDIDATES = 3_000_000;
-const TREE_NEAR = 700; // trees nearer than this are models (and never thinned)
+const TREE_NEAR = 700; // full-density radius and upper limit for tree meshes
 const DETAIL_NEAR = 120;
 const MESH_SHADOW_TEXEL = 0.5; // m: a shadow cascade this fine takes the models' own shapes, a coarser one the impostors'
 const CASTER_SLACK = 250; // m a model's shadow can reach beyond the models' range
@@ -103,6 +127,8 @@ export interface ForestCulling {
 
 interface TileInfo extends TileFrame {
   forest?: ReturnType<typeof tileForest>;
+  coverVersion?: number;
+  shares?: number[];
   seed: number;
   lo: number; // drawn height range over the tile (0..0 until a page covers it)
   hi: number;
@@ -118,7 +144,7 @@ interface GrassScatterTile {
 
 // Everything the job table and its counts are built from: the camera and the viewport, the mask, and the pages
 // streaming under the tiles. Two frames with equal keys walk the same tiles, thin them the same and write the same
-// table, so the walk, the thinning, the sort and the caster hash are skipped — a camera standing still, the common
+// table, so the walk, the thinning and the caster hash are skipped — a camera standing still, the common
 // case, otherwise pays 0.25-0.3 ms a frame for the same answer (perf/reports/gfx.md 1.1).
 export interface JobsKey {
   eye: number[]; // 3, ECEF
@@ -134,9 +160,7 @@ export interface JobsKey {
   maskEpoch: number;
   maskBox: number[] | null; // 4, the game mask's box
   heights: number; // terrain.ranges.version(): which height pages the tiles read
-  drapeFetched: number; // drape pages decoded so far (TileStream.fetched)
-  drapePending: number; // drape pages wanted or waiting for upload
-  drapeResident: number; // drape pages in the pool
+  drapeVersion: number; // changes on upload, even when replacing a layer in a full pool
 }
 
 export function emptyJobsKey(): JobsKey {
@@ -154,9 +178,7 @@ export function emptyJobsKey(): JobsKey {
     maskEpoch: -1,
     maskBox: null,
     heights: -1,
-    drapeFetched: -1,
-    drapePending: -1,
-    drapeResident: -1,
+    drapeVersion: -1,
   };
 }
 
@@ -174,9 +196,7 @@ export function sameJobsKey(a: JobsKey, b: JobsKey): boolean {
     a.occlusion !== b.occlusion ||
     a.maskEpoch !== b.maskEpoch ||
     a.heights !== b.heights ||
-    a.drapeFetched !== b.drapeFetched ||
-    a.drapePending !== b.drapePending ||
-    a.drapeResident !== b.drapeResident
+    a.drapeVersion !== b.drapeVersion
   )
     return false;
   for (let i = 0; i < 3; i++) if (a.eye[i] !== b.eye[i]) return false;
@@ -203,9 +223,7 @@ export function copyJobsKey(into: JobsKey, from: JobsKey): void {
   into.maskEpoch = from.maskEpoch;
   into.maskBox = from.maskBox ? [...from.maskBox] : null;
   into.heights = from.heights;
-  into.drapeFetched = from.drapeFetched;
-  into.drapePending = from.drapePending;
-  into.drapeResident = from.drapeResident;
+  into.drapeVersion = from.drapeVersion;
 }
 
 // FNV-1 over the job table's words, for the caster version: only run when the table was rebuilt.
@@ -230,6 +248,9 @@ export function dropOldest<T>(map: Map<number, T>, keep: number): number {
 export class Forest implements Drawable {
   grow = 0; // 0 hides the forest, 1 full size (the view eases it in with the scale)
   look: ForestLook | null = null;
+  pinned: readonly PinnedTree[] = [];
+  private pinBuffer?: GPUBuffer;
+  private pinData = new Float32Array(MAX_EMITTERS * 16);
   stats: ForestStats = { jobs: 0, candidates: 0, reach: Infinity, expected: 0 };
   culling: ForestCulling = { slots: [], drawn: 0, over: 0, frustum: 0, occluded: 0 };
   occlusion = true; // test against the Hi-Z (off: for comparisons)
@@ -255,6 +276,7 @@ export class Forest implements Drawable {
   private scatterGroup: GPUBindGroup | null = null;
   private readonly drawGroup: GPUBindGroup;
   private maskTexture: GPUTexture;
+  private maskCpu: ForestMask | null = null;
   private maskBox: ForestMask["box"] | null = null;
   private readonly bases: number[] = [];
   private readonly data = new Float32Array(UNIFORM_FLOATS);
@@ -266,8 +288,18 @@ export class Forest implements Drawable {
   private drawnKinds: number[] = []; // shadows use the last completed scatter until compute replaces it
   private treeReach = Infinity;
   private detailReach = Infinity;
+  // Turns and short walks revisit the same square. Retain its row-major tile references
+  // so the hot loop need not reshuffle the LRU or resolve height sources on every turn.
+  private tileWindow: TileInfo[] = [];
+  private windowX = NaN;
+  private windowY = NaN;
+  private windowSpan = NaN;
+  private windowHeights = NaN;
   private readonly tiles = new Map<number, TileInfo>();
   private hizVersion = -1;
+  private readonly visibility = new ForestVisibility();
+  private scatterDirty = false;
+  private statsDirty = false;
   private statsRead: GPUBuffer;
   private statsBusy = false;
   private statsAt = 0;
@@ -294,7 +326,7 @@ export class Forest implements Drawable {
     frameLayout: GPUBindGroupLayout,
     private readonly terrain: Terrain,
     private readonly hiz: HiZ,
-    models: readonly TreeModelData[],
+    private readonly models: readonly TreeModelData[],
     kinds: readonly ForestKind[],
   ) {
     this.kinds = kinds;
@@ -323,12 +355,12 @@ export class Forest implements Drawable {
     this.jobs = this.jobBuffer(256);
     this.maskTexture = this.createMask(null);
 
-    const scatterModule = createShader(device, "forest scatter", scatterWgsl, { SLOTS, COUNTERS, COVER_IDS, PROFILES: gpuProfiles.length, SPECIES: SPECIES.length });
+    const scatterModule = createShader(device, "forest scatter", scatterWgsl, { CASTER_MARGIN, SLOTS, COUNTERS, COVER_IDS, PROFILES: gpuProfiles.length, SPECIES: SPECIES.length });
     const compute = (entryPoint: string) => device.createComputePipeline({ label: `forest ${entryPoint}`, layout: "auto", compute: { module: scatterModule, entryPoint } });
     this.scatterPipe = compute("scatter");
     this.finalizePipe = compute("finalize");
 
-    const module = createShader(device, "forest", forestWgsl, { IMPOSTOR_VIEWS, IMPOSTOR_STEP, FOREST_KINDS });
+    const module = createShader(device, "forest", forestWgsl, { IMPOSTOR_VIEWS, IMPOSTOR_STEP, FOREST_KINDS, SPECIES: SPECIES.length });
     const drawLayout = device.createBindGroupLayout({
       label: "forest",
       entries: [
@@ -395,6 +427,7 @@ export class Forest implements Drawable {
   setBiomes(map: BiomeMap): void {
     this.biomeMap = map;
     this.tiles.clear();
+    this.tileWindow.length = 0;
     this.keyValid = false;
   }
 
@@ -402,10 +435,172 @@ export class Forest implements Drawable {
   setMask(mask: ForestMask | null): GPUTexture {
     this.maskTexture.destroy();
     this.maskTexture = this.createMask(mask);
+    this.maskCpu = mask;
     this.maskBox = mask?.box ?? null;
     this.maskEpoch++;
     this.scatterGroup = null;
     return this.maskTexture;
+  }
+
+  // Evaluate the same near-field scatter as the GPU. Collision only needs tree centres;
+  // for picking, also reconstruct the instance transform of the actual rendered mesh.
+  nearbyTrees(lat: number, lng: number, radiusM = 4, withMesh = false): NearbyTree[] {
+    if (this.grow <= 0) return [];
+    const out: NearbyTree[] = [];
+    const z = SCATTER_ZOOM;
+    const n = 2 ** z;
+    const f = lngLatToTile(lng, lat, z);
+    const baseTx = Math.floor(f.x);
+    const baseTy = Math.floor(f.y);
+    const u0 = f.x - baseTx;
+    const v0 = f.y - baseTy;
+    const baseWrappedTx = ((baseTx % n) + n) % n;
+    const baseClampedTy = Math.max(0, Math.min(n - 1, baseTy));
+    const baseTile = this.tile(baseWrappedTx, baseClampedTy);
+    const edgeMargin = radiusM + TREE_SPACING;
+    const pad = Math.ceil(radiusM / TREE_SPACING) + TREE_SCATTER_PAD;
+
+    for (let dy = -1; dy <= 1; dy++) {
+      if (dy === -1 && v0 * baseTile.width >= edgeMargin) continue;
+      if (dy === 1 && (1 - v0) * baseTile.width >= edgeMargin) continue;
+      const ty = baseTy + dy;
+      if (ty < 0 || ty >= n) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === -1 && u0 * baseTile.width >= edgeMargin) continue;
+        if (dx === 1 && (1 - u0) * baseTile.width >= edgeMargin) continue;
+        const tx = (((baseTx + dx) % n) + n) % n;
+        const t = dx === 0 && dy === 0 ? baseTile : this.tile(tx, ty);
+        const coverPage = this.terrain.drape.best(z, tx, ty);
+        if (!coverPage) continue;
+        const grid = Math.max(8, Math.round(t.width / TREE_SPACING));
+        const localU = f.x - (baseTx + dx);
+        const localV = f.y - (baseTy + dy);
+        const ci0 = Math.max(0, Math.floor(localU * grid) - pad);
+        const ci1 = Math.min(grid - 1, Math.floor(localU * grid) + pad);
+        const cj0 = Math.max(0, Math.floor(localV * grid) - pad);
+        const cj1 = Math.min(grid - 1, Math.floor(localV * grid) + pad);
+        if (ci0 > ci1 || cj0 > cj1) continue;
+        const forest = (t.forest ??= tileForest(this.biomeMap, tx, ty));
+        const kScale = 2 ** (z - coverPage.z);
+        const cOffX = (tx - coverPage.x * kScale) / kScale;
+        const cOffY = (ty - coverPage.y * kScale) / kScale;
+        const cScale = 1 / kScale;
+        const heightPage = withMesh ? this.terrain.pages.best(z, tx, ty) : null;
+
+        for (let cj = cj0; cj <= cj1; cj++) {
+          for (let ci = ci0; ci <= ci1; ci++) {
+            const h0 = scatterRnd(t.seed, ci, cj, 2);
+            const [uvx, uvy] = treeScatterUv(ci, cj, grid, scatterRnd(t.seed, ci, cj, 0), scatterRnd(t.seed, ci, cj, 1));
+            const cuvX = cOffX + uvx * cScale;
+            const cuvY = cOffY + uvy * cScale;
+            const texX = Math.min(DRAPE_SIZE - 1, Math.max(0, Math.floor(cuvX * DRAPE_SIZE)));
+            const texY = Math.min(DRAPE_SIZE - 1, Math.max(0, Math.floor(cuvY * DRAPE_SIZE)));
+            const id = Math.min(coverPage.cover[texY * DRAPE_SIZE + texX], COVER_TABLE.length);
+            if (id === 0) continue;
+            const coverClass = COVER_TABLE[id - 1];
+            const habitat = coverClass.tree ? 1 : coverClass.open ? 2 : 0;
+            if (habitat === 0) continue;
+
+            let biome = forest.id;
+            if (biome === 0 && forest.corners) {
+              const corner = (scatterRnd(t.seed, ci, cj, 64) < uvx ? 1 : 0) + 2 * (scatterRnd(t.seed, ci, cj, 65) < uvy ? 1 : 0);
+              const wPacked = forest.corners[corner + 4];
+              const fx = (wPacked & 0xffff) / 65535;
+              const fy = (wPacked >>> 16) / 65535;
+              const pixel = (scatterRnd(t.seed, ci, cj, 66) < fx ? 1 : 0) + 2 * (scatterRnd(t.seed, ci, cj, 67) < fy ? 1 : 0);
+              biome = (forest.corners[corner] >>> (8 * pixel)) & 255;
+            }
+            const profile = gpuProfiles[biome];
+            if (!profile || profile.density === 0) continue;
+            if (h0 >= (habitat === 2 ? profile.openDensity : profile.density)) continue;
+
+            let block = 0;
+            let young = 0;
+            if (this.maskCpu) {
+              const mx = (tx + uvx) / n;
+              const my = (ty + uvy) / n;
+              const [bx0, by0, bx1, by1] = this.maskCpu.box;
+              const muvx = (mx - bx0) / (bx1 - bx0);
+              const muvy = (my - by0) / (by1 - by0);
+              if (muvx >= 0 && muvx < 1 && muvy >= 0 && muvy < 1) {
+                const ix = Math.floor(muvx * this.maskCpu.width);
+                const iy = Math.floor(muvy * this.maskCpu.height);
+                const idx = (iy * this.maskCpu.width + ix) * 4;
+                block = this.maskCpu.rgba[idx] / 255;
+                young = this.maskCpu.rgba[idx + 2] / 255;
+              }
+            }
+            const h = scatterRnd(t.seed, ci, cj, 3);
+            if (h < block) continue;
+            const sizeScale = 1 - 0.86 * young;
+            if (!withMesh && sizeScale < 0.25) continue;
+
+            const tree: NearbyTree = {
+              lng: mxToLng((tx + uvx) / n),
+              lat: myToLat((ty + uvy) / n),
+              radius: 0.35 * Math.min(1, sizeScale),
+            };
+            if (withMesh) {
+              const r = scatterRnd(t.seed, ci, cj, 4);
+              let i = profile.start;
+              const last = i + profile.count - 1;
+              while (i < last && r >= forestChoices[i * 3]) i++;
+              const height = forestChoices[i * 3 + 2] * (0.6 + 0.6 * scatterRnd(t.seed, ci, cj, 5))
+                * sizeScale * this.grow;
+              if (height < .05) continue;
+              const scale = heightPage ? 2 ** (z - heightPage.z) : 1;
+              const ground = heightPage?.cpu
+                ? Math.max(0, samplePage(heightPage.cpu, (tx + uvx) / scale - heightPage.x, (ty + uvy) / scale - heightPage.y)) * EXAGGERATION
+                : this.terrain.groundAt(tree.lat, tree.lng) ?? 0;
+              const origin = t.centre.map((c, i) => c + t.east[i] * (uvx - .5) + t.south[i] * (uvy - .5)
+                + t.up[i] * (ground - SINK)) as Vec3;
+              tree.mesh = {
+                origin, kind: forestChoices[i * 3 + 1], height,
+                rotation: scatterRnd(t.seed, ci, cj, 6) * Math.PI * 2, hash: h, woodland: habitat === 1,
+              };
+            }
+            out.push(tree);
+          }
+        }
+      }
+    }
+
+    for (const pin of this.pinned) {
+      const geo = ecefToGeodetic(pin.origin);
+      out.push({
+        lat: geo.lat, lng: geo.lng, radius: 0.35,
+        mesh: withMesh && pin.kind < SPECIES.length ? {
+          origin: pin.origin, kind: pin.kind, height: pin.height * this.grow,
+          rotation: pin.variation * Math.PI * 2, hash: pin.variation, woodland: false,
+        } : undefined,
+      });
+    }
+    return out;
+  }
+
+  pickNearbyTree(s: CameraState, reach: number): { lat: number; lng: number; dist: number } | undefined {
+    const look = this.look;
+    if (!look || this.grow <= 0) return;
+    const { eye, forward } = cameraAxes(s);
+    const { east, north, up } = enuAt(s.lat, s.lng);
+    const ray: Vec3 = [dot(forward, east), dot(forward, north), dot(forward, up)];
+    let best: (NearbyTree & { dist: number }) | undefined;
+    for (const tree of this.nearbyTrees(s.lat, s.lng, reach + 1, true)) {
+      const m = tree.mesh;
+      if (!m) continue;
+      const delta = sub(eye, m.origin);
+      const ox = dot(delta, east), oy = dot(delta, north);
+      if (Math.hypot(ox, oy) > reach + 1) continue;
+      const gust = .35 + .65 * Math.sin(look.time * (1.1 + .5 * m.hash) + m.hash * 40);
+      const bend = look.wind * this.kinds[m.kind].sway * gust * .03;
+      const dist = rayTreeSurface([ox, oy, dot(delta, up)], ray, {
+        height: m.height, turn: m.rotation, bare: look.kinds[m.kind].bare,
+        sway: [look.windDir[0] * bend, look.windDir[1] * bend],
+        radius: this.atlas.radius[m.kind],
+      }, this.models[m.kind], best?.dist ?? reach);
+      if (dist !== undefined) best = { ...tree, dist };
+    }
+    return best?.mesh?.woodland ? best : undefined;
   }
 
   update(view: CameraView, engine: Engine): void {
@@ -413,15 +608,29 @@ export class Forest implements Drawable {
     this.noteKey(view);
     // A camera standing still over settled pages would build the same job table as last frame: skip the tile walk, the
     // thinning and the caster hash (0.25-0.3 ms a frame, perf/reports/gfx.md 1.1) and keep the table and its counts.
-    if (!this.keyValid || !sameJobsKey(this.probe, this.key)) {
+    const jobsChanged = !this.keyValid || !sameJobsKey(this.probe, this.key);
+    if (jobsChanged) {
       this.keyValid = true;
       copyJobsKey(this.key, this.probe);
       this.prepare(view);
     }
     this.noteCasters();
-    // The sun, the Hi-Z and the growth move without the camera, so the uniforms are rewritten every frame over the
-    // jobs prepare left.
-    this.writeUniform(view, engine);
+    if (!this.jobCount || !this.look) {
+      this.scatterDirty = this.statsDirty = false;
+      if (this.pinned.length && this.look && this.grow > 0) this.writeLook(enuAt(engine.state.lat, engine.state.lng));
+      return;
+    }
+    const axes = enuAt(engine.state.lat, engine.state.lng);
+    const reach = shadowReach(engine, axes.up);
+    const dirty = this.visibility.changed(jobsChanged, this.grow, reach, this.hiz.version,
+      this.occlusion ? this.terrain.depthVersion : 0, this.occlusion ? engine.drawables : []);
+    if (dirty) {
+      this.scatterDirty = true;
+      this.castPending = true;
+      this.writeUniform(view, reach);
+    }
+    // The sway, sunlight and season are independent of visibility.
+    this.writeLook(axes);
   }
 
   // What this frame builds its jobs from (JobsKey): the camera and the viewport, the mask, and the pages streaming under
@@ -443,24 +652,22 @@ export class Forest implements Drawable {
     if (!m) k.maskBox = null;
     else if (k.maskBox) for (let i = 0; i < 4; i++) k.maskBox[i] = m[i];
     else k.maskBox = [m[0], m[1], m[2], m[3]];
-    // The height pages have a version of their own; the drape pages (the cover the scatter grows from) only show up as
-    // the stream's counters: a page decoded, wanted or uploaded changes one of them in the frame it happens.
     k.heights = this.terrain.ranges.version?.() ?? 0;
-    k.drapeFetched = this.terrain.drapeStream.fetched;
-    k.drapePending = this.terrain.drapeStream.pending;
-    k.drapeResident = this.terrain.drape.resident;
+    k.drapeVersion = this.terrain.drape.version;
   }
 
   // The shadow pass draws the instances last frame's scatter made, so a change of them reaches it one frame later: the
   // version is bumped on the frame after the job table, the growth or the crowns changed.
   private noteCasters(): void {
-    // The table's words are hashed when prepare rebuilt them, not 36 per job 60 times a second.
+    // Hash only when prepare rebuilt the job table.
     if (this.jobsDirty) {
       this.jobHash = hashWords(new Uint32Array(this.jobData, 0, this.jobCount * JOB_WORDS));
       this.jobsDirty = false;
     }
     let h = Math.imul(this.jobCount + 1, 31) + Math.round(this.grow * 1000);
     h = Math.imul(h ^ this.jobHash, 16777619);
+    h = Math.imul(h ^ Math.round(this.treeReach * 10), 16777619);
+    h = Math.imul(h ^ Math.round(this.detailReach * 10), 16777619);
     for (const k of this.look?.kinds ?? []) h = Math.imul(h ^ Math.round(k.bare * 1000), 16777619);
     if (this.castPending) this.shadowVersion++;
     this.castPending = h !== this.castHash;
@@ -490,48 +697,73 @@ export class Forest implements Drawable {
     const at = lngLatToTile(eyeGeo.lng, eyeGeo.lat, z);
     const width = (2 * Math.PI * 6378137 * Math.cos((eyeGeo.lat * Math.PI) / 180)) / n;
     const span = Math.ceil(maxFar / width) + 1;
-    type Want = { tile: TileInfo; x: number; y: number; group: number; grid: number; d: number; dMin: number; n: number };
+    type Want = { tile: TileInfo; cover: Resident; keep: number; x: number; y: number; group: number; grid: number; d: number; dMin: number; n: number };
     const trees: Want[] = [];
     const details: Want[] = [];
     const mask = this.maskBox;
+    const x = Math.floor(at.x), y = Math.floor(at.y);
+    const heights = this.terrain.ranges.version?.() ?? NaN;
+    const reuse = this.windowX === x && this.windowY === y && this.windowSpan === span &&
+      heights === this.windowHeights && this.tileWindow.length > 0;
+    const retain = (2 * span + 1) ** 2 <= KEEP_TILES;
+    if (!reuse) {
+      this.tileWindow.length = 0;
+      this.windowX = x;
+      this.windowY = y;
+      this.windowSpan = span;
+      this.windowHeights = heights;
+    }
+    let index = 0;
     for (let ty = Math.max(0, Math.floor(at.y) - span); ty <= Math.min(n - 1, Math.floor(at.y) + span); ty++)
       for (let tx0 = Math.floor(at.x) - span; tx0 <= Math.floor(at.x) + span; tx0++) {
         const tx = ((tx0 % n) + n) % n;
-        const t = this.tile(tx, ty);
+        const t = reuse ? this.tileWindow[index++] : this.tile(tx, ty);
+        if (!reuse && retain) this.tileWindow.push(t);
         // Bounding sphere over the tile's relief: centred halfway up its height range, wide enough for both ends.
         const h = (t.lo + t.hi) / 2;
-        const radius = Math.hypot(t.radius, (t.hi - t.lo) / 2) + TILE_SLACK;
+        const radius = Math.sqrt(t.radius * t.radius + 0.25 * (t.hi - t.lo) ** 2) + TILE_SLACK;
         const c: Vec3 = [t.centre[0] + t.up[0] * h - view.eye[0], t.centre[1] + t.up[1] * h - view.eye[1], t.centre[2] + t.up[2] * h - view.eye[2]];
-        const d = Math.hypot(c[0], c[1], c[2]);
+        const d = Math.sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
         const dMin = Math.max(1, d - radius);
         if (dMin > maxFar) continue;
-        if (!inside(planes, c, radius)) continue;
+        const margin = tileMargin(planes, c, radius);
+        if (!margin) continue;
         const cover = this.terrain.drape.best(z, tx, ty);
         if (!cover) continue;
         const forest = (t.forest ??= tileForest(this.biomeMap, tx, ty));
         const ruins = mask !== null && tx0 / n < mask[2] && (tx0 + 1) / n > mask[0] && ty / n < mask[3] && (ty + 1) / n > mask[1];
-        const coverMix = blockShares(cover, tx, ty);
+        if (t.coverVersion !== this.probe.drapeVersion) {
+          t.shares = blockShares(cover, tx, ty);
+          t.coverVersion = this.probe.drapeVersion;
+        }
+        const coverMix = t.shares!;
         if (coverMix[4] > 0 && dMin < treeFar) {
           this.grassCoverage.push({ x: tx, y: ty, frame: t, dMin });
         }
         const tree = coverMix[0] * forest.density + coverMix[4] * forest.openDensity;
         if (tree > 0 && dMin < treeFar) {
           const grid = Math.max(8, Math.round(t.width / TREE_SPACING));
-          trees.push({ tile: t, x: tx0, y: ty, group: 0, grid, d, dMin, n: grid * grid * tree });
+          const weight = budgetWeight(margin, radius, treeFar, d);
+          trees.push({ tile: t, cover, x: tx0, y: ty, group: 0, grid, d, dMin, n: grid * grid * tree * weight, keep: 1 });
         }
         DETAIL_KINDS.forEach((kind, i) => {
-          const add = ruins ? [RUIN_ADD.bush, RUIN_ADD.reed, RUIN_ADD.boulder][i] : 0;
+          const add = ruins ? RUIN_ADD[kind] : 0;
           if ((coverMix[i + 1] <= 0 && add <= 0) || dMin >= detailFar[i]) return;
           const grid = Math.max(8, Math.round(t.width / DETAIL_SPACING[kind]));
-          details.push({ tile: t, x: tx0, y: ty, group: 1 + i, grid, d, dMin, n: grid * grid * Math.max(coverMix[i + 1], add * 0.05) });
+          const weight = budgetWeight(margin, radius, detailFar[i], d);
+          const share = Math.max(coverMix[i + 1], add * 0.05);
+          details.push({ tile: t, cover, x: tx0, y: ty, group: 1 + i, grid, d, dMin, n: grid * grid * share * weight, keep: 1 });
         });
       }
 
-    this.treeReach = steadyReach(this.treeReach, thinReach(trees, MAX_TREES, TREE_NEAR));
-    this.detailReach = steadyReach(this.detailReach, thinReach(details, MAX_DETAILS, DETAIL_NEAR));
-    const all = [...trees, ...details].sort((a, b) => a.d - b.d);
+    this.treeReach = thinReach(trees, MAX_TREES * BUDGET_SHARE, TREE_NEAR);
+    this.detailReach = thinReach(details, MAX_DETAILS * BUDGET_SHARE, DETAIL_NEAR);
+    for (const w of trees) w.keep = keepAt(w.dMin, this.treeReach, TREE_NEAR);
+    for (const w of details) w.keep = keepAt(w.dMin, this.detailReach, DETAIL_NEAR);
+    fitCandidates(trees, details, MAX_CANDIDATES);
 
-    // The job table, nearest first, until the candidate budget runs out.
+    // Every job has a reservation. The order no longer decides which tiles survive.
+    const all = [...trees, ...details];
     if (all.length > this.jobCapacity) this.jobs = this.jobBuffer(all.length);
     const words = new Uint32Array(this.jobData);
     const floats = new Float32Array(this.jobData);
@@ -539,12 +771,12 @@ export class Forest implements Drawable {
     let count = 0;
     const activeProfiles = new Set<ReturnType<typeof tileForest>>();
     const activeKinds = new Set<number>();
+    let expected = 0;
     for (const w of all) {
-      const reach = w.group ? this.detailReach : this.treeReach;
-      const level = strideLevel(w.dMin, reach);
-      const stride = 2 ** level;
+      if (!w.keep) continue;
+      if (!w.group) expected += w.n * Math.min(w.keep, keepAt(w.d, this.treeReach, TREE_NEAR));
+      const stride = candidateStride(w.keep);
       const cols = Math.ceil(w.grid / stride);
-      if (total + cols * cols > MAX_CANDIDATES) break;
       const t = w.tile;
       const forest = t.forest!;
       if (w.group === 0) activeProfiles.add(forest);
@@ -565,7 +797,7 @@ export class Forest implements Drawable {
       words[o + 14] = t.seed;
       const hp = this.terrain.pages.best(z, tx, w.y);
       words[o + 15] = hp ? hp.layer : NO_PAGE;
-      const cp = this.terrain.drape.best(z, tx, w.y)!;
+      const cp = w.cover;
       words[o + 16] = cp.layer;
       words[o + 17] = forest.id;
       if (forest.corners) words.set(forest.corners, o + 36);
@@ -576,7 +808,7 @@ export class Forest implements Drawable {
         const sy = 1 / n / (mask[3] - mask[1]);
         floats.set([(w.x / n - mask[0]) / (mask[2] - mask[0]), (w.y / n - mask[1]) / (mask[3] - mask[1]), sx, sy], o + 28);
       } else floats.set([0, 0, 0, 0], o + 28);
-      floats[o + 32] = 4 ** -level;
+      floats[o + 32] = w.keep;
       total += cols * cols;
       count++;
     }
@@ -584,7 +816,7 @@ export class Forest implements Drawable {
     for (const profile of activeProfiles) for (const kind of profile.kinds) activeKinds.add(kind);
     this.jobKinds = [...activeKinds];
     this.jobCount = count;
-    this.stats = { jobs: count, candidates: total, reach: this.treeReach, expected: Math.round(trees.reduce((a, t) => a + (t.d < TREE_NEAR ? t.n : t.n * keepAt(t.d, this.treeReach)), 0)) };
+    this.stats = { jobs: count, candidates: total, reach: this.treeReach, expected: Math.round(expected) };
     if (!count) return;
     this.device.queue.writeBuffer(this.jobs, 0, this.jobData, 0, count * JOB_WORDS * 4);
   }
@@ -601,12 +833,8 @@ export class Forest implements Drawable {
     return this.grow > 0 ? this.treeFar : 0;
   }
 
-  // The scatter's uniforms and the look: every frame, because the sun, the Hi-Z and the growth move on their own, over
-  // the job table prepare left (nothing here depends on which tiles those are).
-  private writeUniform(view: CameraView, engine: Engine): void {
-    if (!this.jobCount || !this.look) return;
+  private writeUniform(view: CameraView, reach: Vec3): void {
     const planes = frustumPlanes(view);
-    const up = enuAt(engine.state.lat, engine.state.lng);
     const d = this.data;
     let k = 0;
     const put = (...v: number[]) => (d.set(v, k), (k += v.length));
@@ -614,12 +842,12 @@ export class Forest implements Drawable {
     const total = this.total;
     const count = this.jobCount;
     const groups = Math.ceil(total / 64);
-    put(...shadowReach(engine, up.up), total);
+    put(...reach, total);
     new Uint32Array(d.buffer).set([count, Math.min(groups, 65535) * 64, 0, 0], k);
     k += 4;
     put(this.treeFar, ...this.detailFar);
     put(this.treeReach === Infinity ? 1e9 : this.treeReach, this.detailReach === Infinity ? 1e9 : this.detailReach, this.grow, EXAGGERATION);
-    put(TREE_NEAR, DETAIL_NEAR, SINK, 0);
+    put(TREE_NEAR, DETAIL_NEAR, SINK, view.viewportH / (2 * view.tanHalfY));
     const u = new Uint32Array(d.buffer);
     for (let s = 0; s < SLOTS; s++) (u.set([this.bases[s], CAPS[s], 0, 0], k), (k += 4));
     put(0, 0, 0, 0); // cover id 0: nothing grows
@@ -633,16 +861,28 @@ export class Forest implements Drawable {
     put(hz?.width ?? 1, hz?.height ?? 1, 0, 0);
     if (k !== UNIFORM_FLOATS) throw new Error(`forest uniform out of step with forestScatter.wgsl: ${k}`);
     this.device.queue.writeBuffer(this.uniform, 0, d);
-    this.writeLook(up);
   }
 
-  // The scatter tests its candidates against the occluders' depth while there is anything to scatter.
   wantsHiZ(): boolean {
-    return this.jobCount > 0 && this.occlusion;
+    return this.scatterDirty && this.occlusion;
   }
 
   compute(encoder: GPUCommandEncoder): void {
     if (!this.jobCount) return;
+    if (this.scatterDirty) {
+      this.scatterDirty = false;
+      this.dispatch(encoder);
+      this.statsDirty = true;
+    }
+    // A view can settle while the previous readback is still in flight.
+    if (this.statsDirty && !this.statsBusy && performance.now() - this.statsAt > STATS_MS) {
+      this.statsDirty = false;
+      this.statsWanted = true;
+      encoder.copyBufferToBuffer(this.counts, 0, this.statsRead, 0, COUNTERS * 4);
+    }
+  }
+
+  private dispatch(encoder: GPUCommandEncoder): void {
     this.scatterEye = this.eye;
     this.drawnKinds = this.jobKinds;
     encoder.clearBuffer(this.counts);
@@ -672,8 +912,6 @@ export class Forest implements Drawable {
     pass.dispatchWorkgroups(Math.ceil(SLOTS / 64));
     pass.end();
     this.timer?.resolveInto(encoder);
-    this.statsWanted = !this.statsBusy && performance.now() - this.statsAt > STATS_MS;
-    if (this.statsWanted) encoder.copyBufferToBuffer(this.counts, 0, this.statsRead, 0, COUNTERS * 4);
   }
 
   // After the frame's submit (the engine calls it): read the scatter's time back.
@@ -695,12 +933,28 @@ export class Forest implements Drawable {
       .finally(() => (this.statsBusy = false));
   }
 
+  // Pins arrive sorted by species. Both passes share the same contiguous instance runs.
+  private drawPins(pass: GPURenderPassEncoder, shadow: boolean): void {
+    const bytes = this.pinned.length * INSTANCE_BYTES;
+    pass.setVertexBuffer(1, this.pinBuffer!, shadow ? bytes : 0, bytes);
+    for (let first = 0; first < this.pinned.length;) {
+      const kind = this.pinned[first].kind;
+      let end = first + 1;
+      while (end < this.pinned.length && this.pinned[end].kind === kind) end++;
+      const r = this.meshes.ranges[kind];
+      pass.drawIndexed(r.count, end - first, r.firstIndex, r.baseVertex, first);
+      first = end;
+    }
+  }
+
   draw(pass: GPURenderPassEncoder): void {
-    if (!this.jobCount) return;
+    if (!this.jobCount && !(this.pinned.length && this.look && this.grow > 0)) return;
     pass.setBindGroup(1, this.drawGroup);
     pass.setPipeline(this.meshPipe);
     pass.setVertexBuffer(0, this.meshes.vertices);
     pass.setIndexBuffer(this.meshes.indices, "uint32");
+    if (this.pinned.length) this.drawPins(pass, false);
+    if (!this.jobCount) return;
     for (const k of this.drawnKinds) {
       pass.setVertexBuffer(1, this.instances, this.bases[k * 2] * INSTANCE_BYTES, CAPS[k * 2] * INSTANCE_BYTES);
       pass.drawIndexedIndirect(this.args, k * 2 * 20);
@@ -724,6 +978,7 @@ export class Forest implements Drawable {
       pass.setPipeline(this.shadowPipe);
       pass.setVertexBuffer(0, this.meshes.vertices);
       pass.setIndexBuffer(this.meshes.indices, "uint32");
+      if (this.pinned.length) this.drawPins(pass, true);
       for (const k of this.drawnKinds) {
         pass.setVertexBuffer(1, this.instances, this.bases[k * 2] * INSTANCE_BYTES, CAPS[k * 2] * INSTANCE_BYTES);
         pass.drawIndexedIndirect(this.args, k * 2 * 20);
@@ -768,6 +1023,27 @@ export class Forest implements Drawable {
     const se = this.scatterEye ?? this.eye;
     d.set([se[0] - this.eye[0], se[1] - this.eye[1], se[2] - this.eye[2], 0], LOOK_FLOATS - 4);
     this.device.queue.writeBuffer(this.lookBuffer, 0, d);
+    if (this.pinned.length) {
+      // Shadow vertices add forest.shift, so their instances are relative to the scatter eye.
+      this.pinBuffer ??= this.device.createBuffer({ label: "pinned trees", size: this.pinData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+      const stride = this.pinned.length * 8;
+      const data = this.pinData;
+      for (let n = 0; n < this.pinned.length; n++) {
+        const { origin, height, shade, kind, variation } = this.pinned[n];
+        const at = n * 8;
+        for (let i = 0; i < 3; i++) {
+          data[at + i] = origin[i] - this.eye[i];
+          data[at + stride + i] = origin[i] - se[i];
+        }
+        data[at + 3] = height * this.grow;
+        data[at + 4] = variation * Math.PI * 2;
+        data[at + 5] = variation;
+        data[at + 6] = shade;
+        data[at + 7] = kind;
+        data.copyWithin(at + stride + 3, at + 3, at + 8);
+      }
+      this.device.queue.writeBuffer(this.pinBuffer, 0, data, 0, 2 * stride);
+    }
   }
 
   private tile(x: number, y: number): TileInfo {
@@ -833,6 +1109,22 @@ function pageUv(out: Float32Array, o: number, x: number, y: number, page: { z: n
   if (!page) return void out.set([0, 0, 1, 0], o);
   const k = 2 ** (SCATTER_ZOOM - page.z);
   out.set([(x - page.x * k) / k, (y - page.y * k) / k, 1 / k, 0], o);
+}
+
+// 32-bit hash matching forestScatter.wgsl mixu / rnd.
+function mixu(x: number): number {
+  let h = x >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  h = Math.imul(h, 0x7feb352d) >>> 0;
+  h = (h ^ (h >>> 15)) >>> 0;
+  h = Math.imul(h, 0x846ca68b) >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  return h;
+}
+
+function scatterRnd(seed: number, i: number, j: number, salt: number): number {
+  const h = mixu((seed ^ mixu((i ^ mixu((j ^ mixu(salt)) >>> 0)) >>> 0)) >>> 0);
+  return (h >>> 8) / 16777216;
 }
 
 // How far a tree's shadow reaches over the ground per metre of its height (ECEF, along the ground away from the sun),

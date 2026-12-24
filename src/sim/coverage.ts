@@ -1,4 +1,5 @@
 import { GOODS_UPGRADE } from "./goods";
+import { memoLast } from "./memo";
 import { BUILDINGS, upgradable, upgradeLabor } from "./buildings";
 import { isUnlocked } from "./tech";
 import { floorBlocker } from "./foundationLots";
@@ -221,20 +222,25 @@ export function dailyServices(s: SimState): SimState {
 
 // ---------- aggregates ----------
 
-export function serviceStats(s: Pick<SimState, "buildings" | "residents" | "households" | "gameMinutes" | "coverage" | "landValue" | "levers">): ServiceStats {
+const coveredHousing = memoLast((buildings: SimState["buildings"], coverage: SimState["coverage"], landValue: SimState["landValue"]) => {
   const covered = Object.fromEntries(SERVICE_IDS.map((id) => [id, 0])) as Record<ServiceId, number>;
   let houses = 0;
   let level2 = 0;
   let value = 0;
-  for (const b of Object.values(s.buildings)) {
+  for (const b of Object.values(buildings)) {
     if (!isFinishedHouse(b)) continue;
     houses++;
     if (b.level >= 2) level2++;
-    value += s.landValue[b.id] ?? 0;
-    for (const id of SERVICE_IDS) if (covers(s.coverage[b.id], id)) covered[id]++;
+    value += landValue[b.id] ?? 0;
+    for (const id of SERVICE_IDS) if (covers(coverage[b.id], id)) covered[id]++;
   }
+  return { houses, covered, seats: schoolSeats({ buildings }), avgLandValue: houses > 0 ? value / houses : 0, level2 };
+});
+
+export function serviceStats(s: Pick<SimState, "buildings" | "residents" | "households" | "gameMinutes" | "coverage" | "landValue" | "levers">): ServiceStats {
+  const housing = coveredHousing(s.buildings, s.coverage, s.landValue);
   const c = countResidents(s.residents, s.gameMinutes);
-  return { houses, covered, pupils: classPupils(s).size, seats: schoolSeats(s), literate: c.adults > 0 ? c.literate / c.adults : 0, avgLandValue: houses > 0 ? value / houses : 0, level2 };
+  return { ...housing, pupils: housing.seats ? classPupils(s, housing.seats).size : 0, literate: c.adults > 0 ? c.literate / c.adults : 0 };
 }
 
 // ---------- reach drawing ----------

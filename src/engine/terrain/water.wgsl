@@ -25,17 +25,17 @@ fn waterFresnel(cosine: f32) -> f32 {
 
 // The half-vector distribution is GGX with height-correlated Smith visibility. Increase its width as the mips
 // flatten the unresolved waves so distant highlights soften instead of getting sharper.
-fn reflectedSun(n: vec3f, view: vec3f, roughness: f32) -> f32 {
-  let nl = max(dot(n, frame.sun.xyz), 0.0);
+fn reflectedKey(n: vec3f, view: vec3f, dir: vec3f, intensity: f32, roughness: f32) -> f32 {
+  let nl = max(dot(n, dir), 0.0);
   let nv = max(dot(n, view), 0.001);
-  let sum = view + frame.sun.xyz;
+  let sum = view + dir;
   let halfDir = sum * inverseSqrt(max(dot(sum, sum), 1e-6));
   let nh = max(dot(n, halfDir), 0.0);
   let a2 = roughness * roughness;
   let d = 1.0 + (a2 - 1.0) * nh * nh;
   let visibility = 0.5 / max(nl * sqrt(a2 + (1.0 - a2) * nv * nv) +
     nv * sqrt(a2 + (1.0 - a2) * nl * nl), 0.001);
-  let glint = a2 * visibility * waterFresnel(dot(view, halfDir)) * nl * frame.sun.w / (WATER_PI * d * d);
+  let glint = a2 * visibility * waterFresnel(dot(view, halfDir)) * nl * intensity / (WATER_PI * d * d);
   return glint / (1.0 + 0.52 * glint);
 }
 
@@ -51,7 +51,7 @@ fn waterSky(rel: vec3f, up: vec3f, ray: vec3f, light: f32) -> vec3f {
   if (weather.off1.w > 0.0) {
     let point = normalize(frame.eye.xyz + rel + ray * (SHADOW_HEIGHT / max(elevation, 0.09)));
     let clouds = weatherAt(point).r;
-    if (clouds > 0.06) {
+    if (clouds > 0.06 && light > 0.01) {
       let noiseUv = rotPolar(point.yzx, -radians(weather.shadow.x) * weather.drift.z) * (EARTH_R / NOISE_TILE) + weather.off0.xyz;
       let noise = textureSampleLevel(baseNoise, weatherSampler, noiseUv, 0.0).g;
       let veil = smoothstep(0.72 - clouds * 0.5, 0.86 - clouds * 0.5, noise);
@@ -64,21 +64,24 @@ fn waterSky(rel: vec3f, up: vec3f, ray: vec3f, light: f32) -> vec3f {
 fn shadeWater(rel: vec3f, up: vec3f, view: vec3f, foot: f32, light: f32, shadow: f32,
               duv: vec2f, drapeScale: f32, drapeLayer: u32, zoom: u32) -> vec3f {
   var coast = 0.0;
+  var exposedBed = 0.0;
   var shoreM = 0.0;
+  var bedTexture = 0.5;
   let p = rel + frame.night.yzw;
   let shoreDetail = 1.0 - smoothstep(24.0, 48.0, foot);
   if (drapeLayer != 0xffffffffu && foot < 48.0) {
-    let texelM = WATER_EQUATOR * exp2(-f32(zoom)) * max(length(up.xy), 0.001) / (256.0 * drapeScale);
+    let texelM = WATER_EQUATOR * exp2(-f32(zoom)) * max(length(up.xy), 0.001) / (f32(DRAPE_SIZE) * drapeScale);
     if (texelM < 40.0) {
       let reach = texelM * SHORE_PAD;
       shoreM = textureSampleLevel(shorePages, drapeSampler, duv, i32(drapeLayer), 0.0).r * reach;
-      let shallows = min(54.0, reach);
+      let shallows = min(95.0, reach);
       if (shoreM < shallows) {
-        // Vary the apparent shelf width along the shoreline with a stationary field.
-        let bed = waveAt(p.zxy + vec3f(31.0, 67.0, 17.0), 256.0, foot).a;
-        let shelf = shallows * mix(0.55, 1.0, smoothstep(0.27, 0.73, bed));
-        coast = (1.0 - smoothstep(0.0, max(shelf, 0.01), shoreM)) *
-          (1.0 - smoothstep(12.0, 40.0, texelM)) * shoreDetail;
+        // Horizontal distance is a depth proxy, not bathymetry. Break up the shelf with a stationary field.
+        bedTexture = waveAt(p.zxy + vec3f(31.0, 67.0, 17.0), 256.0, foot).a;
+        let shelf = shallows * mix(0.66, 1.0, smoothstep(0.22, 0.76, bedTexture));
+        let quality = (1.0 - smoothstep(14.0, 40.0, texelM)) * shoreDetail;
+        coast = (1.0 - smoothstep(0.0, max(shelf, 0.01), shoreM)) * quality;
+        exposedBed = (1.0 - smoothstep(0.0, max(shelf * 0.58, 0.01), shoreM)) * quality;
       }
     }
   }
@@ -98,34 +101,46 @@ fn shadeWater(rel: vec3f, up: vec3f, view: vec3f, foot: f32, light: f32, shadow:
     }
   }
   let packet = mix(0.5, smoothstep(0.32, 0.68, broad.a), shoreDetail);
-  let tilt = broad.rgb * 0.10 + swell.zxy * mix(0.17, 0.31, packet) +
-    vec3f(-chop.x, chop.z, chop.y) * 0.20 * (1.0 - smoothstep(2.0, 5.0, foot));
-  let detail = (1.0 - smoothstep(13.0, 48.0, foot)) * mix(1.0, 0.52, coast);
+  let roughWater = clamp(weather.shadow.w * 0.34 + weather.front.y * 0.62, 0.0, 1.0);
+  let tilt = broad.rgb * 0.15 + swell.zxy * mix(0.11, 0.24, packet) +
+    vec3f(-chop.x, chop.z, chop.y) * 0.19 * (1.0 - smoothstep(1.5, 5.0, foot));
+  let detail = (1.0 - smoothstep(13.0, 48.0, foot)) * mix(1.0, 0.38, exposedBed) * (1.0 + 0.37 * roughWater);
   let n = normalize(up - (tilt - up * dot(up, tilt)) * detail);
   let fresnel = waterFresnel(dot(n, view));
   let reflected = waterSky(rel, up, reflect(-view, n), light);
-  let sun = reflectedSun(n, view, mix(0.071, 0.15, max(packet * 0.5, smoothstep(1.6, 18.0, foot))));
+  let roughness = mix(0.078, 0.17, max(packet * 0.5, smoothstep(1.6, 18.0, foot))) + roughWater * 0.042;
+  let sun = reflectedKey(n, view, frame.sun.xyz, frame.sun.w, roughness);
   let sunTint = sunTintLinear(up);
-  let incident = 0.55 + 0.45 * shadow * max(dot(up, frame.sun.xyz), 0.0);
+  let incident = 0.56 + 0.44 * shadow * max(dot(up, frame.sun.xyz), 0.0);
 
-  let bottom = coast * coast;
-  var body = mix(vec3f(0.012, 0.046, 0.063), vec3f(0.025, 0.119, 0.108), coast);
-  body = mix(body, vec3f(0.114, 0.129, 0.077), bottom * 0.72);
-  body *= mix(0.92, 1.08, packet);
-  // Refracted light shimmers over the visible shelf. Mip filtering and the depth band keep it off the open water.
-  let caustic = smoothstep(0.52, 0.68, chop.a + swell.a * 0.25 - 0.125);
-  body += vec3f(0.11, 0.17, 0.092) * caustic * 0.43 * bottom * (1.0 - bottom) *
-    (1.0 - smoothstep(1.0, 4.0, foot)) * shadow;
+  var body = mix(vec3f(0.010, 0.035, 0.052), vec3f(0.032, 0.169, 0.151), coast);
+  let bedTint = mix(vec3f(0.094, 0.145, 0.116), vec3f(0.24, 0.21, 0.116), smoothstep(0.22, 0.78, bedTexture));
+  // Looking straight down reveals the bed; at a low angle the water column absorbs its colour.
+  let through = exposedBed * mix(0.30, 0.88, smoothstep(0.04, 0.8, dot(up, view)));
+  body = mix(body, bedTint, through) * mix(0.88, 1.12, packet);
+  if (exposedBed > 0.0 && foot < 4.0) {
+    let lacing = abs(chop.a - swell.a * 0.43 - 0.285);
+    let caustic = (1.0 - smoothstep(0.005, 0.07, lacing)) * smoothstep(0.35, 0.64, swell.a);
+    body += vec3f(0.08, 0.145, 0.10) * caustic * through * (1.0 - roughWater) *
+      (1.0 - smoothstep(0.75, 4.0, foot)) * shadow;
+  }
 
   var colour = mix(body * NIGHT_AMBIENT * frame.night.x, body * incident * mix(vec3f(0.9, 1.0, 1.05), sunTint, 0.32), light);
   colour = mix(colour, reflected, fresnel) + sun * sunTint * shadow * light * smoothstep(0.0, 0.12, dot(up, frame.sun.xyz));
 
+  // Broken silver path between the real moon and the viewer, not a second sun.
+  let moon = moonStrength(up, dot(up, frame.sun.xyz));
+  if (moon > 0.002) {
+    colour += vec3f(0.46, 0.64, 0.96) * reflectedKey(n, view, frame.moon.xyz, moon * 0.13, roughness * 1.18);
+  }
   if (coast > 0.0 && foot < 4.0) {
-    // Discrete wash patches peel away from the edge. Low-energy water keeps most of the bank clear.
-    let surge = max(0.0, shoreM + (swell.a - 0.5) * 3.0);
-    let wash = (1.0 - smoothstep(0.6, 4.0, surge)) * smoothstep(0.51, 0.67, swell.a * 0.65 + chop.a * 0.35);
-    let foam = wash * coast * (1.0 - smoothstep(1.4, 4.0, foot)) * light * 0.58;
-    colour = mix(colour, vec3f(0.44, 0.50, 0.46) * mix(0.62, 1.0, shadow), foam);
+    // Broken swash, displaced by the long waves; no continuous outline around the shore.
+    let surge = max(0.0, shoreM + (swell.a - 0.5) * 3.5);
+    let broken = smoothstep(0.44, 0.68, swell.a * 0.70 + chop.a * 0.30 + roughWater * 0.09);
+    let edge = 1.0 - smoothstep(0.0, 0.85 + 0.65 * foot, abs(surge - 1.35));
+    let wash = 1.0 - smoothstep(0.3, 5.5, surge);
+    let foam = (edge * 0.43 + wash * 0.21) * broken * coast * (1.0 - smoothstep(1.4, 4.0, foot)) * light;
+    colour = mix(colour, vec3f(0.53, 0.62, 0.60) * mix(0.58, 1.0, shadow), foam);
   }
   return colour;
 }

@@ -19,9 +19,7 @@ const filled = (): JobsKey => {
   k.maskEpoch = 3;
   k.maskBox = [0.5, 0.4, 0.6, 0.5];
   k.heights = 4021;
-  k.drapeFetched = 900;
-  k.drapePending = 0;
-  k.drapeResident = 210;
+  k.drapeVersion = 900;
   return k;
 };
 
@@ -54,9 +52,7 @@ describe("the forest's frame key", () => {
       "mask box": (k) => (k.maskBox![2] = 0.66),
       "mask dropped": (k) => (k.maskBox = null),
       heights: (k) => (k.heights += 1),
-      drapeFetched: (k) => (k.drapeFetched += 1),
-      drapePending: (k) => (k.drapePending += 1),
-      drapeResident: (k) => (k.drapeResident += 1),
+      drapeVersion: (k) => (k.drapeVersion += 1),
     };
     for (const [what, mutate] of Object.entries(change)) {
       const b = filled();
@@ -79,12 +75,12 @@ describe("the forest's frame key", () => {
     probe.eye[0] += 25;
     probe.viewProj[15] += 1e-4;
     probe.maskBox![0] = 0.9;
-    probe.drapePending = 7;
+    probe.drapeVersion = 7;
     expect(sameJobsKey(probe, key)).toBe(false);
     expect(key.eye[0]).toBe(4300000);
     expect(key.viewProj[15]).toBeCloseTo(15 * 0.0125 + 0.3, 12);
     expect(key.maskBox).toEqual([0.5, 0.4, 0.6, 0.5]);
-    expect(key.drapePending).toBe(0);
+    expect(key.drapeVersion).toBe(900);
   });
 });
 

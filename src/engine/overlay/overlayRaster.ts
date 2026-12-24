@@ -40,6 +40,7 @@ export interface LevelSquare {
 
 export class OverlayRaster {
   readonly texture: GPUTexture;
+  uvVersion = 0; // the tile-to-overlay transforms embedded in terrain rows
   readonly levels: LevelSquare[] = LEVEL_SIDES.map(() => ({ x0: 0, y0: 0, side: 1, texPerPx: 0, valid: false }));
   private layers: OverlayLayer[] = [];
   private data = new Map<string, FeatureCollection>();
@@ -160,6 +161,7 @@ export class OverlayRaster {
       const texPerPx = mpp / texelGroundM;
       const scaleChanged = lv.texPerPx === 0 || Math.abs(Math.log2(texPerPx / lv.texPerPx)) > 0.35;
       if (!this.dirty && lv.valid === any && lv.x0 === sq.x0 && lv.y0 === sq.y0 && lv.side === sq.side && !scaleChanged) continue;
+      if (lv.valid !== any || lv.x0 !== sq.x0 || lv.y0 !== sq.y0 || lv.side !== sq.side) this.uvVersion++;
       Object.assign(lv, sq, { texPerPx, valid: any });
       encoder ??= this.device.createCommandEncoder({ label: "overlay" });
       this.render(encoder, i, lv);
@@ -171,7 +173,7 @@ export class OverlayRaster {
   // A tile's corner and size inside a level, in level uv (f64 math, stored f32 by the caller).
   nodeUv(level: number, z: number, x: number, y: number, out: Float32Array, at: number): void {
     const lv = this.levels[level];
-    const tile = EQUATOR / 2 ** z;
+    const tile = EQUATOR / (1 << z); // terrain zooms 0..17
     out[at] = (x * tile - lv.x0) / lv.side;
     out[at + 1] = (y * tile - lv.y0) / lv.side;
     out[at + 2] = tile / lv.side;

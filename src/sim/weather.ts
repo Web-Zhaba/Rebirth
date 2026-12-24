@@ -1,5 +1,7 @@
 import { DAYS_PER_SEASON, DAY_MIN, START_MINUTE_OF_DAY, YEAR_MIN, YEAR_SCALE, dayOf } from "./time";
 import type { SimState } from "./types";
+import { localWeather, surfaceMoisture, type WeatherFront } from "./phenomena";
+import type { GroundStrike, ForestFire } from "./incidents";
 import { biomeByKey, type Biome, type BiomeKey, type Moisture, type Warmth } from "../world/biomeCatalog";
 
 // Deterministic climate model. Pure: the same inputs give the same outputs.
@@ -25,11 +27,21 @@ export interface DayStats {
   min: number;
   max: number;
   rain: number; // mm over the day
+  gust?: number; // peak damaging wind, m/s
+  hazard?: number; // peak structural load of the day's strongest front
 }
 
 export interface WeatherState {
   site: WeatherSite | null; // null: calm (tests, saves without it)
   now: Weather;
+  surface?: number;
+  front?: WeatherFront;
+  frontReady?: number;
+  pendingStrike?: GroundStrike;
+  strike?: GroundStrike;
+  fire?: ForestFire;
+  fireResponse?: boolean;
+  dustOffer?: { foundationId: string; expiresAt: number };
   soil: number; // 0..1
   snowpack: number; // m
   frozen: number; // 0..1
@@ -276,12 +288,17 @@ function cropOf(ws: WeatherState, dayOfYear0: number): number {
 }
 
 const dayOfYear0 = (t: number) => mod(dayOf(t), 4 * DAYS_PER_SEASON);
+const STRUCTURAL_LOAD: Partial<Record<string, number>> = {
+  blizzard: 1.4, snowstorm: 0.7, hurricane: 8, tornado: 13, hail: 2.4, freezingRain: 1.9, dustStorm: 0.5,
+};
 
 // Advances the state to time `t` (the end of a step of `dtMin` minutes).
-function advance(ws: WeatherState, t: number, dtMin: number): WeatherState {
+function advance(ws: WeatherState, t: number, dtMin: number, live = false): WeatherState {
   const site = ws.site!;
   const T = TUNING;
-  const now = weatherAt(site, t);
+  const base = weatherAt(site, t);
+  const local = live ? localWeather(ws, base, t) : undefined;
+  const now = local?.now ?? base;
   const h = dtMin / 60;
   let { soil, snowpack, frozen, ice, gdd, stress, stressDays, frost, crop, day, yesterday } = ws;
 
@@ -300,15 +317,19 @@ function advance(ws: WeatherState, t: number, dtMin: number): WeatherState {
       frost = 1;
     }
     if (doy < HARVEST_START_DAY) crop = cropOf({ ...ws, gdd, stress, stressDays, frost, soil }, doy);
-  } else day = { min: Math.min(day.min, now.temp), max: Math.max(day.max, now.temp), rain: day.rain };
+  } else day = { ...day, min: Math.min(day.min, now.temp), max: Math.max(day.max, now.temp) };
 
   const rain = now.snow ? 0 : now.precip;
+  const front = local?.front;
+  const hazard = front ? (STRUCTURAL_LOAD[front.kind] ?? 0) * front.intensity : 0;
   day = { ...day, rain: day.rain + now.precip * h };
+  if (now.wind > 15 && now.wind > (day.gust ?? 0)) day.gust = now.wind;
+  if (hazard > (day.hazard ?? 0)) day.hazard = hazard;
   const fall = now.snow ? now.precip * h * T.snowPerMm : 0;
   const melt = now.temp > 0 ? Math.min(snowpack + fall, T.melt * now.temp * h) : 0;
   snowpack = Math.max(0, snowpack + fall - melt);
   soil += (rain * h + melt / T.snowPerMm) * T.soilPerMm * (frozen > 0.5 ? 0.5 : 1);
-  if (now.temp > 0 && frozen < 0.5) soil -= T.evap * Math.min(now.temp, 30) * (1 - 0.6 * now.cloud) * (0.25 + 0.75 * soil) * (snowpack > 0.02 ? 0.2 : 1) * h;
+  if (now.temp > 0 && frozen < 0.5) soil -= T.evap * Math.min(now.temp, 30) * (1 - 0.6 * now.cloud) * (0.25 + 0.75 * soil) * (snowpack > 0.02 ? 0.2 : 1) * (front?.kind === "drought" ? 1 + 0.8 * front.intensity : 1) * h;
   if (soil > T.drainFrom) soil -= T.drain * (soil - T.drainFrom) * h;
   soil = clamp(soil, 0, 1);
   if (now.temp < -2) frozen += T.freezeRate * (-2 - now.temp) * h * (snowpack > 0.1 ? 0.4 : 1);
@@ -319,7 +340,7 @@ function advance(ws: WeatherState, t: number, dtMin: number): WeatherState {
   ice = clamp(ice, 0, 1);
   gdd += (Math.max(0, now.temp - T.gddBase) * h) / DAY_H / YEAR_SCALE;
 
-  return { site, now, soil, snowpack, frozen, ice, gdd, stress, stressDays, frost, crop, day, yesterday };
+  return { ...ws, ...local, site, now, surface: surfaceMoisture(ws, now, h), soil, snowpack, frozen, ice, gdd, stress, stressDays, frost, crop, day, yesterday };
 }
 
 // A night frost of `min` °C hits the unreaped crop: the yield potential falls (once per night, the caller decides).
@@ -343,5 +364,5 @@ export function startWeather(site: WeatherSite, t = 0): WeatherState {
 // Called every tick after the clock moved: refreshes `now` and the slow state. Calm (no site): unchanged.
 export function weatherStep(s: SimState): SimState {
   if (!s.weather.site) return s;
-  return { ...s, weather: advance(s.weather, s.gameMinutes, TUNING.tickMin) };
+  return { ...s, weather: advance(s.weather, s.gameMinutes, TUNING.tickMin, true) };
 }

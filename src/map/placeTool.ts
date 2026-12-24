@@ -5,15 +5,17 @@ import { effect, untracked } from "@preact/signals";
 import { BUILDINGS, isFarm, materialsOf, scaledJobs, storeRoom, type BuildingTemplate } from "../sim/buildings";
 import { centroid, DIG } from "../sim/excavation";
 import { FIELD, fieldCentroid, haOf } from "../sim/fields";
-import { foundationBuilding, foundationIndex, foundationKindText, lotCheck, lotRing, usesFoundation } from "../sim/foundationLots";
-import { canPlace, makeBuilding } from "../sim/growth";
+import { foundationBuilding, foundationIndex, foundationKindText, lotRing, usesFoundation } from "../sim/foundationLots";
+import { BLOCK_REASON, canPlace, canPlaceIn, checkFoundationPlacement, placeCtx, previewBuilding } from "../sim/growth";
 import { previewServiceCoverage } from "../sim/coverage";
 import { lotFront } from "../sim/people";
 import { isService, SERVICES } from "../sim/services";
 import type { Site, LotCell } from "../sim/types";
+import { lockReason } from "../sim/tech";
 import { cellCorners } from "../sim/zones";
 import { buildingSet, frame, sendCmd, state, zones } from "../simClient";
 import { cachedSite, NO_SITE, siteAt } from "../world/site";
+import { NO_FRONTAGE, previewPolygon, unsnappedFootprint } from "./lotPreview";
 import { costText } from "./buildCost";
 import { placementCursor } from "./contextModel";
 import { coveragePreviewText } from "./coveragePreviewModel";
@@ -42,6 +44,7 @@ interface Verdict {
   i: number;
   radius: number | undefined; // site radius of the template
   front: Pt | null; // door of the lot, for the reach preview of services
+  blocked?: LotCell;
   foundationId?: string; // the lot is this old foundation, not cells along a road
 }
 
@@ -57,9 +60,14 @@ export function attachPlaceTool(view: View): void {
   let busy = false;
   let spaceDown = false;
   let timer = 0;
+  let raf = 0;
+  let action = 0;
+  let survey: { key: string; phase: "queued" | "running" | "failed" } | null = null;
+  let ctx: ReturnType<typeof placeCtx> | undefined;
   let tapped: string | null = null; // touch: the lot the last tap previewed; a second tap on it places
 
-  const setLabel = (text: string | null) => {
+  const setLabel = (text: string | null, mood: "" | "bad" | "pending" = "") => {
+    label.className = mood ? `road-label is-${mood}` : "road-label";
     if (text === null || !cursor) {
       label.hidden = true;
       return;
@@ -71,7 +79,9 @@ export function attachPlaceTool(view: View): void {
 
   const clearOverlay = () => {
     clearTimeout(timer);
-    timer = 0;
+    cancelAnimationFrame(raf);
+    timer = raf = 0;
+    survey = null;
     view.overlay("place-lot").setData(empty());
     view.overlay("place-radius").setData(empty());
     placeReach.value = null;
@@ -123,6 +133,7 @@ export function attachPlaceTool(view: View): void {
 
   // ----- evaluation -----
   const siteText = (id: PlaceTool, site: Site, t: BuildingTemplate, center: Pt): string => {
+    if (t.produce && "wildFood" in t.produce && t.produce.wildFood) return L("Дикоросы в радиусе лагеря", "Wild plants within the camp's reach");
     if (t.needs?.forest !== undefined) return L(`Лес вокруг: ${pct(site.forest)}`, `Forest around: ${pct(site.forest)}`);
     if (t.needs?.water !== undefined) return L(`Вода рядом: ${pct(site.water)}`, `Water nearby: ${pct(site.water)}`);
     if (isFarm(t.id)) {
@@ -148,7 +159,8 @@ export function attachPlaceTool(view: View): void {
     if (!st || !usesFoundation(t)) return null;
     const fd = foundationIndex(st.finds.foundations).at(x, y);
     if (!fd) return null;
-    const check = lotCheck(st, fd, t);
+    const locked = lockReason(st, t.zone) ?? lockReason(st, t.id);
+    const check = locked ? { ok: false as const, reason: locked } : checkFoundationPlacement(st, t, fd);
     const base = { footprint: lotRing(fd), center: centroid(fd.ring), edge: -1, side: 1 as const, i: -1, radius: undefined, foundationId: fd.id };
     const kind = foundationKindText(fd, t);
     if (!check.ok) return { ...base, front: null, ok: false, pending: false, text: kind ? `${check.reason}\n${kind}` : check.reason };
@@ -171,49 +183,49 @@ export function attachPlaceTool(view: View): void {
     const onOld = onFoundation(id, x, y);
     if (onOld) return onOld;
     const c0 = nearestStart(x, y);
-    if (!st || !f || !c0) return null;
-    const t = BUILDINGS[placeTemplate(id)];
-    const far = byKey.get(`${c0.edge}:${c0.side}:${c0.i + t.w - 1}:${t.d - 1}`);
-    // Same geometry the sim builds; without the far cell the lot does not fit, show the first cell.
-    let footprint: Pt[];
-    let center: Pt;
-    let front: Pt | null = null;
-    if (far) {
-      const b = makeBuilding(t, c0, far, 0, 0);
-      footprint = b.footprint;
-      center = [b.lot.cx, b.lot.cy];
-      front = lotFront(b);
-    } else {
-      footprint = cellCorners(c0);
-      center = [c0.cx, c0.cy];
+    if (!st || !f) return null;
+    const template = placeTemplate(id);
+    const t = BUILDINGS[template];
+    const locked = lockReason(st, t.zone) ?? lockReason(st, t.id);
+    if (!c0) return { ok: false, pending: false, text: locked ?? (t.foundationOnly ? L("Нужен старый фундамент", "An old foundation is required") : NO_FRONTAGE),
+      footprint: unsnappedFootprint(t, [x, y]), center: [x, y], edge: -1, side: 1, i: -1, radius: undefined, front: null };
+    const b = previewBuilding(t, c0);
+    const center: Pt = [b.lot.cx, b.lot.cy];
+    const front = lotFront(b);
+    const wildFood = t.produce && "wildFood" in t.produce && t.produce.wildFood;
+    const radius = wildFood && st.weather.site ? undefined : siteRadius(template);
+    const known = radius === undefined ? NO_SITE : cachedSite(f, center[0], center[1], radius, st.clearings);
+    const site = known ?? { forest: 1, water: 1, rock: 0 };
+    const base = { footprint: b.footprint, center, edge: c0.edge, side: c0.side, i: c0.i, radius, front };
+    let blocked: LotCell | undefined;
+    ctx ??= placeCtx(st);
+    const check = locked ? { ok: false as const, reason: locked } : canPlaceIn(ctx, st, t, c0.edge, c0.side, c0.i, site, false, (c) => { blocked = c; });
+    if (!check.ok) {
+      const pending = blocked?.block === "pending" || check.reason === L("Ожидается разведка растительности", "Plant survey is not ready yet");
+      return { ...base, blocked, ok: false, pending, text: check.reason };
     }
-    const radius = siteRadius(id);
-    let site: Site = NO_SITE;
-    let pending = false;
-    if (radius !== undefined) {
-      const known = cachedSite(center[0], center[1], radius, state.value?.clearings);
-      if (known) site = known;
-      else {
-        pending = true;
-        site = { forest: 1, water: 1, rock: 0 }; // optimistic: only the lot itself is judged until sampled
+    if (!known && radius !== undefined) {
+      const key = `${template}:${c0.key}:${st.clearings.length}`;
+      if (survey?.key !== key) {
         clearTimeout(timer);
+        const current: NonNullable<typeof survey> = { key, phase: "queued" };
+        survey = current;
         timer = window.setTimeout(() => {
-          siteAt(f, center[0], center[1], radius, state.value?.clearings).then(refresh, () => setLabel(L("Нет данных о местности", "No terrain data")));
+          current.phase = "running";
+          siteAt(f, center[0], center[1], radius, st.clearings).then(() => {
+            if (survey === current) schedule();
+          }, () => {
+            current.phase = "failed";
+            if (survey === current) schedule();
+          });
         }, SAMPLE_DELAY_MS);
       }
+      if (survey?.phase === "failed") return { ...base, ok: true, pending: true, text: L("Нет данных о местности. Кликните, чтобы повторить", "No terrain data. Click to retry") };
+      return { ...base, ok: true, pending: true, text: BLOCK_REASON.pending };
     }
-    const check = canPlace(st, t, c0.edge, c0.side, c0.i, site);
-    const base = { footprint, center, edge: c0.edge, side: c0.side, i: c0.i, radius, front };
-    if (!check.ok) return { ...base, ok: false, pending: false, text: check.reason };
-    if (pending) return { ...base, ok: true, pending: true, text: "…" };
     let detail = siteText(id, site, t, center);
     if (isService(id) && front) detail += `\n${coveragePreviewText(previewServiceCoverage(st, id, front[0], front[1]))}`;
     return { ...base, ok: true, pending: false, text: `${detail}\n${costText(t.labor, t.materials)}` };
-  };
-
-  const ring = (pts: Pt[], f: NonNullable<typeof frame.value>): [number, number][] => {
-    const r = pts.map(([x, y]) => f.toLngLat(x, y));
-    return [...r, r[0]];
   };
 
   const draw = (id: PlaceTool, v: Verdict | null) => {
@@ -230,20 +242,13 @@ export function attachPlaceTool(view: View): void {
       view.overlay("place-radius").setData(empty());
       return;
     }
-    view.overlay("place-lot").setData({
-      type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          properties: { ok: v.ok, pending: v.pending },
-          geometry: { type: "Polygon", coordinates: [ring(v.footprint, f)] },
-        },
-      ],
-    });
+    const features = [previewPolygon(f, v.footprint, { ok: v.ok, pending: v.pending })];
+    if (v.blocked) features.push(previewPolygon(f, cellCorners(v.blocked), { blocker: true, pending: v.pending }));
+    view.overlay("place-lot").setData({ type: "FeatureCollection", features });
     // Circle of the site: the land a woodcutter or a fisher samples (none on an old foundation), the fields a farm can work.
-    const rules = BUILDINGS[id];
-    const r = id === DIG.template ? DIG.startRadius : rules?.needs ? v.radius : rules?.reach;
-    if (r === undefined) {
+    const rules = BUILDINGS[placeTemplate(id)];
+    const r = id === DIG.template ? DIG.startRadius : rules?.needs ? (v.radius ?? rules.reach) : rules?.reach;
+    if (r === undefined || v.edge < 0 && !v.foundationId) {
       view.overlay("place-radius").setData(empty());
       return;
     }
@@ -254,11 +259,12 @@ export function attachPlaceTool(view: View): void {
     }
     view.overlay("place-radius").setData({
       type: "FeatureCollection",
-      features: [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [ring(pts, f)] } }],
+      features: [previewPolygon(f, pts)],
     });
   };
 
   function refresh(): void {
+    raf = 0;
     const id = active();
     if (!id || !local) return;
     if (view.metersPerPixel() > BUILD_MAX_MPP) {
@@ -269,7 +275,11 @@ export function attachPlaceTool(view: View): void {
     const v = evaluate(id, local[0], local[1]);
     draw(id, v);
     view.canvas.style.cursor = placementCursor(true, v ? (v.pending ? "pending" : v.ok ? "ok" : "bad") : "none");
-    setLabel(v ? v.text : L("Здесь нет дороги", "There is no road here"));
+    setLabel(v?.text ?? NO_FRONTAGE, v?.pending ? "pending" : v?.ok ? "" : "bad");
+  }
+
+  function schedule(): void {
+    if (!raf) raf = requestAnimationFrame(refresh);
   }
 
   // ----- events -----
@@ -279,7 +289,7 @@ export function attachPlaceTool(view: View): void {
     const f = frame.value;
     if (!f) return;
     local = f.toLocal(e.lngLat[0], e.lngLat[1]);
-    refresh();
+    schedule();
   };
 
   const onClick = (e: ViewPointer) => {
@@ -290,6 +300,7 @@ export function attachPlaceTool(view: View): void {
       flash(L("Приблизьте карту", "Zoom in on the map"));
       return;
     }
+    cursor = { x: e.point[0], y: e.point[1] };
     const [x, y] = f.toLocal(e.lngLat[0], e.lngLat[1]);
     local = [x, y];
     const v = evaluate(id, x, y);
@@ -309,10 +320,12 @@ export function attachPlaceTool(view: View): void {
     }
     tapped = null;
     if (!v.ok) {
-      flash(v.text);
+      if (!v.pending) flash(v.text);
+      schedule();
       return;
     }
     busy = true;
+    const requested = action;
     if (v.foundationId) {
       sendCmd({ type: "placeOnFoundation", template: placeTemplate(id), foundationId: v.foundationId })
         .then((r) => {
@@ -327,9 +340,12 @@ export function attachPlaceTool(view: View): void {
       return;
     }
     const t = BUILDINGS[placeTemplate(id)];
+    clearTimeout(timer);
+    survey = null;
     const measure = v.radius !== undefined ? siteAt(f, v.center[0], v.center[1], v.radius, state.value?.clearings) : Promise.resolve(NO_SITE);
     measure
       .then((site) => {
+        if (requested !== action || f !== frame.value) return;
         const st = state.value;
         const check = st ? canPlace(st, t, v.edge, v.side, v.i, site) : { ok: false as const, reason: L("Нет данных", "No data") };
         if (!check.ok) {
@@ -341,7 +357,7 @@ export function attachPlaceTool(view: View): void {
           else play("place");
         });
       })
-      .catch(() => flash(L("Нет данных о местности", "No terrain data")))
+      .catch(() => { if (requested === action) flash(L("Нет данных о местности", "No terrain data")); })
       .then(() => {
         busy = false;
         refresh();
@@ -398,15 +414,21 @@ export function attachPlaceTool(view: View): void {
 
   // Another tool forgets the lot a tap showed.
   effect(() => {
-    void tool.value;
+    const id = active();
+    if (id) void placeTemplate(id);
+    void frame.value;
+    action++;
     tapped = null;
   });
 
   // Tool switched, or the cells and buildings changed under the cursor: redo the preview.
   effect(() => {
-    void tool.value;
+    const selected = active();
+    if (selected) void placeTemplate(selected);
     void zones.value;
     void buildingSet.value;
+    void state.value?.wildland;
+    void state.value?.finds.foundations;
     untracked(() => {
       clearOverlay();
       const id = active();

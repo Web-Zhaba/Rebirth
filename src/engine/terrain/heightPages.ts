@@ -26,6 +26,7 @@ export interface Page {
   max: number;
   blocks: Float32Array; // 16 x 16 min/max pairs
   lastUsed: number;
+  lastCpuRead: number; // GPU visibility alone does not keep a CPU copy hot
   edges: Float32Array<ArrayBuffer>; // top row, bottom row, left column, right column (4 x 256), for patching neighbours
   cpu: Float32Array<ArrayBuffer> | null; // the bordered page, for CPU height queries
 }
@@ -161,7 +162,7 @@ export class HeightPages {
         edges[LEFT * DEM_SIZE + i] = h[(i + 1) * PAGE_SIZE + 1];
         edges[RIGHT * DEM_SIZE + i] = h[(i + 1) * PAGE_SIZE + DEM_SIZE];
       }
-      const page: Page = { key: d.key, ...t, layer, min: d.min, max: d.max, blocks: d.blocks, lastUsed: this.frame, edges, cpu: h };
+      const page: Page = { key: d.key, ...t, layer, min: d.min, max: d.max, blocks: d.blocks, lastUsed: this.frame, lastCpuRead: -1, edges, cpu: h };
       this.pages.set(d.key, page);
       this.version++;
       this.cpuCount++;
@@ -193,7 +194,10 @@ export class HeightPages {
       const tx = Math.floor(f.x);
       const ty = Math.max(0, Math.min(n - 1, Math.floor(f.y)));
       const p = this.pages.get(tileKey(z, ((tx % n) + n) % n, ty));
-      if (p?.cpu) return { cpu: p.cpu, z, fx: f.x - tx, fy: f.y - ty };
+      if (p?.cpu) {
+        p.lastCpuRead = this.frame;
+        return { cpu: p.cpu, z, fx: f.x - tx, fy: f.y - ty };
+      }
     }
     return null;
   }
@@ -217,7 +221,18 @@ export class HeightPages {
   private trimCpu(): void {
     while (this.cpuCount > CPU_COPIES) {
       let victim: Page | null = null;
-      for (const p of this.pages.values()) if (p.cpu && !this.held.has(p.key) && (!victim || p.lastUsed < victim.lastUsed || (p.lastUsed === victim.lastUsed && p.z < victim.z))) victim = p;
+      // A horizon view touches hundreds of GPU pages in one frame. Prefer keeping
+      // heights used by the camera so the shadow splits follow the ground, not sea level.
+      let oldest = Infinity;
+      for (const p of this.pages.values()) {
+        if (!p.cpu || this.held.has(p.key)) continue;
+        const recent = p.lastCpuRead >= Math.max(0, this.frame - 1);
+        const priority = recent ? this.frame + 1 : p.lastUsed;
+        if (!victim || priority < oldest || (priority === oldest && p.z < victim.z)) {
+          victim = p;
+          oldest = priority;
+        }
+      }
       if (!victim) return;
       victim.cpu = null;
       this.cpuCount--;

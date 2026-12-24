@@ -14,6 +14,8 @@ import { streetFoundations } from "./streets";
 import { INSIGHT_BY_ID } from "./tech";
 import type { Building, FoundFoundation, SimState } from "./types";
 import { CELL_SIZE } from "./zones";
+import { workEndAt, workHours } from "./levers";
+import { DAY_MIN, dayStart } from "./time";
 import { L, plural } from "../i18n";
 
 // Digging a surveyed outline: the second stage of excavation. The order is a site of
@@ -34,8 +36,33 @@ export function digBlocker(s: Pick<SimState, "buildings">, f: FoundFoundation | 
   return null;
 }
 
+// Wind can expose an already surveyed outline for one full shift.
+export function digLabor(f: FoundFoundation, exposed = false): number {
+  const t = BUILDINGS[EXCAVATION];
+  return Math.max(2, Math.round(t.labor * foundationScale(t, f) * (exposed ? 0.7 : 1) * 10) / 10);
+}
+
+export function advanceDustOffer(prev: SimState["weather"], s: SimState): SimState {
+  const { weather, gameMinutes: now } = s;
+  if (weather.dustOffer && now < weather.dustOffer.expiresAt) return s;
+  if (prev.front?.kind === "dustStorm" && prev.front.end === now) {
+    const taken = foundationsTaken(s.buildings).all;
+    const eligible = s.finds.foundations.filter((f) => f.ghost && !taken.has(f.id) && digLabor(f) > 2);
+    if (eligible.length) {
+      const f = eligible[Math.floor(prev.front.direction / (2 * Math.PI) * eligible.length) % eligible.length];
+      const nextDay = now >= dayStart(now) + workHours(s.levers).start * 60;
+      const expiresAt = workEndAt(now, s.levers) + (nextDay ? DAY_MIN : 0);
+      const dustOffer = { foundationId: f.id, expiresAt };
+      const box = orientedBox(f.ring);
+      const text = L("Ветер обнажил старый фундамент. До конца следующей смены его легче раскопать.", "Wind exposed an old foundation. It is easier to dig until the end of the next shift.");
+      return { ...s, weather: { ...weather, dustOffer }, events: say(s.events, now, "heritage", text, [box.cx, box.cy]) };
+    }
+  }
+  return weather.dustOffer ? { ...s, weather: { ...weather, dustOffer: undefined } } : s;
+}
+
 // The planned dig of an outline: the ring at full size, labor by its area.
-export function excavationSite(f: FoundFoundation, id: number, now: number): Building {
+export function excavationSite(f: FoundFoundation, id: number, now: number, exposed = false): Building {
   const t = BUILDINGS[EXCAVATION];
   const ring = lotRing(f);
   const box = orientedBox(ring);
@@ -49,7 +76,7 @@ export function excavationSite(f: FoundFoundation, id: number, now: number): Bui
     footprint: ring,
     height: t.height,
     state: "planned",
-    labor: Math.max(2, Math.round(t.labor * k * 10) / 10),
+    labor: digLabor(f, exposed),
     done: 0,
     created: now,
     paid: false,
@@ -60,13 +87,19 @@ export function excavationSite(f: FoundFoundation, id: number, now: number): Bui
   };
 }
 
-type DigState = Pick<SimState, "buildings" | "finds" | "nextBuildingId" | "gameMinutes">;
+type DigState = Pick<SimState, "buildings" | "finds" | "nextBuildingId" | "gameMinutes"> & Partial<Pick<SimState, "weather">>;
 
 function order<S extends DigState>(s: S, list: readonly FoundFoundation[]): S {
   let id = s.nextBuildingId;
   const buildings = { ...s.buildings };
-  for (const f of list) buildings[id] = excavationSite(f, id++, s.gameMinutes);
-  return { ...s, buildings, nextBuildingId: id };
+  let weather = s.weather;
+  for (const f of list) {
+    const offer = weather?.dustOffer;
+    const exposed = offer?.foundationId === f.id && offer.expiresAt > s.gameMinutes;
+    buildings[id] = excavationSite(f, id++, s.gameMinutes, exposed);
+    if (exposed && weather) weather = { ...weather, dustOffer: undefined };
+  }
+  return { ...s, buildings, nextBuildingId: id, ...(weather ? { weather } : {}) };
 }
 
 // Orders one outline dug.

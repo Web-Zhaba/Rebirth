@@ -1,4 +1,6 @@
 import { BUILDINGS, CREW, FOCUS_CREWS, remainingLabor } from "../sim/buildings";
+import { homeDamageMood } from "../sim/needs";
+import type { WeatherState } from "../sim/weather";
 import type { Building, BuildingQuery, Clearing, Stock } from "../sim/types";
 import { clearingLogs } from "../sim/clearing";
 import type { IconName } from "./icons";
@@ -16,10 +18,24 @@ export interface Chip {
   tone: ChipTone;
 }
 
+export function buildingCondition(b: Building, ws?: WeatherState) {
+  const durability = b.durability ?? 100;
+  const repairing = b.state === "building" && b.durability !== undefined;
+  const fire = ws?.fire;
+  const burning = fire?.structureId === b.id || !!fire?.neighbors?.some(p => p.structureId === b.id);
+  const trips = ws?.fireResponse !== false ? fire?.buckets : undefined;
+  const carriers = trips?.filter(t => t.structureId === b.id).length ?? 0;
+  const drawing = trips?.filter(t => t.wellId === b.id).length ?? 0;
+  const mood = b.state === "active" && BUILDINGS[b.template]?.residents ? homeDamageMood(b) : 0;
+  // A critically damaged 9.9% building must never display as operational at 10%.
+  return { durability: Math.floor(durability), repairing, burning, carriers, drawing, mood };
+}
+
 // Which workplace has no workers, no input, and so on, from the data the worker returns.
 export function buildingStatus(b: Building, info: BuildingQuery | null, shortfall: boolean): Chip {
   if (b.state === "planned" && b.awaitsRoad) return { label: L("ждёт дорогу", "awaiting the road"), tone: "warn" };
   if (b.state === "planned") return shortfall ? { label: L("ждёт материалов", "awaiting materials"), tone: "warn" } : { label: L("в очереди", "queued"), tone: "build" };
+  if (b.state === "building" && b.durability !== undefined) return { label: L("закрыто на ремонт", "closed for repair"), tone: "bad" };
   if (b.state === "building") return { label: L("строится", "under construction"), tone: "build" };
   if (b.upgrade) return { label: L("перестраивается", "rebuilding"), tone: "build" };
   if (info?.kind === "workplace") {

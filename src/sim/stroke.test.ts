@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyCmd } from "./commands";
 import { finishAll } from "./admin";
 import { allocateLabor, BUILDINGS, type BuildingTemplate } from "./buildings";
 import { orderDig } from "./digging";
@@ -545,5 +546,32 @@ describe("a stroke plans what it planned before the placement context", () => {
     expect(canPlace(asPlacementTown, BUILDINGS.izba, edge, 1, lastCell.i, { forest: 0, water: 0, rock: 0 }, true)).toEqual({ ok: false, reason: "Не хватает места вдоль дороги" });
     // everything is taken by then, so the needs are told apart on a free row of the other side
     expect(canPlace(asPlacementTown, BUILDINGS.izba, edge, 1, 22, { forest: 0, water: 0, rock: 0 }, true)).toEqual({ ok: true });
+  });
+});
+
+describe("construction rejection previews", () => {
+  it("uses the same rejection as placement, with the full outline and blocked cell", () => {
+    const s = mk();
+    const edge = edgeOf(s);
+    const c = s.zones.cells.find((c) => c.edge === edge && c.side === 1 && c.i === 20 && c.depth === 1)!;
+    s.zones = { ...s.zones, cells: s.zones.cells.map((p) => p === c ? { ...p, block: "water" } : p) };
+    const plan = planStroke(s, BUILDINGS.izba, [{ edge, side: 1, from: 160, to: 176 }], false, true);
+    expect(plan.items).toHaveLength(0);
+    expect(plan.rejected?.[0]).toMatchObject({ reason: BLOCK_REASON.water, blocked: { key: c.key }, footprint: expect.arrayContaining([expect.any(Array)]) });
+    const good = mk();
+    const valid = planStroke(good, BUILDINGS.izba, [{ edge, side: 1, from: 160, to: 176 }], false, true);
+    expect(plan.rejected?.[0].footprint).toEqual(valid.items[0].building.footprint);
+  });
+
+  it("does not add newly available lots that were absent from the confirmed preview", () => {
+    const s = mk();
+    const t = BUILDINGS.izba;
+    const spans = [span(s, -100, -20)];
+    const plan = planStroke(s, t, spans);
+    expect(plan.items.length).toBeGreaterThan(1);
+    const keep = [plan.items[0].key];
+    const result = applyCmd(s, { type: "placeStroke", template: t.id, spans, keep }, undefined);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(Object.values(result.sim.buildings)).toHaveLength(1);
   });
 });

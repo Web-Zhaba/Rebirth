@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Building, BuildingQuery, Clearing } from "../sim/types";
-import { areaText, buildingStatus, clearingView, siteHands, templateIcon } from "./inspectorModel";
+import { emptyWeather } from "../sim/weather";
+import { areaText, buildingCondition, buildingStatus, clearingView, siteHands, templateIcon } from "./inspectorModel";
 
 const b = (over: Partial<Building>): Building =>
   ({ id: 1, template: "sawpit", state: "active", labor: 50, done: 50, level: 1, streak: 0, paid: true, ...over }) as Building;
@@ -18,6 +19,24 @@ describe("buildingStatus", () => {
     expect(buildingStatus(b({}), work({ production: { good: "planks", yesterday: 0, missing: "брёвна" } }), false).label).toBe("нет сырья");
     const w = { id: 1, name: "А", age: 30, commute: 3, idle: false };
     expect(buildingStatus(b({}), work({ workers: [w] }), false)).toEqual({ label: "работает", tone: "ok" });
+  });
+});
+
+describe("building condition", () => {
+  it("separates repairs from construction and shows the damage penalty for active homes", () => {
+    expect(buildingCondition(b({}))).toMatchObject({ durability: 100, mood: 0 });
+    expect(buildingCondition(b({ template: "izba", durability: 10 }))).toMatchObject({ durability: 10, repairing: false, mood: -18 });
+    const closed = b({ state: "building", durability: 9.9, template: "izba" });
+    expect(buildingCondition(closed)).toMatchObject({ durability: 9, repairing: true, mood: 0 });
+    expect(buildingStatus(closed, null, false).label).toBe("закрыто на ремонт");
+  });
+  it("reports only the water trips serving the selected roof or well", () => {
+    const fire = { buildingId: 0, x: 20, y: 4, phase: "burning" as const, intensity: 0.9, at: 0, structureId: 2,
+      buckets: [{ residentId: 7, wellId: 1, structureId: 2, water: 0.08, pts: [] }] };
+    const ws = { ...emptyWeather(), fire };
+    expect(buildingCondition(b({ template: "well" }), ws)).toMatchObject({ drawing: 1, carriers: 0, burning: false });
+    expect(buildingCondition(b({ id: 2 }), ws)).toMatchObject({ drawing: 0, carriers: 1, burning: true });
+    expect(buildingCondition(b({ id: 2 }), { ...ws, fireResponse: false }).carriers).toBe(0);
   });
 });
 

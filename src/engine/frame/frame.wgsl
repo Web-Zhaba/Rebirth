@@ -14,6 +14,11 @@ struct Frame {
   shadowData: vec4f, // x cascades in use, y shadow strength 0..1 (0 = none), z 1 / map size, w where shadows end (m from the eye)
   shadowCast: mat4x4f, // the shadow pass: the cascade being drawn, for the casters' vertex stages
   night: vec4f,   // x night brightness; yzw eye ECEF wrapped to the water wave period
+  moon: vec4f,    // xyz topocentric direction (ECEF), w illuminated fraction; zero if the sky is unavailable
+  lampMin: vec4f, // xyz receiver bounds relative to the camera, w light count
+  lampMax: vec4f,
+  lampPoints: array<vec4f, ${LOCAL_LIGHTS}>, // xyz lamp relative to the camera; w its strength
+  lampFacing: array<vec4f, ${LOCAL_LIGHTS}>, // xyz outward facade normal
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;

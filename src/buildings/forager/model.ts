@@ -38,4 +38,4 @@ function tent(c: Ctx): void {
   c.workSpot(cu, cv + r + 0.8, -Math.PI / 2);
 }
 
-export const foragerModel: TownModel = { build: tent };
+export const foragerModel: TownModel = { build: tent, seat: "drape" };

@@ -7,8 +7,9 @@ import { cascadeSplits, MAX_CASCADES, ShadowCache, shadowCovers, shadowFade, sha
 // (shadow/shadowMath.ts), rendered from the sun by the casters' own depth-only pipelines (SHADOW_DEPTH) and sampled by
 // the receivers through shadow.wgsl. A layer is re-rendered only when what it was baked from changed: a still camera
 // costs no shadow pass, and a moving sun re-renders a cascade only once its shadows would slide by a fraction of its
-// texel, so the far, coarse cascades follow the clock far less often than the near one. The two nearest are
-// re-rendered on the frame they go stale; the farther ones take turns, one of them a frame.
+// texel, so the far, coarse cascades follow the clock far less often than the near one. During smooth motion the closest
+// layer stays current and the others share one redraw per frame. Cached layers retain their original world-space
+// transforms. A large move, change of scale or lighting jump forces an immediate refresh.
 
 export const SHADOW_SETUP: Record<Exclude<ShadowQuality, "off">, { size: number; cascades: number; far: number }> = {
   low: { size: 1024, cascades: 3, far: 2500 },
@@ -45,6 +46,8 @@ export class ShadowMap {
   private layers: GPUTextureView[] = [];
   private readonly cascades: Cascade[] = Array.from({ length: MAX_CASCADES }, () => ({ frame: null, sun: null, radius: 0, centre: [0, 0, 0], start: 0, cache: new ShadowCache() }));
   private tick = 0;
+  private lastView: number[] | null = null;
+  private wasMoving = false;
 
   constructor(private readonly device: GPUDevice) {
     // Lit where the receiver is no farther from the sun than the nearest caster.
@@ -116,7 +119,11 @@ export class ShadowMap {
   // (terrain pages, town meshes, the forest's instances).
   update(view: CameraView, sun: Vec3, casters: readonly number[]): number[] {
     const due: number[] = [];
-    if (!this.count) return due;
+    if (!this.count) {
+      this.lastView = null;
+      this.wasMoving = false;
+      return due;
+    }
     this.tick++;
     const size = this.size;
     // The casters are culled for the camera (terrain selection, forest scatter), so the view is part of the key.
@@ -124,13 +131,27 @@ export class ShadowMap {
     const fw = view.forward;
     const r = (v: number, q: number) => Math.round(v / q);
     const viewKey = [r(e[0], 0.01), r(e[1], 0.01), r(e[2], 0.01), r(fw[0], 1e-5), r(fw[1], 1e-5), r(fw[2], 1e-5)];
+    const previous = this.lastView;
+    const moving = previous !== null && viewKey.some((x, i) => x !== previous[i]);
+    const stopped = !moving && this.wasMoving;
+    this.wasMoving = moving;
+    this.lastView = viewKey;
+    // Near, middle, near, far for the extra slot on high. On low alternate the two outer layers.
+    const extra = this.count === 3 ? 1 + this.tick % 2 : [1, 2, 1, 3][this.tick % 4];
     for (let i = 0; i < this.count; i++) {
       const c = this.cascades[i];
       const tolerance = sunTolerance((2 * c.radius) / size, dot(sun, normalize(c.centre)));
       const s = c.sun && angle(c.sun, sun) <= tolerance ? c.sun : sun;
       const f = shadowFrame(s, c.centre, c.radius, size);
       const inputs = [...f.origin, ...s, f.radius, size, ...viewKey, ...casters];
-      if (!c.frame || (!c.cache.matches(inputs) && (i < 2 || this.tick % 2 === i % 2))) {
+      // Keep drift well within the 15% cross-fade band. The first stationary frame
+      // catches up all pending layers, including the previous frame's forest scatter.
+      // At rest keep the original stagger for terrain uploads and the advancing sun.
+      const skipSlot = moving ? i !== 0 && i !== extra : !stopped && i >= 2 && this.tick % 2 !== i % 2;
+      const defer = skipSlot && c.frame && c.sun &&
+        c.frame.radius === f.radius && dot(c.sun, s) > 0.99999 &&
+        Math.hypot(f.origin[0] - c.frame.origin[0], f.origin[1] - c.frame.origin[1], f.origin[2] - c.frame.origin[2]) < f.radius * 0.04;
+      if (!c.frame || (!defer && !c.cache.matches(inputs))) {
         c.frame = f;
         c.sun = s;
         c.cache.store(inputs);

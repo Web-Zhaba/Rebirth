@@ -1,5 +1,6 @@
 import { BUILDINGS, capacityOf, groupOf, isFarm, recipeOf, scaledJobs, STORE_GROUPS, type StoreGroup } from "./buildings";
 import { memoLast } from "./memo";
+import { residentJobCounts } from "./residentJobs";
 import { calendar, DAYS_PER_SEASON, YEAR_SCALE } from "./time";
 import { cropOf } from "./tech";
 import { fieldWork } from "./weatherEffects";
@@ -224,8 +225,9 @@ export function idleWorkers(s: Idle): number {
 }
 
 function countWorkers(residents: Record<number, Resident>, set: ReadonlySet<number>): number {
+  const counts = residentJobCounts(residents);
   let n = 0;
-  for (const r of Object.values(residents)) if (r.job !== null && set.has(r.job)) n++;
+  for (const id of set) n += counts.get(id) ?? 0;
   return n;
 }
 

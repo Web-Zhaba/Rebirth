@@ -51,7 +51,7 @@ fn vs(@builtin(vertex_index) vi: u32, @location(0) at: vec4f, @location(1) par: 
   let age = t * LIFE;
   let rise = RISE * (1.0 - pow(1.0 - t, 1.6));
   let speed = 0.5 + smoke.wind.z;
-  let dir = smoke.wind.xy;
+  let dir = localWind(smoke.wind.xy);
   let across = vec2f(-dir.y, dir.x);
   let bend = pow(t, 1.35) * LIFE * 0.4 * speed;
   let sway = sin(age * 1.6 + seed * 6.2831) * (0.15 + 1.1 * t) * (0.5 + 0.5 * seed);

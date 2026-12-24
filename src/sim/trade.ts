@@ -1,11 +1,11 @@
 import type { Stock } from "./types";
-import { byGood, STOCK_KEYS } from "./goods";
+import { byGood, GOOD_INFO, STOCK_KEYS } from "./goods";
+import type { StoreGroup } from "./buildings";
+import { offers } from "./neighborEconomy";
+import type { Region } from "./region";
+import type { LandTradeRoute } from "./tradeRoutes";
 
-// Trade at the market (the town has no money): the player sets up to a few orders, each one good to give away and one to
-// get, and the market workers swap them every day at fixed values minus a margin. Only what lies above the order's reserve
-// is given; an order with a cap stops once the stock of the got good reaches it. The day's volume is shared by the
-// orders in their order: the first takes what it can, the next the rest. How many orders and whether the reserve and the
-// cap can be set is opened by research (tech.ts tradeSlots, tradeLimits).
+// Market orders settle against a named neighbor. Old unassigned orders survive but never run.
 
 export type TradeGood = keyof Stock;
 export const TRADE_GOODS: readonly TradeGood[] = STOCK_KEYS;
@@ -13,6 +13,7 @@ export const TRADE_GOODS: readonly TradeGood[] = STOCK_KEYS;
 export const TRADE_NAME: Record<TradeGood, string> = byGood((g) => g.accusative);
 
 export interface TradeOrder {
+  partnerId?: string; // absent only on old orders not assigned to a neighbor yet
   give: TradeGood;
   get: TradeGood;
   keep?: number; // units of `give` never given away; TRADE.keep[give] when absent
@@ -21,6 +22,8 @@ export interface TradeOrder {
 
 // What one order swapped in a day.
 export interface TradeSwap {
+  partnerId?: string; // older receipts contain quantities but no source
+  points?: number; // worker effort including the route, not a financial fee
   give: TradeGood;
   get: TradeGood;
   gave: number;
@@ -41,7 +44,10 @@ export const TRADE = {
 
 export const STALL_NAME_MAX = 32; // characters of a stall name
 
-const EPS = 1e-9;
+export const routeWork = (route: LandTradeRoute): number => 1 + route.metres / 10_000;
+
+export const TRADE_EPS = 1e-6; // same resolution as the store ledger
+export const tradePair = (o: Pick<TradeOrder, "partnerId" | "give" | "get">): string => `${o.partnerId ?? ""}:${o.give}>${o.get}`;
 
 const isAmount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= TRADE.limit;
 const isGood = (v: unknown): v is TradeGood => typeof v === "string" && (TRADE_GOODS as readonly string[]).includes(v);
@@ -49,11 +55,11 @@ const isGood = (v: unknown): v is TradeGood => typeof v === "string" && (TRADE_G
 export const isTradeOrder = (v: unknown): v is TradeOrder => {
   if (typeof v !== "object" || v === null) return false;
   const o = v as Record<string, unknown>;
-  return isGood(o.give) && isGood(o.get) && o.give !== o.get && (o.keep === undefined || isAmount(o.keep)) && (o.until === undefined || isAmount(o.until));
+  return (o.partnerId === undefined || (typeof o.partnerId === "string" && /^[a-z0-9][a-z0-9-]{0,47}$/.test(o.partnerId))) && isGood(o.give) && isGood(o.get) && o.give !== o.get && (o.keep === undefined || isAmount(o.keep)) && (o.until === undefined || isAmount(o.until));
 };
 
 // A clean copy: only the known fields; without `limits` the reserve and the cap are dropped.
-export const cleanOrder = (o: TradeOrder, limits = true): TradeOrder => ({ give: o.give, get: o.get, ...(limits && o.keep !== undefined ? { keep: o.keep } : {}), ...(limits && o.until !== undefined ? { until: o.until } : {}) });
+export const cleanOrder = (o: TradeOrder, limits = true): TradeOrder => ({ give: o.give, get: o.get, ...(o.partnerId && { partnerId: o.partnerId }), ...(limits && o.keep !== undefined ? { keep: o.keep } : {}), ...(limits && o.until !== undefined ? { until: o.until } : {}) });
 
 export const orderKeep = (o: TradeOrder): number => o.keep ?? TRADE.keep[o.give];
 
@@ -63,28 +69,43 @@ export const tradeRate = (o: Pick<TradeOrder, "give" | "get">): number => (TRADE
 // Units of the given good that `workers` (summed working strength) can move in a day when the order has the market to itself.
 export const tradeCapacity = (o: Pick<TradeOrder, "give">, workers: number): number => (TRADE.perWorker * Math.max(0, workers)) / TRADE.value[o.give];
 
-// One day of trade: what each order swapped and the stock after it; null when nothing moves. `foodRoom` is the space left
-// for food in the barns.
-export function tradeDay(stock: Stock, orders: readonly TradeOrder[], workers: number, foodRoom: number): { stock: Stock; swaps: TradeSwap[] } | null {
-  if (orders.length === 0 || workers <= 0) return null;
-  let points = TRADE.perWorker * workers;
-  let room = Math.max(0, foodRoom);
+// One day of balanced exchange. Every settlement, market, and shared storage group has its own budget.
+export function tradeDay(stock: Stock, region: Region, orders: readonly TradeOrder[], routes: ReadonlyMap<string, LandTradeRoute[]>, workers: ReadonlyMap<number, number>, freeRoom: Record<StoreGroup, number>): { region: Region; swaps: TradeSwap[]; markets: number[] } | null {
+  if (!orders.length || !routes.size || !workers.size) return null;
+  const points = new Map([...workers].map(([market, strength]) => [market, TRADE.perWorker * strength]));
+  const room = { ...freeRoom };
   const out = { ...stock };
+  const neighbors = [...region.neighbors];
   const swaps: TradeSwap[] = [];
+  const markets: number[] = [];
   for (const o of orders) {
-    if (points <= EPS) break;
+    if (!o.partnerId) continue;
+    const i = neighbors.findIndex((n) => n.id === o.partnerId);
+    const n = neighbors[i];
+    if (!n?.economy) continue;
+    const { buys, sells } = offers(n, n.economy);
     const rate = tradeRate(o);
-    let gave = Math.min(Math.max(0, out[o.give] - orderKeep(o)), points / TRADE.value[o.give]);
-    if (o.until !== undefined) gave = Math.min(gave, Math.max(0, o.until - out[o.get]) / rate);
-    if (o.get === "food") gave = Math.min(gave, room / rate);
-    if (gave <= EPS) continue;
-    const got = gave * rate;
-    out[o.give] -= gave;
-    out[o.get] += got;
-    points -= gave * TRADE.value[o.give];
-    if (o.get === "food") room -= got;
-    if (o.give === "food") room += gave;
-    swaps.push({ give: o.give, get: o.get, gave, got });
+    const getGroup = GOOD_INFO[o.get].store, giveGroup = GOOD_INFO[o.give].store;
+    for (const route of routes.get(o.partnerId) ?? []) {
+      const capacity = points.get(route.market) ?? 0;
+      const price = TRADE.value[o.give] * routeWork(route);
+      let gave = Math.min(out[o.give] - orderKeep(o), capacity / price, buys[o.give], sells[o.get] / rate);
+      if (o.until !== undefined) gave = Math.min(gave, (o.until - out[o.get]) / rate);
+      // Conservatively require room before each shipment, even for an exchange within one storage group.
+      gave = Math.min(gave, room[getGroup] / rate);
+      const got = gave * rate;
+      if (gave <= TRADE_EPS || got <= TRADE_EPS) continue;
+      out[o.give] -= gave;
+      out[o.get] += got;
+      const held = { ...n.economy.stock, [o.give]: n.economy.stock[o.give] + gave, [o.get]: n.economy.stock[o.get] - got };
+      neighbors[i] = { ...n, economy: { ...n.economy, stock: held } };
+      points.set(route.market, Math.max(0, capacity - gave * price));
+      room[getGroup] -= got;
+      room[giveGroup] += gave;
+      swaps.push({ partnerId: o.partnerId, give: o.give, get: o.get, gave, got, points: gave * price });
+      markets.push(route.market);
+      break;
+    }
   }
-  return swaps.length > 0 ? { stock: out, swaps } : null;
+  return swaps.length ? { region: { ...region, neighbors }, swaps, markets } : null;
 }

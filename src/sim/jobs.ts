@@ -1,4 +1,4 @@
-import { BUILDINGS, type JobGroup, type JobKey, type Priority } from "./buildings";
+import { BUILDINGS, recipeOf, type JobGroup, type JobKey, type Priority } from "./buildings";
 import { jobsOf } from "./fields";
 import type { Building, SimState } from "./types";
 import type { Levers } from "./levers";
@@ -6,6 +6,9 @@ import type { Levers } from "./levers";
 // Job priorities and staff limits: who may work where (the assignment itself is `jobsStep` in people.ts).
 
 type Jobs = Pick<SimState, "buildings" | "zones">;
+
+// Founders can reach basic foraging from camp before they have a permanent home.
+export const worksFromCamp = (b: Pick<Building, "template">): boolean => recipeOf(b.template)?.wildFood === true;
 
 // Priority 0..3 of a job group (2 for a state without levers).
 export const priorityOf = (l: Pick<Levers, "jobs"> | undefined, key: JobKey): Priority => l?.jobs?.[key] ?? 2;

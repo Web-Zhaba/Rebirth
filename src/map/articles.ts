@@ -2,10 +2,13 @@ import { effect } from "@preact/signals";
 import { lang } from "../i18n";
 import { articleVersion } from "../sim/articles";
 import type { ArticleInput } from "../sim/protocol";
-import { articles, digs, frame, sendCmd } from "../simClient";
+import { articles, digs, frame, sendCmd, visibleArticles } from "../simClient";
+import { PHOTO_SOURCES, type HeritagePhoto } from "../heritagePhoto";
+import { externalLinksAllowed } from "../platform";
 import type { Frame } from "../world/frame";
 import type { Disc } from "../world/oldworld";
 import { articlesNear, extracts, translatedExtracts, translationTitles, type WikiArticle } from "../world/wiki";
+import { fetchArchivePhotos, fetchPastVuPhotos, fetchWikipediaPhotos } from "../world/heritagePhotos";
 import { articleId, selectArticleHits, UNLOCK_EXTRA } from "../world/wikiSelect";
 import { discsChanged } from "./excavation";
 
@@ -21,6 +24,7 @@ const discsOf = (): Disc[] => digs.peek().map((d) => ({ x: d.x, y: d.y, r: d.r }
 // Finds Wikipedia articles near the dig discs and hands new ones to the simulation. Network failures are
 // silent: the game goes on and the next disc change (or the retry timer) tries again.
 export function attachArticles(): void {
+  if (externalLinksAllowed) attachArticlePhotos();
   let applied: Disc[] | null = null;
   let timer = 0;
   let running = false;
@@ -115,5 +119,50 @@ export function attachArticles(): void {
     void digs.value;
     void frame.value;
     schedule();
+  });
+}
+
+// Up to two articles at once, newest discoveries first. Each provider can finish independently.
+function attachArticlePhotos(): void {
+  let town: Frame | null = null;
+  const requested = new Set<string>();
+  const running = new Set<string>();
+
+  function refresh(): void {
+    const currentTown = frame.peek();
+    if (town !== currentTown) {
+      town = currentTown;
+      requested.clear();
+      running.clear();
+    }
+    if (!currentTown) return;
+    for (const article of [...visibleArticles.peek()].reverse()) {
+      if (running.size >= 2) break;
+      if (requested.has(article.id) || PHOTO_SOURCES.every((source) => article.photoSources?.includes(source))) continue;
+      requested.add(article.id);
+      running.add(article.id);
+      const { id, lat, lng, lang } = article;
+      const sources: Record<HeritagePhoto["source"], () => Promise<HeritagePhoto[]>> = {
+        wikipedia: () => fetchWikipediaPhotos(lang, Number(id.slice(3))),
+        archive: () => fetchArchivePhotos(lat, lng, lang),
+        pastvu: () => fetchPastVuPhotos(lat, lng),
+      };
+      void Promise.allSettled(PHOTO_SOURCES.filter((source) => !article.photoSources?.includes(source)).map(async (source) => {
+        const photos = await sources[source]();
+        if (frame.peek() !== currentTown) return;
+        const current = articles.peek().find((a) => a.id === id);
+        if (current) await sendCmd({ type: "addArticles", articles: [{ ...current, photos, photoSources: [source] }] });
+      })).then(() => {
+        if (frame.peek() !== currentTown) return;
+        running.delete(id);
+        refresh();
+      });
+    }
+  }
+
+  effect(() => {
+    void visibleArticles.value;
+    void frame.value;
+    refresh();
   });
 }
