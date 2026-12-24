@@ -79,16 +79,6 @@ export function householdResources(v:ResourceTown,s:SimState,heat:ReadonlyMap<nu
     spoiledQ+=spoilFoodDay(v.ledger,v.settlementId+"/store/"+p.id,s.weather,keeps==="cool"?"cool":keeps==="dry"?"dry":"open",v.economy.rotCarry);}
   return {fed:foodQ?eaten/foodQ:1,cold,served,coats,spoiledQ,region:undefined,tradedRegion:undefined};
 }
-export function paySiteWithHandCosts(v:ResourceTown,s:SimState,b:Building,m:Materials,handRates:Materials){
-  const a=siteAccess(v,s,lotFront(b)),goods=[["logs","raw.logs"],["planks","mat.planks"],["stone","raw.stone"]] as const;let hand=0,haul=0;
-  for(const [key,id] of goods){const need=Math.ceil(m[key]*1000-1e-10);if(need===0)continue;
-    const free=a.stores.reduce((n,p)=>n+(v.ledger.owners[p.owner]??[]).reduce((n,x)=>n+(x.itemId===id?freeQ(v.ledger,p.owner,x):0),0),0);
-    const q=Math.min(need,free),result=applyResourceEvent(a,[{kind:"debit",ids:[id],q}]);if(!result.ok)throw new Error("Invalid site resource charge");
-    hand+=(need-q)/1000*handRates[key];haul+=result.haulHours;
-  }return {hand,haul};
-}
-
-
 export function townPhysicalPorts(v:ResourceTown,s:SimState){
   const toQ=(n:number)=>Math.max(0,Math.round(n*1000));
   return {

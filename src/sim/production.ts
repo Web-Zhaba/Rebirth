@@ -334,7 +334,7 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
       const wild=recipe?.wildFood?forageFuel(s,b,BUILDINGS[b.template].reach??150):1;
       const ripe=recipe?.ripens?bears(b,s.gameMinutes):true;
       const out=actualWork(resources,s,b,station,h,season,landscape,wild*(recipe?.ripens?orchardQuality(s.prod.orchard):1),ripe);
-      const madeUnits=(out?.cycles??0)*def.outputs[0].q/ITEM_REGISTRY[def.outputs[0].itemId].quantaPerUnit;
+      const product=def.outputs[0],madeUnits=(out?.cycles??0)*(product?product.q/ITEM_REGISTRY[product.itemId].quantaPerUnit:0);
       made(b.id,madeUnits);
       if(isFieldWorkBuilding(b)&&(station==="catch"||station==="cut")){const adv=advanceFieldWork(s,b,madeUnits,h,fieldPatches,fieldWorkAcc??{});fieldPatches=adv.fieldPatches;fieldWorkAcc=adv.accMap;}
       continue;

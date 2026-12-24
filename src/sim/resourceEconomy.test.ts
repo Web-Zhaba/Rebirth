@@ -5,7 +5,7 @@ import {emptyInventoryV2,issueBatchV2,equipV2,readBagV2} from "./inventoryV2";
 import {RECIPE_CATALOG,RECIPE_BY_ID,runRecipe,recipeForecast,type WorkContext} from "./resourceRecipes";
 import {consumptionPlan,serveFood,stockNeeds,spoilFoodDay,toolWork,clotheDay,constructionMaterial} from "./resourceNeeds";
 import {applyResourceEvent,batchOf,projectedStock,townAccess,takeAvailable,creditAvailable} from "./resourceEvents";
-import {foundResourceEconomy,setupWork,workResourceTown,installMachine,serviceMachine,generatePower,dailyResourceTown,consumeService,receiveHarvest} from "./resourceTown";
+import {foundResourceEconomy,setupWork,workResourceTown,installMachine,serviceMachine,wireMachine,dailyResourceTown,consumeService,receiveHarvest} from "./resourceTown";
 import {RESOURCE_KNOWLEDGE,researchResource,stepResourceEra} from "./resourceProgress";
 import {BUILDINGS} from "./buildings";
 import {initialProgress} from "./tech";
@@ -77,9 +77,11 @@ describe("canonical five-era resources",()=>{
   it("paid quality and carry survive reload; machine installation, physical fuel and finite shared power, breakdown and hand fallback",()=>{
     const b=building(3,"smithy"),town={roads:emptyRoads(),buildings:{3:b}},local=foundResourceEconomy("s",town),a=townAccess("s",local.ledger,town);
     expect(takeAvailable(a,["food.grain","food.preserved"],4000000)).toBe(3000000);
-    for(const [id,q] of [["goods.factoryEquipment",1],["mat.machineParts",3],["raw.coal",100],["mat.fittings",2000]] as const)expect(creditAvailable(a,batchOf(id,q))).toBe(q);
+    for(const [id,q] of [["goods.factoryEquipment",1],["mat.machineParts",3],["raw.coal",100],["mat.fittings",2000],["mat.electricalGoods",1]] as const)expect(creditAvailable(a,batchOf(id,q))).toBe(q);
     expect(installMachine(local,town,b,4)).toBe(true);expect(installMachine(local,town,b,4)).toBe(false);expect(local.ledger.owners["s/installed/3"][0].q).toBe(1);
-    expect(generatePower(local,town,b,22,"raw.coal",1)).toBe(4);
+    expect(wireMachine(local,town,b,5)).toBe(true);expect(wireMachine(local,town,b,5)).toBe(false);
+    expect(setupWork(local.economy,b,"coalPower")).toBe(true);
+    expect(workResourceTown(local,town,b,{era:5,techs,season:0,hours:1.5,interval:22})?.cycles).toBe(1);expect(local.economy.power.remaining).toBe(4);
     expect(setupWork(local.economy,b,"electricGoods","normal","electric")).toBe(true);
     let r=workResourceTown(local,town,b,{era:5,techs,season:0,hours:4,interval:22})!;expect(r.cycles).toBeGreaterThan(0);expect(local.economy.power.remaining).toBe(4-r.powerUsed);
     const restored=JSON.parse(JSON.stringify(local)) as typeof local;r=workResourceTown(restored,town,b,{era:5,techs,season:0,hours:1,interval:23})!;
@@ -169,4 +171,68 @@ it("a dry site charges one real structural material or counted earth labour; bad
   const research=enqueueResourceResearch(s,"townCraft");expect(research).not.toBeNull();expect(resourceResearchStep(v,research!,1440).progress.research.active!.done).toBeGreaterThan(0);
   expect(validResourceEconomy(JSON.parse(JSON.stringify(v.economy)),v.ledger,"s",()=>true)).toBe(true);
   expect(validResourceEconomy({...v.economy,machineHours:{"99":100}},v.ledger,"s",()=>true)).toBe(false);
+});
+
+import {settleResourceCampaign} from "./resourceCampaign";
+it("reaches V without an era grant or imports: actual work, research queue, staffed market/hall and finite shared generation",()=>{
+  // Start with a developed, adequately provisioned local cohort. This is a gate/path test, not a 0-to-100 population pace claim.
+  const town=scenario();town.progress=initialProgress();
+  const templates=["market","townhall","quarry","smithy","smithy","pottery","gumno"];
+  templates.forEach((t,k)=>{town.buildings[k+2]={...building(k+2,t),site:{water:0,rock:.3,forest:.2}};});
+  for(let id=1;id<=100;id++)town.residents[id]={...town.residents[1],id,job:2+(id%7)};
+  const v=foundResourceEconomy("s",town),a=townAccess("s",v.ledger,town);
+  let day=0;
+  function learn(){
+    for(const k of RESOURCE_KNOWLEDGE){
+      if(k.era>town.progress.era||town.progress.techs.includes(k.id))continue;
+      const start=enqueueResourceResearch(town,k.id);if(!start)continue;
+      town.progress=start.progress;
+      for(let d=0;d<120&&!town.progress.techs.includes(k.id);d++)town.progress=resourceResearchStep(v,town,1440).progress;
+      expect(town.progress.techs,k.id).toContain(k.id);
+    }
+  }
+  function work(id:number,key:string,hours:number,mode:"hand"|"manufacture"|"mechanical"|"electric"="hand",sites:Record<string,number>={}){
+    const b=town.buildings[id];expect(setupWork(v.economy,b,key,"normal",mode)).toBe(true);
+    return workResourceTown(v,town,b,{era:town.progress.era as EraId,techs:town.progress.techs,season:0,hours,sourceCycles:sites,interval:day})!;
+  }
+  function settle(){
+    // Serve real rations to the full cohort. Stock comes from measured local harvest, never an import.
+    receiveHarvest(a,71,"grain");const meal=serveFood(v.ledger,a.stores.map(s=>s.owner),70000);
+    town.gameMinutes=day++*1440;town.progress=settleResourceCampaign(v,town,meal.servedQ/70000).progress;
+  }
+  learn();for(let i=0;i<7;i++)settle();expect(town.progress.era).toBe(2);
+  learn();for(let i=0;i<7;i++){expect(work(4,"stone",2,"hand",{stone:1}).cycles).toBe(1);settle();}expect(town.progress.era).toBe(3);
+  learn();for(let i=0;i<10;i++){expect(work(8,"bake",2,"manufacture").cycles).toBeGreaterThan(0);settle();}expect(town.progress.era).toBe(4);
+  learn();work(4,"iron",1500,"hand",{salvage:55});work(4,"coal",1000,"hand",{mineral:60});
+  work(5,"steel",500);work(5,"fittings",80);work(5,"parts",120);work(5,"equipment",26);
+  expect(installMachine(v,town,town.buildings[5],4)).toBe(true);expect(installMachine(v,town,town.buildings[6],4)).toBe(true);
+  for(let i=0;i<10;i++){work(4,"iron",12,"hand",{salvage:1});expect(work(5,"coalPower",2).cycles).toBeGreaterThan(0);const produced=work(6,"fittings",3,"mechanical");expect(produced.cycles,JSON.stringify(produced)).toBeGreaterThan(0);settle();}
+  expect(town.progress.era).toBe(5);learn();
+  expect(work(6,"electricGoods",20,"hand").cycles).toBeGreaterThan(0);
+  expect(wireMachine(v,town,town.buildings[6],5)).toBe(true);
+  expect(work(5,"coalPower",8).cycles).toBe(4);expect(work(5,"coalPower",100).cycles).toBe(0);
+  const a0=v.economy.power.remaining;
+  const line=work(6,"fittings",4,"electric");expect(line.mode).toBe("electric");expect(line.powerUsed).toBeGreaterThan(0);
+  expect(v.economy.power.remaining).toBe(a0-line.powerUsed);
+  expect(validResourceEconomy(v.economy,v.ledger,"s",id=>Object.hasOwn(town.buildings,id))).toBe(true);
+});
+
+import {requisitionIssue} from "./resourceIssue";
+it("requisitions finished abstract equipment only against real quota, budget, organisation, era and room",()=>{
+  const s=scenario(),v=foundResourceEconomy("s",s),a=townAccess("s",v.ledger,s);let treasury=10000,provider=0;
+  const pay=(n:number)=>{if(n>treasury)return false;treasury-=n;provider+=n;return true;},id="gear.armor.medium";
+  expect(requisitionIssue(a,id,1,1,"stateService",1,pay)).toBe(false);expect(requisitionIssue(a,id,1,3,"civilGuard",1,pay)).toBe(false);
+  expect(requisitionIssue({...a,capacity:()=>0},id,1,3,"stateService",1,pay)).toBe(false);expect(provider).toBe(0);
+  expect(requisitionIssue(a,id,1,3,"stateService",1,()=>false)).toBe(false);
+  expect(requisitionIssue(a,id,1,3,"stateService",1,pay)).toBe(true);
+  expect(treasury+provider).toBe(10000);expect(provider).toBe(ITEM_REGISTRY[id].basePriceMinor);expect(v.ledger.owners[owner].find(b=>b.itemId===id)?.q).toBe(1);
+});
+
+import {evacuateResourceSite} from "./resourceTown";
+it("site evacuation conserves batches, aborts on a reserved lot and dismantles equipment instead of renewing it",()=>{
+  const s=scenario(),v=foundResourceEconomy("s",s);s.buildings[12]=building(12,"barn");const ac=townAccess("s",v.ledger,s),owners="s/store/12",l=createItemLedger(v.ledger,ITEM_REGISTRY,ac.capacity);
+  takeAvailable(ac,["food.grain","food.preserved"],50000);
+  expect(l.putProduction(owners,batchOf("food.fish",8000))).toBe(true);expect(l.reserve("waiting",{owner:owners,itemId:"food.fish",state:"fresh"},2000)).toBe(true);
+  const old=JSON.stringify(v.ledger);expect(evacuateResourceSite(v,s,s.buildings[12])).toBe(false);expect(JSON.stringify(v.ledger)).toBe(old);
+  l.release("waiting");expect(evacuateResourceSite(v,s,s.buildings[12])).toBe(true);expect(l.read(owners)).toEqual([]);expect(l.read(owner).find(b=>b.itemId==="food.fish")?.q).toBe(8000);
 });

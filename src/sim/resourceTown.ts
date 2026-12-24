@@ -45,25 +45,28 @@ export function installMachine(s:ResourceTown,town:TownSpace,b:Building,era:EraI
   const l=createItemLedger(s.ledger,ITEM_REGISTRY,(o,g)=>o===owner?10:a.capacity(o,g));
   for(const src of a.stores)if(l.transfer({owner:src.owner,itemId:"goods.factoryEquipment"},owner,1)){s.economy.machineHours[b.id]=100;return true;}return false;
 }
+export function wireMachine(s:ResourceTown,town:TownSpace,b:Building,era:EraId){
+  if(era<5||b.state!=="active"||s.economy.machineHours[b.id]===undefined)return false;
+  const owner=installedOwner(s,b.id);if(s.ledger.owners[owner]?.some(x=>x.itemId==="mat.electricalGoods"))return false;
+  const a=townAccess(s.settlementId,s.ledger,town,lotFront(b)),l=createItemLedger(s.ledger,ITEM_REGISTRY,(o,g)=>o===owner?11:a.capacity(o,g));
+  return a.stores.some(p=>l.transfer({owner:p.owner,itemId:"mat.electricalGoods"},owner,1));
+}
 export function serviceMachine(s:ResourceTown,town:TownSpace,b:Building){
   const n=s.economy.machineHours[b.id];if(n===undefined||n>=100)return false;
   const a=townAccess(s.settlementId,s.ledger,town,lotFront(b));if(!applyResourceEvent(a,[{kind:"debit",ids:["mat.machineParts"],q:1}]).ok)return false;
   s.economy.machineHours[b.id]=Math.min(100,n+60);return true;
 }
-export function generatePower(s:ResourceTown,town:TownSpace,b:Building,interval:number,fuel:"raw.coal"|"raw.liquidFuel",requested:number){
-  const n=s.economy.machineHours[b.id];if(!uint(interval)||!uint(requested)||!requested||!n||b.state!=="active"||interval<s.economy.power.interval)return 0;
-  if(interval>s.economy.power.interval)s.economy.power={interval,remaining:0,suppliedBy:{}};
-  const a=townAccess(s.settlementId,s.ledger,town,lotFront(b));// Four fuel packets per functioning generator per simulation hour; repeat calls cannot multiply its power.
-  const prior=s.economy.power.suppliedBy[b.id]??0,packets=Math.min(n,requested,4-prior);if(packets<=0)return 0;
-  if(!applyResourceEvent(a,[{kind:"debit",ids:[fuel],q:(fuel==="raw.coal"?2:1600)*packets}]).ok)return 0;
-  s.economy.activity.generated+=packets;s.economy.power.suppliedBy[b.id]=prior+packets;s.economy.machineHours[b.id]-=packets;s.economy.power.remaining+=packets*4;return packets*4;
-}
 export function workResourceTown(s:ResourceTown,town:TownSpace,b:Building,c:WorkEvidence):RecipeResult|null {
   const station=s.economy.work[b.id];if(!station||!workplaceAllows(b,station.recipe))return null;
   const r=RECIPE_BY_ID.get(station.recipe)!;const a=townAccess(s.settlementId,s.ledger,town,lotFront(b)),power=s.economy.power;
-  const result=runRecipe({...c,state:s.ledger,stores:a.stores.map(s=>s.owner),haulMetres:Object.fromEntries(a.stores.map(s=>[s.owner,s.metres])),
-    capacity:a.capacity,role:r.role,carryHours:station.carryHours,quality:station.quality,mode:station.mode,
-    machineService:s.economy.machineHours[b.id]??0,powerAvailable:c.interval===power.interval?power.remaining:0},r);
+  const generator=r.site==="generator";
+  if(generator&&c.interval>power.interval){power.interval=c.interval;power.remaining=0;power.suppliedBy={};}
+  const installed=!!s.ledger.owners[installedOwner(s,b.id)]?.some(x=>x.itemId==="mat.electricalGoods");
+  const sourceCycles=generator?{...c.sourceCycles,generator:c.interval===power.interval?Math.max(0,Math.min(s.economy.machineHours[b.id]??0,4-(power.suppliedBy[b.id]??0))):0}:c.sourceCycles;
+  const result=runRecipe({...c,sourceCycles,state:s.ledger,stores:a.stores.map(s=>s.owner),haulMetres:Object.fromEntries(a.stores.map(s=>[s.owner,s.metres])),
+    capacity:a.capacity,role:r.role,carryHours:station.carryHours,quality:station.quality,mode:generator?"hand":station.mode,
+    machineService:s.economy.machineHours[b.id]??0,powerAvailable:installed&&c.interval===power.interval?power.remaining:0},r);
+  if(generator&&result.cycles){const made=result.cycles;power.remaining+=4*made;power.suppliedBy[b.id]=(power.suppliedBy[b.id]??0)+made;s.economy.machineHours[b.id]-=made;s.economy.activity.generated+=made;}
   if(result.cycles){s.economy.activity.deliveries++;if(result.mode==="manufacture")s.economy.activity.manufactured++;if(result.mode==="mechanical"||result.mode==="electric")s.economy.activity.mechanized++;}
   station.carryHours=result.carryHours;if(result.machineWear)s.economy.machineHours[b.id]-=result.machineWear;if(result.powerUsed)power.remaining-=result.powerUsed;return result;
 }
@@ -105,4 +108,29 @@ export function dailyResourceTown(s:ResourceTown,town:TownSpace,d:DemandPopulati
   return {...food,foodQ,spoiledQ,heatShare,fedShare:foodQ?food.servedQ/foodQ:1};
 }
 export function availableBatches(state:ItemLedgerState,owners:readonly string[]):readonly Batch[]{return [...new Set(owners)].flatMap(o=>state.owners[o]??[]);}
+
+
+/** Pre-demolition hook. No silent loss, magic repair or ghost owner: if destination capacity/active reservations
+ * block evacuation the caller must keep the site and let the player clear the obstruction. */
+export function evacuateResourceSite(s:ResourceTown,town:TownSpace,b:Building){
+  const access=townAccess(s.settlementId,s.ledger,town,lotFront(b)),store=s.settlementId+"/store/"+b.id,machine=installedOwner(s,b.id);
+  const stores=access.stores.filter(x=>x.owner!==store),ids=new Set([...stores.map(x=>x.owner),store,machine]);
+  const state:ItemLedgerState={owners:{},reservations:s.ledger.reservations};
+  for(const id of ids)if(s.ledger.owners[id])state.owners[id]=s.ledger.owners[id];
+  const l=createItemLedger(state,ITEM_REGISTRY),credits:Batch[]=[];
+  for(const source of [store,machine])for(const batch of l.read(source)){
+    if(!l.consume({owner:source,...batch},batch.q))return false;
+    if(source===machine&&batch.itemId==="goods.factoryEquipment"){
+      // Installation is dismantled. Salvage at most two of the three original parts; no new machine lifecycle.
+      const q=Math.floor(2*Math.min(100,s.economy.machineHours[b.id]??0)/100);if(q)credits.push(batchOf("mat.machineParts",q));
+    }else credits.push(batch);
+  }
+  if(!applyResourceEvent({...access,state,stores},credits.map(batch=>({kind:"credit",batch}))).ok)return false;
+  for(const id of ids){if(state.owners[id]?.length)s.ledger.owners[id]=state.owners[id];else delete s.ledger.owners[id];}
+  delete s.economy.machineHours[b.id];delete s.economy.work[b.id];
+  const power=s.economy.power,n=power.suppliedBy[b.id]??0;
+  if(n){power.remaining=Math.max(0,power.remaining-4*n);delete power.suppliedBy[b.id];}
+  delete s.economy.serviceCarry["tools/"+b.id];for(const k of Object.keys(s.economy.rotCarry))if(k.startsWith(store+"/"))delete s.economy.rotCarry[k];
+  return true;
+}
 

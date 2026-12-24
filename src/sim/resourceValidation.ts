@@ -16,7 +16,7 @@ export function validResourceEconomy(x:unknown,ledger:ItemLedgerState,settlement
     ["normal","sturdy","masterwork"].some(s=>s===w.quality)&&["hand","manufacture","mechanical","electric"].some(s=>s===w.mode)&&natural(w.carryHours)&&Number(w.carryHours)<1e6))return false;
   if(!table(x.machineHours,(k,n)=>site(k)&&uint(n)&&n<=100&&ledger.owners[settlement+"/installed/"+k]?.some(b=>b.itemId==="goods.factoryEquipment"&&b.q===1)===true))return false;
   if(!rec(x.machineHours))return false;
-  for(const [owner,batches] of Object.entries(ledger.owners)){const prefix=settlement+"/installed/";if(owner.startsWith(prefix)&&(!Object.hasOwn(x.machineHours,owner.slice(prefix.length))||batches.length!==1))return false;}
+  for(const [owner,batches] of Object.entries(ledger.owners)){const prefix=settlement+"/installed/";if(owner.startsWith(prefix)&&(!Object.hasOwn(x.machineHours,owner.slice(prefix.length))||batches.some(b=>!(b.itemId==="goods.factoryEquipment"||b.itemId==="mat.electricalGoods")||b.q!==1)||batches.length>2))return false;}
   const p=x.power;if(!rec(p)||!keys(p,["interval","remaining","suppliedBy"])||!day(p.interval)||!uint(p.remaining)||!table(p.suppliedBy,(k,n)=>site(k)&&uint(n)&&n<=4)||!rec(p.suppliedBy))return false;
   if(p.remaining>Object.values(p.suppliedBy).reduce<number>((n,q)=>n+Number(q)*4,0))return false;
   // Remainder keys reference either a stable owner/stack or site/geometry. Clearings may have signed decimal coordinates.

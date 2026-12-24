@@ -43,7 +43,7 @@ export function spoilFoodDay(state:ItemLedgerState,owner:string,weather:WeatherS
 export type ToolPurpose="field"|"workshop"|"build"|"service";
 function toolRate(id:string,p:ToolPurpose){
   const d=ITEM_REGISTRY[id];if(d?.slot!=="tool")return 0;
-  const target=d.tags?.[0];const generation=id.endsWith(".precise")?1.45:id.endsWith(".steel")?1.30:d.era>=2?1.15:1;
+  const target=d.tags?.[0];const generation=id.endsWith(".precise")?1.45:d.era>=4?1.30:d.era>=2?1.15:1;
   return (p===target?1:.8)*generation;
 }
 function drawSlot(inv:InventoryV2,id:number,slot:SlotId,amount:number,accept:(g:SlotEntry)=>number){
@@ -57,7 +57,9 @@ function drawSlot(inv:InventoryV2,id:number,slot:SlotId,amount:number,accept:(g:
 }
 function drawPool(state:ItemLedgerState,owners:readonly string[],slot:SlotId,amount:number,score:(id:string)=>number){
   let left=amount,weighted=0;
-  const options=[...new Set(owners)].flatMap(owner=>(state.owners[owner]??[]).filter(b=>ITEM_REGISTRY[b.itemId]?.slot===slot&&score(b.itemId)>0).map(b=>({owner,b}))).sort((a,b)=>score(b.b.itemId)-score(a.b.itemId)||a.b.itemId.localeCompare(b.b.itemId));
+  // A well-kept older public tool may beat an almost spent expensive successor. Quality changes life, not its work rate.
+  const rank=(b:Batch)=>{const rate=score(b.itemId);if(slot!=="tool")return rate;const hours=(b.serviceRemaining??0)/(100*b.q);return rate-.5*ITEM_REGISTRY[b.itemId].basePriceMinor/Math.max(1,hours);};
+  const options=[...new Set(owners)].flatMap(owner=>(state.owners[owner]??[]).filter(b=>ITEM_REGISTRY[b.itemId]?.slot===slot&&score(b.itemId)>0).map(b=>({owner,b}))).sort((a,b)=>rank(b.b)-rank(a.b)||a.b.itemId.localeCompare(b.b.itemId));
   for(const {owner,b} of options){if(!left)break;
     const live=state.owners[owner]?.find(x=>sameBatch(x,b));if(!live)continue;const free=freeQ(state,owner,live);if(!free||!live.serviceRemaining)continue;
     // Isolate only the freely usable service. Copy-on-write makes failed replacements atomic.

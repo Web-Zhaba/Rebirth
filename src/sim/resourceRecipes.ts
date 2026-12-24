@@ -40,6 +40,9 @@ const recipes:RecipeDef[]=[
   r("care",3,"weave",4,[i("mat.cloth",800)],[o("goods.medicalSupplies",1)],{unlock:"townCraft"}),
   r("fittings",3,"smith",2,[i("raw.iron",2)],[o("mat.fittings",1000)],{unlock:"townCraft"}),
   r("coal",4,"mineral",8,[],[o("raw.coal",200)],{site:"mineral",unlock:"engineering"}),
+  // Electrical output is an interval flow, never a commodity or a stored recipe by-product.
+  r("coalPower",4,"smith",1,[i("raw.coal",2)],[],{site:"generator",unlock:"engineering"}),
+  r("liquidPower",5,"smith",1,[i("raw.liquidFuel",1600)],[],{site:"generator",unlock:"electrification"}),
   r("steel",4,"smith",8,[i("raw.iron",120),i("raw.coal",25)],[o("mat.steel",100)],{unlock:"engineering"}),
   r("cement",4,"potter",5,[i("raw.stone",220),i("raw.coal",20)],[o("mat.cement",200)],{unlock:"engineering"}),
   r("parts",4,"smith",8,[i("mat.steel",40),i("mat.fittings",300)],[o("mat.machineParts",1)],{unlock:"engineering"}),
