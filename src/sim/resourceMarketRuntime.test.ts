@@ -85,6 +85,13 @@ describe("runtime markets against actual local markets and Canadian archive",()=
   const resumed=step({...parked,home:{...parked.home,roads:r.home.roads},region:r.region},10);
   expect(resumed.world.shipments).toEqual({});expect(resumed.world.money).toEqual(r.world.money);expect(total(resumed,"food.grain")).toBe(total(r,"food.grain"));expect(resumed.player.economy.activity.deliveries).toBe(0);
  });
+ it("credits each successful arrival, including two distinct sellers arriving in the same worker step",()=>{
+  const r=fixture,other=resourceMarketRead(r).partners.find(p=>p.id!==peer);if(!other)throw Error("Expected connected archive markets");
+  const x=order(r),y=order(x.runtime,{...buy(),from:other.id,offer:{...buy().offer,q:1000}});
+  const elapsed=Math.max(...Object.values(y.runtime.world.shipments).map(j=>j.duration)),done=step(y.runtime,elapsed);
+  expect(done.world.shipments).toEqual({});expect(done.player.economy.activity.deliveries).toBe(2);
+  expect(total(done,"food.grain")).toBe(total(r,"food.grain"));
+ });
  it("measures one ten-minute worker market step repeatedly against unchanged surveyed topology",()=>{
   const active=order(fixture).runtime,now={...active,home:{...active.home,gameMinutes:10}};
   const times:number[]=[];for(let i=0;i<130;i++){

@@ -141,15 +141,15 @@ function prepare(input:ResourceMarketRuntime,minute=input.home.gameMinutes,plann
  const base={world:w,locals,ports,route};return {ctx:{...base,ports:currentMarketPorts(base,hubs,season)},hubs,season};
 }
 export function marketContext(input:ResourceMarketRuntime):MarketContext{return prepare(input).ctx;}
-function apply(r:ResourceMarketRuntime,ctx:MarketContext,completed:ReadonlySet<string>=new Set()):ResourceMarketRuntime{
+function apply(r:ResourceMarketRuntime,ctx:MarketContext,completed:ReadonlyMap<string,number>=new Map()):ResourceMarketRuntime{
  let changed=r.world!==ctx.world,player=r.player,home=r.home,details=r.details;
  for(const n of Object.values(ctx.world.settlements)){
   if(n.mode!=="localRef")continue;
   const l=own(ctx.locals,n.localRef),old=materialized(r,n.id);if(!l||!old)continue;
-  const delivered=completed.has(n.id),prior=old.resource.ledger,owners=l.ledger.owners,was=prior.owners;
+  const delivered=completed.get(n.id)??0,prior=old.resource.ledger,owners=l.ledger.owners,was=prior.owners;
   const updated=l.ledger!==prior&&(l.ledger.reservations!==prior.reservations||Object.keys(was).length!==Object.keys(owners).length||Object.keys(owners).some(k=>owners[k]!==was[k]));
   if(!updated&&!delivered)continue;
-  changed=true;const res={...old.resource,ledger:updated?l.ledger:prior,...(delivered&&{economy:{...old.resource.economy,activity:{...old.resource.economy.activity,deliveries:old.resource.economy.activity.deliveries+1}}})};
+  changed=true;const res={...old.resource,ledger:updated?l.ledger:prior,...(delivered&&{economy:{...old.resource.economy,activity:{...old.resource.economy.activity,deliveries:old.resource.economy.activity.deliveries+delivered}}})};
   // This frozen V4 stock-shaped object is only the existing read-only renderer projection.
   const town={...old.town,stock:displayStock(res,old.town)};
   if(n.id===playerId(r)){player=res;home=town;}else{if(details===r.details)details={...details};details[n.localRef]={town,resource:res};}
@@ -158,10 +158,10 @@ function apply(r:ResourceMarketRuntime,ctx:MarketContext,completed:ReadonlySet<s
 }
 function cargoStep(r:ResourceMarketRuntime,minutes:number){
  if(!Object.keys(r.world.shipments).length)return r;
- const c=prepare(r,r.home.gameMinutes,false).ctx,next=advanceShipments(c,minutes),done=new Set<string>();
+ const c=prepare(r,r.home.gameMinutes,false).ctx,next=advanceShipments(c,minutes),done=new Map<string,number>(),add=(id:string)=>done.set(id,(done.get(id)??0)+1);
  for(const j of Object.values(c.world.shipments))if(!own(next.world.shipments,j.id)&&!j.recalling){
   // If a market closed in this tick, advanceShipments may have implicitly recalled it.
-  if(c.ports[j.from]?.open&&c.ports[j.to]?.open){done.add(j.to);if(j.returnCargo.length)done.add(j.from);}
+  if(c.ports[j.from]?.open&&c.ports[j.to]?.open){add(j.to);if(j.returnCargo.length)add(j.from);}
  }
  return apply(r,next,done);
 }
