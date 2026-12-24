@@ -94,6 +94,9 @@ export function savedRegion(raw: unknown, city?: RegionOrigin): Region | undefin
       if(parsed){neighbor.local=parsed.sim;neighbor.population=Object.keys(parsed.sim.residents).length;neighbor.economy.stock=parsed.sim.stock;} else delete neighbor.surveyedLocal;
     }
     if(neighbor.local && nonNegInt(n.surveyedStreets) && Number(n.surveyedStreets)<=1000)neighbor.surveyedStreets=Number(n.surveyedStreets);
+    const search=n.frontierSearch;
+    if(neighbor.local && isRecord(search) && nonNegInt(search.next) && Number(search.next)<=8192 && nonNegInt(search.day) && Array.isArray(search.gates) && search.gates.length<=24576 && search.gates.every(v=>Number.isSafeInteger(v)&&v>=0))
+      neighbor.frontierSearch={next:Number(search.next),day:Number(search.day),gates:[...new Set<number>(search.gates)]};
     if(neighbor.local && isRecord(n.expansion)){
       const readStreet=(raw:unknown)=>{
         if(!isRecord(raw))return;

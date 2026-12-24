@@ -24,6 +24,7 @@ export interface Neighbor {
   expansion?: NeighborExpansion; // optional pre-surveyed continuation, not a road yet
   local?: SimState; // authoritative local city; never contains its own region
   scene?: { marketApproach?: number|null; buildings: SimState["buildings"]; roads: SimState["roads"]; techs: string[]; activeTech: string|null };
+  frontierSearch?: { next:number; day:number; gates:number[] }; // bounded negative search; node id x 3 + blocked heading
   surveyedStreets?: number; // count of completed local roads at last complete frontier survey
   surveyedExpansion?: true; // final terrain verdict; missing data is retried on load
   surveyedLocal?: true; // attempted verified placement, even when no valid site exists

@@ -1,4 +1,4 @@
-import { finishedStreets, needsStreetSurvey } from "./neighborDistrict";
+import { finishedStreets, needsStreetSurvey, needsWorldStreetSurvey } from "./neighborDistrict";
 import { pollTimes, queueSurveyClock, recoverSurveyJournal, type SurveyInput } from "./surveyJournal";
 import { evacuationOrders } from "./evacuation";
 import { houseGoods, refreshServices, serviceStats } from "./coverage";
@@ -187,13 +187,18 @@ export class Handler {
     return startWeather({ lat: city.lat, lng: city.lng, elev: finite(height) ? height : 0, biome, seed: seedOf(city.foundedAt), phase: city.lat < 0 ? 0.5 : 0 }, t);
   }
 
+  private waitingFrontier(sim:SimState):boolean {
+    const origin=sim.region?.origin;
+    return !!origin && !!sim.region?.neighbors.some(n=>n.frontierSearch&&!n.expansion&&needsWorldStreetSurvey(n,origin,sim));
+  }
+
   private surveyRegion(restored?:SurveyInput[]): void {
     const city = this.save?.city;
     const survey = this.regionSurvey;
     const existing = this.save?.sim.region;
     if (!city || !survey || this.regionTask) return;
     if (existing && (!this.upgradeRegion || (existing.networkVersion===2 && existing.links !== undefined &&
-      existing.neighbors.every(n=>n.local ? n.local.weather.site && n.local.wildland && !needsStreetSurvey(n) : n.surveyedLocal)))) return;
+      existing.neighbors.every(n=>n.local ? n.local.weather.site && n.local.wildland && !needsWorldStreetSurvey(n,[city.lng,city.lat],this.save?.sim) : n.surveyedLocal)))) return;
     // Before geometry exists we cannot validate a road through a neighbour, or execute a market
     // order against that neighbour. Replay inputs (including tick timestamps) in their original
     // order after the survey, unless the player explicitly skips it. Rendering, queries, reload and reset remain available.
@@ -204,7 +209,9 @@ export class Handler {
     const minute=this.save!.sim.gameMinutes;
     const skip=new Promise<undefined>(resolve=>{this.skipSurvey=()=>resolve(undefined);});
     const result=Promise.resolve().then(()=>survey(city,existing,minute,this.regionCheckpoint?.sim)).catch(()=>undefined);
+    let surveyed=false;
     const task=Promise.race([result,skip]).then(async region=>{
+      surveyed=!!region;
       if(this.regionInputs!==inputs || !this.save) return;
       if(region){
         this.save={...this.save,sim:{...this.save.sim,region}};
@@ -229,7 +236,8 @@ export class Handler {
       this.regionTask=null;
       // A street can finish while the input journal is replayed. Renew that new
       // frontier once (not a failed survey whose graph never changed).
-      if(existing && this.save?.sim.region?.neighbors.some(n=>{
+      const changedDuringReplay=surveyed && this.save && (dayOf(minute)!==dayOf(this.save.sim.gameMinutes)||inputs.some(e=>e.t==="cmd"&&(e.cmd.type==="demolish"||e.cmd.type==="removeRoad"||e.cmd.type==="removeField")));
+      if((changedDuringReplay && this.save && this.waitingFrontier(this.save.sim)) || existing && this.save?.sim.region?.neighbors.some(n=>{
         const old=existing.neighbors.find(a=>a.id===n.id)?.local;
         return old && n.local && needsStreetSurvey(n) && finishedStreets(n.local)>finishedStreets(old);
       }))this.surveyRegion();
@@ -673,7 +681,10 @@ export class Handler {
       this.save = { ...this.save, sim: nextSim, ...(r.roads ? { roadHouses: r.roadHouses } : {}) };
       if (r.roads) this.layRoadHouses(); // the houses of the roads drawn «с домами» wait for their ground's survey
       if (r.unchanged) this.post({ t: "cmdResult", id, ok: true }); // nothing new: no save
-      else await this.finishCommand(id, sim, r.ids, r.detail);
+      else {
+        await this.finishCommand(id, sim, r.ids, r.detail);
+        if(this.upgradeRegion && this.regionSurvey && !this.regionTask && this.save && (cmd.type==="demolish"||cmd.type==="removeRoad"||cmd.type==="removeField") && this.waitingFrontier(this.save.sim))this.surveyRegion();
+      }
     } catch (e) {
       reject(e instanceof Error ? e.message : String(e));
     }
@@ -771,10 +782,10 @@ export class Handler {
         lifeLayoutChanged(cur, sim)) this.postLife();
     // A built street opens a new physical frontier. Do not fetch every poll, or repeatedly
     // retry failed tiles in a loop. Outstanding surveys use the same ordered input journal.
-    if(this.upgradeRegion && this.regionSurvey && !this.regionTask && sim.region?.neighbors.some(n=>{
+    if(this.upgradeRegion && this.regionSurvey && !this.regionTask && ((dayOf(prev)!==dayOf(sim.gameMinutes)&&this.waitingFrontier(sim)) || sim.region?.neighbors.some(n=>{
       const before=cur.region?.neighbors.find(p=>p.id===n.id)?.local;
       return n.local && before && n.local.roads!==before.roads && finishedStreets(n.local)>finishedStreets(before) && needsStreetSurvey(n);
-    }))this.surveyRegion();
+    })))this.surveyRegion();
     // Persist every few wall seconds, not every tick (commands and flush save as well).
     if (now - this.persistedAt >= PERSIST_MS) {
       this.persistedAt = now;

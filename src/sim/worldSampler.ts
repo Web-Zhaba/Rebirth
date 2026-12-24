@@ -59,7 +59,8 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
   }
   for (let i=0; i<neighbors.length; i++) {
     const n=neighbors[i];
-    if (n.local?.weather.site && n.local.wildland && !needsStreetSurvey(n)) continue;
+    const policy=home?playerBuildPolicy([origin.lng,origin.lat],n,()=>mask??=playerLandMask(home)):undefined;
+    if (n.local?.weather.site && n.local.wildland && !needsStreetSurvey(n,policy)) continue;
     if (!n.local && n.surveyedLocal && (n.population<14 || n.population>100)) continue;
     if (!n.local && (n.population<14 || n.population>100)) {
       neighbors[i]={...n,surveyedLocal:true}; continue;
@@ -72,7 +73,6 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
     };
     try {
       let local=n.local;
-      const policy=home?playerBuildPolicy([origin.lng,origin.lat],n,()=>mask??=playerLandMask(home)):undefined;
       if (!local?.weather.site || !local.wildland) {
         const [elev,biome,wildland]=await Promise.all([worldElevation(n.lng,n.lat),worldBiome(n.lng,n.lat),local?.wildland??worldWoodland(frame)]);
         const weather={lat:n.lat,lng:n.lng,elev,biome,seed:seedOf(origin.foundedAt),phase:n.lat<0?.5:0};
@@ -95,7 +95,7 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
       if (!local) { neighbors[i]={...n,surveyedLocal:true}; continue; }
       const result=await surveyStreets(n,local,sample,policy);
       if(result?.complete && result.plan) local={...local,zones:{...local.zones,terrain:{...local.zones.terrain,...result.terrain}}};
-      neighbors[i]={...n,local,surveyedLocal:true,...(result.complete && {surveyedExpansion:true,surveyedStreets:finishedStreets(local),expansion:result.plan}),
+      neighbors[i]={...n,local,surveyedLocal:true,...(result.complete ? {surveyedExpansion:true as const,surveyedStreets:finishedStreets(local),expansion:result.plan,frontierSearch:result.search} : {surveyedStreets:undefined,frontierSearch:undefined}),
         population:Object.keys(local.residents).length,economy:{specialty:n.economy!.specialty,stock:local.stock}};
     } catch { /* Preserve the live town and any earlier roads. Retry on the next load. */ }
   }

@@ -1,9 +1,12 @@
 import {it,expect} from "vitest";
 import {advanceNeighborTick,buildNeighborLocal} from "./neighborLocal";
 import {startNeighborEconomy} from "./neighborEconomy";
-import {surveyStreets,finishedStreets,needsStreetSurvey} from "./neighborDistrict";
+import {surveyStreets,finishedStreets,needsStreetSurvey,ANCHORS_PER_SURVEY} from "./neighborDistrict";
 import {Handler} from "./handler";
-import {addRoad} from "./roads";
+import {makeFrame} from "../world/frame";
+import {playerBuildPolicy,playerLandMask} from "./neighborCollision";
+import {emptyZones} from "./zones";
+import {addRoad,emptyRoads} from "./roads";
 import {regenerateCells} from "./zones";
 import {makeWildland,WILD_SIDE} from "./wildland";
 import {startWeather} from "./weather";
@@ -67,4 +70,58 @@ it("the live worker renews the frontier on road completion without a reload or r
  expect(Object.keys(live.local!.residents)).toEqual(Object.keys(local.residents));
  expect(live.expansion?.from).not.toEqual(undefined);
  console.info("WORKER FRONTIER",JSON.stringify({calls,finished:live.surveyedStreets,minute:live.local!.gameMinutes,next:live.expansion?.to}));
+});
+
+it("searches an older T exit and keeps a bounded continuation for larger flooded networks",async()=>{
+ const base=(await buildNeighborLocal(n,flat))!;
+ const make=(count:number)=>{let roads=emptyRoads();
+  function add(from:[number,number],to:[number,number]){
+   const r=addRoad(roads,[from,to],"dirt",1,[90]);if(!r.ok)throw Error(r.reason);
+   roads=r.graph;for(const e of Object.values(roads.edges))e.done=e.labor;
+  }
+  for(let i=0;i<count;i++)add([i*96,0],[(i+1)*96,0]);
+  for(let i=1;i<count;i++)add([i*96,0],[i*96,96]);
+  return {...base,roads,buildings:{},zones:emptyZones()};
+ };
+ let polls=0;
+ const waterEast=async(x:number)=>{polls++;return {land:x>4?"water" as const:"forest" as const,slope:0,elevation:180};};
+ let local=make(2);let out=await surveyStreets(n,local,waterEast);
+ expect(out.complete).toBe(true);expect(out.plan?.from).toEqual([0,0]);expect(out.plan?.labor).toBeCloseTo(115.2);
+ local=make(12);polls=0;out=await surveyStreets(n,local,waterEast);
+ expect(out.plan).toBeUndefined();expect(out.search?.next).toBe(ANCHORS_PER_SURVEY);expect(polls).toBeLessThanOrEqual(ANCHORS_PER_SURVEY*3*25);
+ let state:Neighbor={...n,local,surveyedStreets:finishedStreets(local),frontierSearch:out.search};
+ expect(needsStreetSurvey(state)).toBe(false);let pages=1;
+ while(!out.plan&&out.search!.next>0&&pages<10){
+  state={...state,local:{...state.local!,gameMinutes:state.local!.gameMinutes+1440}};expect(needsStreetSurvey(state)).toBe(true);
+  out=await surveyStreets(state,state.local!,waterEast);state={...state,frontierSearch:out.search,expansion:out.plan};pages++;
+ }
+ expect(out.plan?.from).toEqual([0,0]);expect(pages).toBeGreaterThan(1);
+ const drowned=async()=>({land:"water" as const,slope:0,elevation:0});
+ local=make(2);out=await surveyStreets(n,local,drowned);expect(out.plan).toBeUndefined();
+ expect(needsStreetSurvey({...n,local:{...local,gameMinutes:72*1440},surveyedStreets:finishedStreets(local),frontierSearch:out.search})).toBe(false);
+ console.info("FRONTIER PAGES",JSON.stringify({pages,oldEndWork:115.2,cap:ANCHORS_PER_SURVEY,drownedGates:out.search?.gates.length}));
+});
+it("the actual worker wakes once after a player removes a blocking field; reload, unrelated actions and polls do not fetch again",async()=>{
+ const city={name:"Home",lng:41.9,lat:56,foundedAt:1800000000000},now=city.foundedAt,origin:[number,number]=[city.lng,city.lat];
+ const base=(await buildNeighborLocal(n,flat))!,lf=makeFrame(n.lat,n.lng),hf=makeFrame(city.lat,city.lng);
+ const pts=([[ -700,-700],[700,-700],[700,700],[-700,700]] as [number,number][]).map(([x,y])=>hf.toLocal(...lf.toLngLat(x,y)));
+ const local={...base,weather:startWeather({lat:n.lat,lng:n.lng,elev:180,phase:0,seed:1},0),wildland:makeWildland(new Uint8Array(WILD_SIDE*WILD_SIDE).fill(1),true)};
+ const home={...base,realTime:now,zones:{...base.zones,fields:[{id:814,pts,area:1960000},{id:815,pts:[[0,220],[20,220],[20,240],[0,240]] as [number,number][],area:400}]}};
+ let calls=0,samples=0;const at=async()=>{samples++;return flat();};
+ async function checked(prev:Neighbor,player:SimState):Promise<Neighbor>{
+  const s=prev.local!,policy=playerBuildPolicy(origin,prev,()=>playerLandMask(player));
+  const result=await surveyStreets(prev,s,at,policy);
+  return {...prev,local:{...s,zones:{...s.zones,terrain:result.terrain}},surveyedExpansion:true,surveyedStreets:finishedStreets(s),expansion:result.plan,frontierSearch:result.search};
+ }
+ const first=await checked({...n,local},home);expect(first.expansion).toBeUndefined();expect(first.frontierSearch!.gates.length).toBeGreaterThan(0);expect(samples).toBe(0);
+ let saved:SaveV4={version:4,city,sim:{...home,region:{neighbors:[first],origin,networkVersion:2,links:[]}}};
+ const io={get:async()=>structuredClone(saved),put:async(v:SaveV4)=>{saved=structuredClone(v);},clear:async()=>{}};
+ const worker=()=>new Handler(io,()=>{},undefined,undefined,undefined,undefined,async(_o,r,_m,h)=>{calls++;return {...r!,neighbors:[await checked(r!.neighbors[0],h!)]};},true);
+ let h=worker();await h.handle({t:"load",now,legacy:null});await h.idle();expect(calls).toBe(0);
+ await h.handle({t:"cmd",id:1,cmd:{type:"removeField",id:815}});await h.idle();expect(calls).toBe(0);
+ for(let i=1;i<=1800;i++)h.tick(now+i*250);await h.idle();expect(calls).toBe(0);expect(samples).toBe(0);
+ await h.handle({t:"cmd",id:2,cmd:{type:"removeField",id:814}});await h.idle();await h.handle({t:"flush"});
+ expect(calls).toBe(1);expect(saved.sim.region!.neighbors[0].expansion).toBeDefined();expect(saved.sim.region!.neighbors[0].frontierSearch).toBeUndefined();
+ h=worker();await h.handle({t:"load",now:now+451000,legacy:null});await h.idle();expect(calls).toBe(1);
+ console.info("FRONTIER REOPEN",JSON.stringify({calls,blockedSamples:0,openSamples:samples,settlement:saved.sim.region!.neighbors[0].id}));
 });

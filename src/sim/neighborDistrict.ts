@@ -4,47 +4,70 @@ import {addRoad} from "./roads";
 import {playerBuildPolicy,playerLandMask,type NeighborBuildPolicy} from "./neighborCollision";
 import {retryNeighborExpansion} from "./neighborLocal";
 import {atOutcrop,reserveStone,rockSurvey} from "./neighborIndustry";
+import {dayOf} from "./time";
 type Pt=[number,number];
+export const ANCHORS_PER_SURVEY=6;
 export function finishedStreets(s:SimState){return Object.values(s.roads.edges).filter(e=>e.done>=e.labor).length;}
-export function needsStreetSurvey(n:Neighbor){return !!n.local && n.surveyedStreets!==finishedStreets(n.local);}
-// Deterministic bounded fan around two reachable street ends. Only proposals are sampled;
-// not a single edge enters the live road graph, or becomes free, at survey time.
-export async function surveyStreets(n:Neighbor,s:SimState,sample:(x:number,y:number)=>Promise<TerrainInfo & {elevation?:number}>,player?:NeighborBuildPolicy){
- const terrain={...s.zones.terrain},deg=new Map<number,number>();let complete=true;
- const edges=Object.values(s.roads.edges).filter(e=>e.done>=e.labor);
- for(const e of edges){deg.set(e.a,(deg.get(e.a)??0)+1);deg.set(e.b,(deg.get(e.b)??0)+1);}
- const tips=[...deg].filter(([,d])=>d===1).map(([id])=>s.roads.nodes[id]).sort((a,b)=>b.id-a.id);
- // A walkable town can branch, not merely grow a single longer snake. Test one
- // fresh end and a near-centre two-way junction; fall back to the other end.
- const interior=[...deg].filter(([,d])=>d===2).map(([id])=>s.roads.nodes[id]).sort((a,b)=>Math.hypot(a.x,a.y)-Math.hypot(b.x,b.y)||a.id-b.id);
- const anchors=[...(tips[0]?[tips[0]]:[]),...(interior[0]?[interior[0]]:tips[1]?[tips[1]]:[])];
- const mask=playerLandMask(s),own=playerBuildPolicy([n.lng,n.lat],n,()=>mask);
- const choices:{street:NeighborStreet;score:number}[]=[];
- const cached=new Map<string,ReturnType<typeof sample>>();
- const once=(x:number,y:number)=>{
-  const k=x.toFixed(3)+":"+y.toFixed(3);let r=cached.get(k);if(!r){r=sample(x,y);cached.set(k,r);}return r;
- };
- for(const tip of anchors){
-  const edge=edges.find(e=>e.a===tip.id||e.b===tip.id)!;
-  const near=s.roads.nodes[edge.a===tip.id?edge.b:edge.a];
-  const dx=(tip.x-near.x)/edge.length,dy=(tip.y-near.y)/edge.length;
-  const turns=[[dx,dy],[-dy,dx],[dy,-dx]];
-  for(const [a,b] of turns){
-   const from:Pt=[tip.x,tip.y],to:Pt=[tip.x+a*96,tip.y+b*96];
-   if(Math.max(Math.abs(to[0]),Math.abs(to[1]))>1800)continue;
-   if(Object.values(s.roads.nodes).some(node=>Math.hypot(node.x-to[0],node.y-to[1])<10))continue;
-   const candidate=addRoad(s.roads,[from,to],"dirt",1,[1]);
-   if(!candidate.ok||own.roads(candidate.graph,candidate.added)||player?.roads(candidate.graph,candidate.added))continue;
-   const tested=await retryNeighborExpansion(s,once,{from,to});complete&&=tested.complete;
-   if(!tested.plan)continue;
-   Object.assign(terrain,tested.terrain);
-   const rock=atOutcrop(rockSurvey(tested.terrain),to[0],to[1]);
-   // Favor low measured earthworks and compact side streets, with a large incentive
-   // for opening confirmed stone under shortage. Stable order breaks exact ties.
-   choices.push({street:tested.plan,score:(rock&&s.stock.stone<reserveStone(n.population)?600:0)+(deg.get(tip.id)===2?6:0)-tested.plan.labor-.03*Math.hypot(...to)});
-  }
+function frontier(s:SimState){
+ const incident=new Map<number,typeof s.roads.edges[number][]>();
+ for(const e of Object.values(s.roads.edges))if(e.done>=e.labor)for(const id of [e.a,e.b]){const edges=incident.get(id)??[];edges.push(e);incident.set(id,edges);}
+ const allNodes=Object.values(s.roads.nodes);
+ const nodes=[...incident.keys()].map(id=>s.roads.nodes[id]),degree=(id:number)=>incident.get(id)?.length??0;
+ const ends=nodes.filter(n=>degree(n.id)===1).sort((a,b)=>b.id-a.id);
+ const inside=nodes.filter(n=>degree(n.id)>1&&degree(n.id)<4).sort((a,b)=>degree(a.id)-degree(b.id)||Math.hypot(a.x,a.y)-Math.hypot(b.x,b.y)||a.id-b.id);
+ const second=inside.find(n=>degree(n.id)===2)??ends[1];
+ // Preserve the usual end/central pair, then search the other ends and junctions in stable order.
+ const anchors=[...new Set([...(ends[0]?[ends[0]]:[]),...(second?[second]:[]),...ends,...inside])];
+ function ray(id:number,turn:number){
+  const tip=s.roads.nodes[id],e=incident.get(id)?.[0];if(!tip||!e)return;
+  const near=s.roads.nodes[e.a===id?e.b:e.a],dx=(tip.x-near.x)/e.length,dy=(tip.y-near.y)/e.length;
+  const [a,b]=[[dx,dy],[-dy,dx],[dy,-dx]][turn];
+  const from:Pt=[tip.x,tip.y],to:Pt=[tip.x+a*96,tip.y+b*96];
+  if(Math.max(Math.abs(to[0]),Math.abs(to[1]))>1800 || allNodes.some(n=>Math.hypot(n.x-to[0],n.y-to[1])<10))return;
+  const r=addRoad(s.roads,[from,to],"dirt",1,[1]);return r.ok?{from,to,r}:undefined;
  }
- choices.sort((a,b)=>b.score-a.score);
- const [first,...rest]=choices;
- return {terrain,complete,plan:first?{...first.street,...(rest.length&&{alternatives:rest.map(c=>c.street)})}:undefined};
+ return {anchors,degree,ray};
+}
+type GateRay=NonNullable<ReturnType<ReturnType<typeof frontier>["ray"]>>;
+function blockTest(n:Neighbor,s:SimState,player?:NeighborBuildPolicy){
+ const mask=playerLandMask(s),own=playerBuildPolicy([n.lng,n.lat],n,()=>mask);
+ return ({r}:GateRay)=>own.roads(r.graph,r.added)||!!player?.roads(r.graph,r.added);
+}
+export function needsStreetSurvey(n:Neighbor,player?:NeighborBuildPolicy){
+ const s=n.local;if(!s)return false;
+ if(n.surveyedStreets!==finishedStreets(s))return true;
+ if(n.expansion)return false;
+ const search=n.frontierSearch;if(!search)return true; // one-time migration of older terminal negatives
+ if(search.next>0)return dayOf(s.gameMinutes)>search.day;
+ // A proven water-only dead end has no gates. No terrain or network call is needed to recheck geometry.
+ if(!search.gates.length)return false;
+ const f=frontier(s),blocked=blockTest(n,s,player);
+ return search.gates.some(key=>{const ray=f.ray(Math.floor(key/3),key%3);return !!ray&&!blocked(ray);});
+}
+export function needsWorldStreetSurvey(n:Neighbor,origin:[number,number],home?:SimState){
+ let mask:ReturnType<typeof playerLandMask>|undefined;
+ return needsStreetSurvey(n,home?playerBuildPolicy(origin,n,()=>mask??=playerLandMask(home)):undefined);
+}
+export async function surveyStreets(n:Neighbor,s:SimState,sample:(x:number,y:number)=>Promise<TerrainInfo & {elevation?:number}>,player?:NeighborBuildPolicy){
+ const terrain={...s.zones.terrain},f=frontier(s),blocked=blockTest(n,s,player);let complete=true;
+ const previous=n.surveyedStreets===finishedStreets(s)?n.frontierSearch:undefined;
+ const start=previous?.next&&previous.next<f.anchors.length?previous.next:0,limit=Math.min(start+ANCHORS_PER_SURVEY,f.anchors.length);
+ const gates=new Set(start?previous?.gates:[]),choices:{street:NeighborStreet;score:number}[]=[];
+ const cached=new Map<string,ReturnType<typeof sample>>();
+ const once=(x:number,y:number)=>{const k=x.toFixed(3)+":"+y.toFixed(3);let r=cached.get(k);if(!r){r=sample(x,y);cached.set(k,r);}return r;};
+ for(let i=start;i<limit;i++){
+  const tip=f.anchors[i];
+  for(let turn=0;turn<3;turn++){
+   const ray=f.ray(tip.id,turn);if(!ray)continue;
+   if(blocked(ray)){gates.add(tip.id*3+turn);continue;}
+   const {from,to}=ray,tested=await retryNeighborExpansion(s,once,{from,to});complete&&=tested.complete;
+   if(!tested.plan)continue;
+   Object.assign(terrain,tested.terrain);const rock=atOutcrop(rockSurvey(tested.terrain),to[0],to[1]);
+   choices.push({street:tested.plan,score:(rock&&s.stock.stone<reserveStone(n.population)?600:0)+(f.degree(tip.id)===2?6:0)-tested.plan.labor-.03*Math.hypot(...to)});
+  }
+  if(choices.length&&i>=Math.max(1,start))break;
+ }
+ choices.sort((a,b)=>b.score-a.score);const [first,...rest]=choices;
+ return {terrain,complete,plan:first?{...first.street,...(rest.length&&{alternatives:rest.map(c=>c.street)})}:undefined,
+  search:first?undefined:{next:limit<f.anchors.length?limit:0,day:dayOf(s.gameMinutes),gates:[...gates]}};
 }
