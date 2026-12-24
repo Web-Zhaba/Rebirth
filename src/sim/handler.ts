@@ -24,6 +24,7 @@ import type { Cmd, FromWorker, ToWorker } from "./protocol";
 import { productionInfo } from "./production";
 import { SERVICES, isService } from "./services";
 import { emptyRoads, kindsChanged } from "./roads";
+import { dispatchBuckets } from "./bucketCrew";
 import { migrateLegacy, parseCity, parseSave } from "./save";
 import { dayOf } from "./time";
 import { wildlifeStep } from "./hunting";
@@ -383,6 +384,8 @@ export class Handler {
     }
     // The town waits where it was left: the time since the last save is not played back.
     save = { ...save, sim: this.settle(save.sim.wildlife ? { ...save.sim, realTime: outstanding?.anchor??now } : wildlifeStep({ ...save.sim, realTime: outstanding?.anchor??now })) };
+    // Rebuild only accepted station alarms before the first frame; ordinary legacy orders remain transient.
+    if (save.sim.weather.fire?.depotCalls?.length) save = { ...save, sim: dispatchBuckets(save.sim) };
     // Keep the old format until the replacement has been written successfully.
     if (version === 3) await this.storage.keepOld?.(raw, 3);
     const writesMigration = version === 3 || migrated;

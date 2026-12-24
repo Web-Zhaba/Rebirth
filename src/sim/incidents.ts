@@ -1,3 +1,5 @@
+import { depotCallsOf, type DepotCall } from "./fireDepotDuty";
+import { validFireDepotRadius } from "./fireDepotRadius";
 import type { Evacuee } from "./evacuation";
 import { L } from "../i18n";
 import { unit } from "../map/life";
@@ -44,6 +46,7 @@ export interface ForestFire extends FirePoint {
   damaged?: number;
   priority?: number;
   evacuees?: Evacuee[]; // snapshot only, derived from fire and occupied addresses
+  depotCalls?: DepotCall[]; // durable accepted alarms, routes validated anew at each tick
   buckets?: BucketTrip[]; // transient routes, recomputed on the next step
 }
 
@@ -119,21 +122,28 @@ function impact(s: SimState, strike: GroundStrike): SimState {
   const text = buildingId
     ? L("Молния попала в дерево. На делянке тлеет ствол.", "Lightning struck a tree. The trunk is smouldering.")
     : L("Молния подожгла дерево в диком лесу.", "Lightning set a tree on fire in the wild forest.");
-  return { ...s, weather: { ...weather, strike, fire }, events: say(s.events, at, "clearing", text, [x, y]) };
+  return dispatchBuckets({ ...s, weather: { ...weather, strike, fire }, events: say(s.events, at, "clearing", text, [x, y]) });
 }
 
 type Response = number | ReadonlyMap<number, number>;
 
 function burn(s: SimState, fire: ForestFire, response: Response, buckets: BucketTrip[]): SimState {
   const w = s.weather;
-  const { neighbors, trail: past, lost: losses, direction: previous, origin, exposed: priorIds, damaged: damage, priority, buckets: _routes, ...primary } = fire;
+  const { neighbors, trail: past, lost: losses, direction: previous, origin, exposed: priorIds, damaged: damage, priority, buckets: _routes, depotCalls: _orders, ...primary } = fire;
   const points = neighbors ? [primary, ...neighbors] : [primary];
   const beforeDamage = s;
   const ground = fireGround(s, points);
   const direction = w.front?.direction ?? previous ?? 0;
   const living: FirePoint[] = [];
   const water = new Map<number, number>();
-  for (const t of buckets) water.set(t.structureId, (water.get(t.structureId) ?? 0) + t.water);
+  const treeWater = new Map<string, number>();
+  for (const t of buckets) {
+    const delivered = t.water * (t.arrival === undefined ? 1 : Math.max(0, Math.min(1, (s.gameMinutes - t.arrival) / TUNING.tickMin)));
+    if (!t.structureId && t.call) {
+      const k = qkey(t.call.x, t.call.y);
+      treeWater.set(k, (treeWater.get(k) ?? 0) + delivered);
+    } else water.set(t.structureId, (water.get(t.structureId) ?? 0) + delivered);
+  }
   const source = origin ?? { x: primary.x, y: primary.y, at: primary.at };
   const exposed = priorIds?.slice() ?? [];
   for (const p of points) if (p.structureId && !exposed.includes(p.structureId)) exposed.push(p.structureId);
@@ -176,7 +186,7 @@ function burn(s: SimState, fire: ForestFire, response: Response, buckets: Bucket
         helped = true;
       }
     }
-    const doused = structureId ? water.get(structureId) ?? 0 : 0;
+    const doused = structureId ? water.get(structureId) ?? 0 : treeWater.get(qkey(x, y)) ?? 0;
     const intensity = p.intensity + FIRE.growth * fuel * h - rain - crew - doused;
     if (intensity <= 0 || w.now.snow || w.snowpack > 0.005) {
       retire(p);
@@ -210,6 +220,8 @@ function burn(s: SimState, fire: ForestFire, response: Response, buckets: Bucket
     const next: ForestFire = { ...living[0], direction, origin: source };
     if (damaged) next.damaged = damaged;
     if (priority && living.some(p => p.structureId === priority)) next.priority = priority;
+    const calls = depotCallsOf(buckets);
+    if (calls.length) next.depotCalls = calls;
     if (buckets.length) next.buckets = buckets;
     if (exposed.length) next.exposed = exposed;
     if (living.length > 1) next.neighbors = living.slice(1);
@@ -218,7 +230,8 @@ function burn(s: SimState, fire: ForestFire, response: Response, buckets: Bucket
     const updated = { ...s, fieldPatches: patches, weather: { ...w, fire: next } };
     const newRoof = exposed.length > (priorIds?.length ?? 0);
     const resolved = points.some(p => p.structureId && !living.some(q => q.structureId === p.structureId));
-    return newRoof || resolved ? dispatchBuckets(updated) : updated;
+    const released = calls.some(c => !living.some(p => (p.structureId ?? 0) === c.structureId && p.x === c.x && p.y === c.y));
+    return newRoof || resolved || released ? dispatchBuckets(updated) : updated;
   }
   // One event and chronicle entry per incident, even for a whole grove.
   const { fire: _, ...weather } = w;
@@ -302,6 +315,18 @@ function readFire(v: unknown, minute: number): ForestFire | undefined {
       const p = readPoint(raw, minute);
       if (!p || !accept(p)) continue;
       (fire.neighbors ??= []).push(p);
+    }
+  }
+  if (Array.isArray(v.depotCalls)) {
+    const live = [fire, ...(fire.neighbors ?? [])], residents = new Set<number>();
+    for (const c of v.depotCalls.slice(0, 24)) {
+      if (!isRecord(c) || !nonNegInt(c.residentId) || !c.residentId || residents.has(c.residentId) || !nonNegInt(c.depotId) || !c.depotId
+        || !nonNegInt(c.structureId) || !isNum(c.x) || !isNum(c.y) || !nonNegInt(c.sent) || c.sent > minute
+        || !validFireDepotRadius(c.limit)) continue;
+      const sent = c.sent;
+      if (!live.some(p => p.x === c.x && p.y === c.y && (p.structureId ?? 0) === c.structureId && p.at <= sent)) continue;
+      residents.add(c.residentId);
+      (fire.depotCalls ??= []).push({ residentId: c.residentId, depotId: c.depotId, x: c.x, y: c.y, structureId: c.structureId, sent: c.sent, limit: c.limit });
     }
   }
   if (nonNegInt(v.priority) && ids.has(v.priority)) fire.priority = v.priority;

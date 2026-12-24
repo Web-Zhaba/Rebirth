@@ -1,3 +1,4 @@
+import { depotCallsOf, planDepotTrips, type DepotCall } from "./fireDepotDuty";
 import { BUILDINGS } from "./buildings";
 import { residentMoveFactor } from "./needs";
 import { ageOf, isAdultAge, lotFront } from "./people";
@@ -13,6 +14,10 @@ export interface BucketTrip {
   wellId: number;
   structureId: number;
   water: number; // intensity removed in one ten-minute step
+  depotId?: number; // a station uses its own hand-pump reservoir instead of a well
+  call?: DepotCall; // accepted target and dispatch radius, not the current radius setting
+  travel?: number; // minutes to wheel the loaded apparatus along this route
+  arrival?: number; // first water cannot arrive before the approach is complete
   pts: XY[]; // the return leg retraces this path empty-handed
 }
 
@@ -29,9 +34,10 @@ interface Supply {
 // Suppression itself always uses the live road network and roster at tick start.
 export function dispatchBuckets(s: SimState): SimState {
   if (!s.weather.fire) return s;
-  const { buckets: _, ...fire } = s.weather.fire;
+  const { buckets: _, depotCalls: _old, ...fire } = s.weather.fire;
   const trips = planBuckets(s);
-  return { ...s, weather: { ...s.weather, fire: trips.length ? { ...fire, buckets: trips } : fire } };
+  const calls = depotCallsOf(trips);
+  return { ...s, weather: { ...s.weather, fire: trips.length ? { ...fire, buckets: trips, ...(calls.length && { depotCalls: calls }) } : fire } };
 }
 
 // Emergency duty is available at night too. One local shortest-path tree per
@@ -41,23 +47,23 @@ export function planBuckets(s: SimState): BucketTrip[] {
   if (!fire || s.weather.fireResponse === false) return [];
   const points = [fire, ...(fire.neighbors ?? [])];
   const roofs = points.filter(p => p.structureId && s.buildings[p.structureId]?.state === "active");
-  if (!roofs.length) return [];
   const busy = new Set(points.map(p => p.buildingId));
   const unsafe = new Set(roofs.map(p => p.structureId));
-  const wells: Supply[] = [];
+  const wells: Supply[] = [], stations: Building[] = [];
   for (const key in s.buildings) {
     const b = s.buildings[key];
     const template = BUILDINGS[b.template];
+    if (b.state === "active" && template?.fireDepot && !unsafe.has(b.id)) stations.push(b);
     if (b.state === "active" && template?.water && template.service && !unsafe.has(b.id)) {
       wells.push({ id: b.id, reach: template.service.reach, door: lotFront(b), used: 0 });
     }
   }
-  if (!wells.length) return [];
+  const trips: BucketTrip[] = planDepotTrips(s, points, stations, unsafe, BUCKETS.total, BUCKETS.perRoof);
+  if (!roofs.length || !wells.length || trips.length >= BUCKETS.total) return trips;
   const net = roadNet(s.roads);
   if (!net.edges.length) return [];
-  const assigned = new Set<number>();
+  const assigned = new Set(trips.map(t => t.residentId));
   const homes = new Map<number, Spot | null>();
-  const trips: BucketTrip[] = [];
 
   function recruit(w: Supply, from: Spot): Resident[] {
     const tree = spotTree(net, from, BUCKETS.muster);
@@ -80,7 +86,7 @@ export function planBuckets(s: SimState): BucketTrip[] {
       for (const who of h.members) {
         const r = s.residents[who];
         if (!r || assigned.has(who) || r.inClass || !isAdultAge(ageOf(r.born, s.gameMinutes))) continue;
-        if ((s.fp?.active && s.fp.residentId === who) || (r.job !== null && busy.has(r.job))) continue;
+        if ((s.fp?.active && s.fp.residentId === who) || (r.job !== null && (busy.has(r.job) || BUILDINGS[s.buildings[r.job]?.template]?.fireDepot))) continue;
         // Keep only the nearest responders, breaking equal distances by resident id.
         let i = candidates.length;
         while (i && (distance < candidates[i - 1].distance || (distance === candidates[i - 1].distance && r.id < candidates[i - 1].r.id))) i--;
@@ -112,7 +118,8 @@ export function planBuckets(s: SimState): BucketTrip[] {
       const distance = walkMetres(tree, end, spot);
       if (distance <= w.reach) routes.push({ w, distance });
     }
-    let count = 0;
+    let count = trips.filter(t => t.structureId === b.id).length;
+    if (count >= BUCKETS.perRoof) continue;
     for (const { w, distance } of routes.sort((a, b) => a.distance - b.distance || a.w.id - b.w.id)) {
       const spot = w.spot!;
       const walk = walkTo(tree, end, spot, w.reach);

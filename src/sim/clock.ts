@@ -113,9 +113,9 @@ export function step(s: SimState, sleeping = false): SimState {
   // outside this tick's construction, production and evening craft budgets.
   const roster = s.residents;
   const unsafe = burningStructures(s.weather.fire);
-  if (unsafe) {
+  if (unsafe || buckets.length) {
     let residents = roster;
-    for (const key in s.households) {
+    if (unsafe) for (const key in s.households) {
       const h = s.households[key];
       if (!h.home || !unsafe.has(h.home)) continue;
       if (residents === roster) residents = { ...roster };
