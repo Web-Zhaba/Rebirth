@@ -19,6 +19,7 @@ import { EVENING, eveningRate, gatherHouses } from "./evening";
 import { dwelling, SERVICE, serviceMood } from "./services";
 import { nearbyShelterMood, shelterDoor, temporaryShelters } from "./shelters";
 import { tradeDay } from "./trade";
+import { clearNeighborBarter } from "./neighborBarter";
 import { neighborDay } from "./neighborEconomy";
 import { landTradeRoutes } from "./tradeRoutes";
 import { finishedMonuments, monumentMoodAt } from "./monuments";
@@ -561,6 +562,7 @@ export function dailyEconomy(s: SimState): SimState {
     stock, region, s.levers.trade, landTradeRoutes(s), marketStrength(s),
     { food: ledger.roomFor("food"), wood: ledger.roomFor("logs"), stone: ledger.roomFor("stone"), goods: ledger.roomFor("tools") },
   );
+  const tradedRegion = region && clearNeighborBarter(swap ? swap.region : region, dayOf(now), swap ? swap.swaps : []);
   if (swap) swap.swaps.forEach((tx, i) => {
     const at = lotFront(s.buildings[swap.markets[i]]);
     ledger.take(tx.give, tx.gave, at);
@@ -689,7 +691,7 @@ export function dailyEconomy(s: SimState): SimState {
   fields = pruneFieldWork(s.zones.fields, fields, cal.year);
   const fieldPatches = dailyFieldWork(s);
 
-  return { ...s, ...(region && { region: swap ? swap.region : region }), stock: { ...ledger.stock }, stores: ledger.stores, events, buildings, residents, households, fieldPatches, weather: frost.weather, prod: { fields, flags, today: {}, yesterday: s.prod.today, orchard, ...(s.prod.haul ? { haul: s.prod.haul } : {}), ...(s.prod.fieldWork ? { fieldWork: s.prod.fieldWork } : {}), ...(swap ? { trade: swap.swaps } : {}) } };
+  return { ...s, ...(tradedRegion && { region: tradedRegion }), stock: { ...ledger.stock }, stores: ledger.stores, events, buildings, residents, households, fieldPatches, weather: frost.weather, prod: { fields, flags, today: {}, yesterday: s.prod.today, orchard, ...(s.prod.haul ? { haul: s.prod.haul } : {}), ...(s.prod.fieldWork ? { fieldWork: s.prod.fieldWork } : {}), ...(swap ? { trade: swap.swaps } : {}) } };
 }
 
 // m3 of brushwood the idle adults gather in a day: only when a household is cold or the stock is below the day's
@@ -706,7 +708,7 @@ export const GOOD: Record<string, keyof Stock> = Object.fromEntries(Object.value
 
 // Working strength of the town's market workers: what drives the day's trade volume (trade.ts tradeDay).
 type MarketSource = Pick<SimState, "residents" | "buildings" | "households">;
-function marketStrength(s: MarketSource): Map<number, number> {
+export function marketStrength(s: MarketSource): Map<number, number> {
   const market = new Map<number, number>();
   for (const r of Object.values(s.residents)) {
     if (r.job === null) continue;

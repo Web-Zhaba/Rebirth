@@ -1,3 +1,4 @@
+import { NeighborBarter } from "./NeighborBarter";
 import { techOf } from "../sim/tech";
 import { signal } from "@preact/signals";
 import type { View } from "../view/view";
@@ -304,6 +305,7 @@ function Neighbors({ city, view }: { city: City; view: View }) {
         <p class="people-note">{L("Подходящих мест для поселений поблизости нет.", "No suitable settlement sites nearby.")}</p>
       ) : (
         <>
+          <NeighborBarter region={region}/>
           {region.neighbors.map((n) => (
             <div class="orders-row" key={n.id}>
               <div>

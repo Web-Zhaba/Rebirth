@@ -37,7 +37,23 @@ export interface RegionalLink {
   sections: { bridge: boolean; points: [lng: number, lat: number][] }[];
 }
 
+export interface BarterReceipt {
+  from: string;
+  to: string;
+  give: keyof SimState["stock"];
+  get: keyof SimState["stock"];
+  gave: number;
+  got: number;
+  metres: number;
+}
+export const MAX_BARTERS = 64;
+export interface RegionalBarter {
+  day: number;
+  receipts: BarterReceipt[];
+}
+
 export interface Region {
+  barter?: RegionalBarter; // most recent daily clearing; older saves start without a report
   neighbors: Neighbor[];
   links?: RegionalLink[]; // existing intersettlement routes; finished local feeder roads can join them
   networkVersion?: 2; // surveyed junction-preserving geometry

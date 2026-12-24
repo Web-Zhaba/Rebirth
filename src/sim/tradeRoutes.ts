@@ -30,10 +30,37 @@ function haul(region: Region, frame: ReturnType<typeof makeFrame>, net: ReturnTy
   cache.set(net,{key,plan});return plan;
 }
 
+const activeMarkets = (s: Pick<SimState, "buildings">) => Object.values(s.buildings).filter((b) =>
+  b.state === "active" && (b.durability ?? 100) >= MIN_DURABILITY && BUILDINGS[b.template]?.trades);
+
+// Both ends of a village exchange must connect a specific functioning market to its surveyed town gate.
+export function marketGateRoutes(s: Pick<SimState, "roads" | "buildings">): LandTradeRoute[] {
+  const net = netOf(s.roads), gate = snapToRoad(net, 0, 0);
+  if (!gate || gate.off > GATE_REACH) return [];
+  const tree = spotTree(net, gate, Infinity);
+  return activeMarkets(s).flatMap(b => {
+    const door = snapToRoad(net, ...lotFront(b));
+    if (!door || door.off > MARKET_REACH) return [];
+    const metres = walkMetres(tree, gate, door);
+    return Number.isFinite(metres) ? [{mode: "land" as const, market: b.id, metres}] : [];
+  }).sort((a,b) => a.metres-b.metres || a.market-b.market);
+}
+
+const emptyNet:ReturnType<typeof buildNet> = {adj:new Map(),edges:[]};
+const noLocalRoads = {dist:new Map<number,number>(),prev:new Map<number,number>()};
+const zeroReach = {metres:0, haulMetres:0};
+
+// Seed only the surveyed origin terminal. The shared router validates geometry, bridge seams and road grade.
+export function neighborReach(region:Region): (from:string) => ReadonlyMap<string,Reach> {
+  const frame = region.origin && makeFrame(region.origin[1],region.origin[0]);
+  const plan = frame && haul(region,frame,emptyNet);
+  return from => plan?.(noLocalRoads,0,new Map([[from,zeroReach]])) ?? new Map();
+}
+
 export function landTradeRoutes(s: Pick<SimState, "region" | "roads" | "buildings">): ReadonlyMap<string, LandTradeRoute[]> {
   const out = new Map<string, LandTradeRoute[]>();
   if (!s.region?.origin || !s.region.neighbors.length) return out;
-  const markets = Object.values(s.buildings).filter((b) => b.state === "active" && (b.durability ?? 100) >= MIN_DURABILITY && BUILDINGS[b.template]?.trades);
+  const markets = activeMarkets(s);
   if (!markets.length) return out;
   const net = netOf(s.roads);
   if (!net.edges.length) return out;

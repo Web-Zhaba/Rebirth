@@ -7,9 +7,9 @@ import { emptyRoads } from "./roads";
 import { emptyZones } from "./zones";
 import { isNum, isPoint, isRecord, nonNegInt, parseCity } from "./saveChecks";
 import { FORMS } from "./government";
-import { REGION_LAT_LIMIT, REGION_LIMIT, type Neighbor, type Region, type RegionalLink, type RegionOrigin } from "./region";
+import { MAX_BARTERS, REGION_LAT_LIMIT, REGION_LIMIT, type Neighbor, type Region, type RegionalLink, type RegionOrigin } from "./region";
 import { SPECIALTIES, startNeighborEconomy } from "./neighborEconomy";
-import { byGood } from "./goods";
+import { byGood, STOCK_KEYS } from "./goods";
 import type { Building, FieldPatch, SaveV4, SimState, TemporaryShelter } from "./types";
 import { HUNT_PHASES, type HuntingPost, type HuntOuting } from "./hunting";
 import { animalHealth, type CombatEncounters } from "./wildlifeCombat";
@@ -112,7 +112,22 @@ export function savedRegion(raw: unknown, city?: RegionOrigin): Region | undefin
   if (!neighbors.length && raw.neighbors.length) return;
   const origin: Region["origin"] = city ? [city.lng, city.lat] : isPoint(raw.origin) && Math.abs(raw.origin[0]) <= 180 && Math.abs(raw.origin[1]) <= 90 ? raw.origin : undefined;
   const links = savedRegionalLinks(raw.links, ids);
-  return { neighbors, ...(raw.networkVersion===2 && {networkVersion:2}), ...(neighbors.length && origin && { origin }), ...(links && { links }) };
+  const barter = savedBarter(raw.barter,ids);
+  return { neighbors, ...(barter && {barter}), ...(raw.networkVersion===2 && {networkVersion:2}), ...(neighbors.length && origin && { origin }), ...(links && { links }) };
+}
+
+// Receipts describe an already completed swap. Loading validates the display record but never reapplies it.
+function savedBarter(raw:unknown,ids:Set<string>):Region["barter"] {
+  if (!isRecord(raw) || !isNum(raw.day) || !nonNegInt(raw.day) || !Array.isArray(raw.receipts) || raw.receipts.length>MAX_BARTERS) return;
+  const receipts:NonNullable<Region["barter"]>["receipts"]=[];
+  for(const r of raw.receipts){
+    if (!isRecord(r) || typeof r.from!=="string" || typeof r.to!=="string" || !ids.has(r.from) || !ids.has(r.to) || r.from===r.to) continue;
+    const give=STOCK_KEYS.find(k=>k===r.give), get=STOCK_KEYS.find(k=>k===r.get);
+    if (!give || !get || give===get || !isNum(r.gave) || !isNum(r.got) || !isNum(r.metres) ||
+        r.gave<=0 || r.got<=0 || r.metres<=0 || r.gave>1e9 || r.got>1e9 || r.metres>1e8) continue;
+    receipts.push({from:r.from,to:r.to,give,get,gave:r.gave,got:r.got,metres:r.metres});
+  }
+  return {day:raw.day,receipts};
 }
 
 function savedRegionalLinks(raw: unknown, sites: Set<string>): RegionalLink[] | undefined {
