@@ -1,3 +1,4 @@
+import { packColdHeight, sampleColdHeight, setColdBorder, unpackColdHeight, type ColdHeightPage } from "./coldHeight";
 import { coversTile, gridValue, REGION_PAGES, REGION_Z, RX, RY } from "../../world/relief/regional";
 import { blockRanges, BLOCKS, DEM_SIZE, PAGE_SIZE, samplePage } from "../bake/terrarium";
 import { keyToTile, lngLatToTile, tileKey } from "../geo/mercator";
@@ -29,7 +30,8 @@ export interface Page {
   lastUsed: number;
   lastCpuRead: number; // GPU visibility alone does not keep a CPU copy hot
   edges: Float32Array<ArrayBuffer>; // top row, bottom row, left column, right column (4 x 256), for patching neighbours
-  cpu: Float32Array<ArrayBuffer> | null; // the bordered page, for CPU height queries
+  cpu: Float32Array<ArrayBuffer> | null; // hot bordered page for CPU queries
+  cold?: ColdHeightPage; // precise compact backing for the entire GPU residency
 }
 
 const TOP = 0;
@@ -145,6 +147,10 @@ export class HeightPages {
   // planet and back. Counted per holder.
   hold(key: number): void {
     this.held.set(key, (this.held.get(key) ?? 0) + 1);
+    const p=this.pages.get(key);
+    if(p?.cold&&!p.cpu){
+      p.cpu=unpackColdHeight(p.cold);p.cold=undefined;this.cpuCount++;this.trimCpu();
+    }
   }
 
   release(key: number): void {
@@ -193,24 +199,24 @@ export class HeightPages {
   // Source elevation (m) at a point from the finest page that still has a CPU copy, or null.
   heightAt(lat: number, lng: number): number | null {
     const q = this.cpuPageAt(lat, lng);
-    return q ? samplePage(q.cpu, q.fx, q.fy) : null;
+    return q ? q.page.cpu ? samplePage(q.page.cpu,q.fx,q.fy) : sampleColdHeight(q.page.cold!,q.fx,q.fy) : null;
   }
 
   // Zoom of the page heightAt answers from, or -1: a coarse stand-in until the point's own pages have streamed in.
   zoomAt(lat: number, lng: number): number {
-    return this.cpuPageAt(lat, lng)?.z ?? -1;
+    return this.cpuPageAt(lat, lng)?.page.z ?? -1;
   }
 
-  private cpuPageAt(lat: number, lng: number): { cpu: Float32Array; z: number; fx: number; fy: number } | null {
+  private cpuPageAt(lat: number, lng: number): { page: Page; fx: number; fy: number } | null {
     for (let z = DEM_MAX_ZOOM; z >= 0; z--) {
       const f = lngLatToTile(lng, lat, z);
       const n = 2 ** z;
       const tx = Math.floor(f.x);
       const ty = Math.max(0, Math.min(n - 1, Math.floor(f.y)));
       const p = this.pages.get(tileKey(z, ((tx % n) + n) % n, ty));
-      if (p?.cpu) {
+      if (p && (p.cpu || p.cold)) {
         p.lastCpuRead = this.frame;
-        return { cpu: p.cpu, z, fx: f.x - tx, fy: f.y - ty };
+        return { page:p, fx: f.x - tx, fy: f.y - ty };
       }
     }
     return null;
@@ -248,6 +254,9 @@ export class HeightPages {
         }
       }
       if (!victim) return;
+      // The GPU page is still present. Dropping its only CPU heights made a low
+      // camera fall to a coarse continent atlas after travelling, even offline.
+      victim.cold = packColdHeight(victim.cpu!,victim.min,victim.max);
       victim.cpu = null;
       this.cpuCount--;
     }
@@ -290,7 +299,11 @@ export class HeightPages {
     const e = p.edges;
     const put = (q: Page, x: number, y: number, w: number, hgt: number, data: Float32Array<ArrayBuffer>) => {
       this.device.queue.writeTexture({ texture: this.texture, origin: [x, y, q.layer] }, data, { bytesPerRow: w * 4 }, [w, hgt, 1]);
-      if (q.cpu) for (let j = 0; j < hgt; j++) for (let i = 0; i < w; i++) q.cpu[(y + j) * PAGE_SIZE + x + i] = data[j * w + i];
+      for (let j=0;j<hgt;j++)for(let i=0;i<w;i++){
+        const value=data[j*w+i];
+        if(q.cpu)q.cpu[(y+j)*PAGE_SIZE+x+i]=value;
+        else if(q.cold)setColdBorder(q.cold,x+i,y+j,value);
+      }
     };
     const north = this.neighbour(p, 0, -1);
     const south = this.neighbour(p, 0, 1);

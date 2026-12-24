@@ -52,7 +52,27 @@ describe("HeightPages.hold", () => {
     expect(pages.heightAt(at.lat, at.lng)).toBe(208);
     pages.frame += 2;
     pages.upload([page(90)]);
-    expect(pages.heightAt(at.lat, at.lng)).toBeNull();
+    expect(pages.heightAt(at.lat, at.lng)).toBe(208);
+    expect(pages.zoomAt(at.lat,at.lng)).toBe(DEM_MAX_ZOOM);
+  });
+
+  it("keeps a cold GPU page exact after a neighbour arrives and can promote it for a held model",()=>{
+    const pages = new HeightPages(device,128);
+    const a=page(0);a.heights.fill(128);
+    a.min=a.max=128;pages.upload([a]);
+    for(let x=50;x<122;x++){pages.frame++;pages.upload([page(x)]);}
+    const cold=pages.best(DEM_MAX_ZOOM,0,100)!;
+    expect(cold.cpu).toBeNull();
+    expect(cold.cold).toBeDefined();
+    const b=page(1);b.heights.fill(160);b.min=b.max=160;
+    pages.frame++;pages.upload([b]);
+    const q=tileToLngLat(DEM_MAX_ZOOM,0,100,1-1/1024,.5);
+    // At 1/4 texel inside the right edge, the next page contributes one quarter.
+    expect(pages.heightAt(q.lat,q.lng)).toBeCloseTo(136,5);
+    pages.hold(a.key);
+    expect(cold.cpu).not.toBeNull();
+    expect(cold.cold).toBeUndefined();
+    expect(pages.heightAt(q.lat,q.lng)).toBeCloseTo(136,5);
   });
 
   it("lets a page go once every holder released it", () => {
