@@ -8,7 +8,6 @@ import { streetLampOf, selectStreetLamps, type StreetLamp } from "./streetLamps"
 import { FOOT_VERTEX_FLOATS, TOWN_VERTEX_FLOATS, TownMesh, type TownMeshData } from "../../engine/scene/townMesh";
 import { EXAGGERATION } from "../../engine/terrain/terrain";
 import { lightOpacity } from "../../map/life";
-import { markForestTrail } from "../../map/forestTrailMaterial";
 import { buildAnimalModel } from "../../map/animalModels";
 import type { WildAnimal } from "../../sim/wildlife";
 import type { Model, WorkSpot } from "../../map/modelGeometry";
@@ -76,9 +75,6 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
   const seat = new GroundSeat(engine);
   const ruinsSeat = new GroundSeat(engine);
 
-  const forestCover = computed(() => state.value?.wildland?.cover);
-  let forestRevision = 0;
-  effect(() => { void forestCover.value; forestRevision++; dirty = true; });
   effect(() => {
     void items.value;
     void frame.value;
@@ -156,13 +152,11 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
     const seatAt = (x: number, y: number) => ground(x, y) ?? 0;
     for (const it of list) {
       const p = it.style === "road" ? 1 : quantise(it.progress);
-      const woodland = it.style === "road" && (it.kind === "dirt" || it.kind === "path");
-      const k = keyOf(it, p, EXAGGERATION) + (woodland ? "|woods" + forestRevision : "");
+      const k = keyOf(it, p, EXAGGERATION);
       used.add(k);
       let pack = cache.get(k);
       if (!pack) {
         const model = seatedModelOf({ ...it, progress: p }, seatAt);
-        if (woodland) markForestTrail(model, state.peek()?.wildland);
         pack = project(model, p >= 1 ? lampOf(it) : 0); cache.set(k, pack); built++;
       }
       if (isFlatRoad(it)) roads.push(pack);

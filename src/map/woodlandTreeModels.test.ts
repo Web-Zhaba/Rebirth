@@ -1,34 +1,5 @@
 import { expect, it } from "vitest";
-import { makeWildland, WILD_SIDE } from "../sim/wildland";
-import { markForestTrail } from "./forestTrailMaterial";
-import { buildRoadModel } from "./roadModels";
 import { buildTree } from "./treeModels";
-it("marks surveyed forest soil only; preserves integer material, geometry and road topology", () => {
-    const cells = new Uint8Array(WILD_SIDE ** 2);
-    for (let y = 0; y < WILD_SIDE; y++)
-        for (let x = (WILD_SIDE - 1) / 2 + 1; x < WILD_SIDE; x++)
-            cells[y * WILD_SIDE + x] = 1;
-    const survey = makeWildland(cells, true);
-    for (const kind of ["path", "dirt", "stone", "bridge"] as const) {
-        const m = buildRoadModel([[-16, 0], [16, 0]], kind), initial = [...m.facade], pos = [...m.positions], idx = [...m.indices];
-        markForestTrail(m, undefined);
-        expect(m.facade).toEqual(initial);
-        markForestTrail(m, survey);
-        expect(m.positions).toEqual(pos);
-        expect(m.indices).toEqual(idx);
-        for (let i = 3; i < initial.length; i += 4) {
-            expect(Math.floor(m.facade[i] + .5)).toBe(initial[i]);
-        }
-        if (kind === "path" || kind === "dirt") {
-            expect(m.facade.some((x, i) => i % 4 === 3 && x !== initial[i])).toBe(true);
-            for (let v = 0; v < pos.length / 3; v++)
-                if (pos[3 * v] < 0)
-                    expect(m.facade[4 * v + 3]).toBe(initial[4 * v + 3]);
-        }
-        else
-            expect(m.facade).toEqual(initial);
-    }
-});
 it("bakes different, bounded, deterministic conifer silhouettes for both atlas and near trees", () => {
     const models = (["conifer", "hemlock", "pine", "larch"] as const).map(k => buildTree(k));
     for (const m of models) {
