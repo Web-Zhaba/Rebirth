@@ -1,5 +1,6 @@
 import type { Trip } from "../../map/life";
 import { prefersReducedMotion } from "../../map/motion";
+import {dot,enuAt,geodeticToEcef,sub} from "../../engine/geo/ellipsoid";
 import type { Engine } from "../../engine/engine";
 import type { CameraControl, CameraTarget } from "../../engine/camera/cameraControl";
 import type { Camera, CameraGoal, FirstPersonApi, LngLat, Overlay, OverlayId, ScreenPoint, View, ViewEvents, ViewMarker, ViewPointer } from "../view";
@@ -96,8 +97,13 @@ export function createEngineView(
       const p = engine.project(at[1], at[0], engine.groundAt(at[1], at[0]) ?? 0);
       return p ? ([p[0], p[1]] as ScreenPoint) : ([NaN, NaN] as ScreenPoint);
     },
-    // The drape's water mask (what the player sees); sea level stands in until a page covers the point. Sky counts as
-    // water too, so nothing gets founded there.
+    projectSurface(at) {
+      const cam=engine.view;if(!cam)return [NaN,NaN];
+      const [lng,lat]=at;
+      if(dot(sub(cam.eye,geodeticToEcef(lat,lng,0)),enuAt(lat,lng).up)<=0)return [NaN,NaN];
+      return engine.project(lat,lng,engine.groundAt(lat,lng)??0)??[NaN,NaN];
+    },
+    // Sky counts as water, so nothing gets founded there.
     isWaterAt(point) {
       const p = engine.pick(point[0], point[1]);
       if (!p) return true;

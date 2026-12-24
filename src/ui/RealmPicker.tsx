@@ -8,9 +8,12 @@ import type {ResourcePort,TownRead} from "./resourcePort";
 import {money,roman,sku,tr} from "./resourceText";
 import {Button,Dialog} from "./kit";
 import "./resourceExperience.css";
-export function RealmPicker({port,view,value,choose,post=false}:{port:ResourcePort;view:View;value:string;choose:(id:string)=>void;post?:boolean}){
+export function RealmPicker({port,view,value,choose,post=false,pickPoint}:{port:ResourcePort;view:View;value:string;choose:(id:string)=>void;post?:boolean;pickPoint?:(p:[number,number])=>void}){
  const [open,setOpen]=useState(false),[search,setSearch]=useState(""),[overlay,setOverlay]=useState(!post),[candidate,setCandidate]=useState(value);
  const [detail,setDetail]=useState<string|null>(null),[liveTown,setLiveTown]=useState<TownRead|null>(null);
+ const [lat,setLat]=useState(""),[lng,setLng]=useState("");
+ const number=(s:string)=>/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(s.trim())?Number(s.trim().replace(",",".")):NaN;
+ const xy:[number,number]=[number(lng),number(lat)],validXY=Math.abs(xy[0])<=180&&Math.abs(xy[1])<=90;
  const roster=port.roster,realm=roster.find(r=>r.id===value),card=roster.find(r=>r.id===candidate)??realm;
  const named=roster.flatMap(f=>f.nodes),worldNode=liveTown?.world.markers.find(m=>m.id===detail);
  const owner=worldNode&&roster.find(f=>f.id===worldNode.ownerId),culture=worldNode&&roster.find(f=>f.cultureId===worldNode.cultureId);
@@ -36,5 +39,9 @@ export function RealmPicker({port,view,value,choose,post=false}:{port:ResourcePo
  <ul>{card.nodes.map(n=><li key={n.id}><button type="button" class="link" aria-pressed={detail===n.id} onClick={()=>{setDetail(n.id);view.flyTo({center:[...n.lngLat],mpp:300});setOpen(false)}}>{tr(n.name)}</button> · {roman(n.eraId)}</li>)}</ul>
  {post&&<Button onClick={()=>{choose(card.id);setOverlay(true);setOpen(false)}}>{L("Выделить на глобусе","Highlight on globe")}</Button>}
  {!post&&<><p>{L("Фонд хартии","Charter fund")}: <b>{money(STARTING_FUND_MINOR)}</b>. {L("Припасы выдаются отдельно.","Supplies are issued separately.")}</p><Button variant="primary" onClick={()=>{choose(card.id);setOverlay(true);setOpen(false)}}>{L("Выбрать державу","Choose this realm")}</Button></>}
+ {!post&&pickPoint&&<details class="rv-coordinates"><summary>{L("Указать координаты","Enter coordinates")}</summary><div class="rv-controls">
+ <label>{L("Широта","Latitude")}<input type="text" inputMode="decimal" value={lat} onInput={e=>setLat(e.currentTarget.value)}/></label>
+ <label>{L("Долгота","Longitude")}<input type="text" inputMode="decimal" value={lng} onInput={e=>setLng(e.currentTarget.value)}/></label></div>
+ <Button disabled={!validXY} onClick={()=>{choose(card.id);setOpen(false);pickPoint(xy)}}>{L("Проверить участок","Check site")}</Button></details>}
  </article>:<p>{L("Выберите державу из списка.","Select a realm from the list.")}</p>}</div><p class="rv-legend">{L("Круг: сфера влияния. Пунктир: спорная зона. Квадрат: юридический контроль. Номер: поселение.","Circle: influence. Dotted: contested. Square: legal control. Number: settlement.")}</p></Dialog>,document.body)}</>
 }

@@ -141,6 +141,8 @@ export interface View {
   setDoubleClickZoomEnabled(on: boolean): void; // also box zoom
 
   project(at: LngLat): ScreenPoint;
+  /** Reject points behind the ellipsoid, not just behind the camera. */
+  projectSurface?(at: LngLat): ScreenPoint;
   isWaterAt(point: ScreenPoint): boolean;
 
   on<K extends keyof ViewEvents>(type: K, fn: (e: ViewEvents[K]) => void): () => void; // returns the unsubscribe

@@ -79,11 +79,16 @@ export function FoundCity({ view }: { view: View }) {
   const choice=port?.roster.find(r=>r.id===sponsor);
   const pre=useRead(port&&sponsor&&point?JSON.stringify([sponsor,point.lng,point.lat]):"",()=>port!.preview(sponsor,[point!.lng,point!.lat]));
   const charter=useAction(),nonce=useRef({key:"",value:""}),foundLock=useRef(false);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(""),[signed,setSigned]=useState(false);
   const [msg, setMsg] = useState("");
   const marker = useRef<ViewMarker | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
+  function pickExact(at:[number,number]){
+    if(foundLock.current||foundPending.peek())return;
+    setMsg("");if(marker.current)marker.current.setLngLat(at);else marker.current=view.addMarker({color:"#c07a22"},at);
+    view.flyTo({center:at,mpp:FOUND_MPP});setPoint({lng:at[0],lat:at[1]});
+  }
   useEffect(() => {
     const onClick = (e: ViewPointer) => {
       if (foundPending.peek() || foundLock.current) return;
@@ -94,12 +99,7 @@ export function FoundCity({ view }: { view: View }) {
         setMsg(L("Здесь вода — выберите сушу", "This is water — pick dry land"));
         return;
       }
-      setMsg("");
-      const [lng, lat] = e.lngLat;
-      if (marker.current) marker.current.setLngLat(e.lngLat);
-      else marker.current = view.addMarker({ color: "#c07a22" }, e.lngLat);
-      view.flyTo({ center: e.lngLat, mpp: FOUND_MPP });
-      setPoint({ lat, lng });
+      pickExact(e.lngLat);
     };
     const off = view.on("click", onClick);
     return () => {
@@ -130,21 +130,22 @@ export function FoundCity({ view }: { view: View }) {
   const trimmed = name.trim();
   const result = surveyed?.point === point ? surveyed : null;
   const info = result?.info ?? null;
-  const pending = foundPending.value || charter.busy;
-  const valid = canFoundOn(trimmed, info?.land ?? null);
+  const pending = foundPending.value || charter.busy || signed;
+  const valid = port ? !!trimmed && info?.land!=="water" && !!pre.value?.allowed : canFoundOn(trimmed, info?.land ?? null);
   const names = point ? suggestNames(point.lat, point.lng) : [];
   const notes = info ? siteNotes(info.site, info.slope, info.river) : [];
 
   const found = () => {
-    if (!point || !info || !valid || pending) return;
+    if (!point || !valid || pending) return;
     if(port){
       if(!pre.value?.allowed || !choice || foundLock.current)return;
       const key=JSON.stringify([sponsor,point.lng,point.lat,trimmed]);
       if(nonce.current.key!==key)nonce.current={key,value:crypto.randomUUID()};
       foundLock.current=true;
-      void charter.run(()=>port.found({name:trimmed,factionId:sponsor,canonVersion:CANON_VERSION,lngLat:[point.lng,point.lat],clientNonce:nonce.current.value})).finally(()=>{foundLock.current=false});
+      void charter.run(()=>port.found({name:trimmed,factionId:sponsor,canonVersion:CANON_VERSION,lngLat:[point.lng,point.lat],clientNonce:nonce.current.value}),()=>setSigned(true)).finally(()=>{foundLock.current=false});
       return;
     }
+    if(!info)return;
     foundCity({ name: trimmed, lat: point.lat, lng: point.lng, foundedAt: Date.now() }, info.elevation ?? 0);
   };
 
@@ -156,7 +157,7 @@ export function FoundCity({ view }: { view: View }) {
       <div class="found-task" role="status" aria-live="polite">
         {msg || L("Выберите место для нового поселения", "Choose a site for the new settlement")}
       </div>
-      {port&&!point&&<RealmPicker port={port} view={view} value={sponsor} choose={setSponsor}/>}
+      {port&&!point&&<RealmPicker port={port} view={view} value={sponsor} choose={setSponsor} pickPoint={pickExact}/>}
       <FoundingOnboarding hasPoint={hasPoint} />
       {point && (
         <section class="found" aria-labelledby={SEMANTIC_IDS.foundCityTitle}>
@@ -178,7 +179,7 @@ export function FoundCity({ view }: { view: View }) {
               <div class="found-rule" aria-hidden="true" />
               <div class="found-land" aria-live="polite">
                 {port&&<div class="rv-charter">
-                  <RealmPicker port={port} view={view} value={sponsor} choose={setSponsor}/>
+                  <RealmPicker port={port} view={view} value={sponsor} choose={setSponsor} pickPoint={pickExact}/>
                   {choice&&<p>{L("Хартия","Charter")}: {L(...choice.name)} · {money(STARTING_FUND_MINOR)}. {L("Припасы отдельно. Самоуправление сохраняется; условия взносов задаются договорами.","Supplies are separate. Local government is retained; treaties set any future contributions.")}</p>}
                   {choice&&!pre.value&&!pre.failed&&<p>{L("Проверяем участок…","Checking the site…")}</p>}
                   {pre.failed&&<p>{unavailable()} <Button onClick={pre.reload}>{L("Повторить","Retry")}</Button></p>}
@@ -188,7 +189,7 @@ export function FoundCity({ view }: { view: View }) {
                 </div>}
                 {result && !info && (
                   <div class="found-note">
-                    <p>{L("Не удалось осмотреть землю.", "Could not survey the land.")}</p>
+                    <p>{port?L("Подробности ландшафта недоступны. Перед выдачей хартии поселение отдельно проверит участок.","Local terrain details are unavailable. The settlement will verify the site before issuing a charter."):L("Не удалось осмотреть землю.", "Could not survey the land.")}</p>
                     <Button onClick={() => { setSurveyed(null); setAttempt((n) => n + 1); }}>{L("Повторить", "Retry")}</Button>
                   </div>
                 )}
@@ -248,13 +249,14 @@ export function FoundCity({ view }: { view: View }) {
                 maxLength={40}
                 aria-label={L("Название поселения", "Settlement name")}
                 placeholder={L("Название поселения", "Settlement name")}
+                disabled={pending}
                 value={name}
                 onInput={(e) => setName((e.target as HTMLInputElement).value)}
               />
               {charter.message && <p role="alert">{charter.message}</p>}
               {foundFailed.value && <p role="alert">{L("Не удалось основать поселение. Повторите попытку.", "Could not found the settlement. Try again.")}</p>}
               <Button type="submit" variant="primary" disabled={!valid || pending || (!!port&&!pre.value?.allowed)}>
-                {pending ? L("Основываем…", "Founding…") : L("Основать", "Found")}
+                {signed?L("Хартия подтверждена","Charter confirmed"):pending ? L("Основываем…", "Founding…") : L("Основать", "Found")}
               </Button>
             </form>
           </div>
