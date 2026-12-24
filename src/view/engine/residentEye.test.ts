@@ -15,6 +15,7 @@ vi.mock("../../engine/scene/dots", () => ({
   DOT_FLOATS: 8, colourBits: Number, writeDot: vi.fn(),
   Dots: class {
     setOrigin() {}
+    toLocal = (v: readonly [number, number, number]) => [...v];
     local = () => [0, 0, 0];
     set = vi.fn();
   },
