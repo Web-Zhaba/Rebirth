@@ -6,16 +6,29 @@ import { batchOf,creditAvailable,projectedStoreStock,townAccess,takeAvailable,ap
 import { clotheDay,freeQ,serveFood,spoilFoodDay,toolWork } from "./resourceNeeds";
 import { heatBuildings,setupWork,workResourceTown, type ResourceTown } from "./resourceTown";
 import { RECIPE_BY_ID } from "./resourceRecipes";
-import { storePoints } from "./storage";
+import { storePoints,type StorePoint } from "./storage";
 import { forageKg, foodPerDay, lotFront } from "./people";
 import { shelterDoor } from "./shelters";
 import { dayOf } from "./time";
 import { residentWorkFactor,MOOD_NEUTRAL } from "./needs";
 import { SERVICE } from "./services";
-import type { SimState,Building } from "./types";
+import type { SimState,Building,Stock } from "./types";
+import type { Batch,ItemLedgerState } from "./itemTypes";
 import type { EraId } from "./epochDefs";
 export function siteAccess(v:ResourceTown,s:SimState,at?:[number,number]){return townAccess(v.settlementId,v.ledger,s,at);}
-export const displayStock=(v:ResourceTown,s:SimState)=>projectedStoreStock(v.ledger,storePoints(s.buildings).map(p=>v.settlementId+"/store/"+p.id));
+type Projection={settlementId:string;points:readonly StorePoint[];owners:string[];rows:(readonly Batch[]|undefined)[];stock:Readonly<Stock>};
+const recentProjection=new WeakMap<ItemLedgerState,Projection>();
+export function displayStock(v:Pick<ResourceTown,"settlementId"|"ledger">,s:Pick<SimState,"buildings">):Readonly<Stock>{
+  const points=storePoints(s.buildings),prior=recentProjection.get(v.ledger);
+  const same=prior?.settlementId===v.settlementId&&prior.points===points;
+  // Each authoritative movement replaces owner row arrays, whether local or traded.
+  // A new/closed physical store invalidates points; reservations don't change total stock.
+  if(same&&prior.rows.every((row,i)=>row===v.ledger.owners[prior.owners[i]]))return prior.stock;
+  const owners=same?prior.owners:points.map(p=>v.settlementId+"/store/"+p.id);
+  const stock=projectedStoreStock(v.ledger,owners);
+  recentProjection.set(v.ledger,{settlementId:v.settlementId,points,owners,rows:owners.map(o=>v.ledger.owners[o]),stock});
+  return stock;
+}
 export function autoStation(v:ResourceTown,b:Building){
   if(v.economy.work[b.id])return v.economy.work[b.id].recipe;
   const first=BUILDINGS[b.template]?.resourceRecipes?.[0];if(!first)return;

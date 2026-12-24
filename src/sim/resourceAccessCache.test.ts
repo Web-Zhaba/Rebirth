@@ -1,6 +1,8 @@
 import {describe,it,expect} from "vitest";
 import {townAccess,applyResourceEvent,batchOf,projectedStoreStock} from "./resourceEvents";
-import {emptyItemLedger} from "./itemLedger";
+import {emptyItemLedger,createItemLedger} from "./itemLedger";
+import {ITEM_REGISTRY} from "./goods";
+import {displayStock} from "./resourceLocal";
 import {emptyRoads} from "./roads";
 import {BUILDINGS} from "./buildings";
 import {storePoints,haulMetres} from "./storage";
@@ -24,6 +26,18 @@ describe("physical access read geometry",()=>{
   expect(moved.stores).not.toBe(access.stores);
   expect(moved.stores).toEqual(storePoints(buildings).map(p=>({owner:"settlement.a/store/"+p.id,metres:haulMetres(road,pos,p.at)})).sort((x,y)=>x.metres-y.metres||x.owner.localeCompare(y.owner)));
   expect(townAccess("settlement.a",a,town,[13,8]).stores).not.toBe(access.stores);
+ });
+ it("reuses multi-store presentation only while every backing row and physical store is unchanged",()=>{
+  const ledger=emptyItemLedger(),v={settlementId:"s",ledger},town={roads:emptyRoads(),buildings:{1:barn(1,10)}};
+  const move=createItemLedger(ledger,ITEM_REGISTRY);
+  expect(move.putProduction("s/store/0",batchOf("food.grain",6000))).toBe(true);
+  expect(move.putProduction("s/store/1",batchOf("food.preserved",7000))).toBe(true);
+  const first=displayStock(v,town);expect(first.food).toBe(13);expect(displayStock(v,town)).toBe(first);
+  expect(move.consume({owner:"s/store/1",itemId:"food.preserved",state:"fresh"},1000)).toBe(true);
+  const next=displayStock(v,town);expect(next.food).toBe(12);expect(next).not.toBe(first);expect(first.food).toBe(13);
+  expect(displayStock(v,{...town,buildings:{}}).food).toBe(6);
+  expect(displayStock(v,town).food).toBe(12);expect(displayStock({...v,settlementId:"other"},town).food).toBe(0);
+  expect(displayStock(v,town).food).toBe(12);
  });
  it("reuses a frozen single-store projection until an actual atomic resource move replaces its backing rows",()=>{
   const state=emptyItemLedger(),town={roads:emptyRoads(),buildings:{}},access=townAccess("settlement.a",state,town),owner="settlement.a/store/0";
