@@ -146,6 +146,8 @@ export interface ZoneState {
 export type BuildingState = "planned" | "building" | "active";
 
 export interface Building {
+  styleId?: string; // V5: frozen at physical material payment
+  materialProfileId?: string;
   id: number;
   template: string; // key of BUILDINGS
   zone: ZoneType | "placed"; // the class: house, workshop, shop, or "placed" for every other building
@@ -228,6 +230,8 @@ export interface Resident {
 }
 
 export interface TemporaryShelter {
+  styleId?: string;
+  materialProfileId?: string;
   x: number;
   y: number;
   angle: number;

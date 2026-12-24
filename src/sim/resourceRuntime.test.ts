@@ -1,0 +1,53 @@
+import {describe,it,expect} from "vitest";
+import {createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceSavePolicy,resourceTownRead} from "./resourceRuntime";
+import {parseSaveV5} from "./saveV5";
+import {factionForNumber} from "./worldCanon";
+import {foundingPreview} from "./worldSeed";
+import {CANON_VERSION} from "./worldTypes";
+import {tradeAccount,moneySupply} from "./marketDomain";
+import {step} from "./clock";
+import type {FoundRequest} from "./worldTypes";
+const now=1800000000000;
+const point=[6.7,51.15] as const;
+const faction=Array.from({length:19},(_,i)=>factionForNumber(i+1)!).find(id=>foundingPreview(initialResourceWorld(),id,point).allowed)!;
+const request:FoundRequest={canonVersion:CANON_VERSION,name:"QA charter",lngLat:point,factionId:faction,clientNonce:"qa.founding"};
+const dry={lngLat:point,dry:true,buildable:true};
+describe("Resource V5 actual town + canonical domain",()=>{
+ it("validates the name and worker coordinate evidence before the sponsor purse changes",()=>{
+   const base=initialResourceWorld();
+   assertAllowed();
+   expect(createResourceGame({...request,name:"x".repeat(41)},now,dry)).toEqual({ok:false,reason:"bad-request"});
+   expect(createResourceGame(request,now,null)).toEqual({ok:false,reason:"unverified-site"});
+   expect(createResourceGame(request,now,{...dry,dry:false})).toEqual({ok:false,reason:"water"});
+   expect(base.money.balances[base.factions[faction].treasuryAccountId]).toBe(10000);
+ });
+ it("transfers one grant, contains one physical authority and round trips raw V5 without V4 goods",()=>{
+   const base=initialResourceWorld(),founded=createResourceGame(request,now,dry);
+   if(!founded.ok)throw Error(founded.reason);
+   const v=founded.runtime,id=v.world.playerSettlementId,save=packResourceGame(v);
+   expect(Object.keys(v.world.factions)).toHaveLength(19);
+   expect(Object.keys(v.world.settlements)).toHaveLength(58);
+   expect(v.world.money.balances[tradeAccount(id)]).toBe(10000);
+   expect(v.world.money.balances[v.world.factions[faction].treasuryAccountId]).toBe(0);
+   expect(moneySupply(v.world.money)).toBe(moneySupply(base.money));
+   expect(Object.hasOwn(save.sim.body,"stock")).toBe(false);expect(Object.hasOwn(save.sim.body,"stores")).toBe(false);
+   expect(resourceTownRead(v).stock.rows.find(b=>b.itemId==="food.grain")?.q).toBe(2400000);
+   const serialized=JSON.parse(JSON.stringify(save));
+   expect(parseSaveV5(serialized,resourceSavePolicy)).not.toBeNull();
+   const restored=restoreResourceGame(serialized,now+1000)!;
+   expect(restored).not.toBeNull();expect(restored.player).toEqual(v.player);
+   expect(restored.world).toEqual(v.world);
+   for(const bodyKey of ["stock","stores","inventory","region"]){
+     const bad=structuredClone(serialized);bad.sim.body[bodyKey]={};
+     expect(parseSaveV5(bad,resourceSavePolicy)).toBeNull();
+   }
+   const bad=structuredClone(serialized);bad.sim.body.residents=null;
+   expect(restoreResourceGame(bad,now)).toBeNull();
+   const misowned=structuredClone(serialized);misowned.sim.ledger.owners[id+"/store/999"]=[{itemId:"raw.logs",q:1}];
+   expect(restoreResourceGame(misowned,now)).toBeNull();
+   // Town rules consume and advance the actual physical local clock, not a v4 shadow.
+   v.home=step(v.home,false,v.player,v.world.settlements[id]);
+   expect(v.player.gameMinutes).toBe(10);expect(v.home.gameMinutes).toBe(10);
+ });
+});
+function assertAllowed(){expect(faction).toBeTruthy();expect(foundingPreview(initialResourceWorld(),faction,point).allowed).toBe(true);}

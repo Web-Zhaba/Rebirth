@@ -19,8 +19,8 @@ export function payConstructionBill(port:PhysicalConstruction,b:Building,m:Mater
   if(![m.logs,m.planks,m.stone].every(n=>Number.isFinite(n)&&n>=0))return null;
   const a=townAccess(port.resources.settlementId,port.resources.ledger,port.town,lotFront(b)),mass=m.logs*.6+m.planks*.5+m.stone;
   if(!mass)return {paidItem:null,hand:0,haul:0,styled:false};
-  if(!port.materialFor){const res=payPhysicalMaterials(a,m,preview);return res.ok?{paidItem:null,hand:0,haul:res.haulHours,styled:false}:null;}
-  const req=port.materialFor(b);if(!req)return null;
+  const req=port.materialFor?.(b);
+  if(!req){const res=payPhysicalMaterials(a,m,preview);return res.ok?{paidItem:null,hand:0,haul:res.haulHours,styled:false}:null;}
   for(const id of req.options){
     if(!["mat.brick","raw.logs","raw.stone","mat.planks"].includes(id))continue;
     const d=ITEM_REGISTRY[id];if(d.era>port.town.progress.era)continue;

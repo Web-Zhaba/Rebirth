@@ -71,7 +71,7 @@ export { parseCity } from "./saveChecks";
 export { migrateLegacy } from "./saveMigrations";
 
 // Saves from before roads existed have no `roads`: that is an empty graph, not an error.
-function parseRoads(v: unknown): RoadGraph | null {
+export function parseRoads(v: unknown): RoadGraph | null {
   if (v === undefined) return emptyRoads();
   if (!isRecord(v) || !isRecord(v.nodes) || !isRecord(v.edges)) return null;
   if (!Number.isInteger(v.nextId) || (v.nextId as number) < 1) return null;
@@ -125,7 +125,7 @@ function parseRoadUpgrade(v: unknown): RoadEdge["upgrade"] | null {
 const BLOCKS = ["road", "overlap", "field", "water", "steep", "pending"];
 
 // Saves from before the lot cells have no `zones`: that is an empty state, not an error.
-function parseZones(v: unknown): ZoneState | null {
+export function parseZones(v: unknown): ZoneState | null {
   if (v === undefined) return emptyZones();
   if (!isRecord(v) || !Array.isArray(v.cells) || !Array.isArray(v.fields) || !isRecord(v.terrain)) return null;
   if (!Number.isInteger(v.rev) || (v.rev as number) < 0) return null;
@@ -166,7 +166,7 @@ function parseZones(v: unknown): ZoneState | null {
 
 const STATES = ["planned", "building", "active"];
 
-function parseBuildings(v: unknown, nextId: unknown): Record<number, Building> | null {
+export function parseBuildings(v: unknown, nextId: unknown): Record<number, Building> | null {
   if (!isRecord(v) || !Number.isInteger(nextId) || (nextId as number) < 1) return null;
   const out: Record<number, Building> = {};
   for (const [key, raw] of Object.entries(v)) {
@@ -285,7 +285,7 @@ const parsePos = (v: unknown): [number, number] | undefined => (Array.isArray(v)
 // Structurally broken people data gives null (the caller starts over with founders). References to
 // buildings that do not exist are repaired instead: such households need a shelter site, such workers
 // lose the job. Missing people data (older saves) also gives null.
-function parsePeople(sim: Record<string, unknown>, buildings: Record<number, Building>): PeopleState | null {
+export function parsePeople(sim: Record<string, unknown>, buildings: Record<number, Building>): PeopleState | null {
   const { residents: rawR, households: rawH } = sim;
   if (!isRecord(rawR) || !isRecord(rawH)) return null;
   if (!Number.isInteger(sim.nextPersonId) || (sim.nextPersonId as number) < 1) return null;
