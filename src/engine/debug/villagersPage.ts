@@ -2,16 +2,19 @@ import { VillagerPreview, type Actor } from "./villagers";
 import { ACTIONS, buildRig, villagerLook, type Action, type Look, type Vec3 } from "../../map/villagerModel";
 import { fitCanvas, initGpu, WebGpuUnavailable, type Gpu } from "../gpu/device";
 import { L } from "../../i18n";
+import { BUILDINGS } from "../../sim/buildings";
+import { buildTownModel } from "../../map/townModels";
 
 // Villagers preview (dev page /dev/villagers.html): a row of residents of different ages on a flat patch, each with a random
 // look from its seed (sex, stature by age, hair, clothes); one action for all. Drag to orbit, wheel to zoom.
 
 const FIRE_PREVIEW = new URLSearchParams(location.search).has("firefighters");
+const DEPOT_PREVIEW = new URLSearchParams(location.search).has("fireDepot");
 const AGES = FIRE_PREVIEW ? [30, 30, 33, 33] : [1, 3, 6, 10, 14, 18, 25, 33, 41, 52, 63, 74];
 const SPACING = FIRE_PREVIEW ? 1.15 : 0.9; // m between figures
 const FOVY = 0.7;
-const ROW_HALF = ((AGES.length - 1) * SPACING) / 2 + 1; // m: half the row and a margin
-const TARGET: Vec3 = [0, 0.85, 0];
+const ROW_HALF = DEPOT_PREVIEW ? 8.5 : ((AGES.length - 1) * SPACING) / 2 + 1; // m: half the row and a margin
+const TARGET: Vec3 = DEPOT_PREVIEW ? [0, 2.4, 0] : [0, 0.85, 0];
 const UP: Vec3 = [0, 1, 0];
 const LIGHT: Vec3 = [0.45, 0.8, 0.35];
 const ACTION_NAMES: Record<Action, string> = { idle: "стоит", walk: "идёт", work: "работает", carry: "несёт", sleep: "спит", row: "гребёт", pull: "везёт" };
@@ -118,13 +121,27 @@ async function main(): Promise<void> {
     panel.replaceChildren(el("h1", "Пожарные · форма II эпохи"), el("p", "Реальные модели жителей. Слева направо: обычный житель, пожарный; обычная жительница, пожарная.", "hint"));
     Object.assign(panel.style, { width: "290px", top: "16px", left: "16px" });
   }
+  if (DEPOT_PREVIEW) {
+    panel.replaceChildren(el("h1", "Пожарное депо · игровая модель"),
+      el("p", "II эпоха. Каланча с колоколом, сарай с красными воротами, запас воды, пожарный инвентарь и три сотрудника.", "hint"),
+      el("p", "Просмотр игровых 3D-моделей без карты и её шейдеров.", "hint"));
+  }
   ui.append(panel);
-  reroll();
+  if (DEPOT_PREVIEW) {
+    const t = BUILDINGS.fireDepot;
+    const a = t.along / 2, b = t.deep / 2;
+    const m = buildTownModel([[-a, -b], [a, -b], [a, b], [-a, b]], t.height, t.id, { front: [0, -1], seed: 1 });
+    preview.setModel(m);
+    preview.setActors((m.workSpots ?? []).map(({ at, height }, i) => ({
+      rig: buildRig(villagerLook(i + 7, 26 + i * 4, i === 1 ? "f" : "m", true)),
+      origin: [at[0], height ?? 0, -at[1]],
+    })));
+  } else reroll();
 
   // Orbit around the row: drag to turn and tilt, wheel to zoom. Figures face +z, the camera starts in front of them.
-  let yaw = 0;
-  let pitch = 0.18;
-  let zoom = FIRE_PREVIEW ? 1.5 : 1;
+  let yaw = DEPOT_PREVIEW ? .48 : 0;
+  let pitch = DEPOT_PREVIEW ? .48 : 0.18;
+  let zoom = DEPOT_PREVIEW ? 1.42 : FIRE_PREVIEW ? 1.5 : 1;
   let drag: { x: number; y: number } | null = null;
   canvas.addEventListener("pointerdown", (e) => {
     drag = { x: e.clientX, y: e.clientY };

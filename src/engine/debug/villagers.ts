@@ -1,5 +1,5 @@
 import { writeVillager, poseOf, type Action, type Rig, type Vec3 } from "../../map/villagerModel";
-import { rgb } from "../../map/modelGeometry";
+import { rgb, type Model } from "../../map/modelGeometry";
 import { createShader } from "../gpu/wgsl";
 import villagersWgsl from "./villagers.wgsl?raw";
 
@@ -35,6 +35,8 @@ export class VillagerPreview {
   private readonly ground: GPUBuffer;
   private readonly uni = new Float32Array(20);
   private figures: GPUBuffer | null = null;
+  private staticMesh?: GPUBuffer;
+  private staticCount = 0;
   private cpu = new Float32Array(0);
   private vertices = 0;
   private actors: Actor[] = [];
@@ -71,6 +73,21 @@ export class VillagerPreview {
       size: Math.max(1, this.vertices) * FLOATS * 4,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
     });
+  }
+
+  // Draw the real indexed building geometry on the preview patch (no globe, terrain or facade shader).
+  setModel(model: Model): void {
+    this.staticMesh?.destroy();
+    const data = new Float32Array(model.indices.length * FLOATS);
+    for (let k = 0; k < model.indices.length; k++) {
+      const i = model.indices[k] * 3;
+      const p = model.positions, n = model.normals, c = model.colors;
+      // East/north/up in town meshes becomes x/up/-north in the resident preview.
+      data.set([p[i], p[i + 2], -p[i + 1], n[i], n[i + 2], -n[i + 1], c[i], c[i + 1], c[i + 2]], k * FLOATS);
+    }
+    this.staticCount = model.indices.length;
+    this.staticMesh = this.device.createBuffer({ label: "preview.building", size: data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    this.device.queue.writeBuffer(this.staticMesh, 0, data);
   }
 
   resize(width: number, height: number): void {
@@ -110,6 +127,10 @@ export class VillagerPreview {
     pass.setBindGroup(0, this.bindGroup);
     pass.setVertexBuffer(0, this.ground);
     pass.draw(6);
+    if (this.staticMesh) {
+      pass.setVertexBuffer(0, this.staticMesh);
+      pass.draw(this.staticCount);
+    }
     if (this.figures && this.vertices) {
       pass.setVertexBuffer(0, this.figures);
       pass.draw(this.vertices);
