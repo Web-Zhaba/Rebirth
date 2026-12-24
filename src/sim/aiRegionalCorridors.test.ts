@@ -2,7 +2,7 @@
 import {describe,expect,it,vi} from "vitest";
 import {makeFrame} from "../world/frame";
 import type {MapRoad, Point} from "../world/regionalTiles";
-import {buildRegionLinks} from "./regionNetwork";
+import {buildRegionLinks,chooseMappedAlternatives,surveyMappedCandidates} from "./regionNetwork";
 import {fillRegionalGaps} from "./regionTerrainLinks";
 import type {Neighbor,RegionalLink} from "./region";
 import type {Crossing,Sample} from "./terrainRoad";
@@ -19,6 +19,56 @@ const run=(link:RegionalLink)=>link.sections.flatMap(s=>s.points.map(p=>f.toLoca
 const length=(pts:Point[])=>pts.reduce((d,p,i)=>i?d+Math.hypot(p[0]-pts[i-1][0],p[1]-pts[i-1][1]):d,0);
 
 describe("AI intersettlement roads prefer complete mapped corridors",()=>{
+ it("requests real z14 corridors even if complete z12 has no roads",async()=>{
+  const ns=[n("a",[8000,0]),n("b",[16000,0])],ways=[way([8000,0],[16000,0])];
+  const refine=vi.fn(async()=>ways);
+  const known=await surveyMappedCandidates(origin,ns,{ways:[],dry,complete:true,refineRoads:refine});
+  expect(refine).toHaveBeenCalledOnce();expect(known.mapped).toHaveLength(1);
+  expect(known.mapped[0]).not.toHaveProperty("pendingGround");
+  expect(known.budgetMs).toBeLessThanOrEqual(6000);
+  refine.mockClear();
+  expect((await surveyMappedCandidates(origin,ns,{ways:[],dry,complete:false,refineRoads:refine})).mapped).toEqual([]);
+  expect(refine).not.toHaveBeenCalled();
+ });
+ it("targets a single isolated place and combines zoom levels only at the identical real entrance",async()=>{
+  const ns=[n("a",[8000,0]),n("b",[16000,0]),n("c",[23000,0])];
+  const coarse=[way([8000,0],[16000,0])],fine=[way([16000,0],[23000,0])];
+  const refine=vi.fn(async(pairs:readonly [Point,Point][])=>{
+    expect(pairs.some(([a,b])=>Math.abs(a[0]-16000)<.01&&Math.abs(b[0]-23000)<.01)).toBe(true);
+    return fine;
+  });
+  const result=await surveyMappedCandidates(origin,ns,{ways:coarse,dry,complete:true,refineRoads:refine});
+  expect(refine).toHaveBeenCalledOnce();expect(result.mapped).toHaveLength(2);
+  const certified=await fillRegionalGaps(origin,ns,result.mapped,map,flat,()=>false,false);
+  expect(neighborReach({neighbors:ns,origin:[origin.lng,origin.lat],links:certified})("a").has("c")).toBe(true);
+  const conflicting=buildRegionLinks(origin,ns,[way([16000,100],[23000,0])],dry);
+  const initial=buildRegionLinks(origin,ns,coarse,dry);
+  expect(chooseMappedAlternatives(origin,initial,conflicting)).toEqual(initial);
+ });
+ it("also searches between independent coarse components, not just unconnected places",async()=>{
+  const ns=[n("a",[8000,0]),n("b",[16000,0]),n("c",[23000,0]),n("d",[30000,0])];
+  const coarse=[way([8000,0],[16000,0]),way([23000,0],[30000,0])];
+  const refine=vi.fn(async(pairs:readonly [Point,Point][])=>{
+    expect(pairs.some(([a,b])=>Math.abs(a[0]-16000)<.01&&Math.abs(b[0]-23000)<.01)).toBe(true);
+    return [way([16000,0],[23000,0])];
+  });
+  const result=await surveyMappedCandidates(origin,ns,{ways:coarse,dry,complete:true,refineRoads:refine});
+  expect(result.mapped).toHaveLength(3);
+  const links=await fillRegionalGaps(origin,ns,result.mapped,map,flat,()=>false,false);
+  expect(neighborReach({neighbors:ns,origin:[origin.lng,origin.lat],links})("a").size).toBe(4);
+ });
+ it("may replace a smaller uncommitted coarse component with a richer whole detailed one",()=>{
+  const ns=[n("a",[8000,0]),n("b",[16000,0]),n("c",[23000,0]),n("d",[30000,0])];
+  const coarse=buildRegionLinks(origin,ns,[way([8000,0],[16000,100])],dry);
+  const fine=buildRegionLinks(origin,ns,[way([16000,0],[23000,0]),way([23000,0],[30000,0])],dry);
+  const chosen=chooseMappedAlternatives(origin,coarse,fine);
+  expect(chosen.map(l=>[l.from,l.to].sort().join("")).sort()).toEqual(["bc","cd"]);
+  expect(chosen.every(l=>l.from!=="a"&&l.to!=="a")).toBe(true);
+  // A larger component with a not-yet-surveyed entrance cannot displace a safe candidate.
+  const unproven=buildRegionLinks(origin,ns,[way([16000,-100],[23000,0]),way([23000,0],[30000,0])],dry);
+  const kept=chooseMappedAlternatives(origin,coarse,unproven);
+  expect(kept).toContain(coarse[0]);expect(kept.some(l=>[l.from,l.to].sort().join("")==="bc")).toBe(false);
+ });
  it("takes the genuine longer real-world bends instead of a shorter generated corridor",async()=>{
   const ns=[n("a",[8000,0]),n("b",[16000,0])];
   const ways=[way([8000,0],[9000,1200]),way([9000,1200],[13000,1800]),way([13000,1800],[16000,0])];

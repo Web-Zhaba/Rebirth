@@ -5,7 +5,9 @@ import {worldRegion} from "./worldSampler";
 import {neighborReach} from "./tradeRoutes";
 import type {SaveV4} from "./types";
 
-const spy=vi.hoisted(()=>({surveys:0,fine:0}));
+// This fixture intentionally installs a different map/terrain from regionRecovery.test.ts.
+// The suite reuses workers; do not inherit that test's already-instantiated worldSampler.
+const spy=vi.hoisted(()=>{vi.resetModules();return {surveys:0,fine:0};});
 vi.mock("../world/regionalTiles",async orig=>({...await orig<typeof import("../world/regionalTiles")>(),
  knownSettlementLand:async()=>true,
  surveyMapRegion:async()=>{

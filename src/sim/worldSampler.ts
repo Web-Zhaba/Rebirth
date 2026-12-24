@@ -10,7 +10,7 @@ import { BUILDINGS } from "./buildings";
 import { buildNeighborLocal, neighborSite } from "./neighborLocal";
 import { makeRegion, type RegionSurvey } from "./region";
 import { fillRegionalGaps } from "./regionTerrainLinks";
-import { buildRegionLinks, selectPlaces } from "./regionNetwork";
+import { selectPlaces, surveyMappedCandidates } from "./regionNetwork";
 import { knownSettlementLand, surveyMapRegion } from "../world/regionalTiles";
 import { makeFrame } from "../world/frame";
 import type { ElevationSampler, TerrainSampler, WoodlandSampler } from "./handler";
@@ -56,26 +56,11 @@ export const worldRegion: RegionSurvey = async (origin, existing, gameMinutes=0,
   }
   if (!neighbors.length && !map.complete) throw new Error("Regional tiles unavailable");
   const frame = makeFrame(origin.lat, origin.lng);
-  const mapped = buildRegionLinks(origin,neighbors,map.ways,map.dry);
-  const surveyStarted=Date.now();
-  // Coarse tiles sometimes omit local roads. Try bounded high-zoom corridors only for settlements
-  // not in any coarse mapped component; independent source graphs cannot be joined at a town gate.
-  const coarseIds=new Set(mapped.flatMap(l=>[l.from,l.to]));
-  const coarseNeighbors=neighbors.filter(n=>coarseIds.has(n.id)),isolated=neighbors.filter(n=>!coarseIds.has(n.id));
-  const sites=isolated.map(n=>frame.toLocal(n.lng,n.lat));
-  const pairs=sites.flatMap((a,i)=>sites.slice(i+1).map(b=>({pair:[a,b] as [typeof a,typeof b],d:Math.hypot(a[0]-b[0],a[1]-b[1])})))
-    .filter(p=>p.d<=24000).sort((a,b)=>a.d-b.d).slice(0,6).map(p=>p.pair);
-  const detailedWays=map.complete&&map.ways.length&&pairs.length&&map.refineRoads?
-    await map.refineRoads(pairs).catch(()=>[]):[];
-  const detailed=detailedWays.length&&detailedWays.length<=120000&&Date.now()-surveyStarted<4500?buildRegionLinks(origin,isolated,detailedWays,map.dry):[];
+  const {mapped,retry,budgetMs}=await surveyMappedCandidates(origin,neighbors,map);
   // A loaded game keeps its road geometry; this is generation, not a save migration.
-  const freshLinks = await fillRegionalGaps(origin,neighbors,detailed.length?[...mapped,...detailed]:mapped,map,p=>terrainAt(...frame.toLngLat(...p),roadDem),
+  const freshLinks=await fillRegionalGaps(origin,neighbors,mapped,map,p=>terrainAt(...frame.toLngLat(...p),roadDem),
     (a,b,kind)=>!!home&&blockedPlayerCorridor(mask??=playerLandMask(home),a,b,kind),
-    existing?.networkVersion!==2,
-    allow=>{
-      const dry=(a:[number,number],b:[number,number])=>allow(a,b)&&map.dry(a,b);
-      return [...buildRegionLinks(origin,coarseNeighbors,map.ways,dry),...(detailed.length?buildRegionLinks(origin,isolated,detailedWays,dry):[])];
-    },existing?.links,6000-(Date.now()-surveyStarted));
+    existing?.networkVersion!==2,retry,existing?.links,budgetMs);
   // A partial map is not evidence that an established road disappeared.
   replace = map.complete && (freshLinks.length > 0 || !existing?.links?.length);
   links = replace || freshLinks.length ? freshLinks : existing?.links;

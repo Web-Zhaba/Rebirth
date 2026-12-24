@@ -235,3 +235,87 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
   }
   return out;
 }
+
+// Candidate entrance is the actual OSM point, not the settlement label reached by its new spur.
+export const sameMappedEntrance=(a:Point,b:Point)=>between(a,b)<1e-5;
+export function mappedEntrance(frame:ReturnType<typeof makeFrame>,l:MappedCandidate,from:boolean):Point{
+  const gate=frame.toLocal(...(from?l.sections[0].points[0]:l.sections.at(-1)!.points.at(-1)!));
+  for(const [a,b] of l.pendingGround??[]){
+    if(sameMappedEntrance(a,gate))return b;
+    if(sameMappedEntrance(b,gate))return a;
+  }
+  return gate;
+}
+
+function routeComponents(links:readonly MappedCandidate[]){
+  const groups:{ids:Set<string>;links:MappedCandidate[]}[]=[];
+  for(const l of links){
+    const same=groups.filter(g=>g.ids.has(l.from)||g.ids.has(l.to));
+    const ids=new Set([l.from,l.to]),joined=[l];
+    for(const g of same){
+      for(const id of g.ids)ids.add(id);
+      joined.push(...g.links);
+      groups.splice(groups.indexOf(g),1);
+    }
+    groups.push({ids,links:joined});
+  }
+  return groups;
+}
+
+// Independent zoom levels may only share a terminal when the actual mapped entrance
+// is identical. If they disagree, select a whole richer component rather than making the
+// label (and its two new spurs) a fictional junction.
+export function chooseMappedAlternatives(origin:RegionOrigin,coarse:MappedCandidate[],fine:MappedCandidate[]):MappedCandidate[]{
+  const frame=makeFrame(origin.lat,origin.lng),out=[...coarse];
+  const accesses=(links:readonly MappedCandidate[])=>{
+    const a=new Map<string,Point>();
+    for(const l of links){a.set(l.from,mappedEntrance(frame,l,true));a.set(l.to,mappedEntrance(frame,l,false));}
+    return a;
+  };
+  for(const detail of routeComponents(fine)){
+    const knownAccess=accesses(out),detailAccess=accesses(detail.links);
+    const conflict=new Set([...detail.ids].filter(id=>{
+      const a=knownAccess.get(id),b=detailAccess.get(id);
+      return !!a&&!!b&&!sameMappedEntrance(a,b);
+    }));
+    let add=detail.links;
+    if(conflict.size){
+      const replace=routeComponents(out).filter(g=>[...g.ids].some(id=>conflict.has(id)));
+      const size=replace.reduce((n,g)=>n+g.ids.size,0);
+      if(detail.ids.size>size && detail.links.every(l=>!l.pendingGround)){
+        const remove=new Set(replace.flatMap(g=>g.links));
+        for(let i=out.length-1;i>=0;i--)if(remove.has(out[i]))out.splice(i,1);
+      }else add=add.filter(l=>!conflict.has(l.from)&&!conflict.has(l.to));
+    }
+    // No duplicate connections and no unnecessary cycles in the candidate forest.
+    for(const l of add)if(!routeComponents(out).some(g=>g.ids.has(l.from)&&g.ids.has(l.to)))out.push(l);
+  }
+  return out;
+}
+
+type RoadSurvey={
+  ways:MapRoad[];dry:(a:Point,b:Point)=>boolean;complete:boolean;
+  refineRoads?:(pairs:readonly [Point,Point][])=>Promise<MapRoad[]>;
+};
+
+// Target different coarse components even if z12 returned zero transport features or
+// all settlements have an existing road in disconnected groups. The high-zoom corridor method itself caps tiles and fetching.
+export async function surveyMappedCandidates(origin:RegionOrigin,neighbors:readonly Neighbor[],map:RoadSurvey){
+  const frame=makeFrame(origin.lat,origin.lng),coarse=buildRegionLinks(origin,neighbors,map.ways,map.dry);
+  const started=Date.now(),component=new Map<string,number>();
+  routeComponents(coarse).forEach((g,i)=>{for(const id of g.ids)component.set(id,i);});
+  const sites=neighbors.map(n=>({id:n.id,at:frame.toLocal(n.lng,n.lat)}));
+  const pairs=sites.flatMap((a,i)=>sites.slice(i+1).flatMap(b=>{
+    if(component.has(a.id)&&component.get(a.id)===component.get(b.id))return [];
+    return [{pair:[a.at,b.at] as [Point,Point],d:between(a.at,b.at)}];
+  })).filter(p=>p.d<=24000).sort((a,b)=>a.d-b.d).slice(0,6).map(p=>p.pair);
+  const ways=map.complete&&pairs.length&&map.refineRoads?await map.refineRoads(pairs).catch(()=>[]):[];
+  const detailed=ways.length&&ways.length<=120000&&Date.now()-started<4500?buildRegionLinks(origin,neighbors,ways,map.dry):[];
+  const mapped=detailed.length?chooseMappedAlternatives(origin,coarse,detailed):coarse;
+  const retry=(allow:(a:Point,b:Point)=>boolean)=>{
+    const dry=(a:Point,b:Point)=>allow(a,b)&&map.dry(a,b);
+    const first=buildRegionLinks(origin,neighbors,map.ways,dry);
+    return detailed.length?chooseMappedAlternatives(origin,first,buildRegionLinks(origin,neighbors,ways,dry)):first;
+  };
+  return {mapped,retry,budgetMs:6000-(Date.now()-started)};
+}

@@ -1,7 +1,7 @@
 import { makeFrame } from "../world/frame";
 import type { Point } from "../world/regionalTiles";
 import type { Neighbor, RegionalLink, RegionOrigin } from "./region";
-import { regionalLevel, type MappedCandidate } from "./regionNetwork";
+import { mappedEntrance, sameMappedEntrance, regionalLevel, type MappedCandidate } from "./regionNetwork";
 import { buildableApproach, MAX_ROUTE_M, planTerrainRoad, type Crossing, type Sample } from "./terrainRoad";
 
 type HydroSurvey={
@@ -60,20 +60,13 @@ async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], p
     try { strict=await map.refineCrossing([...checked.values()]); } catch { return plain; }
   } else strict=()=>({kind:"blocked"});
   const out:RegionalLink[]=[],proof=new Map<string,boolean>(),gateAccess=new Map<string,Point>();
-  const frame=makeFrame(origin.lat,origin.lng),near=(a:Point,b:Point)=>Math.hypot(a[0]-b[0],a[1]-b[1])<1e-5;
+  const frame=makeFrame(origin.lat,origin.lng);
   // A retry must not turn a successfully surveyed gate into a new junction between unrelated
   // mapped components. The same actual OSM entrance is positive evidence of continuity.
-  const entrance=(l:MappedCandidate,from:boolean):Point=>{
-    const gate=frame.toLocal(...(from?l.sections[0].points[0]:l.sections.at(-1)!.points.at(-1)!));
-    for(const [a,b] of l.pendingGround??[]){
-      if(near(a,gate))return b;
-      if(near(b,gate))return a;
-    }
-    return gate;
-  };
+  const entrance=(l:MappedCandidate,from:boolean)=>mappedEntrance(frame,l,from);
   const sameAccess=(l:MappedCandidate)=>{
     const a=gateAccess.get(l.from),b=gateAccess.get(l.to);
-    return (!a||near(a,entrance(l,true)))&&(!b||near(b,entrance(l,false)));
+    return (!a||sameMappedEntrance(a,entrance(l,true)))&&(!b||sameMappedEntrance(b,entrance(l,false)));
   };
   const accept=(candidate:MappedCandidate,link:RegionalLink)=>{
     gateAccess.set(link.from,entrance(candidate,true));gateAccess.set(link.to,entrance(candidate,false));out.push(link);
