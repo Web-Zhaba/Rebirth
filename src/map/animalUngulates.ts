@@ -61,7 +61,7 @@ function antlers(p: AnimalSculpt, kind: Kind, root: P3, s: number) {
   }
 }
 
-export function ungulate(p: AnimalSculpt, species: Kind, gait: number): void {
+export function ungulate(p: AnimalSculpt, species: Kind, gait: number, airborne: number): void {
   const [l,w,h,leg,poll,mu]=SHAPE[species];
   const [coat,belly,trim] = PALETTE[species].map(rgb) as [RGB, RGB, RGB];
   const moose=species === "moose", caribou=species === "reindeer", goat=species === "ibex", gazelle=species === "gazelle";
@@ -111,12 +111,13 @@ export function ungulate(p: AnimalSculpt, species: Kind, gait: number): void {
     for (const end of [-1,1]) {
       const u=end*l*.34, v=s*w*.33, swing=gait*s*end*l*.12;
       const foot=u+swing, knee=u+(end<0?.075:-.022)*l+swing*.44;
+      const lift=Math.max(0,airborne*s*end)*leg*.23;
       const hoofW=w*(moose?.135:caribou?.145:goat?.12:.115);
       // Tapered muscles, articulated hocks, thin shin, and broad cloven-hoof profile.
-      p.leg([[foot+w*.025,v,0,hoofW*1.12,hoofW],[foot,v,leg*.085,hoofW*.76,hoofW*.8]],HOOF,5);
-      p.leg([[foot,v,leg*.075,hoofW*.67,hoofW*.66],
-        [foot-(end<0?.045:.017)*l,v,leg*.26,hoofW*.63,hoofW*.68],
-        [knee,v,leg*.55,hoofW*.9,hoofW*.83],
+      p.leg([[foot+w*.025,v,lift,hoofW*1.12,hoofW],[foot,v,leg*.085+lift,hoofW*.76,hoofW*.8]],HOOF,5);
+      p.leg([[foot,v,leg*.075+lift,hoofW*.67,hoofW*.66],
+        [foot-(end<0?.045:.017)*l,v,leg*.26+lift*.75,hoofW*.63,hoofW*.68],
+        [knee,v,leg*.55+lift*.36,hoofW*.9,hoofW*.83],
         [u-(end<0?.02:.01)*l,v,leg*.85,w*.13,w*.12],
         [u,v,leg+depth*.26,w*(end<0?.30:.22),w*.19]],moose?trim:coat,6);
     }

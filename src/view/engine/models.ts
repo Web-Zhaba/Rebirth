@@ -1,6 +1,6 @@
 import { computed, effect, signal, type ReadonlySignal } from "@preact/signals";
 import { calendar } from "../../sim/clock";
-import { frame, gameNow, speed, state } from "../../simClient";
+import { frame, gameMinPerSec, gameNow, state } from "../../simClient";
 import type { Frame } from "../../world/frame";
 import type { Engine } from "../../engine/engine";
 import { enuAt, geodeticToEcef } from "../../engine/geo/ellipsoid";
@@ -25,7 +25,7 @@ import { mppAtZoom } from "../view";
 import { seatedWorkSpots } from "../workSpots";
 import { GroundSeat } from "./groundSeat";
 import { townLight } from "./townLight";
-import { WildlifeMotion } from "./wildlifeMotion";
+import { WildlifeAttackMotion, WildlifeMotion } from "./wildlifeMotion";
 
 // The town's buildings and built roads on the engine (scene/townMesh.ts), from the same items and model builders as the
 // old three.js layer (map/modelItems.ts): each item's model is seated on the engine's ground, projected once into the
@@ -283,110 +283,154 @@ function merge(list: readonly Pack[]): TownMeshData {
 }
 
 // Wildlife uses a separate mesh so simulation updates never invalidate town geometry.
-// Bake four lightweight gait poses per species; the live path only transforms cached vertices.
+// Bake a neutral pose plus four stride extremes. Render the in-between positions
+// and normals into one reusable vertex buffer; the indices stay fixed while
+// the same animals are visible. Rebuild GPU buffers only when topology changes.
+const STRIDE: Record<WildAnimal["kind"],number> = {
+  bear:.70, wolf:.61, fox:.40, arcticFox:.34, lion:.58, jaguar:.50, snowLeopard:.46,
+  deer:.61, moose:.90, reindeer:.72, ibex:.54, gazelle:.49,
+  hare:.24, tapir:.42, capybara:.24, crocodile:.42,
+};
 function attachWildlife(engine: Engine, town: TownMesh): void {
   const mesh = new TownMesh(engine.device, engine.target, engine.frameU.layout);
   engine.drawables.push({ update: (view, e) => mesh.update(view, e), draw: pass => mesh.draw(pass) });
   const baked = new Map<string, Pack>();
   let tf: Frame | null = null;
-  let next = 0;
   let previous = "";
+  let topology = "";
+  let previousParts: string[] = [];
   let gallery: readonly WildAnimal[] | undefined;
+  let data: TownMeshData = {vertices:new Float32Array(0),indices:new Uint32Array(0)};
   if (import.meta.env.DEV) Object.assign(window, {
-    wildlifeGallery: (animals?: readonly WildAnimal[]) => { gallery = animals; previous = ""; next = 0; },
+    wildlifeGallery: (animals?: readonly WildAnimal[]) => { gallery = animals; previous = ""; },
   });
-  const empty = { vertices: new Float32Array(0), indices: new Uint32Array(0) };
-  const phases = [0, .8, 0, -.8] as const;
+  const poses = [[0,0],[0,1],[1,0],[0,-1],[-1,0]] as const;
+  const pack = (kind: WildAnimal["kind"], phase: number): Pack => {
+    const key=kind+"/"+phase;
+    let p=baked.get(key);
+    if(p) return p;
+    const [step,swing]=poses[phase];
+    const m=buildAnimalModel(kind,0,0,0,90,step,swing);
+    const v=new Float32Array(m.positions.length/3*TOWN_VERTEX_FLOATS);
+    for(let i=0;i<m.positions.length/3;i++){
+      const j=i*TOWN_VERTEX_FLOATS;
+      for(let q=0;q<3;q++){
+        v[j+q]=m.positions[i*3+q]; v[j+q+3]=m.normals[i*3+q]; v[j+q+6]=m.colors[i*3+q];
+      }
+      v[j+13]=m.positions[i*3+2];
+    }
+    p={v,i:Uint32Array.from(m.indices),smoke:[]};
+    baked.set(key,p);
+    return p;
+  };
   const quad = [-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1];
   const feet = new Float32Array(16 * 6 * FOOT_VERTEX_FLOATS);
   const motion = new WildlifeMotion();
-  engine.onBeforeFrame(() => {
-    mesh.look = town.look;
-    const now = performance.now();
-    if (now < next) return;
-    next = now + 90;
-    const f = frame.peek();
-    const camera = engine.state;
-    const snapshot = state.peek();
-    const live = snapshot?.wildlife;
-    const remains = Object.values(snapshot?.wildlifeLoot ?? {});
-    const corpses: WildAnimal[] = remains.map(a => ({ id: a.id, kind: a.kind, x: a.x, y: a.y, homeX: a.x, homeY: a.y, heading: a.heading, state: "idle" }));
-    const animals = gallery ?? (corpses.length ? [...live ?? [], ...corpses] : live);
-    motion.update(gallery ? undefined : animals, snapshot?.gameMinutes, gameNow());
-    const close = engine.metersPerPixel() < 1.15;
-    if (!f || !camera || !close || !animals?.length) {
-      if (previous) { previous = ""; mesh.setBuildings(empty); mesh.setFootShadows(feet, 0); }
+  const attacks = new WildlifeAttackMotion();
+  let next = 0;
+  let motionFrame: Frame | null = null;
+  engine.onBeforeFrame(now => {
+    mesh.look=town.look;
+    const f=frame.peek();
+    const camera=engine.state;
+    const snapshot=state.peek();
+    const live=snapshot?.wildlife;
+    const clock=gameNow(),rate=gameMinPerSec();
+    if(f!==motionFrame){ motion.update(undefined,undefined,0); attacks.update(undefined,undefined,0,0); motionFrame=f; }
+    // Observe every snapshot even when the camera is zoomed out. A returning
+    // animal must not animate from an old location or from another settlement.
+    motion.update(gallery ? undefined : live,snapshot?.gameMinutes,clock,{gameMinPerSec:rate,stride:p=>STRIDE[p.kind as WildAnimal["kind"]]??.5});
+    attacks.update(gallery?undefined:snapshot?.combatAnimals,gallery?undefined:snapshot?.gameMinutes,clock,rate,id=>motion.hasTravel(id));
+    const mpp=engine.metersPerPixel();
+    const close=mpp<1.15;
+    const remains=Object.values(snapshot?.wildlifeLoot ?? {});
+    const corpses: WildAnimal[]=remains.map(a=>({id:a.id,kind:a.kind,x:a.x,y:a.y,homeX:a.x,homeY:a.y,heading:a.heading,state:"idle"}));
+    const animals=gallery ?? (corpses.length ? [...live ?? [], ...corpses] : live);
+    if(!f || !camera || !close || !animals?.length){
+      if(topology) {
+        topology=previous=""; previousParts=[];
+        data={vertices:new Float32Array(0),indices:new Uint32Array(0)};
+        mesh.setBuildings(data); mesh.setFootShadows(feet,0);
+      }
       return;
     }
-    const [lon, lat] = f.toLngLat(0, 0);
-    if (f !== tf) { mesh.setOrigin(lat, lon); tf = f; previous = ""; }
-    const [cx, cy] = f.toLocal(camera.lng, camera.lat);
-    const radius = gallery ? 48 : 145;
-    const selected = animals.map(a => ({ a, d: (a.x-cx)**2+(a.y-cy)**2 })).filter(a => a.d < radius*radius)
-      .sort((a,b) => a.d-b.d).slice(0,16);
-    const stride = Math.floor(now / 125);
-    const keyParts: string[] = [];
-    const visible: { a: WildAnimal; g: number; phase: number; fallen: boolean; lunge: number }[] = [];
-    for (const { a: current } of selected) {
-      const a = gallery ? current : motion.at(current);
-      const [lng, lat] = f.toLngLat(a.x,a.y);
-      const g = engine.groundAt(lat,lng);
-      if (g === null) continue;
-      const phase = a.state === "idle" || gallery || speed.peek() === 0 ? 0 : (stride + a.id) % 4;
-      const fallen = !gallery && snapshot?.wildlifeLoot?.[a.id] !== undefined;
-      const attack = !gallery && snapshot?.combatAnimals?.[a.id]?.phase === "attack";
-      const lunge = attack && speed.peek() > 0 ? Math.max(0, Math.sin(now / 120)) * .36 : 0;
-      visible.push({a,g,phase,fallen,lunge});
-      keyParts.push([a.id,a.kind,a.x,a.y,a.heading,g,phase,fallen,lunge].join(":"));
+    const [lon,lat]=f.toLngLat(0,0);
+    if(f!==tf){ mesh.setOrigin(lat,lon); tf=f; previous=""; previousParts=[]; }
+    // Full display rate for nearby, readable models. Tiny distant models get
+    // 30 Hz interpolation, avoiding unnecessary uploads at high camera zoom.
+    if(mpp>.15 && now<next) return;
+    next=now+1000/30;
+    const [cx,cy]=f.toLocal(camera.lng,camera.lat);
+    const radius=gallery?48:145;
+    const selected=animals.map(current=>{
+      const fallen=!gallery&&snapshot?.wildlifeLoot?.[current.id]!==undefined;
+      const a=gallery||fallen?current:motion.at(current);
+      return {current,a,fallen,d:(a.x-cx)**2+(a.y-cy)**2};
+    }).filter(a=>a.d<radius*radius).sort((a,b)=>a.d-b.d).slice(0,16).sort((a,b)=>a.a.id-b.a.id);
+    const keyParts:string[]=[];
+    const visible:{a:WildAnimal;g:number;phase:number;strength:number;fallen:boolean;lunge:number}[]=[];
+    for(const {a,current,fallen} of selected){
+      const [lng,lat]=f.toLngLat(a.x,a.y);
+      const g=engine.groundAt(lat,lng);
+      if(g===null) continue;
+      const attack=!gallery&&snapshot?.combatAnimals?.[a.id]?.phase==="attack";
+      const gait=gallery||fallen||attack&&!motion.moving(current)?{phase:0,strength:0}:motion.gait(current,STRIDE[a.kind]);
+      const lunge=!gallery&&!fallen?attacks.lunge(a.id,clock):0;
+      visible.push({a,g,...gait,fallen,lunge});
+      keyParts.push([a.id,a.kind,a.x,a.y,a.heading,g,gait.phase,gait.strength,fallen,lunge].join(":"));
     }
-    const key = keyParts.join("|");
-    if (key === previous) return;
-    previous = key;
-    const packs: Pack[] = [];
-    let nFeet = 0;
-    for (const {a,g,phase,fallen,lunge} of visible) {
-      const k = a.kind + "/" + phase;
-      let p = baked.get(k);
-      if (!p) {
-        const m = buildAnimalModel(a.kind,0,0,0,90,phases[phase]);
-        const v = new Float32Array(m.positions.length / 3 * TOWN_VERTEX_FLOATS);
-        for (let i=0;i<m.positions.length/3;i++) {
-          const j = i*TOWN_VERTEX_FLOATS;
-          for (let q=0;q<3;q++) {
-            v[j+q]=m.positions[i*3+q]; v[j+q+3]=m.normals[i*3+q]; v[j+q+6]=m.colors[i*3+q];
-          }
-          v[j+13] = m.positions[i*3+2];
-        }
-        p = { v, i: Uint32Array.from(m.indices), smoke: [] };
-        baked.set(k,p);
+    const key=keyParts.join("|");
+    const layout=visible.map(({a})=>a.id+":"+a.kind).join("|");
+    if(key===previous && layout===topology) return;
+    previous=key;
+    const changed=layout!==topology;
+    if(changed){
+      topology=layout;
+      data=merge(visible.map(({a})=>pack(a.kind,0)));
+    }
+    let at=0,nFeet=0,dirtyStart=Infinity,dirtyEnd=0;
+    for(let n=0;n<visible.length;n++){
+      const {a,g,phase,strength,fallen,lunge}=visible[n];
+      const neutral=pack(a.kind,0).v;
+      if(!changed && keyParts[n]===previousParts[n]){
+        at+=neutral.length;nFeet+=6;continue;
       }
-      const v = new Float32Array(p.v);
-      const c = Math.cos(a.heading), s = Math.sin(a.heading);
-      let floor = 0;
-      if (fallen) for (let i = 0; i < v.length; i += TOWN_VERTEX_FLOATS) floor = Math.min(floor,v[i+1]);
-      for (let i=0;i<v.length;i+=TOWN_VERTEX_FLOATS) {
-        if (fallen) {
-          const y = v[i+1], ny = v[i+4];
-          v[i+1] = -v[i+2]; v[i+2] = y - floor + .03;
-          v[i+4] = -v[i+5]; v[i+5] = ny;
-        }
-        v[i] += lunge;
-        const x=v[i], y=v[i+1], nx=v[i+3], ny=v[i+4];
-        v[i]=a.x+c*x-s*y; v[i+1]=a.y+s*x+c*y; v[i+2]+=g;
-        v[i+3]=c*nx-s*ny; v[i+4]=s*nx+c*ny;
+      dirtyStart=Math.min(dirtyStart,at);dirtyEnd=at+neutral.length;
+      const k=Math.floor(phase);
+      let p=strength?pack(a.kind,1+k).v:neutral;
+      let q=strength?pack(a.kind,1+(k+1)%4).v:neutral;
+      // Defensive fallback: all five authored poses have identical topology.
+      // Should a future species change that contract, it still renders safely.
+      if(p.length!==neutral.length || q.length!==neutral.length) p=q=neutral;
+      const t=phase-k,c=Math.cos(a.heading),s=Math.sin(a.heading);
+      const wN=1-strength,wP=strength*(1-t),wQ=strength*t;
+      const blend=(k:number)=>neutral[k]*wN+p[k]*wP+q[k]*wQ;
+      let floor=0;
+      if(fallen)for(let i=0;i<neutral.length;i+=TOWN_VERTEX_FLOATS)floor=Math.min(floor,neutral[i+1]);
+      const v=data.vertices;
+      for(let i=0;i<neutral.length;i+=TOWN_VERTEX_FLOATS){
+        const j=at+i;
+        const x=blend(i)+lunge;
+        let y=blend(i+1),z=blend(i+2),nx=blend(i+3),ny=blend(i+4),nz=blend(i+5);
+        if(fallen){ const oy=y,ony=ny;y=-z;z=oy-floor+.03;ny=-nz;nz=ony; }
+        v[j]=a.x+c*x-s*y;v[j+1]=a.y+s*x+c*y;v[j+2]=g+z;
+        const nl=Math.hypot(nx,ny,nz)||1;
+        v[j+3]=(c*nx-s*ny)/nl;v[j+4]=(s*nx+c*ny)/nl;v[j+5]=nz/nl;
+        v[j+13]=z;
       }
-      packs.push({ ...p, v });
-      const small = a.kind === "hare" || a.kind === "arcticFox";
-      const sx = small ? .37 : a.kind === "crocodile" ? 1.65 : .69;
-      const sy = small ? .22 : .39;
-      for (let j = 0; j < 6; j++) {
-        const u = quad[j*2], w = quad[j*2+1];
-        const x = a.x+c*u*sx-s*w*sy, y = a.y+s*u*sx+c*w*sy;
-        const [lng, lat] = f.toLngLat(x,y);
-        feet.set([x,y,(engine.groundAt(lat,lng) ?? g)+.045,u,w,.48],nFeet++*FOOT_VERTEX_FLOATS);
+      at+=neutral.length;
+      const small=a.kind==="hare"||a.kind==="arcticFox";
+      const sx=small?.37:a.kind==="crocodile"?1.65:.69,sy=small?.22:.39;
+      for(let j=0;j<6;j++){
+        const u=quad[j*2],w=quad[j*2+1];
+        const x=a.x+c*u*sx-s*w*sy,y=a.y+s*u*sx+c*w*sy;
+        const [lng,lat]=f.toLngLat(x,y);
+        feet.set([x,y,(engine.groundAt(lat,lng)??g)+.045,u,w,.48],nFeet++*FOOT_VERTEX_FLOATS);
       }
     }
-    mesh.setBuildings(merge(packs));
+    if(changed)mesh.setBuildings(data);
+    else if(dirtyEnd>dirtyStart)mesh.patchBuilding(dirtyStart*4,data.vertices.subarray(dirtyStart,dirtyEnd));
+    previousParts=keyParts;
     mesh.setFootShadows(feet,nFeet);
   });
 }

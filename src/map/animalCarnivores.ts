@@ -62,7 +62,7 @@ function coatMarks(p: AnimalSculpt, rows: Ring[], snow: boolean) {
   }
 }
 
-export function carnivore(p: AnimalSculpt, species: Kind, gait: number): void {
+export function carnivore(p: AnimalSculpt, species: Kind, gait: number, swing: number): void {
   const {length:L,height:H,breadth:W,coat:base,belly:pale,paws:feet,tail:T,bush:B}=anatomy[species];
   const coat=rgb(base), belly=rgb(pale), paw=rgb(feet);
   const cat=species==="lion"||species==="jaguar"||species==="snowLeopard";
@@ -129,13 +129,14 @@ export function carnivore(p: AnimalSculpt, species: Kind, gait: number): void {
     for(const end of [-1,1]) {
       const front=end===1;
       const stride=gait*sign*end*(cat?.10:.135);
+      const lift=Math.max(0,swing*sign*end)*.16;
       const hip=front?.34:-.38, ank=hip+stride-(front?.035:.055);
-      // Long front legs and a distinct flexed rear thigh/hock; feet remain planted through gait.
+      // Long front legs and a distinct flexed rear thigh/hock; the support pair stays planted while the other clears the ground.
       p.leg([
-        [u(ank+.045),sign*v(.35),z(.008),u(.066),v(cat?.15:.12)],
-        [u(ank+.021),sign*v(.35),z(.105),u(.058),v(cat?.137:.108)],
-        [u(ank),sign*v(.34),z(.23),u(.035),v(.073)],
-        [u(hip+stride*.45+(front?.006:-.13)),sign*v(.33),z(.40),u(front?.055:.073),v(front?.103:.125)],
+        [u(ank+.045),sign*v(.35),z(.008+lift),u(.066),v(cat?.15:.12)],
+        [u(ank+.021),sign*v(.35),z(.105+lift*.94),u(.058),v(cat?.137:.108)],
+        [u(ank),sign*v(.34),z(.23+lift*.72),u(.035),v(.073)],
+        [u(hip+stride*.45+(front?.006:-.13)),sign*v(.33),z(.40+lift*.34),u(front?.055:.073),v(front?.103:.125)],
         [u(hip+(front?0:.035)),sign*v(.33),z(.59),u(front?.088:.155),v(front?.14:.18)],
         [u(hip),sign*v(.28),z(.75),u(front?.13:.16),v(.16)],
       ],coat,6,[paw,paw,fox?paw:coat,coat,coat,coat]);

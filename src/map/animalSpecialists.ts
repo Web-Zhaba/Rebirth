@@ -4,7 +4,7 @@ import { rgb } from "./modelGeometry";
 const black = rgb("#30251e");
 const eye = rgb("#181512");
 
-export function specialist(p: AnimalSculpt, species: "hare" | "tapir" | "capybara" | "crocodile", gait: number): void {
+export function specialist(p: AnimalSculpt, species: "hare" | "tapir" | "capybara" | "crocodile", gait: number, swing: number): void {
   if (species === "hare") {
     const fur = rgb("#997958"), belly = rgb("#dfd1b3"), foot = rgb("#795a43");
     // A high, round rump with the chest narrowing toward a lifted head.
@@ -26,19 +26,20 @@ export function specialist(p: AnimalSculpt, species: "hare" | "tapir" | "capybar
     p.ball([-.309,0,.213],[.056,.060,.060],belly);
     p.ball([.325,0,.326],[.016,.025,.014],black);
     for(const s of [-1,1]) {
-      const stride = s*gait*.053;
+      // A hare bounds: both long hind feet recover together, opposite the forefeet.
+      const stride=gait*.061, hind=Math.max(0,-swing)*.066, fore=Math.max(0,swing)*.047;
       // Huge folded haunch, forward-facing elongated hind foot; finer forelimb.
       p.ball([-.165,s*.086,.158],[.114,.061,.116],fur);
       p.leg([
-        [-.13-stride,s*.097,.012,.100,.039],
-        [-.16-stride,s*.098,.055,.086,.036],
-        [-.22,s*.102,.110,.051,.041],
+        [-.13-stride,s*.097,.012+hind,.100,.039],
+        [-.16-stride,s*.098,.055+hind*.84,.086,.036],
+        [-.22,s*.102,.110+hind*.40,.051,.041],
         [-.13,s*.084,.20,.054,.047],
       ],foot,6);
       p.leg([
-        [.115+stride,s*.054,.008,.044,.024],
-        [.10+stride,s*.051,.048,.024,.022],
-        [.102,s*.054,.12,.028,.021],
+        [.115+stride,s*.054,.008+fore,.044,.024],
+        [.10+stride,s*.051,.048+fore*.80,.024,.022],
+        [.102,s*.054,.12+fore*.34,.028,.021],
         [.129,s*.052,.248,.041,.035],
       ],fur,6);
       // Long ears taper in both silhouette axes, with visible dark tip and inner fur.
@@ -94,18 +95,18 @@ export function specialist(p: AnimalSculpt, species: "hare" | "tapir" | "capybar
       ],rgb("#b1a99c"),7);
       p.ball([.496,s*.15,.981],[.021,.036,.044],fur);
       for(const end of [-1,1]) {
-        const u=end*.47, step=s*end*gait*.11, v=s*.195;
+        const u=end*.47, step=s*end*gait*.11, v=s*.195, lift=Math.max(0,swing*s*end)*.085;
         p.leg([
-          [u+step+.034,v,.009,.106,.066],
-          [u+step,v,.073,.085,.064],
-          [u+step*.65,v,.18,.072,.062],
-          [u-end*.055+step*.15,v,.31,.100,.084],
+          [u+step+.034,v,.009+lift,.106,.066],
+          [u+step,v,.073+lift,.085,.064],
+          [u+step*.65,v,.18+lift*.62,.072,.062],
+          [u-end*.055+step*.15,v,.31+lift*.22,.100,.084],
           [u,v,.56,.14,.115],
         ],fur,7);
         p.loft([
-          [u+step-.036,v,.034,.064,.03],
-          [u+step+.066,v,.037,.070,.035],
-          [u+step+.124,v,.028,.054,.024],
+          [u+step-.036,v,.034+lift,.064,.03],
+          [u+step+.066,v,.037+lift,.070,.035],
+          [u+step+.124,v,.028+lift,.054,.024],
         ],hoof,hoof,6);
       }
     }
@@ -140,15 +141,15 @@ export function specialist(p: AnimalSculpt, species: "hare" | "tapir" | "capybar
       ],toes,6);
       p.ball([.323,s*.138,.619],[.012,.025,.022],fur);
       for(const end of [-1,1]) {
-        const u=end*.29,v=s*.145,step=s*end*gait*.063;
+        const u=end*.29,v=s*.145,step=s*end*gait*.063,lift=Math.max(0,swing*s*end)*.047;
         p.leg([
-          [u+step+.036,v,.009,.072,.047],
-          [u+step+.017,v,.064,.064,.051],
-          [u+step*.45,v,.122,.057,.046],
+          [u+step+.036,v,.009+lift,.072,.047],
+          [u+step+.017,v,.064+lift*.91,.064,.051],
+          [u+step*.45,v,.122+lift*.50,.057,.046],
           [u,v,.22,.076,.062],
           [u-end*.018,v,.382,.122,.087],
         ],fur,6);
-        p.ball([u+step+.067,v,.034],[.057,.05,.028],toes);
+        p.ball([u+step+.067,v,.034+lift],[.057,.05,.028],toes);
       }
     }
     return;
@@ -194,13 +195,13 @@ export function specialist(p: AnimalSculpt, species: "hare" | "tapir" | "capybar
       p.tri([u-.018,v,.161],[u+.023,v,.161],[u+.007,v*1.03,.131],teeth);
     }
     for(const end of [-1,1]) {
-      const u=end*.42, step=s*end*gait*.11;
+      const u=end*.42, step=s*end*gait*.11,lift=Math.max(0,swing*s*end)*.044;
       // The limbs extend laterally from the belly instead of hanging under it.
-      p.tube([[u,s*.182,.17],[u-end*.105,s*.365,.13],[u+step,s*.44,.054]],[.082,.056,.037],scales,6);
-      p.ball([u+step+.052,s*.458,.034],[.085,.057,.027],armor);
+      p.tube([[u,s*.182,.17],[u-end*.105,s*.365,.13+lift*.41],[u+step,s*.44,.054+lift]],[.082,.056,.037],scales,6);
+      p.ball([u+step+.052,s*.458,.034+lift],[.085,.057,.027],armor);
       for(let toe=0;toe<3;toe++){
         const v=s*(.426+toe*.031);
-        p.tube([[u+step+.076,v,.032],[u+step+.15,v+s*.005,.017]],[.015,.009],scales,4);
+        p.tube([[u+step+.076,v,.032+lift],[u+step+.15,v+s*.005,.017+lift]],[.015,.009],scales,4);
       }
     }
     // Two rows of dorsal scutes follow the taper from shoulder into tail.
@@ -214,4 +215,3 @@ export function specialist(p: AnimalSculpt, species: "hare" | "tapir" | "capybar
     }
   }
 }
-

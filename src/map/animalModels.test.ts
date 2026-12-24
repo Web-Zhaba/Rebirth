@@ -5,8 +5,8 @@ import { buildAnimalModel } from "./animalModels";
 const kinds = Object.keys(ANIMALS) as AnimalKind[];
 it.each(kinds)("%s fits the wildlife batch and stays grounded over a stride", kind => {
   const standing = buildAnimalModel(kind);
-  for (const gait of [-.8,0,.8]) {
-    const m = gait ? buildAnimalModel(kind,0,0,0,90,gait) : standing;
+  for (const [gait,swing] of [[-1,0],[0,1],[0,0],[1,0],[0,-1]]) {
+    const m = gait || swing ? buildAnimalModel(kind,0,0,0,90,gait,swing) : standing;
     const count = m.positions.length / 3;
     expect(m.indices.length / 3).toBeLessThanOrEqual(1300);
     expect(m.indices.length).toBeGreaterThan(0);
@@ -24,11 +24,26 @@ it.each(kinds)("%s fits the wildlife batch and stays grounded over a stride", ki
     expect(floor).toBeGreaterThanOrEqual(-.001);
     expect(floor).toBeLessThan(.02);
     expect(normalError).toBeLessThan(.0001);
-    if (gait) {
+    if (gait || swing) {
+      expect(m.indices.length===standing.indices.length && m.indices.every((n,i)=>n===standing.indices[i])).toBe(true);
       expect(m.positions.length).toBe(standing.positions.length);
       expect(m.positions.some((n,i)=>Math.abs(n-standing.positions[i])>.015)).toBe(true);
     }
   }
+});
+
+it.each(kinds)("%s alternates planted and lifted feet without moving the whole animal up", kind => {
+  const mesh = (swing:number)=>buildAnimalModel(kind,0,0,0,90,0,swing).positions;
+  const idle=mesh(0), plus=mesh(1), minus=mesh(-1);
+  let groupA=0,groupB=0;
+  for(let i=2;i<idle.length;i+=3) {
+    if(idle[i]>.02) continue;
+    const a=plus[i]-idle[i], b=minus[i]-idle[i];
+    if(a>.025 && Math.abs(b)<.001) groupA++;
+    if(b>.025 && Math.abs(a)<.001) groupB++;
+  }
+  expect(groupA).toBeGreaterThan(0);
+  expect(groupB).toBeGreaterThan(0);
 });
 
 it("applies world translation, elevation and compass bearing once", () => {

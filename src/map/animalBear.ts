@@ -8,7 +8,7 @@ const sole = rgb("#544032"), claw = rgb("#84735f"), eye = rgb("#211f1d");
 // Eurasian brown bear: full hindquarters, a shallow saddle, pronounced muscular
 // withers, and a head carried below them. One skin from rump to muzzle avoids a
 // collar or an intersection line where the bear's thick neck meets its head.
-export function brownBear(p: AnimalSculpt, gait: number): void {
+export function brownBear(p: AnimalSculpt, gait: number, swing: number): void {
   const hide = [
     [-.994,0,.70,.10,.135], [-.91,0,.72,.28,.34], [-.69,0,.75,.405,.42],
     [-.40,0,.76,.445,.40], [-.10,0,.77,.42,.415], [.16,0,.825,.44,.49],
@@ -37,19 +37,19 @@ export function brownBear(p: AnimalSculpt, gait: number): void {
       // rear leg has a full thigh, hock and a substantially longer heel.
       const u=front?.35:-.63, v=s*(front?.268:.253);
       const step=gait*s*(front?.165:.19), toe=u+step;
-      const hair=front?belly:fur;
+      const hair=front?belly:fur, lift=Math.max(0,s*swing)*(front?.097:.114);
       p.leg([
-        [toe+.038,v,.006,front?.169:.196,.106],[toe+.042,v,.040,front?.176:.202,.114],
-        [toe+.027,v,.090,front?.152:.175,.106],
-        [toe-(front?.006:.067),v,front?.161:.175,front?.115:.117,.096],
-        [u+step*.60-(front?.018:.086),v,front?.32:.28,front?.107:.110,front?.099:.102],
-        [u+step*.22-(front?.05:.01),v,front?.52:.46,front?.133:.158,front?.117:.132],
+        [toe+.038,v,.006+lift,front?.169:.196,.106],[toe+.042,v,.040+lift,front?.176:.202,.114],
+        [toe+.027,v,.090+lift*.92,front?.152:.175,.106],
+        [toe-(front?.006:.067),v,(front?.161:.175)+lift*.78,front?.115:.117,.096],
+        [u+step*.60-(front?.018:.086),v,(front?.32:.28)+lift*.53,front?.107:.110,front?.099:.102],
+        [u+step*.22-(front?.05:.01),v,(front?.52:.46)+lift*.20,front?.133:.158,front?.117:.132],
         [u+(front?-.02:.035),v*.95,front?.72:.64,front?.172:.185,front?.14:.150],
         [u,v*.76,front?.91:.79,front?.170:.193,front?.135:.145],
       ],hair,8,[sole,sole,sole,hair,hair,hair,hair,hair]);
       if (front) for (const t of [-1,0,1]) {
         const tip=toe+.199-Math.abs(t)*.018, lateral=v+t*.045;
-        p.tube([[tip-.024,lateral,.039],[tip+.024,lateral,.024],[tip+.034,lateral,.010]],
+        p.tube([[tip-.024,lateral,.039+lift],[tip+.024,lateral,.024+lift],[tip+.034,lateral,.010+lift]],
           [.010,.006,0],claw,4);
       }
     }
