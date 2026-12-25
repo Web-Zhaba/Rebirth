@@ -7,7 +7,7 @@ import {influenceAt} from "../worldTerritory";
 
 describe("Compact, reproducible political map",()=>{
  it("pins the bake digest, each existing anchor, every claimed tile's land and area",()=>{
-   expect(POLITY_HASH).toBe("bb20e9367cf228b555298e9c5145870811683bac20dd6cf543cf64398be61771");
+   expect(POLITY_HASH).toBe("61370bc3999ee004bcc7e3aa91d6354e8c5bbf65918d1defdf397f3813d8340b");
    for(const node of CANON_NODES)expect(politicalCode(node.lngLat)&31,node.id).toBe(CANON_FACTIONS.find(f=>f.id===node.ownerId)?.number);
    let area=0;const byRealm=new Map<number,number>();
    for(const key of polityKeys()){
@@ -20,8 +20,8 @@ describe("Compact, reproducible political map",()=>{
        area+=cell;byRealm.set(id,(byRealm.get(id)??0)+cell);
      }
    }
-   expect(area).toBeGreaterThan(900_000);expect(area).toBeLessThan(1_200_000);
-   expect(byRealm.size).toBe(19);expect(Math.max(...byRealm.values())).toBeLessThan(140_000);
+   expect(area).toBeGreaterThan(200_000);expect(area).toBeLessThan(300_000);
+   expect(byRealm.size).toBe(19);expect(Math.max(...byRealm.values())).toBeLessThan(45_000);
  });
  it("leaves remote harsh climates and inland neutral land independent; worker accepts free charters of all factions",()=>{
    const world=makeWorld();

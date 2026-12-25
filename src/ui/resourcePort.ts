@@ -6,7 +6,7 @@ export type * from "../sim/resourceRead";
 export interface ResourcePort {
  readonly roster:readonly Realm[];readonly registry:ItemRegistry;
  /** Increment on a relevant world change, never for a camera frame. */ readonly revision:ReadonlySignal<number>;readonly atlasRevision?:ReadonlySignal<number>;
- territories?():Promise<readonly import("../sim/worldTypes").TerritoryCell[]>;
+ territories?():Promise<import("../sim/territoryGeometry").TerritoryGeometry>;
  preview(factionId:string,lngLat:LngLat):Promise<Preview>;found(request:FoundRequest):Promise<Reply>;
  summary?():Promise<ResourceSummary>;town():Promise<TownRead>;atlas?(bounds:Bounds,lod:number):Promise<readonly AtlasCell[]>;
  market?(partnerId?:string):Promise<MarketRead>;quote?(order:Order):Promise<Quote>;dispatch?(order:Order,expected:Extract<Quote,{ok:true}>):Promise<Reply>;recall?(id:string):Promise<Reply>;

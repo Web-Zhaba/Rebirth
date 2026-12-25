@@ -70,9 +70,9 @@ describe("frozen Earth canon",()=>{
     expect(new Set(across.map(x=>x.cellId)).size).toBe(across.length);
     // The old continental overlap no longer creates a vast disputed zone near the straits.
     expect(cellsInBounds([20,36,47,45],3,w).some(c=>c.contested)).toBe(false);
+    // Obsolete persisted squares cannot resurrect a disputed region.
     const c=cellIdAt(local);w.territory[c]={cellId:c,ownerId:null,sphereId:"faction.masonry",contested:true};
-    expect(influenceAt(local,w).contested).toBe(true);
-    expect(foundingPreview(w,"faction.masonry",local)).toMatchObject({reason:"disputed"});
+    expect(influenceAt(local,w).contested).toBe(false);
   });
   it("fails closed: foreign, occupied, bad geometry, forged survey, missing/duplicate/stale request",()=>{
     const w=makeWorld();
@@ -96,8 +96,9 @@ describe("frozen Earth canon",()=>{
     const neutral=cellsInBounds([-180,-60,180,69],1).find(c=>c.kind==="charter"&&foundingPreview(w,"faction.lakes",c.center).allowed)!;
     expect(neutral).toBeDefined();expect(foundingPreview(w,"faction.nile",neutral.center)).toMatchObject({allowed:true});
     expect(foundingPreview(w,"faction.lakes",remote)).toMatchObject({allowed:true,accessibility:"remote"});
-    const bad=structuredClone(w);bad.territory[cellIdAt(local)]={...influenceAt(local),ownerId:"faction.nile"};
-    expect(foundingPreview(bad,"faction.masonry",local)).toMatchObject({reason:"foreign-control"});
+    const foreign=CANON_NODES.find(n=>n.ownerId==="faction.nile")!;
+    expect(influenceAt(foreign.lngLat,w).ownerId).toBe("faction.nile");
+    expect(foundingPreview(w,"faction.masonry",foreign.lngLat).allowed).toBe(false);
   });
   it("incrementally updates a handover without transferring culture or changing canonical anchors",()=>{
     const w=makeWorld(),n=w.settlements[CANON_NODES[0].id],culture=n.cultureId;

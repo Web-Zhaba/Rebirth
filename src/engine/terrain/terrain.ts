@@ -115,8 +115,9 @@ export class Terrain {
   private shadowPipeline: GPURenderPipeline;
   private readonly rowBounds = new Float64Array(MAX_NODES * 4); // per drawn row: bounding sphere centre (ECEF), radius
   private bindGroup: GPUBindGroup;
-  private lastRegionMap:{index:Uint16Array<ArrayBuffer>;pixels:Uint8Array<ArrayBuffer>;width:number;height:number}|null=null;
+  private lastRegionMap:{index:Uint16Array<ArrayBuffer>;pixels:Uint8Array<ArrayBuffer>;width:number;height:number;claims:Float32Array<ArrayBuffer>}|null=null;
   private regionIndex:GPUTexture;
+  private regionClaims:GPUBuffer;
   private regionTexture: GPUTexture;
   private regionStyle: GPUBuffer;
   private makeBindings: (texture:GPUTexture)=>GPUBindGroup;
@@ -130,7 +131,8 @@ export class Terrain {
       }
       if(this.lastRegionMap!==pixels){
         this.device.queue.writeTexture({texture:this.regionTexture},pixels.pixels,{bytesPerRow:pixels.width},[pixels.width,pixels.height]);
-        this.device.queue.writeTexture({texture:this.regionIndex},pixels.index,{bytesPerRow:720},[360,180]);
+        this.device.queue.writeTexture({texture:this.regionIndex},pixels.index,{bytesPerRow:2880},[360,180]);
+        if(pixels.claims.length)this.device.queue.writeBuffer(this.regionClaims,0,pixels.claims);
         this.lastRegionMap=pixels;
       }
       const rgb=new Float32Array(data);
@@ -203,13 +205,15 @@ export class Terrain {
         { binding: 8, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "3d" } },
         { binding: 10, visibility: GPUShaderStage.FRAGMENT, texture: {sampleType:"uint"} },
         { binding: 12, visibility: GPUShaderStage.FRAGMENT, texture: {sampleType:"uint"} },
+        { binding: 13, visibility: GPUShaderStage.FRAGMENT, buffer: {type:"read-only-storage"} },
         { binding: 11, visibility: GPUShaderStage.FRAGMENT, buffer: {type:"uniform"} },
         { binding: 9, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
       ],
     });
     this.regionStyle=device.createBuffer({label:"political palette",size:33*16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.regionTexture=device.createTexture({size:[1,1],format:"r8uint",usage:GPUTextureUsage.TEXTURE_BINDING});
-    this.regionIndex=device.createTexture({label:"political tile lookup",size:[360,180],format:"r16uint",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+    this.regionIndex=device.createTexture({label:"political tile lookup",size:[360,180],format:"rgba16uint",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+    this.regionClaims=device.createBuffer({label:"continuous political claims",size:16*4096,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     const entries:GPUBindGroupEntry[]=[
         { binding: 0, resource: { buffer: this.nodeBuf } },
         { binding: 1, resource: { buffer: this.vertBuf } },
@@ -226,6 +230,7 @@ export class Terrain {
         }) },
         {binding:11,resource:{buffer:this.regionStyle}},
         {binding:12,resource:this.regionIndex.createView()},
+        {binding:13,resource:{buffer:this.regionClaims}},
       ];
     this.makeBindings=texture=>device.createBindGroup({layout,entries:[...entries,{binding:10,resource:texture.createView()}]});
     this.bindGroup=this.makeBindings(this.regionTexture);

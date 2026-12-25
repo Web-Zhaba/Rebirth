@@ -124,7 +124,7 @@ export function LayerBar() {
             <IconButton icon="weatherRain" label={L("Погода на карте", "Weather on the map")} aria-pressed={weatherMapOn.value} onClick={toggleWeatherMap} />
             <IconButton icon="clouds" label={L("Облака", "Clouds")} aria-pressed={cloudsOn.value} onClick={toggleClouds} />
           </div>
-          {resourcePort.value&&bordersShown.value&&<div class="legend">{L("Цвет: сфера влияния · штриховка: спорная земля","Color: sphere of influence · hatching: disputed land")}</div>}
+          {resourcePort.value&&bordersShown.value&&<div class="legend">{L("Цвет: сфера влияния · штриховка: спорная земля · пунктир: местное управление","Color: sphere of influence · hatching: disputed land · dashed: local administration")}</div>}
         </div>
       )}
     </>

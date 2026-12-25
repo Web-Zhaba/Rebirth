@@ -1,59 +1,37 @@
 import type { LngLat, TerritoryCell, WorldState } from "./worldTypes";
-import { bakedCode, distanceKm, isCanonLand, isLngLat, normalizedLng, compareId } from "./canon/earth";
+import {isCanonLand,isEligibleLand,isLngLat} from "./canon/earth";
+import {baseCodeAt,forgetGeometry,pointCode,territoryGeometry} from "./territoryGeometry";
 import {gridXY} from "./canon/politicalTiles";
 import { factionForNumber } from "./worldCanon";
 export type AtlasKind="water"|"restricted"|"charter"|"sphere";
 export interface Influence extends TerritoryCell {kind:AtlasKind}
 export type Bounds=readonly [west:number,south:number,east:number,north:number];
-const K=10; // sparse 0.1° administrative cells; base political tiles are baked separately at 0.01°.
+const K=10; // legacy V5 cache key only; never used as ownership geometry.
 export const cellIdAt=(p:LngLat)=>"c:"+gridXY(p,K).join(":");
-function centerOf(id:string):LngLat{
-  const [,x,y]=id.split(":").map(Number);return [-180+(x+.5)/K,90-(y+.5)/K];
+export function influenceAt(p:LngLat,world?:WorldState):Influence{
+ const cellId=isLngLat(p)?cellIdAt(p):"";
+ if(!isCanonLand(p))return {cellId,ownerId:null,sphereId:null,contested:false,kind:"water"};
+ if(!isEligibleLand(p))return {cellId,ownerId:null,sphereId:null,contested:false,kind:"restricted"};
+ const code=world?pointCode(p,territoryGeometry(world)):baseCodeAt(p);
+ const sphereId=factionForNumber(code&31),ownerId=code&64?sphereId:null;
+ return {cellId,ownerId,sphereId,contested:!!(code&32),kind:sphereId?"sphere":"charter"};
 }
-function baseInfluence(p:LngLat):Influence{
-  const land=isCanonLand(p), v=land?bakedCode(p):0, num=(v&31)-2;
-  const sphereId=factionForNumber(num);
-  return {cellId:isLngLat(p)?cellIdAt(p):"",ownerId:null,sphereId,contested:!!(v&32),
-    kind:!land?"water":v<=1?"restricted":sphereId?"sphere":"charter"};
+// Save this small compatibility cache for older V5 readers, but it no longer assigns square territory.
+// All ownership is derived from the exact city anchors plus the appropriate political bake.
+export function recalculateAffectedCells(world:WorldState,_ids:readonly string[],_previous:readonly LngLat[]=[]):string[]{
+ const next:Record<string,TerritoryCell>={};
+ for(const n of Object.values(world.settlements).sort((a,b)=>a.id.localeCompare(b.id,"en"))){
+   if(!n.ownerId)continue;
+   const cellId=cellIdAt(n.lngLat);
+   next[cellId]={cellId,ownerId:n.ownerId,sphereId:n.ownerId,contested:false};
+ }
+ const changed=[...new Set([...Object.keys(world.territory),...Object.keys(next)])].filter(k=>{
+   const a=world.territory[k],b=next[k];return a?.ownerId!==b?.ownerId||a?.sphereId!==b?.sphereId||a?.contested!==b?.contested
+ }).sort();
+ for(const k of changed){if(next[k])world.territory[k]=next[k];else delete world.territory[k]}
+ forgetGeometry(world);
+ return changed;
 }
-export function influenceAt(p:LngLat,world?:WorldState):Influence {
-  const b=baseInfluence(p);if(b.kind==="water"||b.kind==="restricted")return b;
-  const o=world?.territory[b.cellId];return o?{...b,...o,kind:o.sphereId?"sphere":"charter"}:b;
-}
-function around(p:LngLat):string[]{
-  const [lng,lat]=centerOf(cellIdAt(p)), ids:string[]=[];
-  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
-    const q:LngLat=[normalizedLng(lng+dx/K),lat+dy/K];if(isLngLat(q))ids.push(cellIdAt(q));
-  }return ids;
-}
-// Only the home cell is administered. The eight adjacent cells can change influence, never ownership.
-// Use current and former locations when deleting/relocating a settlement; only changed cells are persisted.
-export function recalculateAffectedCells(world:WorldState,changedNodeIds:readonly string[],previous:readonly LngLat[]=[]):string[]{
-  const points=[...previous,...changedNodeIds.flatMap(id=>world.settlements[id]?[world.settlements[id].lngLat]:[])];
-  const keys=new Set(points.flatMap(around)), nodes=Object.values(world.settlements).sort(compareId);
-  const local=new Map<string,typeof nodes>();
-  for(const n of nodes){if(!n.ownerId)continue;for(const k of around(n.lngLat))if(keys.has(k)){const list=local.get(k)??[];list.push(n);local.set(k,list);}}
-  const changed:string[]=[];
-  for(const key of [...keys].sort()){
-    const center=centerOf(key), candidates=local.get(key)??[], home=candidates.filter(n=>cellIdAt(n.lngLat)===key);
-    // A coastal cell's centre can be water while its legal settlement is on a verified dry pad.
-    const ref=home[0]?.lngLat??center, b=baseInfluence(ref);
-    let next:TerritoryCell|undefined;
-    if(candidates.length&&b.kind!=="water"&&b.kind!=="restricted"){
-      const supported=candidates.filter(n=>cellIdAt(n.lngLat)===key||[.25,.5,.75,1].every(t=>
-        isCanonLand([normalizedLng(n.lngLat[0]+t*normalizedLng(ref[0]-n.lngLat[0])),n.lngLat[1]+t*(ref[1]-n.lngLat[1])])));
-      supported.sort((a,c)=>distanceKm(ref,a.lngLat)-distanceKm(ref,c.lngLat)||compareId(a,c));
-      const sponsor=home[0]?.ownerId??supported[0]?.ownerId??b.sphereId, owner=home[0]?.ownerId??null;
-      const disputed=b.contested||supported.some(n=>n.ownerId!==sponsor);
-      if(owner||sponsor!==b.sphereId||disputed!==b.contested)next={cellId:key,ownerId:owner,sphereId:sponsor,contested:disputed};
-    }
-    const old=world.territory[key];
-    if(old?.ownerId===next?.ownerId&&old?.sphereId===next?.sphereId&&old?.contested===next?.contested)continue;
-    if(next)world.territory[key]=next;else delete world.territory[key];changed.push(key);
-  }return changed;
-}
-// Territory is a derived sparse cache, not a second map persisted independently of settlements.
-// Rebuild at load so saves made under the old continental map retain every town's actual owner.
 export function refreshTerritory(world:WorldState){
  const refreshed={...world,territory:{}};
  recalculateAffectedCells(refreshed,Object.keys(refreshed.settlements));

@@ -1,4 +1,6 @@
-# Compact political atlas (v2)
+# Compact political atlas (v2, historical)
+
+**Superseded by [continuous terrain-aware political geometry v3](POLITICAL-TERRITORY-V3.md).**
 
 The fixed 19 faction identities, 57 town sites, starting funds, independent villages and save version remain unchanged. The earlier continental envelopes are kept only as part of the original geographic canon. They no longer assign political influence.
 

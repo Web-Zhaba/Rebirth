@@ -12,6 +12,7 @@ import {isFlagDesign} from "./heraldry";
 import {surveyFoundSite,surveyCanonicalRegion,canonicalCorridorCandidates,surveyAggregateCorridor,validAggregateCorridor,type CertifiedAggregateCorridor} from "./canonRegionSurvey";
 import {VERIFIED_MAPPED_AGGREGATE_PROOFS,availableMappedAggregateProof,type ApprovedMappedAggregateCorridor} from "./aggregateMappedProof";
 import {foundingPreview} from "./worldSeed";
+import {territoryGeometry} from "./territoryGeometry";
 import {cellsInBounds} from "./worldTerritory";
 import {createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceGameView,rebaseResourceView,syncLocalWorld,resourceTownRead,resourceTownSummary,advanceResourceTo,advanceResourceStep,acceptResourceSurvey,type ResourceRuntime} from "./resourceRuntime";
 import {resourceMarketRead,quoteResourceOrder,dispatchResourceOrder,recallResourceOrder,resourceDiplomacyRead,offerResourceTreaty,decideResourceTreaty,type ResourceMarketRuntime} from "./resourceMarketRuntime";
@@ -180,7 +181,7 @@ export class ResourceController {
   async request(req:ResourceRequest,view:SaveV4|null):Promise<{data:unknown;view?:SaveV4}>{
     if(!rec(req)||typeof req.kind!=="string")throw Error("Invalid resource request");
     if(req.kind==="preview")return {data:foundingPreview(this.game?.world??this.initial(),req.factionId,req.lngLat)};
-    if(req.kind==="territories")return {data:Object.values((this.game?.world??this.initial()).territory)};
+    if(req.kind==="territories")return {data:territoryGeometry(this.game?.world??this.initial())};
     if(req.kind==="atlas")return {data:cellsInBounds(req.bounds,req.lod,this.game?.world??this.initial())};
     if(req.kind==="legacyArchive")return {data:await this.session.exportLegacy()};
     if(!this.game||!view)return {data:failed("no-settlement")};

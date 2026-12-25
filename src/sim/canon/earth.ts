@@ -21,11 +21,10 @@ function scan(p:LngLat,k:number,idx:DataView,data:DataView,stride:number) {
   return stride===2 ? (a-start)%2 : a<end ? data.getUint8(a*stride+2):0;
 }
 export function isCanonLand(p:LngLat){return isLngLat(p)&&scan(p,packed.fine,ends,edges,2)===1;}
-export function bakedCode(p:LngLat){
- if(!isLngLat(p))return 0;
- const original=scan(p,packed.coarse,rows,runs,3);
- if(original<=1)return original; // keep the established founding safety exclusions
- const code=politicalCode(p);
+export function isEligibleLand(p:LngLat){return isLngLat(p)&&scan(p,packed.coarse,rows,runs,3)>1}
+export function bakedCode(p:LngLat,legacy=false){
+ if(!isEligibleLand(p))return 1;
+ const code=politicalCode(p,legacy);
  return (code&31)+2|(code&32);
 }
 export function distanceKm(a:LngLat,b:LngLat) {

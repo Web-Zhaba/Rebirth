@@ -20,7 +20,7 @@ export function useTerritoryMap(port:ResourcePort|null,view:View,visible:boolean
  useEffect(()=>{
    if(!port||!visible||result?.port===port&&result.rev===rev)return;
    let live=true;fail(false);
-   void (port.territories?.()??Promise.resolve([])).then(cells=>{
+   void (port.territories?.()??Promise.resolve({legacy:false,claims:[],capitals:[]})).then(cells=>{
      if(live)set({port,rev,pixels:territoryRaster(cells)});
    }).catch(()=>{if(live)fail(true)});
    return ()=>{live=false};
@@ -28,8 +28,8 @@ export function useTerritoryMap(port:ResourcePort|null,view:View,visible:boolean
  const pixels=visible&&port&&result?.port===port&&result.rev===rev?result.pixels:null;
  useEffect(()=>{
    if(!port||!visible||!pixels)return;
-   return attachRealmNames(view,port.roster.map(r=>({id:r.id,name:L(...r.name),color:r.color,at:[...r.nodes[0].lngLat]})),choose?(id,at)=>chooseRef.current?.(id,at):undefined);
- },[view,port,visible,!!pixels,!!choose]);
+   return attachRealmNames(view,port.roster.map(r=>({id:r.id,name:L(...r.name),color:r.color,at:[...(pixels.capitals.find(c=>c.id===r.id)?.at??r.nodes[0].lngLat)]})),choose?(id,at)=>chooseRef.current?.(id,at):undefined);
+ },[view,port,visible,pixels,!!choose]);
  const last=useRef<ReturnType<typeof territoryRaster>|null>(null);
  useEffect(()=>{
    const colors:string[]=[];for(const r of port?.roster??[])colors[r.number]=r.color;
