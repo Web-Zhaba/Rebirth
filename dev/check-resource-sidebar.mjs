@@ -69,7 +69,15 @@ try{
     await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
     for(let i=1;i<=5;i++){await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x,y:y-i*20}]});await p.waitForTimeout(20)}
     await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});await p.waitForFunction(()=>document.querySelector(".rv-stock-list").scrollTop>0);
-    await list.evaluate(e=>e.scrollTop=0);await p.waitForTimeout(200);
+    // Chromium touch inertia can consume the very next tap to stop scrolling.
+    // Wait for this genuine swipe to settle before testing the separate one-tap command.
+    const calm=await list.evaluate(async e=>{
+      let old=e.scrollTop,quiet=0;
+      for(let i=0;i<80&&quiet<8;i++){await new Promise(r=>setTimeout(r,50));const now=e.scrollTop;quiet=now===old?quiet+1:0;old=now}
+      return quiet>=8;
+    });
+    assert.ok(calm,"touch scroll did not settle");
+    await list.evaluate(e=>e.scrollTop=0);
   }
   const readRows=locator=>locator.evaluateAll(els=>els.map(e=>({id:e.dataset.itemId,q:e.dataset.q===undefined?null:Number(e.dataset.q),value:e.querySelector("b").innerText})));
   const immediate=await readRows(panel.locator("[data-item-id]"));
