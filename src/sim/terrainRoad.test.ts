@@ -76,6 +76,22 @@ describe("new regional terrain corridors",()=>{
    resolve();await vi.runAllTimersAsync();expect(count).toBe(2);
   }finally{vi.useRealTimers();}
  });
+ it("V5 retains all immediately certified mapped links during a slow approach",async()=>{
+  vi.useFakeTimers();
+  try{
+   const origin={lng:0,lat:0,foundedAt:1},f=makeFrame(0,0);
+   const ns:Neighbor[]=[1,2,3,4,5,6].map(i=>({id:String(i),name:["T","T"],lng:f.toLngLat(i*1000,0)[0],lat:0,population:300,form:"monarchy"}));
+   const link=(i:number,j:number):RegionalLink=>({from:String(i),to:String(j),level:"path",sections:[{bridge:false,points:[f.toLngLat(i*1000,0),f.toLngLat(j*1000,0)]}]});
+   const first=link(1,2),last=link(5,6),wait=link(3,4);
+   let resolve!:()=>void;
+   const pending=new Promise<void>(r=>{resolve=r;});
+   const result=fillRegionalGaps(origin,ns,[first,{...wait,pendingGround:[[[3000,0],[3100,0]]]},last],
+    {dry:()=>true,crossing:land,refineCrossing:async()=>land},async()=>{await pending;return {elevation:10,slope:0};},()=>false,false,undefined,[],10000,true);
+   await vi.advanceTimersByTimeAsync(10100);
+   expect(await result).toEqual([first,last]);
+   resolve();await vi.runAllTimersAsync();
+  }finally{vi.useRealTimers();}
+ });
  it("V5 keeps its certified first complete road when the next survey times out",async()=>{
   vi.useFakeTimers();
   try{

@@ -170,7 +170,11 @@ export async function fillRegionalGaps(origin:RegionOrigin, neighbors:readonly N
     timer=setTimeout(()=>{cancel.abort();resolve(safe);},Math.max(0,Math.min(retainCompleted?15000:6000,budgetMs)));
   });
   const survey=async()=>{
-    const certified=await certifyMapped(origin,known,plain,map,sample,reserved,cancel.signal,retry,retainCompleted?links=>{safe=keepRegionalLinks(saved,links);}:undefined);
+    const certified=await certifyMapped(origin,known,plain,map,sample,reserved,cancel.signal,retry,retainCompleted?links=>{
+      // Do not lose an already complete mapped run just because a different
+      // provisional approach was still awaiting terrain before its turn.
+      if(plain.every(p=>links.some(l=>l.from===p.from&&l.to===p.to)))safe=keepRegionalLinks(saved,links);
+    }:undefined);
     safe=saved.length?keepRegionalLinks(saved,certified):certified;
     if(!generate||cancel.signal.aborted)return safe;
     return fillWithinBudget(origin,neighbors,safe,map,sample,reserved,cancel.signal,retainCompleted?links=>{safe=links;}:undefined);
