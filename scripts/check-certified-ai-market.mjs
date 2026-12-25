@@ -35,9 +35,9 @@ try{
  check(verifiedMappedAggregateProof(w0,cert),"Geographic certificate rejected by the pinned official registry");
  check(cert.link.sections.length&&cert.link.sections.flatMap(x=>x.points).length>2,"Input must include measured route geometry, not only endpoints");
  const A=cert.a,B=cert.b,edge={id:"official:"+cert.id,a:A,b:B,metres:cert.metres,open:true},route=networkTradeRoute([edge]),roles=Object.fromEntries([...CANON_NODES,...INDEPENDENT_NODES].map(n=>[n.id,n.role]));
- const pid="settlement.player.01",site=[31.2456,-20.41190784910674],factionId="faction.hills";
+ const pid="settlement.player.01",site=[31.2456,-20.41190784910674],cultureId="culture.hills";
  const dry=await surveyFoundSite(site);check(dry?.dry&&dry.buildable,"Actual QA founding survey unavailable; do not substitute a dry fixture");
- const begin=createResourceGame({name:"Detached market proof",lngLat:site,factionId,clientNonce:"ai-real-proof",canonVersion:w0.canonVersion},Date.now(),dry);
+ const begin=createResourceGame({name:"Detached market proof",lngLat:site,cultureId,clientNonce:"ai-real-proof",canonVersion:w0.canonVersion},Date.now(),dry);
  check(begin.ok,"Real founding rejected: "+begin.reason);
  const virgin={...begin.runtime,officialMappedCorridors:[cert]},supply=moneySupply(virgin.world.money);
  const stock=(w,id,k)=>{const n=w.settlements[id];return n.mode==="aggregate"?n.batches.filter(b=>b.itemId===k).reduce((s,b)=>s+b.q,0):0};
@@ -119,8 +119,9 @@ try{
  const ledger=createItemLedger(s,ITEM_REGISTRY),logs=s.owners[store].find(b=>b.itemId==="raw.logs");
  if(logs)check(ledger.consume({owner:store,...logs},logs.q),"QA prior timber consumption failed");
  bar={...bar,settlements:{...bar.settlements,[seller]:{...commission,batches:s.owners[store]??[]}}};
- const current=bar.money.balances[tradeAccount(buyer)],carryingFaction=bar.settlements[buyer].ownerId??bar.settlements[seller].ownerId;
- check(carryingFaction,"No named funding account");bar=transfer(bar,tradeAccount(buyer),bar.factions[carryingFaction].treasuryAccountId,current,"service",1);
+ const current=bar.money.balances[tradeAccount(buyer)],serviceAccount=buyer+"/households";
+ bar={...bar,money:{...bar.money,balances:{...bar.money.balances,[serviceAccount]:0}}};
+ bar=transfer(bar,tradeAccount(buyer),serviceAccount,current,"service",1);
  check(bar,"Recorded QA service payment failed");assertMoney(bar);
  const timberProject=Object.values(BUILDINGS).map(b=>b.materials?.logs).filter(n=>Number.isFinite(n)&&n>0).sort((a,b)=>a-b).find(n=>n>=1)??1;
  const projectQ=Math.ceil(timberProject*1000),configure=h=>{h[seller]={...h[seller],suppliers:[],needs:[...(h[seller].needs??[]),{priority:"materials",ids:["raw.logs"],q:projectQ}]};};

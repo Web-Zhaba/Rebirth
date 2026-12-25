@@ -9,8 +9,8 @@ import {CANON_VERSION} from '../src/sim/worldTypes';
 it.skipIf(!process.env.SCIENCE_QA)('seed a disposable town for the science UI browser check',()=>{
  mkdirSync('.capture',{recursive:true});
  const lngLat=[6.7,51.15] as const;
- const factionId=Array.from({length:19},(_,i)=>factionForNumber(i+1)!).find(id=>foundingPreview(initialResourceWorld(),id,lngLat).allowed)!;
- const v=createResourceGame({canonVersion:CANON_VERSION,name:'Липки',lngLat,factionId,clientNonce:'qa.science'},Date.now(),{lngLat,dry:true,buildable:true});
+ const cultureId="culture.masonry";
+ const v=createResourceGame({canonVersion:CANON_VERSION,name:'Липки',lngLat,cultureId,clientNonce:'qa.science'},Date.now(),{lngLat,dry:true,buildable:true});
  if(!v.ok) throw Error(v.reason);
  const w=v.runtime;writeFileSync('.capture/v5.json',JSON.stringify(packResourceGame(w)));writeFileSync('.capture/v4.json',JSON.stringify(resourceGameView(w)));
  // Second disposable fixture: late research one tick from completion, without changing production rules.

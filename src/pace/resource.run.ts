@@ -2,9 +2,8 @@ import {it,expect} from "vitest";
 import {Handler} from "../sim/handler";
 import {ResourceController} from "../sim/resourceController";
 import {withResourceSessionV5} from "../sim/saveNamespace";
-import {resourceSavePolicy,initialResourceWorld} from "../sim/resourceRuntime";
-import {canonicalRegion,foundingPreview} from "../sim/worldSeed";
-import {factionForNumber} from "../sim/worldCanon";
+import {independentSavePolicy as resourceSavePolicy,initialResourceWorld} from "../sim/resourceRuntime";
+import {canonicalRegion} from "../sim/worldSeed";
 import {CANON_VERSION,type SaveV5,type FoundRequest} from "../sim/worldTypes";
 import {dayOf} from "../sim/time";
 import type {Cmd,FromWorker} from "../sim/protocol";
@@ -43,9 +42,9 @@ const point=REAL?[41.85804955468058,56.26828050287832] as const:[31.2456,-20.411
 const angle=REAL?3.9269908169872414:0,turn=(x:number,y:number):[number,number]=>[x*Math.cos(angle)-y*Math.sin(angle),x*Math.sin(angle)+y*Math.cos(angle)],along=(x:number,y:number)=>x*Math.cos(angle)+y*Math.sin(angle);
 const frame=makeFrame(point[1],point[0]),dem=new Map<string,Promise<Float32Array>>(),sampleCache=new Map<string,Promise<TerrainInfo&{elev:number}>>();
 const actual=async(x:number,y:number)=>{const k=x.toFixed(5)+"/"+y.toFixed(5);let q=sampleCache.get(k);if(!q){q=(async()=>{const p=frame.toLngLat(x,y),[land,t]=await Promise.all([landAt(...p,true),terrainAt(...p,dem)]);if(t.incomplete||!Number.isFinite(t.slope)||!Number.isFinite(t.elevation))throw Error("Incomplete measured geography");return {land,slope:t.slope,elev:t.elevation};})();sampleCache.set(k,q);}return q;};
-const faction=Array.from({length:19},(_,i)=>factionForNumber(i+1)!).find(id=>foundingPreview(initialResourceWorld(),id,point).allowed)!;
-const INITIAL_SUPPLY=moneySupply(initialResourceWorld().money);
-const request:FoundRequest={canonVersion:CANON_VERSION,name:"Five Eras - New Charter",lngLat:point,factionId:faction,clientNonce:"fresh.era.pace"};
+const culture="culture.veche";
+const INITIAL_SUPPLY=moneySupply(initialResourceWorld(true).money)+10000;
+const request:FoundRequest={canonVersion:CANON_VERSION,name:"Five Eras - Independent Settlement",lngLat:point,cultureId:culture,clientNonce:"fresh.era.pace"};
 // Explicit deterministic terrain fixture, NOT satellite observations. No buildings/resources/people are seeded.
 // A gentle river below the road, trees on its near bank, open fields uphill; all placement/road rules run normally.
 const terrain=(_x:number,y:number):TerrainInfo=>({land:y<-55?"water":y<-13?"forest":"meadow",slope:0});

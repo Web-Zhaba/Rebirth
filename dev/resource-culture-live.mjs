@@ -16,16 +16,16 @@ const server=createServer((req,res)=>{try {const name=decodeURIComponent(new URL
  if(!existsSync(file)){res.statusCode=404;return res.end()}res.setHeader('content-type',mime[extname(file)]||'application/octet-stream');createReadStream(file).pipe(res);
  }catch(e){res.statusCode=500;res.end(String(e))}});
 const scenarios=[
- {id:'veche',realm:'Речное Вече',lang:'ru',climate:'temperate',points:[[44.10,56.26],[43.8,56.24],[44.13,56.4]],size:[1440,900]},
- {id:'north',realm:'Northern Pact',lang:'en',climate:'cold',points:[[10.65,63.41],[10.65,63.25],[13.9,64.16]],size:[1440,900]},
- {id:'nile',realm:'Нильская Хартия',lang:'ru',climate:'dry-hot',points:[[31.43,27.3],[31.45,27.32],[31.46,27.35]],size:[1440,900]},
- {id:'mekong',realm:'Mekong Charter',lang:'en',climate:'humid-hot',points:[[104.82,11.68],[104.82,11.7],[104.7,11.7],[104.55,11.8]],size:[390,844],touch:true}
+ {id:'veche',style:'jade',lang:'ru',climate:'temperate',points:[[44.10,56.26],[43.8,56.24],[44.13,56.4]],size:[1440,900]},
+ {id:'north',style:'north',lang:'en',climate:'cold',points:[[10.65,63.41],[10.65,63.25],[13.9,64.16]],size:[1440,900]},
+ {id:'nile',style:'nile',lang:'ru',climate:'dry-hot',points:[[31.43,27.3],[31.45,27.32],[31.46,27.35]],size:[1440,900]},
+ {id:'mekong',style:'veche',lang:'en',climate:'humid-hot',points:[[104.82,11.68],[104.82,11.7],[104.7,11.7],[104.55,11.8]],size:[390,844],touch:true}
 ];
 const selected=scenarios.filter(x=>!process.env.PILOT||process.env.PILOT.split(',').includes(x.id));
 await fs.mkdir(out,{recursive:true});await new Promise((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',ok)});
 let browser;
 try{
- browser=await chromium.launch({channel:'msedge',headless:true,args:['--enable-unsafe-webgpu','--enable-gpu','--ignore-gpu-blocklist','--mute-audio']});
+ browser=await chromium.launch({executablePath:process.env.EDGE_EXE||'C:/Program Files (x86)/Microsoft/EdgeCore/159.0.4402.78/msedge.exe',headless:true,args:['--enable-unsafe-webgpu','--enable-gpu','--ignore-gpu-blocklist','--mute-audio']});
  const report={browser:browser.version(),build:process.env.QA_SHA||null,legacyHash,cases:[]},url='http://127.0.0.1:'+port+'/';
  const write=()=>fs.writeFile(join(out,'report'+(process.env.PILOT?'-'+process.env.PILOT:'')+'.json'),JSON.stringify(report,null,2));
  for(const test of selected){
@@ -35,7 +35,7 @@ try{
  const wait=async(fn,ms=30000)=>{const end=Date.now()+ms;while(Date.now()<end){const v=await fn();if(v)return v;await p.waitForTimeout(900)}return null};
  const check=(name,value)=>{r.checks.push({name,pass:!!value});console.log(test.id,name,!!value);return !!value};
  const read=()=>p.evaluate(async()=>{const dbNames=(await indexedDB.databases()).map(x=>x.name);async function get(name){if(!dbNames.includes(name))return null;return new Promise((ok,fail)=>{const a=indexedDB.open(name);a.onerror=fail;a.onsuccess=()=>{const db=a.result,q=db.transaction('save','readonly').objectStore('save').get('current');q.onerror=fail;q.onsuccess=()=>{ok(q.result);db.close()}}})}
- return {save:await get('rebirth-res-v5'),legacy:await get('rebirth'),localLegacy:localStorage.getItem('rebirth.save')}});
+ return {save:await get('rebirth-independent-v5'),legacy:await get('rebirth'),localLegacy:localStorage.getItem('rebirth.save')}});
  const snap=s=>{const pid=s.world.playerSettlementId,t=s.world.settlements[pid],stock={};
  for(const batches of Object.values(s.sim.ledger.owners))for(const b of batches)stock[b.itemId]=(stock[b.itemId]||0)+b.q;
  return {city:s.city,culture:t.cultureId,owner:t.ownerId,grant:s.world.money.balances[pid+'/trade'],factions:Object.keys(s.world.factions).length,towns:Object.keys(s.world.settlements).length,biome:s.sim.body.weather?.site,
@@ -49,18 +49,14 @@ try{
  await p.goto(url+'?lang='+test.lang);await p.locator('#map canvas').waitFor({timeout:60000});
  const welcome=p.locator('dialog.welcome-dialog[open]');await welcome.waitFor({timeout:60000});
  const choose=by('Выбрать место','Choose a site').first();await choose.click();await welcome.waitFor({state:'hidden',timeout:15000});
- const trigger=p.locator('.rv-picker-trigger .btn').first();await trigger.waitFor({timeout:60000});
- const dialog=p.locator('dialog[open]').last();
- await trigger.click();await dialog.waitFor();
- check('19 realms',await dialog.locator('.rv-realm-list button').count()===19);r.roster=await dialog.locator('.rv-realm-list button').allTextContents();
- await shot('realms');await p.keyboard.press('Escape');
+ await p.locator('.independent-start').waitFor({timeout:60000});
+ check('no political markers or selector',await p.locator('.realm-name,.rv-picker-trigger,.political-drape').count()===0);await shot('neutral-globe');
  const cityName='M2 '+test.id;
  const found=by('Основать','Found');
  let first=null;
  for(const point of test.points){
- await trigger.click();await dialog.waitFor();await dialog.locator('.rv-realm-list button').filter({hasText:test.realm}).click();
- const block=dialog.locator('.rv-coordinates');await block.locator('summary').click();await block.locator('input').nth(0).fill(String(point[1]));await block.locator('input').nth(1).fill(String(point[0]));await block.locator('button').click();
- await p.locator('.found-form .rv-charter').waitFor({timeout:30000});await p.locator('.found-form input[maxlength]').fill(cityName);await p.waitForTimeout(1500);
+ const block=p.locator('.independent-start');await block.locator('summary').click();await block.locator('input').nth(0).fill(String(point[1]));await block.locator('input').nth(1).fill(String(point[0]));await block.getByRole('button',{name:test.lang==='ru'?'Проверить участок':'Check site',exact:true}).click();
+ await p.locator('.found-form .rv-charter').waitFor({timeout:30000});const select=p.locator('.independent-style select');check('19 architecture styles',await select.locator('option').count()===20);await select.selectOption('culture.'+test.style);await p.locator('.found-form input[maxlength]').fill(cityName);await p.waitForTimeout(1500);
  const preview=await p.locator('.found-form .rv-charter').innerText();r.attempts??=[];r.attempts.push({point,preview});
  if(!await wait(async()=>await found.isEnabled().catch(()=>false),8000))continue;
  await shot('charter');await found.click();
@@ -72,14 +68,14 @@ try{
  const pause=by('Пауза','Pause');await pause.click();await p.waitForTimeout(1100);
  const firstRead=await read();r.founded=snap(firstRead.save);
  check('isolated old save exact',sha(firstRead.legacy)===legacyHash&&firstRead.localLegacy==='isolated legacy sentinel');
- check('charter grants 100 thaler and exact polity',r.founded.grant===10000&&r.founded.owner==='faction.'+test.id&&r.founded.culture==='culture.'+test.id);
+ check('independent game grants 100 thaler and exact selected style',r.founded.grant===10000&&r.founded.owner===null&&r.founded.factions===0&&r.founded.culture==='culture.'+test.style);
  await shot('initial');
  await p.keyboard.press('3'); // ordinary user speed selection; every tick is the real simulation
  const settled=await wait(async()=>{const v=(await read()).save;if(v&&Object.values(v.sim.body.households).some(h=>h.shelter?.styleId))return v},100000);
  if(!settled)throw Error('No paid styled camp after 100 real seconds');
  await pause.click();await p.waitForTimeout(1000);
  r.camp=snap((await read()).save);const styles=r.camp.households.filter(h=>h.shelter?.styleId);
- check('actual paid camp and surveyed climate',styles.length&&styles.every(h=>h.shelter.styleId.includes('/'+test.climate+'/')&&h.shelter.styleId.includes('/'+test.id+'/')));
+ check('actual paid camp and surveyed climate',styles.length&&styles.every(h=>h.shelter.styleId.includes('/'+test.climate+'/')&&h.shelter.styleId.includes('/'+test.style+'/')));
  const cost={timber:['raw.logs','mat.planks'],stone:['raw.stone']},foundQuantity={'raw.logs':100000,'mat.planks':12000,'raw.stone':12000};
  const materials=new Set(styles.map(h=>h.shelter.materialProfileId));r.paidMaterialDelta=Object.fromEntries([...materials].map(material=>[material,(cost[material]||[]).map(id=>[id,foundQuantity[id]-(r.camp.stock[id]||0)])]));
  check('structural material actually debited',[...materials].every(material=>(r.paidMaterialDelta[material]||[]).some(([id,q])=>q>0)));
@@ -92,16 +88,16 @@ try{
  if(process.env.BUILD_PILOTS==="1"){
    // Normal road tool with automatic houses; center is the founding camp marker.
    const zoomOut=by('Отдалить','Zoom out');for(let i=0;i<(test.touch?3:2);i++){await zoomOut.click();await p.waitForTimeout(600)}
-   const tutorial=p.getByText(test.lang==='ru'?'Пропустить обучение':'Skip tutorial',{exact:true});if(await tutorial.count())await tutorial.first().click();
+   const tutorial=p.getByText(test.lang==='ru'?'Пропустить обучение':'Skip guide',{exact:true});if(await tutorial.count())await tutorial.first().click();
    await focusMap();await p.keyboard.press('F1');await p.keyboard.press('q');await p.waitForTimeout(500);
    const auto=p.getByRole('radio').filter({hasText:test.lang==='ru'?'С домами':'With houses'});if(await auto.count()){await auto.click();r.autoHousing=await auto.getAttribute('aria-checked')==='true';}
-   const x=b.x+b.width*.5,y=b.y+b.height*.5,length=test.touch?110:235;
-   for(const [dx,dy] of [[length,0],[0,length*.7],[-length,0],[0,-length*.7]]){
+   const x=b.x+b.width*(test.touch?.80:.50),y=b.y+b.height*.51,length=test.touch?90:235;
+   for(const [dx,dy] of (test.touch?[[0,90],[0,-90],[-45,70],[-45,-70]]:[[length,0],[0,length*.7],[-length,0],[0,-length*.7]])){
      if(test.touch){await p.touchscreen.tap(x,y);await p.touchscreen.tap(x+dx,y+dy);}else{await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x+dx,y+dy,{steps:10});await p.mouse.up();}
      if(await wait(async()=>Object.keys((await read()).save.sim.body.roads.edges).length,10000)){r.roadScreen={x,y,dx,dy};break;}
    }
    await p.keyboard.press('Escape');
-   r.roadOrder=snap((await read()).save);check('placed actual road through UI',r.roadOrder.roads.length>0);
+   r.roadOrder=snap((await read()).save);if(!r.roadOrder.roads.length)r.roadErrors=await p.locator('.road-msg').allTextContents();check('placed actual road through UI',r.roadOrder.roads.length>0);
    if(r.roadOrder.roads.length){
      await focusMap();await p.keyboard.press('3');
      await wait(async()=>Object.values((await read()).save.sim.body.roads.edges).some(e=>e.done>=e.labor),35000);
@@ -149,9 +145,9 @@ try{
  }
  await focusMap();for(let i=0;i<5;i++){await p.keyboard.press('Shift+ArrowUp');await p.waitForTimeout(250)}
  await shot('camp-perspective');
- const supplies=p.locator('.rv-stock-sidebar');if(await supplies.count()){const trigger=supplies.locator('.rv-all');await trigger.click();const book=p.locator('.rv-stockbook');await book.waitFor();const summaryBox=await trigger.boundingBox(),bookBox=await book.boundingBox();r.supplyGeometry={summary:summaryBox,book:bookBox};check("supply popup fits the viewport",bookBox&&bookBox.x>=0&&bookBox.y>=0&&bookBox.x+bookBox.width<=test.size[0]+1&&bookBox.y+bookBox.height<=test.size[1]+1);r.supplies=await book.innerText();await shot('supplies');await book.locator('.rv-detail-close').click();await book.waitFor({state:'detached'});check('supply popup closes normally',await book.count()===0)}
- const town=p.locator('button[aria-controls="town-panel"]');const townBtn=await town.count()?town.first():by('Город','Town').first();if(await townBtn.count()){await townBtn.click();const places=p.getByRole('tab',{name:test.lang==='ru'?'Места':'Places',exact:true});if(await places.count())await places.click();const realm=p.getByText(test.lang==='ru'?'Держава и договоры':'Realm and treaties',{exact:true});if(await wait(()=>realm.count(),10000)){r.politics=await realm.locator('..').innerText();await shot('diplomacy')}}
- await p.keyboard.press('Escape');await focusMap();await p.keyboard.press('n');const era=p.locator('.tech-screen .rv-book');if(await era.count()||await wait(()=>era.count(),6000)){r.eras=await era.locator('.rv-controls button').allTextContents();check('five actual era tabs',r.eras.length===5);await shot('eras')}
+ const supplies=p.locator('.rv-stock-sidebar');if(await supplies.count()){const trigger=supplies.locator('.rv-all'),book=p.locator('.rv-stockbook');if(await book.isVisible()){await book.locator('.rv-detail-close').click();await book.waitFor({state:'detached'})}if(test.touch)await trigger.tap();else await trigger.click();await book.waitFor();const summaryBox=await trigger.boundingBox(),bookBox=await book.boundingBox();r.supplyGeometry={summary:summaryBox,book:bookBox};check("supply popup fits the viewport",bookBox&&bookBox.x>=0&&bookBox.y>=0&&bookBox.x+bookBox.width<=test.size[0]+1&&bookBox.y+bookBox.height<=test.size[1]+1);r.supplies=await book.innerText();await shot('supplies');if(test.touch)await book.locator('.rv-detail-close').tap();else await book.locator('.rv-detail-close').click();await book.waitFor({state:'detached'});check('supply popup closes normally',await book.count()===0)}
+ const town=p.locator('button[aria-controls="town-panel"]');const townBtn=await town.count()?town.first():by('Город','Town').first();if(await townBtn.count()){await townBtn.click();const places=p.getByRole('tab',{name:test.lang==='ru'?'Места':'Places',exact:true});if(await places.count())await places.click();const section=p.getByRole('region',{name:test.lang==='ru'?'Соседние поселения':'Neighboring settlements'});check('real neighboring settlements list',await section.count()===1);check('no diplomacy or realm atlas',await p.getByText(/Realm and treaties|Держава и договоры|Realm atlas|Атлас держав/).count()===0);await shot('neighbors')}
+ await p.keyboard.press('Escape');await focusMap();await p.keyboard.press('n');const era=p.locator('.tech-screen');if(await era.count()||await wait(()=>era.count(),6000)){r.eras=await era.locator('.tr-eras .tr-era').allTextContents();check('five actual era tabs',r.eras.length===5);await shot('eras')}
  await p.keyboard.press('Escape');
  await p.reload();await p.getByText(cityName,{exact:true}).first().waitFor({timeout:60000});await p.waitForTimeout(1200);
  const reload=await read();r.reload=snap(reload.save);

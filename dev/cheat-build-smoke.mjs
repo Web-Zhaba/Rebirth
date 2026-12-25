@@ -19,7 +19,7 @@ try{
  await page.goto(url);await page.waitForFunction(()=>window.simClient?.loaded.value&&window.__engine,null,{timeout:85000});
  const seed=async paid=>page.evaluate(async paid=>{
   const [{createResourceGame,packResourceGame},{idbStorageV5},{CANON_VERSION}]=await Promise.all([import("/src/sim/resourceRuntime.ts"),import("/src/sim/idbStorage.ts"),import("/src/sim/worldTypes.ts")]);
-  const lngLat=[6.7,51.15],r=createResourceGame({canonVersion:CANON_VERSION,factionId:"faction.masonry",name:"Тест строительства",lngLat,clientNonce:"qa.build"},Date.now(),{lngLat,dry:true,buildable:true});
+  const lngLat=[6.7,51.15],r=createResourceGame({canonVersion:CANON_VERSION,cultureId:"culture.masonry",name:"Тест строительства",lngLat,clientNonce:"qa.build"},Date.now(),{lngLat,dry:true,buildable:true});
   if(!r.ok)throw Error(r.reason);
   const x=r.runtime;x.home.gameMinutes=180;x.player.gameMinutes=180;
   if(!paid)for(const id of Object.keys(x.player.ledger.owners))x.player.ledger.owners[id]=x.player.ledger.owners[id].filter(b=>!["raw.logs","raw.stone","mat.planks"].includes(b.itemId));

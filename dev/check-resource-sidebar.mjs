@@ -27,7 +27,7 @@ try{
   const [{createResourceGame,packResourceGame,initialResourceWorld,resourceTownRead,syncLocalWorld,resourceSavePolicy,advanceResourceStep},{idbStorageV5}]=await Promise.all([import("/src/sim/resourceRuntime.ts"),import("/src/sim/idbStorage.ts")]);
   const {startWeather}=await import("/src/sim/weather.ts");const climate=startWeather({lat:lngLat[1],lng:lngLat[0],phase:.5,elev:200,seed:42});
   const now=1800000000000;
-  const r=createResourceGame({name,lngLat,canonVersion:initialResourceWorld().canonVersion,factionId:"faction.hills",clientNonce:"sidebar-qa"},now,{lngLat,dry:true,buildable:true},climate);if(!r.ok)throw Error(r.reason);
+  const r=createResourceGame({name,lngLat,canonVersion:initialResourceWorld().canonVersion,cultureId:"culture.hills",clientNonce:"sidebar-qa"},now,{lngLat,dry:true,buildable:true},climate);if(!r.ok)throw Error(r.reason);
   let runtime=r.runtime;
   // Advance the actual simulation to midday for the native terrain and camp renderer, not a screenshot mock.
   for(let i=0;i<36;i++)runtime=advanceResourceStep(runtime,2500);
