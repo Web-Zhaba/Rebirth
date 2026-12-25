@@ -1,6 +1,7 @@
 import {describe,it,expect} from "vitest";
-import {createResourceGame,createLegacyResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,independentCopy,independentSavePolicy,advanceResourceStep} from "./resourceRuntime";
-import {foundingPreview} from "./worldSeed";
+import {createResourceGame,createLegacyResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,independentCopy,independentSavePolicy,advanceResourceStep,acceptResourceSurvey} from "./resourceRuntime";
+import {foundingPreview,canonicalRegion} from "./worldSeed";
+import {regionalCommunityNodes} from "./regionalCommunities";
 import {CANON_VERSION} from "./worldTypes";
 import {CULTURE_IDS} from "./cultureCatalog";
 import {moneySupply,tradeAccount,householdAccount} from "./marketDomain";
@@ -59,6 +60,20 @@ describe("independent campaign release",()=>{
   expect(after.world.factions).toEqual({});expect(after.world.territory).toEqual({});expect(after.world.market.treaties).toEqual({});expect(moneySupply(after.world.money)).toBe(moneySupply(converted.world.money));
   expect(parseSaveV5(packResourceGame(after),independentSavePolicy)).not.toBeNull();
   expect(saveNamespaceV5("standalone").db).not.toBe(saveNamespaceV5("standalone").deferredDb);
+ });
+ it("never lets a stale checkpoint erase a newly durable surveyed community",async()=>{
+  const created=createResourceGame({...request,cultureId:"culture.jade"},now,dry);if(!created.ok)throw Error(created.reason);
+  const r=created.runtime,id=regionalCommunityNodes(r.world)[0].id,base=packResourceGame(r);
+  const later=packResourceGame(acceptResourceSurvey(r,{...canonicalRegion(r.world,r.city),communities:[id]}));expect(later.world.settlements[id]).toBeDefined();
+  let raw:unknown=null;const storage={get:async()=>raw,put:async(v:unknown)=>{raw=structuredClone(v)},clear:async()=>{raw=null}};
+  await withResourceSessionV5({enabled:true,locks,platform:"standalone",storage,readLegacyRaw:async()=>null,policy:independentSavePolicy},async session=>{
+   expect((await session.load()).kind).toBe("missing");await session.start(base,true);await session.put(later);
+   await expect(session.put(base)).rejects.toThrow("Stale V5 settlement roster");expect(raw).toEqual(later);
+  });
+  await withResourceSessionV5({enabled:true,locks,platform:"standalone",storage,readLegacyRaw:async()=>null,policy:independentSavePolicy},async session=>{
+   const loaded=await session.load();expect(loaded.kind).toBe("loaded");if(loaded.kind!=="loaded")throw Error("reload");expect(loaded.save.world.settlements[id]).toBeDefined();
+   await expect(session.put(base)).rejects.toThrow("Stale V5 settlement roster");await session.reset(true);expect((await session.load()).kind).toBe("missing");await session.start(base,true);
+  });
  });
  it("refuses an incompatible archive without replacing it or starting a settlement",async()=>{
   const old={version:5,opaque:"unknown-era-save"};let writes=0;

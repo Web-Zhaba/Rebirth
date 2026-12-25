@@ -25,6 +25,7 @@ export async function withResourceSessionV5(opts:{
   return opts.locks.request(saveNamespaceV5(opts.platform,opts.swiss).lock,{ifAvailable:true},async lock=>{
     if(!lock)return "locked" as const;
     let active=true;let kind:V5Load["kind"]|undefined;
+    let persistedTowns:readonly string[]=[];
     const queue=new SaveQueue<SaveV5>(v=>opts.storage.put(v),()=>{});
     let tail:Promise<unknown>=Promise.resolve();
     function serial<T>(fn:()=>Promise<T>):Promise<T> {
@@ -39,12 +40,19 @@ export async function withResourceSessionV5(opts:{
       try{copy=structuredClone(v);}catch(e){return Promise.reject(e);}
       return serial(()=>fn(copy));
     }
-    const write=async(checked:SaveV5)=>{if(!parseSaveV5(checked,opts.policy))throw new Error("Invalid V5 candidate");await queue.write(checked,true);if(queue.hasFailed)throw new Error("V5 save failed");};
+    const write=async(checked:SaveV5)=>{
+      if(!parseSaveV5(checked,opts.policy))throw new Error("Invalid V5 candidate");
+      // A town may change owner, population or detail mode, but established IDs are never removed by gameplay.
+      // An older asynchronous checkpoint must not replace a newer surveyed roster (including on pagehide).
+      if(persistedTowns.some(id=>!Object.hasOwn(checked.world.settlements,id)))throw new Error("Stale V5 settlement roster");
+      await queue.write(checked,true);if(queue.hasFailed)throw new Error("V5 save failed");
+      persistedTowns=Object.keys(checked.world.settlements);
+    };
     const session:ResourceSession={
-      load:()=>serial(async()=>{kind=undefined;const raw=await opts.storage.get();const r=classifySaveV5(raw,raw==null?await opts.readLegacyRaw():undefined,opts.policy);kind=r.kind;return r;}),
+      load:()=>serial(async()=>{kind=undefined;const raw=await opts.storage.get();const r=classifySaveV5(raw,raw==null?await opts.readLegacyRaw():undefined,opts.policy);kind=r.kind;persistedTowns=r.kind==="loaded"?Object.keys(r.save.world.settlements):[];return r;}),
       start:(v,confirmed)=>staged(v,async checked=>{if(!confirmed||(kind!=="missing"&&kind!=="legacy"))throw new Error("New V5 game not approved or slot occupied");await write(checked);kind="loaded";}),
       put:v=>staged(v,async checked=>{if(kind!=="loaded")throw new Error("No valid V5 session");await write(checked);}),
-      reset:confirmed=>serial(async()=>{if(!confirmed||kind===undefined)throw new Error("Reset not confirmed");await opts.storage.clear();kind=undefined;}),
+      reset:confirmed=>serial(async()=>{if(!confirmed||kind===undefined)throw new Error("Reset not confirmed");await opts.storage.clear();persistedTowns=[];kind=undefined;}),
       exportLegacy:()=>serial(opts.readLegacyRaw),exportCurrent:()=>serial(()=>opts.storage.get()),
     };
     try{await run(session);}finally{active=false;await tail;}return "closed" as const;
