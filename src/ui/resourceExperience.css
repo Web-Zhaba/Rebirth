@@ -11,7 +11,12 @@
 .rv-card h3,.rv-book h3{margin:.45rem 0}.rv-card p,.rv-book p{margin:.4rem 0}.rv-card dl{display:grid;grid-template-columns:auto 1fr;gap:.2rem .7rem}.rv-card dd{margin:0}
 .rv-card li,.rv-book li{padding:.15em 0}.rv-coordinates{margin-top:.65rem}.rv-coordinates .rv-controls{margin:.4rem 0}.rv-coordinates label{flex:1 1 4rem}.rv-legend,.rv-hint{color:var(--pencil);font-size:.8rem}
 .realm-names{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:1}
-.realm-names span{position:absolute;transform:translate(-50%,-50%);width:138px;text-align:center;text-wrap:balance;font:700 13px/1.16 "Bitter",serif;color:#fff4d8;text-shadow:0 1px 3px #201e18,0 0 2px #302c23,0 0 4px #302c23}
+.realm-name{position:absolute;transform:translate(-50%,calc(-100% - 9px));width:138px;text-align:center;text-wrap:balance;font:700 13px/1.16 "Bitter",serif;color:#fff4d8;text-shadow:0 1px 3px #201e18,0 0 2px #302c23,0 0 4px #302c23;background:none;border:0;padding:0}
+.realm-name[hidden]{display:none}
+.realm-name::after{content:"";position:absolute;left:calc(50% - 3px);bottom:-12px;width:7px;height:7px;box-sizing:border-box;background:var(--realm);border:1px solid #fff4d8;border-radius:50%;pointer-events:none}
+button.realm-name{pointer-events:auto;cursor:pointer}
+button.realm-name:hover{text-decoration:underline}
+button.realm-name:focus-visible{outline:2px solid #fff4d8;outline-offset:3px}
 .realm-overview .engine-place-labels{visibility:hidden}
 .rv-picker-retry{position:absolute;left:36px;top:142px;pointer-events:auto}
 .political-drape{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}

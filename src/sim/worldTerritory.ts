@@ -1,11 +1,12 @@
 import type { LngLat, TerritoryCell, WorldState } from "./worldTypes";
 import { bakedCode, distanceKm, isCanonLand, isLngLat, normalizedLng, compareId } from "./canon/earth";
+import {gridXY} from "./canon/politicalTiles";
 import { factionForNumber } from "./worldCanon";
 export type AtlasKind="water"|"restricted"|"charter"|"sphere";
 export interface Influence extends TerritoryCell {kind:AtlasKind}
 export type Bounds=readonly [west:number,south:number,east:number,north:number];
-const K=10; // sparse 0.1° administrative cells; political overview is baked separately at 0.5°.
-export const cellIdAt=(p:LngLat)=>"c:"+Math.floor((p[0]+180)*K)%(360*K)+":"+Math.min(180*K-1,Math.floor((90-p[1])*K));
+const K=10; // sparse 0.1° administrative cells; base political tiles are baked separately at 0.01°.
+export const cellIdAt=(p:LngLat)=>"c:"+gridXY(p,K).join(":");
 function centerOf(id:string):LngLat{
   const [,x,y]=id.split(":").map(Number);return [-180+(x+.5)/K,90-(y+.5)/K];
 }
@@ -50,6 +51,13 @@ export function recalculateAffectedCells(world:WorldState,changedNodeIds:readonl
     if(old?.ownerId===next?.ownerId&&old?.sphereId===next?.sphereId&&old?.contested===next?.contested)continue;
     if(next)world.territory[key]=next;else delete world.territory[key];changed.push(key);
   }return changed;
+}
+// Territory is a derived sparse cache, not a second map persisted independently of settlements.
+// Rebuild at load so saves made under the old continental map retain every town's actual owner.
+export function refreshTerritory(world:WorldState){
+ const refreshed={...world,territory:{}};
+ recalculateAffectedCells(refreshed,Object.keys(refreshed.settlements));
+ return refreshed;
 }
 export interface AtlasTile extends Influence {bounds:Bounds;center:LngLat}
 // Land-only tile samples, not legal polygons. A clipped viewport crossing the date line is two ranges.

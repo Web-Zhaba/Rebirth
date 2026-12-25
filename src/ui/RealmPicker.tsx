@@ -45,5 +45,5 @@ export function RealmPicker({port,view,value,choose,post=false,pickPoint,back}:{
  <label>{L("Широта","Latitude")}<input type="text" inputMode="decimal" value={lat} onInput={e=>setLat(e.currentTarget.value)}/></label>
  <label>{L("Долгота","Longitude")}<input type="text" inputMode="decimal" value={lng} onInput={e=>setLng(e.currentTarget.value)}/></label></div>
  <Button disabled={!validXY} onClick={()=>{choose(card.id);setOpen(false);pickPoint(xy)}}>{L("Проверить участок","Check site")}</Button></details>}
- </article>:<p>{L("Выберите державу из списка.","Select a realm from the list.")}</p>}</div><p class="rv-legend">{L("Цвет обозначает сферу влияния, штриховка — спорный участок. Земля без цвета не относится ни к одной державе.","Color shows influence; hatching marks disputed land. Uncolored land lies outside every realm.")}</p></Dialog>,document.body)}</>
+ </article>:<p>{L("Выберите державу из списка.","Select a realm from the list.")}</p>}</div><p class="rv-legend">{L("Цвет — сфера влияния городов, штриховка — спорный участок. Свободная земля без цвета доступна любой державе при пригодности для поселения.","Color shows urban influence; hatching marks disputed land. Uncolored free land is available to any realm if suitable for settlement.")}</p></Dialog>,document.body)}</>
 }

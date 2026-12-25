@@ -1,4 +1,5 @@
 import { CANON_NODES, INDEPENDENT_NODES, INITIAL_RELATIONS } from "./worldCanon";
+import {refreshTerritory} from "./worldTerritory";
 import { applyFoundingGeography, canonIdentity, canonRoster, canonicalRegion, makeWorld, includeIndependentCommunities, validWorldIdentities, worldSummary, type WorkerSiteSurvey } from "./worldSeed";
 import { commitCharter, prepareMarketWorld, tradeAccount, type MarketWorld } from "./marketDomain";
 import { equipInitialMarkets, initialAggregateEndowment } from "./worldEconomy";
@@ -167,6 +168,7 @@ export function packResourceGame(r:ResourceRuntime):ResourceGameSave {
 export function restoreResourceGame(raw:unknown,now:number):ResourceRuntime|null {
   const parsed=parseSaveV5(raw,resourceSavePolicy) as ResourceGameSave|null;
   if(!parsed||!isNum(now)||now<=0)return null;
+  parsed.world=refreshTerritory(parsed.world) as MarketWorld;
   const region=parsed.sim.regional?restoreCanonicalRegionGeometry(parsed.world,parsed.city,parsed.sim.regional):canonicalRegion(parsed.world,parsed.city);if(!region)return null;
   const p=live(parsed.sim,now,region),details:Record<string,DetailRuntime>={};
   for(const [ref,d] of Object.entries(parsed.sim.details??{}))details[ref]=live(d,now);

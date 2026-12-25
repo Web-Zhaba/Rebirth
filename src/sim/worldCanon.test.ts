@@ -68,7 +68,11 @@ describe("frozen Earth canon",()=>{
     expect(across.length).toBeGreaterThan(0);
     expect(across.every(c=>isCanonLand(c.center)&&c.bounds[0]<=c.bounds[2]&&(c.center[0]>169||c.center[0]<-164))).toBe(true);
     expect(new Set(across.map(x=>x.cellId)).size).toBe(across.length);
-    expect(cellsInBounds([20,36,47,45],3,w).some(c=>c.contested)).toBe(true);
+    // The old continental overlap no longer creates a vast disputed zone near the straits.
+    expect(cellsInBounds([20,36,47,45],3,w).some(c=>c.contested)).toBe(false);
+    const c=cellIdAt(local);w.territory[c]={cellId:c,ownerId:null,sphereId:"faction.masonry",contested:true};
+    expect(influenceAt(local,w).contested).toBe(true);
+    expect(foundingPreview(w,"faction.masonry",local)).toMatchObject({reason:"disputed"});
   });
   it("fails closed: foreign, occupied, bad geometry, forged survey, missing/duplicate/stale request",()=>{
     const w=makeWorld();

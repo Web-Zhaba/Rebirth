@@ -12,9 +12,10 @@ export const bordersShown=signal(read());
 export function setBordersShown(on:boolean){bordersShown.value=on;try{localStorage.setItem(key,on?"1":"0")}catch{/* session only */}}
 
 // The GPU paint and hit test use the SAME immutable administrative snapshot. Camera moves do not request data.
-export function useTerritoryMap(port:ResourcePort|null,view:View,visible:boolean,selected=""){
+export function useTerritoryMap(port:ResourcePort|null,view:View,visible:boolean,selected="",choose?:(id:string,at:LngLat)=>void){
+ const chooseRef=useRef(choose);chooseRef.current=choose;
  const rev=port?.atlasRevision?.value??0;
- const [result,set]=useState<{port:ResourcePort;rev:number;pixels:Uint16Array<ArrayBuffer>}|null>(null);
+ const [result,set]=useState<{port:ResourcePort;rev:number;pixels:ReturnType<typeof territoryRaster>}|null>(null);
  const [failed,fail]=useState(false),[retry,tick]=useState(0);
  useEffect(()=>{
    if(!port||!visible||result?.port===port&&result.rev===rev)return;
@@ -27,9 +28,9 @@ export function useTerritoryMap(port:ResourcePort|null,view:View,visible:boolean
  const pixels=visible&&port&&result?.port===port&&result.rev===rev?result.pixels:null;
  useEffect(()=>{
    if(!port||!visible||!pixels)return;
-   return attachRealmNames(view,port.roster.map(r=>({name:L(...r.name),at:[...r.nodes[0].lngLat]})));
- },[view,port,visible,!!pixels]);
- const last=useRef<Uint16Array<ArrayBuffer>|null>(null);
+   return attachRealmNames(view,port.roster.map(r=>({id:r.id,name:L(...r.name),color:r.color,at:[...r.nodes[0].lngLat]})),choose?(id,at)=>chooseRef.current?.(id,at):undefined);
+ },[view,port,visible,!!pixels,!!choose]);
+ const last=useRef<ReturnType<typeof territoryRaster>|null>(null);
  useEffect(()=>{
    const colors:string[]=[];for(const r of port?.roster??[])colors[r.number]=r.color;
    view.setRegions?.(pixels,colors,port?.roster.find(r=>r.id===selected)?.number??0);

@@ -13,7 +13,7 @@ describe("Political surface and click share the M2 map",()=>{
      const c=influenceAt(p,world);
      const id=numbers.get(c.ownerId??c.sphereId??"")??0;
      const expected=id|(c.contested?32:0)|(c.ownerId?64:0);
-     expect(sampleTerritory(map,p)).toBe(expected);
+     expect(sampleTerritory(map,p),String(p)).toBe(expected);
    }
    for(let i=0;i<8000;i++)check([((i*177.539)%360)-180,((i*73.6191)%180)-90]);
    for(const node of Object.values(world.settlements))check(node.lngLat);

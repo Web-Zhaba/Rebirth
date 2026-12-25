@@ -123,7 +123,7 @@ export interface FirstPersonApi {
 }
 
 export interface View {
-  setRegions?(pixels:Uint16Array<ArrayBuffer>|null,palette:readonly string[],selected:number):void;
+  setRegions?(pixels:{index:Uint16Array<ArrayBuffer>;pixels:Uint8Array<ArrayBuffer>;width:number;height:number}|null,palette:readonly string[],selected:number):void;
   readonly canvas: HTMLCanvasElement;
   size(): [number, number]; // the canvas in CSS px, without asking the page for its layout
   readonly container: HTMLElement; // for DOM the tools pin over the map

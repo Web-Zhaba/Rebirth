@@ -2,6 +2,8 @@
 
 **Pinned data:** `rebirth_earth_v1`, seed `0x52425631`, artifact digest
 `7af654ecb985b7d848e9cb128975531999e5faf638b290e2ee91655a5974305e`.
+**Later update:** the original continental influence overview has been replaced by [compact political tiles](POLITICAL-TILES.md); the fixed geography and identities below still apply.
+
 The original political concepts and two-language cards describe fictional polities, not modern political borders.
 19 cards, 57 permanent starting towns (19 capitals); no player point, founding clock, OSM request or economy chooses their identities.
 The optional, versioned set of 19 free boroughs is separate: enable *before* market initialization for a scenario that uses it. No random villages are generated nearby.

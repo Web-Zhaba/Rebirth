@@ -1,6 +1,7 @@
 import {describe,it,expect} from "vitest";
 import {advanceResourceTo,createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceSavePolicy,resourceTownRead,resourceTownSummary,resourceGameView} from "./resourceRuntime";
 import {parseSaveV5} from "./saveV5";
+import {cellIdAt,influenceAt} from "./worldTerritory";
 import {factionForNumber} from "./worldCanon";
 import {foundingPreview} from "./worldSeed";
 import {CANON_VERSION} from "./worldTypes";
@@ -15,6 +16,19 @@ const faction=Array.from({length:19},(_,i)=>factionForNumber(i+1)!).find(id=>fou
 const request:FoundRequest={canonVersion:CANON_VERSION,name:"QA charter",lngLat:point,factionId:faction,clientNonce:"qa.founding"};
 const dry={lngLat:point,dry:true,buildable:true};
 describe("Resource V5 actual town + canonical domain",()=>{
+ it("restores old saves without moving cities or keeping obsolete continental influence",()=>{
+   const founder=createResourceGame(request,now,dry);if(!founder.ok)throw Error(founder.reason);
+   const raw=JSON.parse(JSON.stringify(packResourceGame(founder.runtime)));
+   const old=[90,60] as const,key=cellIdAt(old);
+   raw.world.territory[key]={cellId:key,ownerId:null,sphereId:"faction.veche",contested:false};
+   const restored=restoreResourceGame(raw,now)!;
+   expect(restored).not.toBeNull();
+   expect(restored.world.settlements).toEqual(raw.world.settlements);
+   expect(restored.world.money).toEqual(raw.world.money);
+   expect(restored.player.ledger).toEqual(raw.sim.ledger);
+   expect(influenceAt(old,restored.world).sphereId).toBeNull();
+   expect(influenceAt(point,restored.world).ownerId).toBe(faction);
+ });
  it("keeps unchanged quiet region geometry out of every snapshot, but observes new canonical rows or survey geometry",()=>{
    const p=[31.2456,-20.41190784910674] as const;
    const founder=createResourceGame({...request,factionId:"faction.hills",lngLat:p},now,{lngLat:p,dry:true,buildable:true});

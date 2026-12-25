@@ -85,7 +85,7 @@ export function FoundCity({ view }: { view: View }) {
   const marker = useRef<ViewMarker | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  const map=useTerritoryMap(port,view,!!port,sponsor);
+  const map=useTerritoryMap(port,view,!!port,sponsor,(id,at)=>chooseRealm(id,[...at]));
   const [hover,setHover]=useState("");
   const pickState=useRef({port,sponsor,map});pickState.current={port,sponsor,map};
   function chooseRealm(id:string,at?:[number,number]){
@@ -117,12 +117,15 @@ export function FoundCity({ view }: { view: View }) {
     const onClick = (e: ViewPointer) => {
       if (foundPending.peek() || foundLock.current) return;
       const current=pickState.current;
-      if(current.port&&!current.sponsor){
+      if(current.port){
         if(!current.map.ready)return;
         const r=current.map.at(e.lngLat);
-        if(r)chooseRealm(r.id,e.lngLat);
-        else setMsg(L("Здесь нет державы. Нажмите на окрашенную сушу.","No realm here. Click a colored land area."));
-        return;
+        // A foreign colored tile is a realm selection, never a site for the old charter.
+        if(r&&r.id!==current.sponsor){chooseRealm(r.id,e.lngLat);return}
+        if(!current.sponsor){
+          setMsg(L("Сначала выберите державу. Затем можно основать поселение на свободной земле.","Choose a realm first. Then you can found a settlement on free land."));
+          return;
+        }
       }
       if (view.isWaterAt(e.point) && !resourcePort.peek()) {
         setPoint(null);
@@ -187,7 +190,7 @@ export function FoundCity({ view }: { view: View }) {
       <div class="logo-mark found-mark" role="img" aria-label="Rebirth" />
       {(!port||sponsor)&&<PlaceSearch view={view} />}
       <div class="found-task" role="status" aria-live="polite">
-        {msg || (port&&!sponsor ? map.failed?L("Не удалось открыть карту держав.","Could not load the realm map."):!map.ready?L("Открываем карту держав…","Loading the realm map…"):L("1. Нажмите на территорию державы","1. Click a realm’s territory")+(hover?" · "+hover:"") : (port?"2. ":"")+L("Выберите место для нового поселения", "Choose a site for the new settlement"))}
+        {msg || (port&&!sponsor ? map.failed?L("Не удалось открыть карту держав.","Could not load the realm map."):!map.ready?L("Открываем карту держав…","Loading the realm map…"):L("1. Нажмите на территорию державы","1. Click a realm’s territory")+(hover?" · "+hover:"") : (port?"2. ":"")+(port?L("Выберите место в своей державе или на свободной земле","Choose a site in your realm or on free land"):L("Выберите место для нового поселения", "Choose a site for the new settlement")))}
       </div>
       {map.failed&&!sponsor&&<Button class="rv-picker-retry" onClick={map.retry}>{L("Повторить","Retry")}</Button>}
       {port&&!point&&<RealmPicker port={port} view={view} value={sponsor} choose={chooseRealm} back={sponsor?returnToGlobe:undefined} pickPoint={pickExact}/>}
