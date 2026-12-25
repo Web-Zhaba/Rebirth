@@ -7,7 +7,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { clearingLogs, isCleared } from "../sim/clearing";
 import { SERVICE_LIST } from "../sim/services";
-import { lockReason, techOf } from "../sim/tech";
+import { lockReason } from "../sim/tech";
 import { calendar, type Speed } from "../sim/clock";
 import type { City, Stock } from "../sim/types";
 import { setManualOverlay, tool } from "../map/tools";
@@ -22,7 +22,7 @@ import { openWelcome } from "./welcomeStore";
 import { settingsOpen } from "./SettingsDialog";
 import { openPanel, rightPanel, togglePanel } from "./panels";
 import { BADGE_TEXT } from "./techModel";
-import { badge } from "./techState";
+import { badge, techView } from "./techState";
 import { Stat, Tooltip } from "./kit";
 import { researchStatusView } from "./researchStatusModel";
 import { amount, deltaDir, foodNet, harvestText, LOW_FOOD_DAYS, perDay, roadQueue, tons, warnings } from "./topbarModel";
@@ -314,11 +314,9 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
 // «Наука» with what is being studied and how far it is: the tech, a resin progress line, or a warning that nothing is
 // under research. A tech finished since the panel was last open adds a «готово» tag.
 function ResearchButton() {
-  const s = state.value;
-  const r = s?.research;
-  const active = r?.active ? techOf(r.active.techId) : null;
-  const queued = s ? s.progress.research.queue.map((id) => techOf(id)?.name ?? id) : [];
-  const view = researchStatusView(active?.name ?? null, r?.active?.share ?? null, queued);
+  const tech = techView.value;
+  const active = tech?.active;
+  const view = researchStatusView(active?.name ?? null, active?.share ?? null, tech?.queue.map(q => q.node.name) ?? []);
   const pct = view.progress === null ? null : Math.floor(view.progress * 100);
   const done = badge.value === "done";
   const label = `${L("Наука", "Research")} (N). ${view.title}${view.next ? `. ${view.next}` : ""}${done ? `. ${BADGE_TEXT.done}` : ""}`;

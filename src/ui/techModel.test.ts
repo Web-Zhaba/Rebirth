@@ -119,3 +119,26 @@ describe("tech model", () => {
     expect(formatDays(12.4)).toBe("12 дн.");
   });
 });
+
+describe("V5 classic research register", () => {
+  const campaign = {streakDays: 3, multiplier: 1};
+  it("uses all five eras, real gate streaks, and never enables a blocked prerequisite", () => {
+    const v = buildTechView(input({}, {campaign}));
+    expect(v.lanes.map(l => l.era)).toEqual([1, 2, 3, 4, 5]);
+    expect(v.lanes[0].gateText).toContain("3/7");
+    expect(v.lanes[4].gateText).toContain("10 дней");
+    expect(v.lanes[4].domains).toEqual([]);
+    expect(v.nodes.get("stonework")).toMatchObject({canStart:false, canQueue:false});
+    expect(v.nodes.get("engineering")!.requires.map(r=>r.name)).toContain("Городское ремесло");
+    expect(v.techsTotal).toBe(TECHS.length+3);
+    expect(v.nodes.get("engineering")!.opens).toContain("IV: угольная генерация");
+  });
+  it("keeps M2 research duration, late-era actions and real queue order", () => {
+    const v = buildTechView(input({era:3, insights:["carpenter-corner"], techs:["townCraft","stonework","letters"],
+      research:{active:{techId:"engineering",done:5},queue:["storage","foraging"]}},
+      {campaign, active:{techId:"engineering",share:1/6,etaMinutes:25*1440}}));
+    expect(v.active).toMatchObject({name:"Инженерия",days:25,canCancel:true});
+    expect(v.nodes.get("carpentry")).toMatchObject({insight:null,days:3,canQueue:true,canStart:false});
+    expect(v.queue.map(q=>q.node.id)).toEqual(["storage","foraging"]);
+  });
+});

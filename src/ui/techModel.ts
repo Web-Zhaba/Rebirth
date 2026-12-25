@@ -1,5 +1,10 @@
+import { ITEM_REGISTRY } from "../sim/goods";
+import { RECIPE_CATALOG } from "../sim/resourceRecipes";
+import { RESOURCE_KNOWLEDGE } from "../sim/resourceProgress";
+import { campaignNames, entryGate, eraNames, nextGate } from "../sim/resourceEraText";
+import { roman } from "./resourceText";
 import { DOMAINS, domainName, type DomainId } from "../sim/domains";
-import { ERA_TWO, ERAS, eraName, INSIGHTS, MAX_QUEUE, TECH_BY_ID, TECHS, UNLOCK_NAME, type TechDef, type TechModifiers } from "../sim/tech";
+import { ERA_TWO, ERAS, INSIGHTS, MAX_QUEUE, TECH_BY_ID, TECHS, UNLOCK_NAME, type TechDef, type TechModifiers } from "../sim/tech";
 import type { ProgressState, ResearchView, RoadKind } from "../sim/types";
 import { decimal, L } from "../i18n";
 
@@ -54,6 +59,7 @@ export interface TechLane {
   era: number;
   name: string;
   open: boolean; // the era is reached
+  gateText?: string;
   conditions: EraProgress | null; // while a closed era has conditions
   domains: { id: DomainId; name: string; nodes: TechNode[] }[]; // only domains with a tech in this era
 }
@@ -71,7 +77,7 @@ export interface TechView {
   techsTotal: number;
 }
 
-export const eraLabel = (era: number): string => (era === 2 ? "II" : era === 1 ? "I" : String(era));
+export const eraLabel = roman;
 
 const SPAN_NAME: Record<RoadKind, string> = { path: L("тропа", "path"), dirt: L("грунтовая дорога", "dirt road"), footbridge: L("канатный мостик", "rope footbridge"), bridge: L("свайный мост", "pile bridge"), stone: L("каменная дорога", "stone road"), stonebridge: L("каменный мост", "stone bridge") };
 const pct = (n: number): string => `${Math.round(n * 100)} %`;
@@ -89,7 +95,7 @@ export function modifierLines(m: TechModifiers | undefined): string[] {
   return out;
 }
 
-export const opensOf = (t: TechDef): string[] => [...t.unlocks.map((k) => UNLOCK_NAME[k] ?? k), ...modifierLines(t.modifiers)];
+export const opensOf = (t: Pick<TechDef, "unlocks" | "modifiers">): string[] => [...t.unlocks.map((k) => UNLOCK_NAME[k] ?? k), ...modifierLines(t.modifiers)];
 
 // «1 дн.», «2,5 дн.», «меньше дня».
 export function formatDays(d: number): string {
@@ -113,34 +119,64 @@ export const BADGE_TEXT: Record<Exclude<TechBadge, null>, string> = { done: L("�
 
 // Days of work after the best insight held for the tech (the same rule as workDays in sim/research.ts, which the UI
 // does not import: it pulls in the whole sim).
-const workOf = (p: Pick<ProgressState, "insights">, t: TechDef): number =>
+const workOf = (p: Pick<ProgressState, "insights">, t: Study): number =>
   t.days * (1 - Math.max(0, ...INSIGHTS.filter((i) => i.tech === t.id && p.insights.includes(i.id)).map((i) => i.cut)));
+
+type Study = Omit<TechDef, "era" | "requires"> & { era:number; requires:readonly string[] };
+const extraDescriptions:Record<string,string> = {
+  townCraft:L("Подготовка к городской экономике: в III эпохе ремесленники смогут делать кирпич, стекло и бумагу.", "Prepares the town economy: in era III craftsmen can make bricks, glass and paper."),
+  engineering:L("Подготовка к промышленности: в IV эпохе открывает сталь, цемент и детали машин.", "Prepares industry: in era IV it unlocks steel, cement and machine parts."),
+  electrification:L("Подготовка к электрификации: в V эпохе открывает жидкое топливо и электротовары.", "Prepares electrification: in era V it unlocks liquid fuels and electrical goods."),
+};
+const campaignStudies: Study[] = RESOURCE_KNOWLEDGE.map(k=>({
+  ...(TECH_BY_ID.get(k.id) ?? {name:L(...campaignNames[k.id]), description:extraDescriptions[k.id], unlocks:[]}),
+  id:k.id, era:k.era, domain:k.domain, requires:k.requires, days:k.hours/8,
+}));
+// Production unlocks come from the campaign recipes. Tag later-era goods so a
+// discovery is not mistaken for immediate production without the era or site.
+const recipeOpens = new Map<string, Set<string>>();
+for (const recipe of RECIPE_CATALOG) {
+  if (!recipe.unlock) continue;
+  const lines = recipeOpens.get(recipe.unlock) ?? new Set<string>();
+  const products = recipe.outputs.map(o => ITEM_REGISTRY[o.itemId].names).map(n => L(n.ru,n.en));
+  if (recipe.id === "coalPower") products.push(L("угольная генерация", "coal generation"));
+  if (recipe.id === "liquidPower") products.push(L("жидкотопливная генерация", "liquid-fuel generation"));
+  for (const product of products) lines.add(roman(recipe.era) + ": " + product);
+  recipeOpens.set(recipe.unlock,lines);
+}
+const campaignById = new Map(campaignStudies.map(t=>[t.id,t]));
+const campaignEras = eraNames.map((name,i)=>({id:i+1,name:L(...name)}));
 
 export function buildTechView(inp: TechInput): TechView {
   const { progress: p, research: r } = inp;
   const activeId = r.active?.techId ?? null;
 
-  const make = (t: TechDef): TechNode => {
+  const campaign = r.campaign;
+  const catalog = campaign ? campaignStudies : TECHS;
+  const byId: ReadonlyMap<string, Study> = campaign ? campaignById : TECH_BY_ID;
+  const eras = campaign ? campaignEras : ERAS;
+  const make = (t: Study): TechNode => {
     const done = p.techs.includes(t.id);
     const isActive = activeId === t.id;
     const qi = p.research.queue.indexOf(t.id);
     const eraBlocked = t.era > p.era;
-    const missing = t.requires.map((id) => TECH_BY_ID.get(id)).filter((x): x is TechDef => !!x && !p.techs.includes(x.id));
+    const missing = t.requires.map((id) => byId.get(id)).filter((x): x is Study => !!x && !p.techs.includes(x.id));
     const blocker = done ? null : eraBlocked ? "era" : missing.length ? "tech" : null;
     const state: NodeState = done ? "done" : isActive ? "active" : qi >= 0 ? "queued" : blocker ? "locked" : "available";
     const speed = r.speeds[t.domain] ?? 1;
-    const need = workOf(p, t);
+    const need = campaign ? t.days : workOf(p, t);
     const share = isActive && r.active ? r.active.share : 0;
     const days = isActive && r.active ? r.active.etaMinutes / 1440 : need / speed;
     const reason = state === "locked" ? (eraBlocked ? `${L("нужна эпоха", "requires era")} ${eraLabel(t.era)}` : missing.length ? `${L("нужна технология", "requires")} ${missing.map((x) => x.name).join(", ")}` : null) : null;
-    const insight = INSIGHTS.filter((i) => i.tech === t.id && p.insights.includes(i.id)).sort((a, b) => b.cut - a.cut)[0];
+    const insight = !campaign && INSIGHTS.filter((i) => i.tech === t.id && p.insights.includes(i.id)).sort((a, b) => b.cut - a.cut)[0];
     const statusText =
       state === "done" ? L("Изучено", "Researched")
       : state === "active" ? L(`Исследуется, ${Math.floor(share * 100)} %`, `Researching, ${Math.floor(share * 100)}%`)
       : state === "queued" ? L(`В очереди, №${qi + 1}`, `Queued, #${qi + 1}`)
       : state === "locked" ? `${L("Закрыто", "Locked")}${reason ? `: ${reason}` : ""}`
+      : campaign && p.research.queue.length >= MAX_QUEUE ? L("Очередь заполнена", "The queue is full")
       : `${L("Доступно", "Available")}, ${formatDays(days)}`;
-    const startable = !r.active && blocker === null;
+    const startable = !r.active && blocker === null && (!campaign || (state === "available" && p.research.queue.length < MAX_QUEUE));
     return {
       id: t.id,
       name: t.name,
@@ -154,26 +190,27 @@ export function buildTechView(inp: TechInput): TechView {
       days,
       share,
       queuePos: qi >= 0 ? qi + 1 : null,
-      requires: t.requires.map((id) => ({ id, name: TECH_BY_ID.get(id)?.name ?? id, done: p.techs.includes(id) })),
-      opens: opensOf(t),
+      requires: t.requires.map((id) => ({ id, name: byId.get(id)?.name ?? id, done: p.techs.includes(id) })),
+      opens: campaign ? [...opensOf(t), ...(recipeOpens.get(t.id) ?? [])] : opensOf(t),
       insight: insight ? { text: insight.text, cut: insight.cut } : null,
       canStart: startable,
-      canQueue: !done && !isActive && qi < 0 && !eraBlocked && !startable && p.research.queue.length < MAX_QUEUE,
+      canQueue: !done && !isActive && qi < 0 && !eraBlocked && (!campaign || blocker === null) && !startable && p.research.queue.length < MAX_QUEUE,
       canCancel: isActive || qi >= 0,
     };
   };
 
-  const nodes = new Map<string, TechNode>(TECHS.map((t) => [t.id, make(t)]));
-  const lanes: TechLane[] = ERAS.map((e) => ({
+  const nodes = new Map<string, TechNode>(catalog.map((t) => [t.id, make(t)]));
+  const lanes: TechLane[] = eras.map((e) => ({
     era: e.id,
     name: e.name,
     open: e.id <= p.era,
-    conditions: e.id === 2 && p.era < 2 ? eraProgress(inp.pop, p) : null,
-    domains: DOMAINS.map((d) => ({ id: d.id, name: domainName(d.id), nodes: TECHS.filter((t) => t.era === e.id && t.domain === d.id).map((t) => nodes.get(t.id)!) })).filter((d) => d.nodes.length > 0),
+    ...(campaign && e.id===p.era && e.id<eras.length ? {gateText:L("Переход к следующей эпохе: ","Next era requirements: ")+L(...nextGate(e.id,campaign.streakDays))} : campaign && e.id>p.era ? {gateText:L("Условия перехода: ","Entry requirements: ")+L(...entryGate(e.id))} : {}),
+    conditions: !campaign && e.id === 2 && p.era < 2 ? eraProgress(inp.pop, p) : null,
+    domains: DOMAINS.map((d) => ({ id: d.id, name: domainName(d.id), nodes: catalog.filter((t) => t.era === e.id && t.domain === d.id).map((t) => nodes.get(t.id)!) })).filter((d) => d.nodes.length > 0),
   }));
   return {
     era: p.era,
-    eraName: eraName(p.era),
+    eraName: eras.find(e=>e.id===p.era)?.name ?? "",
     speeds: DOMAINS.map((d) => ({ id: d.id, name: d.name, speed: r.speeds[d.id] ?? 1 })),
     active: activeId ? (nodes.get(activeId) ?? null) : null,
     queue: p.research.queue
@@ -184,6 +221,6 @@ export function buildTechView(inp: TechInput): TechView {
     nodes,
     idle: r.active === null,
     techsDone: p.techs.length,
-    techsTotal: TECHS.length,
+    techsTotal: catalog.length,
   };
 }

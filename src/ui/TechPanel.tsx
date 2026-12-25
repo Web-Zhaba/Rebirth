@@ -96,6 +96,7 @@ function Rail({
   return (
     <aside class="tech-rail" aria-label={L("Эпохи и области", "Eras and fields")}>
       <h2 class="tr-cap">{L("Эпохи", "Eras")}</h2>
+      <div class="tr-eras">
       {v.lanes.map((l: TechLane) => {
         const nodes = l.domains.flatMap((d) => d.nodes);
         const done = nodes.filter((n) => n.state === "done").length;
@@ -115,6 +116,7 @@ function Rail({
           </button>
         );
       })}
+      </div>
       <h2 class="tr-cap">{L("Области", "Fields")}</h2>
       {v.speeds.map((s) => (
         <div key={s.id} class={`tr-dom dom-${s.id}`}>
@@ -197,16 +199,10 @@ function Leaf({ n }: { n: TechNode }) {
 
 // Science as a full screen: era rail on the left, the era's register in the middle, the chosen tech on the right,
 // the queue along the foot. The tree is the register's order, not a diagram to pan around.
-import {ResourceEra} from "./ResourceInspectors";
-import {resourcePort} from "./resourcePort";
 export function TechPanel() {
   const [filter, setFilter] = useState<Filter>("all");
   const [era, setEra] = useState<number | null>(null);
   const v = techView.value;
-  if(rightPanel.value==="tech" && resourcePort.value){
-    const p=resourcePort.value;
-    return <div class="tech-screen" role="dialog" aria-label={L("Наука","Research")}><div class="tech-sheet"><header class="tech-head"><h2 class="tech-title">{L("Наука","Research")}</h2><IconButton icon="close" label={L("Закрыть","Close")} onClick={closePanel}/></header>{p.technology?<ResourceEra port={p}/>:<p>{L("Данные об исследованиях недоступны.","Research data is unavailable.")}</p>}</div></div>
-  }
   if (rightPanel.value !== "tech" || !v) return null;
   const sel = selectedTech.value ? v.nodes.get(selectedTech.value) : undefined;
 
@@ -231,16 +227,17 @@ export function TechPanel() {
           <IconButton icon="close" size={18} label={L("Закрыть", "Close")} onClick={closePanel} />
         </header>
         <div class="tech-body">
-          <Rail v={v} era={shownEra} setEra={setEra} filter={filter} setFilter={setFilter} />
+          <Rail v={v} era={shownEra} setEra={e => { setEra(e); selectedTech.value = null; }} filter={filter} setFilter={setFilter} />
           <div class="tech-ledger">
             <div class="tl-era-head">
               <span class="tl-era-title">
                 {L("Эпоха", "Era")} {eraLabel(lane.era)} «{lane.name}»
               </span>
               <span class="tl-count">
-                {lane.open ? L("идёт", "current") : L("закрыта", "locked")} · {shown} {L("технол.", "tech.")}
+                {lane.era < v.era ? L("пройдена", "reached") : lane.open ? L("идёт", "current") : L("закрыта", "locked")} · {shown} {L("технол.", "tech.")}
               </span>
             </div>
+            {lane.gateText && <p class="tl-cond">{lane.gateText}</p>}
             {c && !lane.open && (
               <p class="tl-cond">
                 {L("Откроется, когда: жители", "Opens when: residents")} {Math.min(c.pop, c.popNeed)}/{c.popNeed}, {L("технологии эпохи I", "era I technologies")}{" "}
@@ -260,7 +257,7 @@ export function TechPanel() {
                 />
               );
             })}
-            {shown === 0 && <p class="tl-empty">{L("Здесь пока ничего нет.", "Nothing here yet.")}</p>}
+            {shown === 0 && <p class="tl-empty">{!lane.domains.length ? L("В этой эпохе нет отдельных исследований.", "There is no separate research in this era.") : L("Здесь пока ничего нет.", "Nothing here yet.")}</p>}
           </div>
           {sel ? (
             <Leaf n={sel} />

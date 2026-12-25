@@ -91,6 +91,8 @@
   color: var(--pencil);
 }
 
+.tr-eras { display: flex; flex-direction: column; gap: var(--sp-2); }
+
 .tr-era {
   display: flex;
   flex-direction: column;
@@ -278,7 +280,9 @@
   border-color: var(--rule);
 }
 
-.tl-row.sel {
+.tech-screen .tl-row.sel,
+.tech-screen .tr-era.on.sel:hover,
+.tech-screen .tr-f.on:hover {
   background-color: var(--ink);
   color: var(--paper-raised);
   border-color: var(--ink);
@@ -862,4 +866,15 @@
   .tf-nail {
     height: 52px;
   }
+}
+
+/* Five eras use the same rail; on a phone swipe the eras without losing the filters. */
+@media (min-width: 1100px) {
+  .tech-rail:has(.tr-era:nth-child(5)) { gap: var(--sp-1); }
+  .tr-eras:has(.tr-era:nth-child(5)) { gap: var(--sp-1); }
+  .tr-eras:has(.tr-era:nth-child(5)) .tr-era { padding-block: 4px; }
+}
+@media (max-width: 1099px) {
+  .tr-eras { flex-direction: row; overflow-x: auto; min-width: 0; width: 100%; }
+  .tr-era { flex: none; }
 }
