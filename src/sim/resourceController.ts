@@ -22,6 +22,7 @@ import {forkResourceTown} from "./resourceDraft";
 import {resourceShelters,physicalStyle} from "./resourceStyle";
 import {resourceSupplyRead,requisitionTownIssue} from "./resourceIssue";
 import {displayStock} from "./resourceLocal";
+import {finishResourceConstruction} from "./resourceAdmin";
 import {stageResourceCommand,resourceBagRead,resourceWorkRead,resourceTechRead,type ResourceDirectCommand} from "./resourceCommands";
 
 type Reply={ok:true}|{ok:false;reason:string};
@@ -75,10 +76,12 @@ export class ResourceController {
     return {reply:{ok:true},view:this.update(created.runtime)};
   }
   async reset(confirmed:boolean){await this.session.reset(confirmed);this.game=null;this.virgin=null;}
-  geometry(view:SaveV4):SaveV4 {
+  geometry(view:SaveV4, free=false):SaveV4 {
     const current=this.game!,base=this.rebase(view);
-    if(base.home.households===current.home.households)return view;
-    const player=forkResourceTown(base.player),home=resourceShelters(player,current.home,base.home,base.world.settlements[player.settlementId]);
+    if(!free&&base.home.households===current.home.households)return view;
+    const player=forkResourceTown(base.player);
+    const town=import.meta.env.DEV&&free?finishResourceConstruction(base.home,player):base.home;
+    const home=resourceShelters(player,current.home,town,base.world.settlements[player.settlementId]);
     const next=syncLocalWorld({...base,home,player});return this.update(next);
   }
   async persist(view:SaveV4):Promise<void>{
@@ -87,8 +90,8 @@ export class ResourceController {
     const candidate=syncLocalWorld(this.rebase(view));this.game=candidate;
     await this.session.put(packResourceGame(candidate));
   }
-  advance(view:SaveV4,now:number,pace:Pace):SaveV4{
-    const base=this.rebase(view),next=advanceResourceTo(base,now,pace);
+  advance(view:SaveV4,now:number,pace:Pace,free=false):SaveV4{
+    const base=this.rebase(view),next=advanceResourceTo(base,now,pace,free);
     const before=base.world.shipments,after=next.world.shipments;
     if(base.world.money!==next.world.money||base.world.day!==next.world.day||Object.keys(before).length!==Object.keys(after).length||
       Object.values(before).some(j=>!after[j.id]||after[j.id].status!==j.status||after[j.id].recalling!==j.recalling))this.checkpoint=true;
@@ -130,12 +133,12 @@ export class ResourceController {
       JSON.stringify(candidate.region?.homeAccess)!==JSON.stringify(base.region?.homeAccess);
     await this.session.put(packResourceGame(candidate));return this.update(candidate,changed);
   }
-  private stage(base:ResourceRuntime,cmd:Cmd|ResourceDirectCommand,fpEnabled=false):{ok:true;runtime:ResourceRuntime;result:Extract<CmdOutcome,{ok:true}>}|{ok:false;reason:string}{
+  private stage(base:ResourceRuntime,cmd:Cmd|ResourceDirectCommand,fpEnabled=false,free=false):{ok:true;runtime:ResourceRuntime;result:Extract<CmdOutcome,{ok:true}>}|{ok:false;reason:string}{
     let advanced=base;
     const style=physicalStyle(base.player,base.home,base.world.settlements[base.player.settlementId]);
     const staged=stageResourceCommand(base.player,base.home,cmd,{...style,firstPersonEnabled:fpEnabled,roadHouses:base.roadHouses,
       stepSleep:(resource,town)=>{
-        advanced=advanceResourceStep({...advanced,player:resource,home:town},0,true);
+        advanced=advanceResourceStep({...advanced,player:resource,home:town},0,true,free);
         return {resources:advanced.player,sim:advanced.home};
       }});
     let result:CmdOutcome,player:ResourceRuntime["player"];
@@ -148,11 +151,12 @@ export class ResourceController {
       if(JSON.stringify(result.sim.stock)!==JSON.stringify(base.home.stock)||result.sim.inventory!==undefined||Object.keys(result.sim.stores).length)return failed("legacy-resource-write");
       player=forkResourceTown(base.player);
     }
-    const home=resourceShelters(player,base.home,resettleShelterJobs(result.sim),advanced.world.settlements[player.settlementId]);
+    const completed=import.meta.env.DEV&&(free||cmd.type==="admin"&&cmd.op?.k==="finish")?finishResourceConstruction(result.sim,player):result.sim;
+    const home=resourceShelters(player,base.home,resettleShelterJobs(completed),advanced.world.settlements[player.settlementId]);
     const runtime=syncLocalWorld({...advanced,home,player,...(result.roads&&{roadHouses:result.roadHouses})});
     return {ok:true,runtime,result};
   }
-  async legacyCommand(view:SaveV4,cmd:Cmd,fpEnabled=false):Promise<LegacyStage>{
+  async legacyCommand(view:SaveV4,cmd:Cmd,fpEnabled=false,free=false):Promise<LegacyStage>{
     const base=this.rebase(view);
     if(!rec(cmd)||typeof cmd.type!=="string")return failed("bad-request");
     if(cmd.type==="setCityIdentity"){
@@ -163,7 +167,7 @@ export class ResourceController {
       try{await this.session.put(packResourceGame(next));}catch{return failed("save-failed");}
       return {ok:true,view:this.update(next),result:{ok:true,sim:next.home}};
     }
-    const staged=this.stage(base,cmd,fpEnabled);
+    const staged=this.stage(base,cmd,fpEnabled,free);
     if(!staged.ok)return staged;
     try{await this.session.put(packResourceGame(staged.runtime));}catch{return failed("save-failed");}
     return {ok:true,view:this.update(staged.runtime),result:staged.result};

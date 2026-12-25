@@ -10,7 +10,7 @@ import { planStroke, strokeTemplate, type StrokeItem, type StrokePlan, type Stro
 import type { ClientState, FoundFoundation } from "../sim/types";
 import { frame, sendCmd, state } from "../simClient";
 import { NO_FRONTAGE, previewPolygon, unsnappedFootprint } from "./lotPreview";
-import { costText } from "./buildCost";
+import { costText, freeBuildHint } from "./buildCost";
 import { placementCursor } from "./contextModel";
 import { itemLook, spansAlong, strokePad, strokeSummary } from "./strokeModel";
 import { flash, isStrokeTool, onlyFoundations, placeTemplate, setOnlyFoundations, setSpacePan, syncPan, tool, BUILD_MAX_MPP, type StrokeTool } from "./tools";
@@ -90,9 +90,9 @@ export function attachStrokeTool(view: View): void {
     }
     const holds = t.zone === "res" ? homesOf(b) : scaledJobs(t.jobs, b);
     if (holds > 0) lines.push(t.zone === "res" ? `${L("Семей", "Families")}: ${holds}` : `${L("Рабочих мест", "Jobs")}: ${holds}`);
-    if (it.kind === "dig" && f) lines.push(L(`Сначала раскопка: ${Math.round(excavationSite(f, 0, 0).labor)} чел.-ч`, `Dug first: ${Math.round(excavationSite(f, 0, 0).labor)} person-h`));
+    if (!freeBuildHint() && it.kind === "dig" && f) lines.push(L(`Сначала раскопка: ${Math.round(excavationSite(f, 0, 0).labor)} чел.-ч`, `Dug first: ${Math.round(excavationSite(f, 0, 0).labor)} person-h`));
     lines.push(costText(b.labor, materialsOf(b)));
-    if (b.awaitsRoad) lines.push(L("Начнут, когда достроят дорогу", "Started once the road is built"));
+    if (!freeBuildHint() && b.awaitsRoad) lines.push(L("Начнут, когда достроят дорогу", "Started once the road is built"));
     if (dropped) lines.push(L("Убрано из плана: клик — вернуть", "Dropped from the plan: click to return it"));
     else if (held) lines.push(L("Клик — убрать из плана", "Click to drop it from the plan"));
     return lines.join("\n");
@@ -110,8 +110,8 @@ export function attachStrokeTool(view: View): void {
     if (s.homes > 0) lines.push(`${L("Семей", "Families")}: ${s.homes}`);
     if (s.jobs > 0) lines.push(`${L("Рабочих мест", "Jobs")}: ${s.jobs}`);
     if (s.total > 0) lines.push(costText(s.labor, s.materials));
-    if (s.waiting > 0) lines.push(L(`Ждут дорогу: ${s.waiting} — начнут, когда её достроят`, `Waiting for the road: ${s.waiting}, started once it is built`));
-    if (st) {
+    if (!freeBuildHint() && s.waiting > 0) lines.push(L(`Ждут дорогу: ${s.waiting} — начнут, когда её достроят`, `Waiting for the road: ${s.waiting}, started once it is built`));
+    if (st && !freeBuildHint()) {
       const short: string[] = [];
       if (s.materials.logs > st.stock.logs) short.push(L(`брёвна ${n1(st.stock.logs)} из ${n1(s.materials.logs)} м³`, `logs ${n1(st.stock.logs)} of ${n1(s.materials.logs)} m³`));
       if (s.materials.planks > st.stock.planks) short.push(L(`доски ${n1(st.stock.planks)} из ${n1(s.materials.planks)} м³`, `planks ${n1(st.stock.planks)} of ${n1(s.materials.planks)} m³`));

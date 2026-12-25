@@ -1,7 +1,9 @@
 import { etaRealMs, formatReal } from "../sim/buildEta";
 import type { Materials } from "../sim/buildings";
-import { people, speed, state } from "../simClient";
+import { adminFree, people, speed, state } from "../simClient";
 import { decimal, L } from "../i18n";
+
+export const freeBuildHint = (): string => import.meta.env.DEV && adminFree.value ? L("Бесплатно и сразу", "Free and instant") : "";
 
 const MAT: [keyof Materials, string, string][] = [
   ["logs", L("брёвна", "logs"), L("м³", "m³")],
@@ -29,6 +31,8 @@ export function etaText(personHours: number): string {
 
 // "100 чел.-ч · брёвна 25 м³ · доски 2 м³ · ~3 мин (6 стр.)"
 export function costText(personHours: number, materials?: Materials): string {
+  const free = freeBuildHint();
+  if (free) return free;
   const parts = [`${Math.round(personHours)} ${L("чел.-ч", "person-h")}`];
   if (materials) for (const [k, name, unit] of MAT) if (materials[k] > 0) parts.push(`${name} ${n1(materials[k])} ${unit}`);
   const eta = etaText(personHours);

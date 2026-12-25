@@ -12,7 +12,7 @@ import { snapToOldStreets } from "../world/oldStreets";
 import { historicalRoads, lineMetres, withinRevealed } from "../world/historicalRoads";
 import type { OldWorld, Street } from "../world/oldworld";
 import { samplePathProfile } from "../world/profile";
-import { etaText } from "./buildCost";
+import { etaText, freeBuildHint } from "./buildCost";
 import { needsRoadDemolishConfirm } from "../ui/actionModel";
 import { makeRegionalJunctions } from "./regionalJunction";
 import type { RegionalLink } from "../sim/region";
@@ -275,7 +275,7 @@ export function attachRoadTool(view: View): void {
     view.overlay("road-snap").setData({ type: "FeatureCollection", features: pt });
   };
 
-  const costText = (len: number, labor: number, stone = 0) =>
+  const costText = (len: number, labor: number, stone = 0) => freeBuildHint() ? `${Math.round(len)} ${L("м", "m")} · ${freeBuildHint()}` :
     `${Math.round(len)} ${L("м", "m")} · ${Math.round(labor)} ${L("чел.-ч", "person-h")}${stone > 0 ? ` · ${L("камня", "stone")} ${decimal(String(Math.round(stone * 10) / 10))} ${L("т", "t")}` : ""} · ${etaText(labor)}`;
   const spans = () => effectiveSpans(state.peek()?.progress);
   const locked = (k: RoadKind) => lockOf(k) !== null;
@@ -307,7 +307,7 @@ export function attachRoadTool(view: View): void {
             drawPreview(req.pts);setLabel(verdict.text);return;
           }
           const c = segmentCost(p, kind, spans());
-          const queued = queuedLabel(gameClock.peek(), state.peek()?.levers);
+          const queued = !freeBuildHint() && queuedLabel(gameClock.peek(), state.peek()?.levers);
           verdict = c.ok ? { ok: true, text: costText(p.length, c.labor, c.stone) + (queued ? ` · ${queued}` : "") } : { ok: false, text: c.reason ?? L("Нельзя", "Not allowed") };
           drawPreview(req.pts);
           setLabel(verdict.text);

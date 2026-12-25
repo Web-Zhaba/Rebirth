@@ -1,6 +1,7 @@
 import { effect, signal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { flash, housesAlong, recentTools, roadHouses, setRoadHouses, isMaterialTool, isPlaceTool, isRoadTool, isStrokeTool, onlyFoundations, setOnlyFoundations, PLACE_VARIANTS, placeTemplate, placeVariant, ROAD_MATERIALS, ROAD_MODES, roadKindOf, roadMaterial, roadMode, toolMsg, tool, type RoadMode, type Tool } from "../map/tools";
+import { freeBuildHint } from "../map/buildCost";
 import { lockReason } from "../sim/tech";
 import { SERVICES } from "../sim/services";
 import type { Housing } from "../sim/types";
@@ -175,19 +176,20 @@ function onEsc(e: KeyboardEvent): void {
 }
 
 function Card({ t, lock }: { t: Tool; lock: string | null }) {
-  const i = toolInfo(t);
+  const i = toolInfo(t), free = freeBuildHint();
   return (
     <>
       <b class="tip-title">{i.label}</b>
       {lock && <span class="bc-lock">{lock}</span>}
       <span class="bc-purpose">{i.purpose}</span>
-      {i.labor && (
+      {i.labor && free && <span class="tip-row">{free}</span>}
+      {i.labor && !free && (
         <span class="tip-row">
           <span>{L("Работа", "Labour")}</span>
           <span>{i.labor}</span>
         </span>
       )}
-      {i.materials.length > 0 && (
+      {i.materials.length > 0 && !free && (
         <span class="tip-row">
           <span>{L("Материалы", "Materials")}</span>
           <span class="bc-mats">
@@ -216,6 +218,8 @@ function Card({ t, lock }: { t: Tool; lock: string | null }) {
 function CostLine({ t }: { t: Tool }) {
   const i = toolInfo(t);
   if (!i.labor) return null;
+  const free = freeBuildHint();
+  if (free) return <div class="bb-cost"><b>{i.label}</b> {free}</div>;
   return (
     <div class="bb-cost" aria-label={L("Стоимость", "Cost")}>
       <b>{i.label}</b>

@@ -701,6 +701,7 @@ export class Handler {
     if (sim !== save.sim) sim = refreshServices(syncPeople(sim));
     if (sim !== save.sim || keep.length !== queued.length || keep.some((r, i) => r !== queued[i])) {
       this.save = { ...save, sim, roadHouses: keep.length ? keep : undefined };
+      if(import.meta.env.DEV&&this.free&&sim!==save.sim&&this.resourceController)this.save=this.resourceController.geometry(this.save,true);
     }
   }
 
@@ -716,8 +717,10 @@ export class Handler {
         }
         this.busy=true;
         try{
-          const previous=this.save,stage=await this.resourceController.legacyCommand(previous,cmd,this.firstPersonEnabled);
+          const previous=this.save,stage=await this.resourceController.legacyCommand(previous,cmd,this.firstPersonEnabled,
+            import.meta.env.DEV&&cmd.type==="admin"&&cmd.op?.k==="free"?cmd.op.on:this.free);
           if(!stage.ok)return reject(stage.reason);
+          if(import.meta.env.DEV&&cmd.type==="admin"&&cmd.op?.k==="free")this.free=cmd.op.on;
           this.save=stage.view;
           if(import.meta.env.DEV&&(cmd.type==="fpEnter"||cmd.type==="fpExit")&&sim.fp?.active!==this.save.sim.fp?.active){
             const now=Date.now();if(this.save.sim.fp?.active)this.speed=1;
@@ -905,7 +908,7 @@ export class Handler {
         return;
       }
       try{
-        const view=resource.advance({...this.save,sim:cur},now,pace);
+        const view=resource.advance({...this.save,sim:cur},now,pace,this.free);
         const sim=kindsChanged(cur.roads,view.sim.roads)?this.settle(view.sim):view.sim;
         this.save={...view,sim};
         if(sim.gameMinutes===prev)return;

@@ -36,6 +36,7 @@ import { advanceMarketTick, resourceCaravanView, type ResourceCaravan } from "./
 import { promoteMarketTown, type DetailedMarket } from "./marketMaterialization";
 import { applyResourceEvent } from "./resourceEvents";
 import { step, tickMs, capGap, type Pace, BASE_TICK } from "./clock";
+import { finishResourceConstruction } from "./resourceAdmin";
 import { forkResourceTown } from "./resourceDraft";
 import { isEraId } from "./epochDefs";
 import type { SaveV4 } from "./types";
@@ -255,9 +256,10 @@ export function syncLocalWorld(r:ResourceRuntime):ResourceRuntime {
   return world===r.world?r:{...r,world};
 }
 /** Clock authority: each existing local exactly 10 minutes, then D moves previous shipments and settles the calendar. */
-export function advanceResourceStep(r:ResourceRuntime,realDelta:number,sleeping=false):ResourceRuntime {
+export function advanceResourceStep(r:ResourceRuntime,realDelta:number,sleeping=false,free=false):ResourceRuntime {
   const player=forkResourceTown(r.player);let details=r.details;
-  const home={...step(r.home,sleeping,player,r.world.settlements[player.settlementId]),realTime:r.home.realTime+realDelta};
+  const stepped=step(r.home,sleeping,player,r.world.settlements[player.settlementId]);
+  const home={...(import.meta.env.DEV&&free?finishResourceConstruction(stepped,player):stepped),realTime:r.home.realTime+realDelta};
   for(const [ref,d] of Object.entries(r.details)){
     const resource=forkResourceTown(d.resource),town={...step(d.town,false,resource,r.world.settlements[resource.settlementId]),realTime:home.realTime};
     if(details===r.details)details={...r.details};
@@ -266,11 +268,11 @@ export function advanceResourceStep(r:ResourceRuntime,realDelta:number,sleeping=
   const next=syncLocalWorld({...r,home,player,details}),market=advanceMarketTick(next,BASE_TICK);
   return market===next?next:{...next,...market};
 }
-export function advanceResourceTo(r:ResourceRuntime,now:number,pace:Pace):ResourceRuntime {
+export function advanceResourceTo(r:ResourceRuntime,now:number,pace:Pace,free=false):ResourceRuntime {
   let cur=r;const first=capGap(r.home,now);
   if(first!==r.home)cur={...r,home:first};
   if(pace.speed===0)return cur.home.realTime<now?{...cur,home:{...cur.home,realTime:now}}:cur;
-  for(let ms=tickMs(cur.home.gameMinutes,pace);cur.home.realTime+ms<=now;ms=tickMs(cur.home.gameMinutes,pace))cur=advanceResourceStep(cur,ms);
+  for(let ms=tickMs(cur.home.gameMinutes,pace);cur.home.realTime+ms<=now;ms=tickMs(cur.home.gameMinutes,pace))cur=advanceResourceStep(cur,ms,false,free);
   return cur;
 }
 /** Survey results provide geometry/roster only. Promotion transfers existing aggregate batches and bags,

@@ -94,6 +94,7 @@ export const visibleArticles = computed(() => articlesInLanguage(articles.value,
 export const chronicle = computed(() => chronicleInLanguage(savedChronicle.value, articles.value, lang));
 // The save (or its absence) has come back from the worker: the game can be played from here on.
 export const loaded = signal(false);
+export const adminFree = signal(false); // mirrors the worker session, never persisted
 export const loadFailure = signal<Extract<FromWorker, { t: "loadFailed" }>["reason"] | null>(null);
 export const foundPending = signal(false);
 export const foundFailed = signal(false);
@@ -224,6 +225,7 @@ function onWorkerMessage(e: MessageEvent<FromWorker>): void {
         }
       }
       batch(() => {
+        adminFree.value = false;
         state.value = m.save?.sim ?? null;
         city.value = m.save?.city ?? null;
         frame.value = m.save ? makeFrame(m.save.city.lat, m.save.city.lng) : null;

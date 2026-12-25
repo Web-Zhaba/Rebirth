@@ -47,6 +47,10 @@ export function stageResourceCommand(t:ResourceTown,s:SimState,cmd:Cmd|ResourceD
   if(!cmd||typeof cmd.type!=="string")return bad();
   if(ordinary.has(cmd.type))return {handled:false};
   if(cmd.type==="setCityIdentity"||cmd.type==="admin"&&cmd.op?.k==="firstPerson")return {handled:false}; // session-level, no resource rewards
+  // Construction-only admin operations may stage a detached draft in a development session.
+  // Never send a V5 admin command to the old scalar-resource grant code.
+  if(import.meta.env.DEV&&cmd.type==="admin"&&(cmd.op?.k==="finish"||cmd.op?.k==="free"&&typeof cmd.op.on==="boolean"))
+    return {handled:true,ok:true,resources:forkResourceTown(t),sim:s};
   if(cmd.type==="admin"||cmd.type==="grantSupplies")return bad(L("В этой кампании нет бесплатных припасов или ускоренной стройки","No free supplies or instant construction in this campaign"));
   if(cmd.type==="setTrade"||cmd.type==="recallCaravan")return bad(L("Используйте рынок физических партий","Use the physical batch market"));
   if(cmd.type.startsWith("fp")&&(!import.meta.env.DEV||!opt.firstPersonEnabled))return bad();

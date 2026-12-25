@@ -8,15 +8,14 @@ import { frontPreview, showFront } from "../map/frontPreview";
 import { weatherMapOn } from "../map/weatherSettings";
 import { flash } from "../map/tools";
 import { SEASON_NAMES, seasonPreview } from "../map/seasonPreview";
-import { sendCmd, setSpeed, speed } from "../simClient";
+import { adminFree, sendCmd, setSpeed, speed } from "../simClient";
 import type { View } from "../view/view";
 import { fpEnabled, fpTogglePending, setFirstPersonEnabled } from "./firstPersonStore";
 import { Button } from "./kit";
 import { L } from "../i18n";
 
 export const adminOpen = signal(false);
-// Mirrors the worker's session flag; both start off after every load.
-const adminFree = signal(false);
+const freePending = signal(false);
 
 const RADII = [30, 100, 300, ADMIN.maxRadius];
 
@@ -27,7 +26,10 @@ async function run(op: AdminOp): Promise<boolean> {
 }
 
 async function setFree(on: boolean): Promise<void> {
-  if (await run({ k: "free", on })) adminFree.value = on;
+  if (freePending.peek()) return;
+  freePending.value = true;
+  try { if (await run({ k: "free", on })) adminFree.value = on; }
+  finally { freePending.value = false; }
 }
 
 // Cheats for testing: instant free construction, finishing everything, goods, unlocks and revealing the old city by a click.
@@ -56,7 +58,11 @@ export function AdminPanel({ view }: { view: View }) {
         </button>
       </div>
       <label class="admin-row">
-        <input type="checkbox" checked={adminFree.value} onChange={(e) => void setFree((e.target as HTMLInputElement).checked)} />
+        <input type="checkbox" checked={adminFree.value} disabled={freePending.value} onChange={(e) => {
+          const on=e.currentTarget.checked;
+          e.currentTarget.checked=adminFree.peek(); // reflect the worker acknowledgement, including a failed save
+          void setFree(on);
+        }} />
         <span>{L("Строить бесплатно и сразу", "Build free and instantly")}</span>
       </label>
       <label class="admin-row">

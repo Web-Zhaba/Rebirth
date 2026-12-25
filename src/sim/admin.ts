@@ -37,9 +37,12 @@ function finishRoads(g: RoadGraph): RoadGraph {
     if (e.done >= e.labor && !e.upgrade) continue;
     if (edges === g.edges) edges = { ...g.edges };
     if (e.done >= e.labor && e.upgrade) {
-      const { upgrade: up, ...rest } = e;
+      const { upgrade: up, stone: _owed, ...rest } = e;
       edges[e.id] = { ...rest, kind: up.kind, labor: e.labor + up.labor, done: e.labor + up.labor };
-    } else edges[e.id] = { ...e, done: e.labor };
+    } else {
+      const { stone: _owed, ...rest } = e;
+      edges[e.id] = { ...rest, done: e.labor };
+    }
   }
   return edges === g.edges ? g : { ...g, edges };
 }
@@ -53,7 +56,7 @@ function finishBuildings(all: Record<number, Building>): Record<number, Building
       const { upgrade: _u, ...rest } = b;
       out[b.id] = { ...rest, level: b.level + 1, height: Math.round((b.height + levelHeight(b)) * 100) / 100 };
     } else {
-      const { durability: _, weathered: _weathered, ...rest } = b;
+      const { durability: _, weathered: _weathered, awaitsRoad: _wait, ...rest } = b;
       out[b.id] = { ...rest, paid: true, done: b.labor, state: "active" };
     }
   }
@@ -61,13 +64,13 @@ function finishBuildings(all: Record<number, Building>): Record<number, Building
 }
 
 // Completes every road, building, upgrade and clearing under way. Returns the same state when nothing was.
-export function finishAll(s: SimState): SimState {
+export function finishAll(s: SimState, creditWood?: (at: [number,number], m3: number) => void, creditStone?: (at: [number,number], tonnes: number) => void): SimState {
   const roads = finishRoads(s.roads);
   const buildings = finishBuildings(s.buildings);
   const open = new Map(s.clearings.filter((c) => !isCleared(c)).map((c) => [c.id, c.labor - c.done]));
   if (roads === s.roads && buildings === s.buildings && open.size === 0) return s;
-  const cleared = advanceClearings({ ...s, roads, buildings }, open);
-  return refreshServices(syncPeople(completeRestorations(completeExcavations(cleared))));
+  const cleared = advanceClearings({ ...s, roads, buildings }, open, creditWood);
+  return refreshServices(syncPeople(completeRestorations(completeExcavations(cleared, creditStone))));
 }
 
 // Kept at the camp beyond its room: a debug grant skips the logistics.
