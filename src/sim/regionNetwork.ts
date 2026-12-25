@@ -60,7 +60,7 @@ export function regionalLevel(a: number, b: number): RegionalLink["level"] {
 
 // Candidate-only metadata, in local metres. Strip it after certifying the terminal attachments;
 // never serialize these preliminary links in place of established roads.
-export type MappedCandidate = RegionalLink & { pendingGround?: [Point, Point][] };
+export type MappedCandidate = RegionalLink & { pendingGround?: [Point, Point][]; pendingDecks?: Point[][] };
 
 export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neighbor[], ways: readonly MapRoad[], dry: (a: Point, b: Point) => boolean): MappedCandidate[] {
   const frame = makeFrame(origin.lat, origin.lng);
@@ -221,6 +221,14 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
         if(closest.d>EXACT_M){
           pendingGround.push([points[closest.node],closest.at]);append(points[closest.node],closest.at);
         }
+        // Coarse major river decks can be longer than the conservative
+        // 180m legacy limit only after independent fine water/bank proof.
+        const pendingDecks:Point[][]=[];
+        for(let i=0;i<runs.length;i++)if(runs[i].bridge){
+          const line=[...runs[i].xy];while(runs[i+1]?.bridge)line.push(...runs[++i].xy.slice(1));
+          const span=line.slice(1).reduce((a,p,j)=>a+between(p,line[j]),0);
+          if(span>180)pendingDecks.push(line);
+        }
         const geo = (p: Point): Point => {
           const [lng, lat] = frame.toLngLat(...p);
           return [normalLon(lng), lat];
@@ -230,6 +238,7 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
           // OSM vertices and bridge banks are authoritative. Only generated roads are rounded.
           sections: runs.map(({ bridge, xy }) => ({ bridge, points: xy.map(geo) })),
           ...(pendingGround.length && {pendingGround}),
+          ...(pendingDecks.length && {pendingDecks}),
         });
       }
     }
@@ -284,7 +293,7 @@ export function chooseMappedAlternatives(origin:RegionOrigin,coarse:MappedCandid
     if(conflict.size){
       const replace=routeComponents(out).filter(g=>[...g.ids].some(id=>conflict.has(id)));
       const size=replace.reduce((n,g)=>n+g.ids.size,0);
-      if(detail.ids.size>size && detail.links.every(l=>!l.pendingGround)){
+      if(detail.ids.size>size && detail.links.every(l=>!l.pendingGround&&!l.pendingDecks)){
         const remove=new Set(replace.flatMap(g=>g.links));
         for(let i=out.length-1;i>=0;i--)if(remove.has(out[i]))out.splice(i,1);
       }else add=add.filter(l=>!conflict.has(l.from)&&!conflict.has(l.to));

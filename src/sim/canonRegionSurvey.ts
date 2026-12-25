@@ -136,7 +136,7 @@ export function restoreCanonicalRegionGeometry(w:WorldState,origin:Pick<RegionOr
   for(const l of raw.links){
     if(!object(l)||typeof l.from!=="string"||typeof l.to!=="string"||l.from===l.to||!ids.has(l.from)||!ids.has(l.to)||
        l.level!=="path"&&l.level!=="dirt"&&l.level!=="stone"||l.source!==undefined&&l.source!=="generated"||
-       l.source==="generated"&&(l.from===fresh.homeTerminal||l.to===fresh.homeTerminal)||"pendingGround" in l||
+       l.source==="generated"&&(l.from===fresh.homeTerminal||l.to===fresh.homeTerminal)||"pendingGround" in l||"pendingDecks" in l||
        !Array.isArray(l.sections)||!l.sections.length||l.sections.length>512)return null;
     const key=[l.from,l.to].sort().join("|");if(pairs.has(key))return null;pairs.add(key);
     const sections:RegionalLink["sections"]=[];
@@ -208,7 +208,7 @@ export function validAggregateCorridor(w:WorldState,value:unknown):value is Cert
   if(!object(value)||typeof value.a!=="string"||typeof value.b!=="string"||value.a>=value.b||!fixedNodes.has(value.a)||!fixedNodes.has(value.b)||
      value.id!=="corridor:"+value.a+":"+value.b||value.open!==true||!Number.isSafeInteger(value.metres)||typeof value.km!=="number")return false;
   const a=w.settlements[value.a],b=w.settlements[value.b],l=value.link;
-  if(!a||!b||!object(l)||l.source!==undefined||"pendingGround" in l||typeof l.from!=="string"||typeof l.to!=="string"||l.from===l.to||
+  if(!a||!b||!object(l)||l.source!==undefined||"pendingGround" in l||"pendingDecks" in l||typeof l.from!=="string"||typeof l.to!=="string"||l.from===l.to||
     ![l.from,l.to].includes(value.a)||![l.from,l.to].includes(value.b)||l.level!=="path"&&l.level!=="dirt"&&l.level!=="stone"||
     !Array.isArray(l.sections)||!l.sections.length||l.sections.length>512)return false;
   const chord=distanceKm(a.lngLat,b.lngLat);if(chord<=0||chord>65||Math.abs(chord-value.km)>1e-8)return false;

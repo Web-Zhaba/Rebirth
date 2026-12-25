@@ -61,9 +61,11 @@ describe("water evidence for a new regional route",()=>{
   expect(s.crossing(a,b,"path").kind).toBe("land");
   const checked=await s.refineCrossing([[a,b]]);expect(checked(a,b,"path").kind).toBe("bridge");
   const before=load.mock.calls.length;await s.refineCrossing([[a,b]]);expect(load.mock.calls.length).toBe(before);
+  const [shapes]=await s.fineDeckShapes([[a,b]]);expect(shapes?.some(s=>s.river)).toBe(true);expect(load.mock.calls.length).toBe(before);
   for(const d of [null,data({}),data({waterway:{length:1,extent:0}})]){
    const failed=regionalSurveyCrossings(frame,12,[base],async()=>d);
    expect((await failed.refineCrossing([[a,b]]))(a,b,"stone").kind).toBe("blocked");
+   expect(await failed.fineDeckShapes([[a,b]])).toEqual([null]);
   }
   expect(regionalSurveyCrossings(frame,12,[]).crossing(a,b,"stone").kind).toBe("blocked");
  });

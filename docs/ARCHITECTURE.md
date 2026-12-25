@@ -129,8 +129,9 @@ of town buildings, discoveries and simulation state.
   labels do not imply junctions. `sim/regionTerrainLinks` certifies new terminal spurs (up to 1.2 km
   for independent founded communities, not map-label or player gates) and falls back to an independently
   surveyed alignment only where terrain and water permit. Existing positively surveyed major river decks can
-  be longer than a newly generated bridge; V5 shows their whole geometry and transports use the rendered
-  deck, never an inferred lake/ocean crossing. A partial saved regional network is retried until the
+  be longer than a newly generated bridge only with independent fine z14 water evidence and strict dry
+  bank samples; V5 then shows a low-poly inherited-deck approximation seated at the DEM banks (not a
+  measured bridge elevation profile), and transports use that same visual deck. No inferred lake/ocean crossing. A partial saved regional network is retried until the
   nearby independent communities connect if real routes exist. Saved verified links remain authoritative.
 
 ## Buildings

@@ -58,21 +58,27 @@ function covered(frame:Frame,z:number,a:XY,b:XY,pad:number,visit:(x:number,y:num
 export function regionalSurveyCrossings(frame:Frame,baseZoom:number,tiles:Tile[],load:Load=loadVector) {
   const coarse:Layer={z:baseZoom,tiles:new Map(tiles.map(t=>[KEY(t.x,t.y),t])),shapes:new Map()};
   const fine:Layer={z:WATERWAY_ZOOM,tiles:new Map(),shapes:new Map()};
+  function shapesFor(layer:Layer,a:XY,b:XY):WetShape[]|null{
+    const shapes:WetShape[]=[];
+    const known=covered(frame,layer.z,a,b,CLEAR,(x,y)=>{
+      const key=KEY(x,y),tile=layer.tiles.get(key);
+      if(!tile)return false;
+      if(!layer.shapes.has(key)){
+        try {layer.shapes.set(key,readTile(tile,layer.z,frame));}
+        catch {layer.shapes.set(key,null);}
+      }
+      const found=layer.shapes.get(key);if(!found)return false;
+      for(const shape of found)shapes.push(shape);
+      return true;
+    });
+    return known?shapes:null;
+  }
   const probe=(layers:Layer[]):CrossProbe=>(a,b,level)=>{
     const shapes:WetShape[]=[];
     for(const layer of layers){
-      const known=covered(frame,layer.z,a,b,CLEAR,(x,y)=>{
-        const key=KEY(x,y),tile=layer.tiles.get(key);
-        if(!tile)return false;
-        if(!layer.shapes.has(key)){
-          try {layer.shapes.set(key,readTile(tile,layer.z,frame));}
-          catch {layer.shapes.set(key,null);}
-        }
-        const found=layer.shapes.get(key);if(!found)return false;
-        for(const shape of found)shapes.push(shape);
-        return true;
-      });
-      if(!known)return {kind:"blocked"};
+      const found=shapesFor(layer,a,b);
+      if(!found)return {kind:"blocked"};
+      shapes.push(...found);
     }
     return classifySurveyedLeg(a,b,level,shapes);
   };
@@ -107,5 +113,18 @@ export function regionalSurveyCrossings(frame:Frame,baseZoom:number,tiles:Tile[]
   // Detailed transport corridors have already obtained these exact high-zoom tiles.
   // Reuse them without spending the separate generated-road fetch budget a second time.
   const includeFineTiles=(tiles:readonly Tile[])=>{for(const t of tiles)fine.tiles.set(KEY(t.x,t.y),t);};
-  return {crossing, refineCrossing,includeFineTiles};
+  // Secondary independent fine hydro proof for the complete original major
+  // bridge line. Do not apply a new-build span limit to an inherited deck.
+  const fineDeckShapes=async(lines:readonly (readonly XY[])[]):Promise<(WetShape[]|null)[]>=>{
+    await refineCrossing(lines);
+    return lines.map(line=>{
+      const all=new Set<WetShape>();
+      for(let i=1;i<line.length;i++){
+        const found=shapesFor(fine,line[i-1],line[i]);if(!found)return null;
+        for(const s of found)all.add(s);
+      }
+      return line.length>=2?[...all]:null;
+    });
+  };
+  return {crossing, refineCrossing,includeFineTiles,fineDeckShapes};
 }

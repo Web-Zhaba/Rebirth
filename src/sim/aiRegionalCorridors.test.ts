@@ -147,6 +147,18 @@ describe("AI intersettlement roads prefer complete mapped corridors",()=>{
   expect(links).toHaveLength(2);
   expect(links.map(l=>[l.from,l.to].sort().join(""))).toEqual(["ab","cd"]);
  });
+ it("requires independent fine river-bank evidence for an inherited long mapped deck before publishing a route",async()=>{
+  const ns=[n("a",[8000,0]),n("b",[16000,0])],ways=[way([8000,0],[11500,0]),way([11500,0],[12300,0],true),way([12300,0],[16000,0])];
+  const known=buildRegionLinks(origin,ns,ways,()=>false);
+  expect(known).toHaveLength(1);expect(known[0].pendingDecks).toHaveLength(1);
+  expect(await fillRegionalGaps(origin,ns,known,map,flat,()=>false,false)).toEqual([]);
+  expect(await fillRegionalGaps(origin,ns,known,{...map,verifyExistingDecks:async()=>[false]},flat,()=>false,false)).toEqual([]);
+  const verify=vi.fn(async()=>[true]);
+  const accepted=await fillRegionalGaps(origin,ns,known,{...map,verifyExistingDecks:verify},flat,()=>false,false);
+  expect(verify).toHaveBeenCalledOnce();expect(accepted).toHaveLength(1);
+  expect(accepted[0]).not.toHaveProperty("pendingDecks");
+  expect(neighborReach({neighbors:ns,origin:[origin.lng,origin.lat],links:accepted})("a").has("b")).toBe(true);
+ });
  it("an alternate candidate cannot turn a previously certified entrance into an unrelated junction",async()=>{
   const ns=[n("a",[8000,0]),n("middle",[12000,0]),n("b",[16000,0]),n("d",[20000,0])];
   const plain:RegionalLink={from:"a",to:"middle",level:"dirt",sections:[{bridge:false,points:[geo([8000,0]),geo([12000,0])]}]};

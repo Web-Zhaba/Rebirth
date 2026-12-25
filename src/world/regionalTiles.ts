@@ -331,6 +331,20 @@ export async function surveyMapRegion(origin: Origin) {
     hydrology.includeFineTiles(detail.tiles);
     return detail.tiles.flatMap(t=>roads(t,h,WATERWAY_ZOOM));
   };
-  return { places: named.tiles.flatMap(places), ways, dry, complete: named.complete && transport.complete,refineRoads,
+  const verifyExistingDecks=async(lines:readonly (readonly Point[])[]):Promise<boolean[]>=>{
+    const rows=await hydrology.fineDeckShapes(lines);
+    return Promise.all(lines.map(async(line,i)=>{
+      const observed=rows[i];if(!observed)return false;
+      const h:Hydro={areas:[],rivers:[],barriers:[]};
+      for(const s of observed)if(s.polygon)h.areas.push({kind:s.river?"river":"barrier",rings:s.rings,flat:s.rings.map(r=>r.flat()),box:s.box});
+      else for(const r of s.rings)for(let j=1;j<r.length;j++)(s.river?h.rivers:h.barriers!).push([r[j-1],r[j]]);
+      if(!riverBridge([...line],h,1,MAPPED_BRIDGE_MAX_M))return false;
+      try{
+        const banks=await Promise.all([line[0],line.at(-1)!].map(p=>landAt(...frame.toLngLat(...p),true)));
+        return banks.every(l=>l!=="water"&&l!=="ice"&&l!=="wetland");
+      }catch{return false;}
+    }));
+  };
+  return { places: named.tiles.flatMap(places), ways, dry, complete: named.complete && transport.complete,refineRoads,verifyExistingDecks,
     ...hydrology };
 }

@@ -8,6 +8,7 @@ type HydroSurvey={
   dry:(a:Point,b:Point)=>boolean;
   crossing?:Crossing;
   refineCrossing?:(lines:readonly (readonly Point[])[])=>Promise<Crossing>;
+  verifyExistingDecks?:(lines:readonly (readonly Point[])[])=>Promise<boolean[]>;
 };
 
 function components(links:readonly RegionalLink[]) {
@@ -33,6 +34,7 @@ type Reserved=(a:Point,b:Point,level:RegionalLink["level"])=>boolean;
 type RetryMapped=(allowed:(a:Point,b:Point)=>boolean)=>MappedCandidate[];
 const MAX_APPROACHES = 256;
 const legKey=(a:Point,b:Point)=>[a.join(","),b.join(",")].sort().join(":");
+const deckKey=(line:readonly Point[])=>[line.map(p=>p.join(",")).join(";"),[...line].reverse().map(p=>p.join(",")).join(";")].sort()[0];
 
 // Refine only the actual new spur(s) on a selected route, never its entire mapped geometry.
 // No fine tiles, a lake, a river or an occupied lot => that provisional join is not a road.
@@ -53,13 +55,23 @@ async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], p
     for(const [k,v] of add)checked.set(k,v);
     return true;
   });
-  if(!checked.size && (!retry || !denied.size))return plain;
+  if(!checked.size && (!retry || !denied.size)&&!eligible.some(l=>l.pendingDecks?.length))return plain;
   let strict:Crossing;
   // A reserved first-choice spur may leave no tile requests. Still try the other mapped access.
   if(checked.size){
     try { strict=await map.refineCrossing([...checked.values()]); } catch { return plain; }
   } else strict=()=>({kind:"blocked"});
   const out:RegionalLink[]=[],proof=new Map<string,boolean>(),gateAccess=new Map<string,Point>();
+  const deckProof=new Map<string,boolean>();
+  async function checkDecks(routes:MappedCandidate[]){
+    const pending=new Map<string,Point[]>();
+    for(const r of routes)for(const d of r.pendingDecks??[]){
+      const key=deckKey(d);if(!deckProof.has(key)&&pending.size+deckProof.size<32)pending.set(key,d);
+    }
+    if(!pending.size)return;
+    const values=await map.verifyExistingDecks?.([...pending.values()]).catch(()=>[])??[];
+    [...pending.keys()].forEach((k,i)=>deckProof.set(k,values[i]===true));
+  }
   const frame=makeFrame(origin.lat,origin.lng);
   // A retry must not turn a successfully surveyed gate into a new junction between unrelated
   // mapped components. The same actual OSM entrance is positive evidence of continuity.
@@ -72,11 +84,12 @@ async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], p
     gateAccess.set(link.from,entrance(candidate,true));gateAccess.set(link.to,entrance(candidate,false));out.push(link);
   };
   async function certify(routes:MappedCandidate[]){
+    await checkDecks(routes);
     for(const candidate of routes){
       if(signal.aborted)return plain;
-      if(!sameAccess(candidate))continue;
-      if(!candidate.pendingGround){accept(candidate,candidate);continue;}
-      const {pendingGround,...link}=candidate;
+      if(!sameAccess(candidate)||candidate.pendingDecks?.some(p=>!deckProof.get(deckKey(p))))continue;
+      const {pendingGround,pendingDecks:_decks,...link}=candidate;
+      if(!pendingGround){accept(candidate,link);continue;}
       let valid=true;
       for(const [a,b] of pendingGround){
         const leg=legKey(a,b),key=leg+":"+link.level;
@@ -148,7 +161,7 @@ async function fillWithinBudget(origin:RegionOrigin, neighbors:readonly Neighbor
 export async function fillRegionalGaps(origin:RegionOrigin, neighbors:readonly Neighbor[], known:MappedCandidate[], map:HydroSurvey, sample:Sample,
   reserved:Reserved, generate=true, retry?:RetryMapped, saved:RegionalLink[]=[], budgetMs=6000) {
   const cancel=new AbortController();
-  const plain:RegionalLink[]=known.some(l=>l.pendingGround)?known.filter(l=>!l.pendingGround):known;
+  const plain:RegionalLink[]=known.some(l=>l.pendingGround||l.pendingDecks)?known.filter(l=>!l.pendingGround&&!l.pendingDecks):known;
   let safe:RegionalLink[]=saved.length?keepRegionalLinks(saved,plain):plain;
   let timer:ReturnType<typeof setTimeout>|undefined;
   const timeout=new Promise<RegionalLink[]>(resolve=>{
