@@ -95,7 +95,7 @@ try{
      await p.keyboard.press('Escape');const cdp=await c.newCDPSession(p),x=b.x+b.width*.68,y=b.y+b.height*.57;
      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
      for(let i=1;i<=12;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+i*b.width*.30/12,y}]});await p.waitForTimeout(40)}
-     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();await p.waitForTimeout(1000);await shot('camp-panned');
+     await p.waitForTimeout(350);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();await p.waitForTimeout(1000);await shot('camp-panned');
    }
    await p.keyboard.press('F1');await p.keyboard.press('q');await p.waitForTimeout(500);
    const auto=p.getByRole('radio').filter({hasText:test.lang==='ru'?'С домами':'With houses'});if(await auto.count()){await auto.click();r.autoHousing=await auto.getAttribute('aria-checked')==='true';}
