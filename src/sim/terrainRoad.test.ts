@@ -76,6 +76,28 @@ describe("new regional terrain corridors",()=>{
    resolve();await vi.runAllTimersAsync();expect(count).toBe(2);
   }finally{vi.useRealTimers();}
  });
+ it("V5 keeps its certified first complete road when the next survey times out",async()=>{
+  vi.useFakeTimers();
+  try{
+   const origin={lng:0,lat:0,foundedAt:1},f=makeFrame(0,0);
+   const ns:Neighbor[]=[5,10,19].map(i=>({id:String(i),name:["T","T"],lng:f.toLngLat(i*1000,0)[0],lat:0,population:300,form:"monarchy"}));
+   let resolve!:()=>void;
+   const pending=new Promise<void>(r=>{resolve=r;});
+   const known:RegionalLink[]=[];
+   const result=fillRegionalGaps(origin,ns,known,{dry:()=>true,crossing:land,refineCrossing:async()=>land},async p=>{
+    if(p[0]>16000)await pending;
+    return {elevation:10,slope:0};
+   },()=>false,true,undefined,[],10000,true);
+   await vi.advanceTimersByTimeAsync(10100);
+   const roads=await result;
+   expect(roads).toHaveLength(1);
+   expect(roads[0]).toMatchObject({from:"10",to:"5",source:"generated"});
+   const region={neighbors:ns,origin:[0,0] as [number,number],links:roads};
+   expect(neighborReach(region)("5").has("10")).toBe(true);
+   expect(neighborReach(region)("5").has("19")).toBe(false);
+   resolve();await vi.runAllTimersAsync();expect(roads).toHaveLength(1);
+  }finally{vi.useRealTimers();}
+ });
  it("preserves mapped and saved links, produces working trade geometry between exact gates across the date line",async()=>{
   const origin={lng:179.98,lat:53,foundedAt:1},f=makeFrame(origin.lat,origin.lng);
   const site=(id:string,q:Point):Neighbor=>{const [lon,lat]=f.toLngLat(...q);return {id,name:[id,id],lng:((lon+540)%360)-180,lat,population:240,form:"republic"};};

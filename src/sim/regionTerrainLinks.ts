@@ -39,7 +39,7 @@ const deckKey=(line:readonly Point[])=>[line.map(p=>p.join(",")).join(";"),[...l
 // Refine only the actual new spur(s) on a selected route, never its entire mapped geometry.
 // No fine tiles, a lake, a river or an occupied lot => that provisional join is not a road.
 async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], plain:RegionalLink[], map:HydroSurvey, sample:Sample,
-  reserved:Reserved, signal:AbortSignal, retry?:RetryMapped):Promise<RegionalLink[]> {
+  reserved:Reserved, signal:AbortSignal, retry?:RetryMapped, publish?:(links:RegionalLink[])=>void):Promise<RegionalLink[]> {
   if(candidates===plain || !map.refineCrossing)return plain;
   const denied=new Set<string>();
   const checked=new Map<string,[Point,Point]>();
@@ -82,6 +82,7 @@ async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], p
   };
   const accept=(candidate:MappedCandidate,link:RegionalLink)=>{
     gateAccess.set(link.from,entrance(candidate,true));gateAccess.set(link.to,entrance(candidate,false));out.push(link);
+    if(!signal.aborted)publish?.([...out]);
   };
   async function certify(routes:MappedCandidate[]){
     await checkDecks(routes);
@@ -131,7 +132,7 @@ async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], p
 // Existing OSM routes are authoritative. Fill disconnected pairs only during generation or
 // completion of an unfinished survey. Exact gates serve haul and barter.
 async function fillWithinBudget(origin:RegionOrigin, neighbors:readonly Neighbor[], known:RegionalLink[], map:HydroSurvey, sample:Sample,
-  reserved:(a:Point,b:Point,level:RegionalLink["level"])=>boolean, signal:AbortSignal) {
+  reserved:(a:Point,b:Point,level:RegionalLink["level"])=>boolean, signal:AbortSignal, publish?:(links:RegionalLink[])=>void) {
   if(!map.crossing||!map.refineCrossing)return known;
   const frame=makeFrame(origin.lat,origin.lng),graph=components(known);
   const pts=neighbors.map(n=>({n,at:frame.toLocal(n.lng,n.lat)})).sort((a,b)=>a.n.id<b.n.id?-1:a.n.id>b.n.id?1:0);
@@ -151,27 +152,28 @@ async function fillWithinBudget(origin:RegionOrigin, neighbors:readonly Neighbor
     })}));
     sections[0].points[0]=[a.n.lng,a.n.lat];sections.at(-1)!.points[sections.at(-1)!.points.length-1]=[b.n.lng,b.n.lat];
     const link={from:a.n.id,to:b.n.id,level,source:"generated" as const,sections};
-    out.push(link);graph.join(a.n.id,b.n.id);
+    out.push(link);graph.join(a.n.id,b.n.id);if(!signal.aborted)publish?.([...out]);
   }
   return out;
 }
 
 // One wall-clock limit for the entire extra survey, including unavailable remote DEMs.
-// Keep mapped roads only on timeout rather than saving a timing-dependent prefix of the network.
+// V4 keeps its historical atomic fallback. V5 can persist each fully certified
+// path; a later timeout must not erase already verified geometry.
 export async function fillRegionalGaps(origin:RegionOrigin, neighbors:readonly Neighbor[], known:MappedCandidate[], map:HydroSurvey, sample:Sample,
-  reserved:Reserved, generate=true, retry?:RetryMapped, saved:RegionalLink[]=[], budgetMs=6000) {
+  reserved:Reserved, generate=true, retry?:RetryMapped, saved:RegionalLink[]=[], budgetMs=6000, retainCompleted=false) {
   const cancel=new AbortController();
   const plain:RegionalLink[]=known.some(l=>l.pendingGround||l.pendingDecks)?known.filter(l=>!l.pendingGround&&!l.pendingDecks):known;
   let safe:RegionalLink[]=saved.length?keepRegionalLinks(saved,plain):plain;
   let timer:ReturnType<typeof setTimeout>|undefined;
   const timeout=new Promise<RegionalLink[]>(resolve=>{
-    timer=setTimeout(()=>{cancel.abort();resolve(safe);},Math.max(0,Math.min(6000,budgetMs)));
+    timer=setTimeout(()=>{cancel.abort();resolve(safe);},Math.max(0,Math.min(retainCompleted?15000:6000,budgetMs)));
   });
   const survey=async()=>{
-    const certified=await certifyMapped(origin,known,plain,map,sample,reserved,cancel.signal,retry);
+    const certified=await certifyMapped(origin,known,plain,map,sample,reserved,cancel.signal,retry,retainCompleted?links=>{safe=keepRegionalLinks(saved,links);}:undefined);
     safe=saved.length?keepRegionalLinks(saved,certified):certified;
     if(!generate||cancel.signal.aborted)return safe;
-    return fillWithinBudget(origin,neighbors,safe,map,sample,reserved,cancel.signal);
+    return fillWithinBudget(origin,neighbors,safe,map,sample,reserved,cancel.signal,retainCompleted?links=>{safe=links;}:undefined);
   };
   try{return await Promise.race([survey(),timeout]);}
   finally{clearTimeout(timer);}

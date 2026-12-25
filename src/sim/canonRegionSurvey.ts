@@ -26,6 +26,12 @@ export async function surveyFoundSite(lngLat:LngLat):Promise<WorkerSiteSurvey|nu
   }catch{return null;}
 }
 // V5 never calls V4 worldRegion, selectPlaces or procedural makeRegion, even on an offline first run.
+export function needsCanonicalRoadSurvey(region:Region|undefined):boolean{
+  const independent=region?.neighbors.filter(n=>regionalCommunityId(n.id))??[];
+  if(independent.length<MAX_REGIONAL_COMMUNITIES)return true;
+  const reach=neighborReach(region!)(independent[0].id);
+  return independent.some(n=>!reach.has(n.id));
+}
 export async function surveyCanonicalRegion(w:WorldState,origin:RegionOrigin,home:SimState,prior?:Region):Promise<Region>{
   // Independent communities return even when the player starts far from any
   // canonical town. An unknown tile is not dry land. Bounded and repeatable.
@@ -94,7 +100,7 @@ export async function surveyCanonicalRegion(w:WorldState,origin:RegionOrigin,hom
     const existingHomeOnly=(l:MappedCandidate)=>!homeTerminal||l.from!==homeTerminal&&l.to!==homeTerminal||
       !l.pendingGround?.some(([a,b])=>access&&(Math.hypot(...frame.toLocal(...access).map((p,i)=>p-a[i]))<.01||Math.hypot(...frame.toLocal(...access).map((p,i)=>p-b[i]))<.01));
     const links=await fillRegionalGaps(origin,region.neighbors,mapped.filter(existingHomeOnly),map,p=>terrainAt(...frame.toLngLat(...p),dem),
-      (a,b,kind)=>blockedPlayerCorridor(mask,a,b,kind),true,allow=>retry(allow).filter(existingHomeOnly),saved,budgetMs);
+      (a,b,kind)=>blockedPlayerCorridor(mask,a,b,kind),true,allow=>retry(allow).filter(existingHomeOnly),saved,Math.max(10000,budgetMs+9000),true);
     const geometry=restoreCanonicalRegionGeometry(w,origin,{...result,neighbors:undefined,links,...(map.complete&&{networkVersion:2 as const})});
     if(!geometry)return result;
     return {...result,links:geometry.links,networkVersion:geometry.networkVersion};

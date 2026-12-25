@@ -39,6 +39,8 @@ import { makeFrame, type Frame } from "../world/frame";
 import type { BiomeKey } from "../world/biomeCatalog";
 import { L } from "../i18n";
 import type { ResourceController } from "./resourceController";
+import { needsCanonicalRoadSurvey } from "./canonRegionSurvey";
+import { playerLandMask } from "./neighborCollision";
 import type { ResourceRequest } from "./resourceProtocol";
 
 export { toSnapshot };
@@ -123,6 +125,9 @@ export class Handler {
   private regionTask: Promise<void> | null = null;
   private corridorTask:Promise<void>|null=null;
   private lastResourceRegionDay=-1;
+  private resourceSurveyRetryAt=Infinity;
+  private resourceSurveyRetries=0;
+  private resourceSurveySkipped=false;
   private regionInputs: SurveyInput[] | null = null;
   private replayFrom=0;
   private regionCheckpoint: SaveV4 | null = null;
@@ -233,25 +238,33 @@ export class Handler {
 
   private surveyResourceRegion():void{
     const c=this.resourceController,view=this.save;
-    if(!c||!view||this.regionTask)return;
+    if(!c||!view||this.regionTask||this.resourceSurveySkipped)return;
+    this.resourceSurveyRetryAt=Infinity;
     const session=this.posted;this.lastResourceRegionDay=dayOf(view.sim.gameMinutes);let skipped=false;
     const original=view.sim;
     this.post({t:"regionSurvey",pending:true});
-    const skip=new Promise<undefined>(resolve=>{this.skipSurvey=()=>{skipped=true;resolve(undefined);};});
+    const skip=new Promise<undefined>(resolve=>{this.skipSurvey=()=>{skipped=true;this.resourceSurveySkipped=true;resolve(undefined);};});
     const task=Promise.race([c.survey(view).catch(()=>undefined),skip]).then(async result=>{
       if(!result||skipped)return;
       while(this.busy&&this.posted===session)await new Promise(r=>setTimeout(r,20));
       const current=this.save;if(!current||this.posted!==session)return;
       // Do not install a corridor surveyed through geometry which the player
       // changed in the meantime. Retry on reload or a later completed road.
-      if(current.sim.roads!==original.roads||current.sim.buildings!==original.buildings||current.sim.zones.fields!==original.zones.fields)return;
+      // Population, durability and construction progress can change each tick;
+      // only a changed physical footprint invalidates the survey.
+      if((current.sim.roads!==original.roads||current.sim.buildings!==original.buildings||current.sim.zones.fields!==original.zones.fields)&&
+        JSON.stringify(playerLandMask(current.sim))!==JSON.stringify(playerLandMask(original)))return;
       this.busy=true;
       try{
         this.save=await c.acceptSurvey(current,result);
         this.postSnapshot();this.postLife();this.publishResourceRevision();
       }catch{this.post({t:"saveStatus",failed:true});}
       finally{await this.release();}
-    }).finally(()=>{if(this.regionTask===task){this.regionTask=null;this.skipSurvey=null;this.post({t:"regionSurvey",pending:false});}});
+    }).finally(()=>{if(this.regionTask===task){this.regionTask=null;this.skipSurvey=null;this.post({t:"regionSurvey",pending:false});
+        if(!skipped&&this.posted===session&&needsCanonicalRoadSurvey(this.save?.sim.region)&&this.resourceSurveyRetries<3){
+          this.resourceSurveyRetryAt=Date.now()+[15000,60000,180000][this.resourceSurveyRetries++];
+        }
+      }});
     this.regionTask=task;
   }
 
@@ -526,7 +539,7 @@ export class Handler {
     this.skipSurvey?.(); this.skipSurvey=null; this.regionCheckpoint=null;
     this.regionInputs = null;
     this.journalWrite = undefined;
-    this.regionTask = null;this.corridorTask=null;this.lastResourceRegionDay=-1;
+    this.regionTask = null;this.corridorTask=null;this.lastResourceRegionDay=-1;this.resourceSurveyRetryAt=Infinity;this.resourceSurveyRetries=0;this.resourceSurveySkipped=false;
     this.postedRev = save ? save.sim.zones.rev : -1;
     this.postedChronicle = save ? save.sim.chronicle : null;
     this.postedFinds = save ? save.sim.finds : null;
@@ -900,6 +913,9 @@ export class Handler {
     const prev = cur.gameMinutes;
     const resource=this.resourceController;
     if(resource){
+      // Incomplete data (not land or water) is retried even when paused. Three
+      // bounded wall-clock retries per load; after this the usual weekly survey.
+      if(!this.regionTask&&Date.now()>=this.resourceSurveyRetryAt)this.surveyResourceRegion();
       // A paused or not-yet-due poll changes only the wall anchor, not every
       // authoritative resource body and its political/warehouse projections.
       if(pace.speed===0||cur.realTime+tickMs(cur.gameMinutes,pace)>now){
@@ -915,7 +931,7 @@ export class Handler {
         this.postSnapshot();this.refreshLife(cur,sim);this.publishResourceRevision();
         if(dayOf(prev)!==dayOf(sim.gameMinutes)){
           this.surveyResourceCorridor();
-          if(dayOf(sim.gameMinutes)-this.lastResourceRegionDay>=7)this.surveyResourceRegion();
+          if(dayOf(sim.gameMinutes)-this.lastResourceRegionDay>=7){this.resourceSurveyRetries=0;this.surveyResourceRegion();}
         }
         if(resource.consumeCheckpoint()||now-this.persistedAt>=PERSIST_MS){this.persistedAt=now;void this.persist(this.save,true);}
       }catch(e){this.post({t:"error",message:errorText(e)});this.post({t:"saveStatus",failed:true});this.speed=0;}

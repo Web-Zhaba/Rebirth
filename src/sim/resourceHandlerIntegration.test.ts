@@ -1,7 +1,8 @@
-import {describe,it,expect} from "vitest";
+import {describe,it,expect,vi} from "vitest";
+import {regionalCommunityNodes,stageRegionalCommunities} from "./regionalCommunities";
 import {Handler} from "./handler";
 import {ResourceController} from "./resourceController";
-import {resourceSavePolicy,initialResourceWorld} from "./resourceRuntime";
+import {resourceSavePolicy,initialResourceWorld,restoreResourceGame} from "./resourceRuntime";
 import {withResourceSessionV5} from "./saveNamespace";
 import {parseSaveV5} from "./saveV5";
 import {CANON_VERSION,type SaveV5,type FoundRequest} from "./worldTypes";
@@ -59,5 +60,35 @@ describe("V5 Handler authority and recovery",()=>{
      expect(await storage.get()).toBeNull();
    });
    expect(legacy.sim.opaque).toBe("bytes");expect(v4Writes).toBe(0);
+ });
+ it("retries incomplete regional roads on the wall clock while paused, and preserves a completed survey",async()=>{
+   let raw:SaveV5|null=null,calls=0,clock=now;
+   const date=vi.spyOn(Date,"now").mockImplementation(()=>clock);
+   const storage={get:async()=>raw,put:async(s:SaveV5)=>{raw=structuredClone(s);},clear:async()=>{raw=null;}};
+   const blocked=async():Promise<never>=>{throw Error("Unexpected V4 storage");};
+   try{
+    await withResourceSessionV5({enabled:true,locks:locked,platform:"standalone",storage,readLegacyRaw:async()=>null,policy:resourceSavePolicy},async session=>{
+     const c=new ResourceController(session,async p=>({lngLat:p,dry:true,buildable:true}),async(w,origin,_home,prior)=>{
+      calls++;
+      if(calls===1)return canonicalRegion(w,origin); // unknown tile response/empty proof
+      const communities=regionalCommunityNodes(w).slice(0,3).map(n=>n.id),staged=stageRegionalCommunities(w,communities);
+      const region=canonicalRegion(staged,origin),ns=region.neighbors.filter(n=>communities.includes(n.id));
+      const links=ns.slice(1).map(n=>({level:"path" as const,from:ns[0].id,to:n.id,sections:[{bridge:false,points:[[ns[0].lng,ns[0].lat],[n.lng,n.lat]] as [number,number][] }]}));
+      // Unit-test injects a fully observed worker result; no production topology fabricated.
+      return {...region,communities,links,networkVersion:2};
+     },async()=>undefined);
+     const h=new Handler({get:blocked,put:blocked,clear:blocked},()=>{},undefined,undefined,undefined,undefined,undefined,false,c);
+     await h.handle({t:"load",legacy:null,now});
+     await h.handle({t:"resource",id:1,request:{kind:"found",request,now,confirmed:true}});await h.idle();
+     await h.handle({t:"speed",speed:0,now});expect(calls).toBe(1);
+     clock=now+14999;h.tick(clock);await h.idle();expect(calls).toBe(1);
+     clock=now+15001;h.tick(clock);await h.idle();expect(calls).toBe(2);
+     const saved=await storage.get();
+     expect(restoreResourceGame(saved,clock)?.region?.links).toHaveLength(2);
+     expect(parseSaveV5(saved,resourceSavePolicy)).not.toBeNull();
+     expect(saved!.sim.gameMinutes).toBe(0);
+     clock=now+100000;h.tick(clock);await h.idle();expect(calls).toBe(2);
+    });
+   }finally{date.mockRestore();}
  });
 });
