@@ -2,7 +2,7 @@ import type { Batch } from "./itemTypes";
 import type { LngLat, WorldState } from "./worldTypes";
 import type { Land } from "../world/landcover";
 import { makeFrame } from "../world/frame";
-import { CANON_NODES,INDEPENDENT_NODES } from "./worldCanon";
+import { CANON_NODES,LEGACY_CANON_NODES,INDEPENDENT_NODES,usesLegacyCityPads } from "./worldCanon";
 import { distanceKm,isLngLat } from "./canon/earth";
 import { segmentCost, ROAD_KINDS } from "./roads";
 import type { RegionalLink } from "./region";
@@ -28,6 +28,7 @@ export interface AggregateRepairPlan {
   source:{map:"OpenStreetMap";hydrology:"OpenFreeMap";dem:"Terrarium";observedAt:string;digest:string};
 }
 const fixed=new Map([...CANON_NODES,...INDEPENDENT_NODES].map(n=>[n.id,n.lngLat]));
+const legacyFixed=new Map([...LEGACY_CANON_NODES,...INDEPENDENT_NODES].map(n=>[n.id,n.lngLat]));
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
 const pos=(n:unknown):n is number=>typeof n==="number"&&Number.isFinite(n)&&n>0;
 const uint=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>0;
@@ -59,7 +60,7 @@ export function validRepairPlan(w:WorldState,value:unknown):value is AggregateRe
   if(!object(value)||!keys(value,["kind","id","a","b","metres","link","repair","source"])||
     value.kind!=="surveyed-aggregate-repair-v1"||typeof value.a!=="string"||typeof value.b!=="string"||value.a>=value.b||
     !fixed.has(value.a)||!fixed.has(value.b)||!uint(value.metres)||value.metres>250000)return false;
-  const a=w.settlements[value.a],b=w.settlements[value.b],p=fixed.get(value.a)!,q=fixed.get(value.b)!;
+  const a=w.settlements[value.a],b=w.settlements[value.b],pads=usesLegacyCityPads(w)?legacyFixed:fixed,p=pads.get(value.a)!,q=pads.get(value.b)!;
   if(!a||!b||!exact(a.lngLat,p)||!exact(b.lngLat,q)||distanceKm(p,q)>65)return false;
   const r=value.repair,l=value.link,s=value.source;
   if(!object(s)||!keys(s,["map","hydrology","dem","observedAt","digest"])||s.map!=="OpenStreetMap"||s.hydrology!=="OpenFreeMap"||s.dem!=="Terrarium"||

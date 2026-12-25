@@ -181,7 +181,8 @@ const pending=new Map<string,Promise<CertifiedCorridor|undefined>>();
 export function surveyAggregateCorridor(w:WorldState,a:string,b:string):Promise<CertifiedCorridor|undefined>{
   const candidate=canonicalCorridorCandidates(w).find(c=>c.a===a&&c.b===b||c.a===b&&c.b===a);
   if(!candidate)return Promise.resolve(undefined);
-  const old=pending.get(candidate.id);if(old)return old;
+  const routeKey=candidate.id+":"+w.settlements[candidate.a].lngLat.join(":")+":"+w.settlements[candidate.b].lngLat.join(":");
+  const old=pending.get(routeKey);if(old)return old;
   if(pending.size>=2)return Promise.resolve(undefined);
   const task=async():Promise<CertifiedCorridor|undefined>=>{
     const wa=w.settlements[candidate.a],wb=w.settlements[candidate.b],p=wa.lngLat,q=wb.lngLat;
@@ -199,7 +200,7 @@ export function surveyAggregateCorridor(w:WorldState,a:string,b:string):Promise<
       }
     }catch{/* No edge. Retry when observations are available. */}
   };
-  const request=task().finally(()=>pending.delete(candidate.id));pending.set(candidate.id,request);return request;
+  const request=task().finally(()=>pending.delete(routeKey));pending.set(routeKey,request);return request;
 }
 export type CertifiedAggregateCorridor=CertifiedCorridor;
 // Geometry only, suited to an independently validated WorldState. It checks every segment and the

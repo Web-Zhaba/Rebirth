@@ -223,7 +223,7 @@ interface QuietRegion {settlements:ResourceRuntime["world"]["settlements"];playe
 const quietRegions=new WeakMap<object,QuietRegion>();
 const worldSceneCache=new WeakMap<City,{key:string;rows:WorldSceneMarker[]}>();
 function worldSceneProjection(r:ResourceRuntime):WorldSceneMarker[]{
- const key=Object.values(r.world.settlements).map(n=>[n.id,n.population,n.eraId,n.mode].join(":")).join("|");
+ const key=Object.values(r.world.settlements).map(n=>[n.id,n.lngLat,n.population,n.eraId,n.mode].join(":")).join("|");
  const old=worldSceneCache.get(r.city);if(old?.key===key)return old.rows;
  const cards=[...CANON_NODES,...INDEPENDENT_NODES,...regionalCommunityNodes(r.world)];
  const rows:WorldSceneMarker[]=cards.flatMap(c=>{

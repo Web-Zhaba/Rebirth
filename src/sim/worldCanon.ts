@@ -1,12 +1,14 @@
 import source from "./canon/factions.v1.json";
+import compactPads from "./canon/cityPads.v2.json";
 import { PADS, COMMUNITY_PADS, compareId, isCanonLand, isLngLat, distanceKm } from "./canon/earth";
 import type { EraId } from "./epochDefs";
-import type { LngLat } from "./worldTypes";
+import type { LngLat, WorldState } from "./worldTypes";
 export { CANON_HASH } from "./canon/earth";
 export { CANON_VERSION } from "./worldTypes";
 export type TextPair=readonly [ru:string,en:string];
 const pair=(n:string[]):TextPair=>[n[0],n[1]];
 const point=(p:number[]):LngLat=>[p[0],p[1]];
+const newPads:Readonly<Record<string,number[]>>=compactPads;
 export interface CanonNode {
   id:string; name:TextPair; ownerId:string|null; cultureId:string; lngLat:LngLat; eraId:EraId; population:number;
   role:"capital"|"supplies"|"workshop"|"independent";
@@ -25,7 +27,7 @@ export const CANON_FACTIONS:readonly CanonFaction[]=freeze(source.map((f):CanonF
   const id="faction."+f.key, cultureId="culture."+f.key;
   const nodes=f.nodes.map((n,i):CanonNode=>{
     const key=f.key+".0"+(i+1), third=f.capitalEra===3;
-    return {id:"settlement."+key,name:pair(n.name),ownerId:id,cultureId,lngLat:point(PADS[key]),
+    return {id:"settlement."+key,name:pair(n.name),ownerId:id,cultureId,lngLat:point(newPads[key]),
       role:(["capital","supplies","workshop"] as const)[i],eraId:(i===0?f.capitalEra:i===1?2:1) as EraId,
       population:(third?[5200,1800,1200]:[3000,1500,1000])[i]};
   });
@@ -33,6 +35,15 @@ export const CANON_FACTIONS:readonly CanonFaction[]=freeze(source.map((f):CanonF
     capitalId:nodes[0].id,region:pair(f.region),leader:pair(f.leader),symbol:pair(f.symbol),policy:pair(f.policy),nodes};
 }).sort(compareId));
 export const CANON_NODES:readonly CanonNode[]=freeze(CANON_FACTIONS.flatMap(f=>f.nodes).sort(compareId));
+// Old campaigns keep their exact starting geography (and all existing road/cargo evidence).
+// A world must match one complete roster, never a mixture of the two layouts.
+export const LEGACY_CANON_NODES:readonly CanonNode[]=freeze(CANON_NODES.map(n=>({...n,lngLat:point(PADS[n.id.slice("settlement.".length)])})));
+const padsMatch=(w:Pick<WorldState,"settlements">,nodes:readonly CanonNode[])=>nodes.every(n=>{
+ const p=w.settlements[n.id]?.lngLat;return !!p&&p[0]===n.lngLat[0]&&p[1]===n.lngLat[1];
+});
+export const usesLegacyCityPads=(w:Pick<WorldState,"settlements">)=>padsMatch(w,LEGACY_CANON_NODES);
+export const validCityPads=(w:Pick<WorldState,"settlements">)=>padsMatch(w,CANON_NODES)||usesLegacyCityPads(w);
+export const cityNodesFor=(w:Pick<WorldState,"settlements">)=>usesLegacyCityPads(w)?LEGACY_CANON_NODES:CANON_NODES;
 export const INDEPENDENT_NODES:readonly CanonNode[]=freeze(CANON_FACTIONS.map((f):CanonNode=>({
   id:"community."+f.key+".01",ownerId:null,cultureId:f.cultureId,lngLat:point(COMMUNITY_PADS[f.key]),
   population:34+f.number,eraId:1,role:"independent",name:[f.nodes[0].name[0]+": Слобода",f.nodes[0].name[1]+": Free Borough"],

@@ -1,6 +1,6 @@
 import type { Site } from "./types";
 import { CANON_VERSION, WORLD_CURRENCY, type FoundRequest, type LngLat, type WorldSettlement, type WorldState, type WorldView } from "./worldTypes";
-import { CANON_FACTIONS, CANON_NODES, INDEPENDENT_NODES, factionCard, type CanonNode } from "./worldCanon";
+import { CANON_FACTIONS, CANON_NODES, INDEPENDENT_NODES, factionCard, validCityPads, type CanonNode } from "./worldCanon";
 import { compareId, distanceKm, isLngLat } from "./canon/earth";
 import { influenceAt, recalculateAffectedCells } from "./worldTerritory";
 import type { Region, RegionOrigin } from "./region";
@@ -19,12 +19,12 @@ export function canonRoster(fs:readonly string[],ns:readonly string[],seed:numbe
 // Run after structural SaveV5 validation: old owners and starting eras are deliberately NOT forced on live cities.
 export function validWorldIdentities(w:WorldState):boolean{
   return w.canonVersion===CANON_VERSION&&w.playerSettlementId===PLAYER_SETTLEMENT_ID&&
-    canonRoster(Object.keys(w.factions),Object.keys(w.settlements),w.seed)&&CANON_FACTIONS.every(f=>{
+    canonRoster(Object.keys(w.factions),Object.keys(w.settlements),w.seed)&&validCityPads(w)&&CANON_FACTIONS.every(f=>{
       const s=w.factions[f.id];return !!s&&s.id===f.id&&s.canonId===f.id&&leaders.has(s.leaderId)&&s.leaderId.slice(0,-2)===f.leaderId.slice(0,-2)&&s.capitalId===f.capitalId&&s.treasuryAccountId===f.id+"/treasury";
     })&&Object.entries(w.settlements).every(([id,n])=>{
-      if(id===PLAYER_SETTLEMENT_ID)return n.id===id&&n.mode==="localRef"&&cultures.has(n.cultureId)&&isLngLat(n.lngLat)&&!["water","restricted"].includes(influenceAt(n.lngLat).kind)&&[...nodesById.values()].every(c=>!Object.hasOwn(w.settlements,c.id)||distanceKm(c.lngLat,n.lngLat)>=3);
+      if(id===PLAYER_SETTLEMENT_ID)return n.id===id&&n.mode==="localRef"&&cultures.has(n.cultureId)&&isLngLat(n.lngLat)&&!["water","restricted"].includes(influenceAt(n.lngLat).kind)&&Object.values(w.settlements).every(c=>c.id===id||distanceKm(c.lngLat,n.lngLat)>=3);
       if(regionalCommunityId(id))return id===n.id&&validRegionalCommunity(w,n);
-      const c=nodesById.get(id);return !!c&&id===n.id&&c.cultureId===n.cultureId&&c.lngLat.every((a,i)=>a===n.lngLat[i]);
+      const c=nodesById.get(id);return !!c&&id===n.id&&c.cultureId===n.cultureId&&(c.role!=="independent"||c.lngLat.every((a,i)=>a===n.lngLat[i]));
     });
 }
 function aggregate(n:CanonNode):WorldSettlement{
@@ -94,19 +94,15 @@ export function applyFoundingGeography(w:WorldState,r:FoundRequest,survey:Worker
   recalculateAffectedCells(world,[id]);return {...check,world};
 }
 
-// Index immutable geographic positions once. Owner, population etc. always come from the save, never this cache.
-const spatial=new Map<string,CanonNode[]>(), bin=(x:number,y:number)=>((Math.floor((x+180)/5)%72+72)%72)+":"+Math.max(0,Math.min(35,Math.floor((y+90)/5)));
-for(const n of nodesById.values()){const key=bin(...n.lngLat),list=spatial.get(key)??[];list.push(n);spatial.set(key,list);}
+// A small fixed roster (76 canonical records) is resolved against saved positions,
+// not today's anchors; old saves still query and survey their historical roads.
 export function canonicalRegion(w:WorldState,o:Pick<RegionOrigin,"lng"|"lat">,radiusKm=65):Region{
   const p:LngLat=[o.lng,o.lat];if(!isLngLat(p)||!Number.isFinite(radiusKm)||radiusKm<0)return {neighbors:[]};
-  const radius=Math.min(250,radiusKm),dy=radius/110+0.01;
-  const dx=Math.abs(p[1])+dy>=89.9?180:Math.min(180,dy/Math.cos((Math.abs(p[1])+dy)*Math.PI/180));
-  const picks=new Map<string,CanonNode>();
-  for(let y=Math.floor((p[1]-dy)/5)*5;y<=p[1]+dy;y+=5)for(let x=Math.floor((p[0]-dx)/5)*5;x<=p[0]+dx;x+=5)
-    for(const n of spatial.get(bin(x,y))??[])if(Object.hasOwn(w.settlements,n.id))picks.set(n.id,n);
-  for(const n of regionalCommunityNodes(w))if(Object.hasOwn(w.settlements,n.id))picks.set(n.id,n);
-  const hits=[...picks.values()].map(n=>({n,d:distanceKm(p,n.lngLat)})).filter(({n,d})=>n.id!==w.playerSettlementId&&d<=radius)
-    .sort((a,b)=>a.d-b.d||compareId(a.n,b.n)).slice(0,64);
+  const radius=Math.min(250,radiusKm),cards=[...nodesById.values(),...regionalCommunityNodes(w)];
+  const hits=cards.flatMap(n=>{
+    const current=w.settlements[n.id];if(!current||n.id===w.playerSettlementId)return [];
+    const d=distanceKm(p,current.lngLat);return d<=radius?[{n,d}]:[];
+  }).sort((a,b)=>a.d-b.d||compareId(a.n,b.n)).slice(0,64);
   return {origin:[...p],neighbors:hits.map(({n})=>{
     const current=w.settlements[n.id];return {id:n.id,name:[...n.name],lng:current.lngLat[0],lat:current.lngLat[1],population:current.population,
       form:current.ownerId==="faction.gardens"?"monarchy":"republic"};

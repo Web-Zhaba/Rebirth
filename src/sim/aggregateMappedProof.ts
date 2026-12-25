@@ -1,7 +1,7 @@
 
 import type { LngLat, WorldState } from "./worldTypes";
 import type { RegionalLink } from "./region";
-import { CANON_NODES,INDEPENDENT_NODES } from "./worldCanon";
+import { CANON_NODES,LEGACY_CANON_NODES,INDEPENDENT_NODES,usesLegacyCityPads } from "./worldCanon";
 import { distanceKm,isLngLat } from "./canon/earth";
 import lakes from "../../data/official-corridors/lakes.v1.json";
 
@@ -37,6 +37,7 @@ export interface ApprovedMappedAggregateCorridor {
   source:{map:"OpenStreetMap";hydrology:"OpenFreeMap";dem:"Terrarium";observedAt:string;rawSourceHashes:{name:string;sha256:string}[]};
 }
 const fixed=new Map([...CANON_NODES,...INDEPENDENT_NODES].map(n=>[n.id,n.lngLat]));
+const legacyFixed=new Map([...LEGACY_CANON_NODES,...INDEPENDENT_NODES].map(n=>[n.id,n.lngLat]));
 const object=(o:unknown):o is Record<string,unknown>=>!!o&&typeof o==="object"&&!Array.isArray(o);
 const keys=(o:Record<string,unknown>,fields:string[])=>Object.keys(o).length===fields.length&&fields.every(k=>Object.hasOwn(o,k));
 const exact=(a:LngLat,b:LngLat)=>a[0]===b[0]&&a[1]===b[1];
@@ -95,7 +96,7 @@ export function validMappedAggregateProof(w:WorldState,value:unknown):value is A
     value.kind!=="official-mapped-aggregate-v1"||value.aggregateOnly!==true||value.open!==true||
     typeof value.a!=="string"||typeof value.b!=="string"||value.a>=value.b||!fixed.has(value.a)||!fixed.has(value.b)||
     value.id!=="mapped-aggregate:"+value.a+":"+value.b||!uint(value.metres)||value.metres>250000)return false;
-  const a=w.settlements[value.a],b=w.settlements[value.b],p=fixed.get(value.a)!,q=fixed.get(value.b)!;
+  const a=w.settlements[value.a],b=w.settlements[value.b],pads=usesLegacyCityPads(w)?legacyFixed:fixed,p=pads.get(value.a)!,q=pads.get(value.b)!;
   if(!a||!b||!exact(a.lngLat,p)||!exact(b.lngLat,q)||distanceKm(p,q)>65)return false;
   const l=value.link,s=value.source;
   if(!object(s)||!keys(s,["map","hydrology","dem","observedAt","rawSourceHashes"])||s.map!=="OpenStreetMap"||s.hydrology!=="OpenFreeMap"||s.dem!=="Terrarium"||
