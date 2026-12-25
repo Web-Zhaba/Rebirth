@@ -1,7 +1,7 @@
 import type {ItemDef,ItemRegistry,StockView} from "../sim/itemTypes";
 import type {IconName} from "./icons";
 
-/** Order follows the old bar: food, timber, stone, other materials, finished goods. 
+/** Order follows the old bar: food, timber, stone, other materials, finished goods.
  * Group by catalog identity, not warehouse slot equivalents or mixed physical units. */
 export const HUD_GROUPS = [
   ["food","food","Еда","Food"],
