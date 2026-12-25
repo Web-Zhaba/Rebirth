@@ -30,34 +30,50 @@
 .rv-sheet .cv-tabs .btn[aria-pressed=true]{background:var(--resin);color:var(--ink)}.rv-sheet{max-height:90dvh;display:flex;flex-direction:column;min-height:0}.rv-sheet>.rv-book{min-height:0}
 .rv-charter .rv-picker-trigger{position:static;padding:0;z-index:auto}
 @media(max-width:650px){.rv-atlas-grid{grid-template-columns:minmax(0,1fr);gap:.4rem}.rv-realm-list{max-height:17dvh}.rv-card ul{margin:.3rem 0}.rv-picker-trigger{left:12px;right:auto;bottom:16px}.rv-atlas-dialog{max-height:90dvh}}
-/* V5 uses the same tar HUD plate and stock figures as the original resource bar.
-   The unfolded ledger is a paper slip; only its body scrolls. */
-.topbar .stats.rv-summary { display:block;overflow:visible;min-width:0;max-width:100%; }
-.rv-trigger,.rv-title,.rv-stock-head,.rv-chapter>summary { display:flex;align-items:center;gap:var(--sp-2) }
-.rv-trigger { height:100%;box-sizing:border-box;cursor:pointer;min-width:0;color:var(--frame-text);padding-inline:var(--sp-1) }
+/* Keep main's three tar plates and original Stat/Tooltip. V5 has too many distinct goods for one 48px strip,
+   so the stock ledger is the next tar plate, always showing real quantities. Scroll, never expand categories. */
+.topbar:has(>.rv-strip) { flex-wrap:wrap }
+.topbar:has(>.rv-strip)>.stats { max-width:100% }
+.rv-strip { order:4; flex:1 0 100%;min-width:0;box-sizing:border-box;display:flex;align-items:flex-start;
+  background:var(--frame-lenticel) left bottom 3px / 100% 1px no-repeat,linear-gradient(180deg,var(--frame),var(--frame-deep) 85%);
+  color:var(--frame-text);border:var(--bw) solid var(--frame-edge);box-shadow:inset 0 1px 0 rgba(233,236,223,.08),var(--shadow-hard-sm);
+  padding:0 var(--sp-1) var(--sp-1);pointer-events:auto }
+.rv-strip-scroll { display:flex;flex:1 1 0;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;align-items:stretch;
+  scrollbar-color:var(--frame-line) var(--frame-deep);scrollbar-width:thin }
+.rv-stock-group { flex:1 0 auto;min-width:min-content;padding:var(--sp-1) var(--sp-2);border-inline-end:var(--bw-hair) solid var(--frame-line) }
+.rv-stock-group h3 { display:flex;align-items:center;gap:var(--sp-1);color:var(--frame-dim);
+  font:700 var(--fs-sm)/1.2 var(--font-display);margin:0 0 var(--sp-1) }
+.rv-stock-group h3 .icon { flex:none }
+.rv-stock-group dl { display:grid;grid-template-rows:repeat(5,max-content);grid-auto-flow:column;grid-auto-columns:max-content;column-gap:var(--sp-3);margin:0 }
+.rv-stock-group dl>div { display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:var(--sp-2);align-items:baseline;
+  font:var(--fs-sm)/1.4 var(--font-body);white-space:nowrap; padding:1px 0 }
+.rv-stock-group dd { margin:0;text-align:end; }
+.rv-stock-group dd>b { font:800 var(--fs-sm)/1.4 var(--font-display);font-variant-numeric:tabular-nums }
+.rv-stock-group .is-zero { color:var(--frame-dim) }
+.rv-strip-note { padding:var(--sp-2) }
+.rv-trigger,.rv-stock-head { display:flex;align-items:center;gap:var(--sp-2) }
+.rv-strip-tools { flex:none;align-self:stretch;border-inline-start:var(--bw-hair) solid var(--frame-line) }
+.rv-summary.rv-more { flex:none }
+.rv-scroll-controls { display:flex;justify-content:center;gap:2px;padding:0 2px }
+.rv-scroll-controls button { display:grid;place-items:center;width:22px;height:24px;padding:0;border:1px solid var(--frame-line);color:var(--frame-text);background:var(--frame-deep);cursor:pointer }
+.rv-scroll-controls button:hover:not(:disabled) { background:var(--frame-raise) }
+.rv-scroll-controls button:first-child .icon { transform:rotate(180deg) }
+.rv-scroll-controls button:disabled { opacity:.35;cursor:default }
+.rv-trigger { box-sizing:border-box;cursor:pointer;min-width:0;color:var(--frame-text);padding:var(--sp-2);
+  font:700 var(--fs-sm)/1.2 var(--font-display);white-space:nowrap;list-style:none }
 .rv-trigger:hover,.rv-summary[open]>.rv-trigger { background-color:var(--frame-raise) }
-.rv-trigger::-webkit-details-marker,.rv-chapter>summary::-webkit-details-marker { display:none }
-.rv-title { font:700 var(--fs-sm)/1.1 var(--font-display) }
-.rv-trigger .bar-stat { min-width:0;padding:0 var(--sp-1);cursor:inherit }
-.rv-trigger .bar-stat .stat { min-width:0;grid-template-columns:auto minmax(0,1fr) }
-.rv-trigger .stat-num { text-overflow:ellipsis;overflow:hidden }
-.rv-trigger>.icon { flex:none;margin-inline-start:auto }
-.rv-summary[open]>.rv-trigger>.icon,.rv-chapter[open]>summary>.icon:last-child { transform:rotate(180deg) }
+.rv-trigger::-webkit-details-marker { display:none }
+.rv-summary[open]>.rv-trigger>.icon:last-child { transform:rotate(180deg) }
 .topbar:has(.rv-summary[open]) { z-index:var(--z-tooltip) }
-.rv-summary>.rv-stockbook { --rv-width:min(390px,calc(100vw - 16px)); position:fixed;top:calc(var(--topbar-h) + 6px);
+.rv-summary>.rv-stockbook { --rv-width:min(410px,calc(100vw - 16px)); position:fixed;top:calc(var(--topbar-h) + 6px);
   left:clamp(8px,var(--rv-anchor,8px),calc(100vw - var(--rv-width) - 8px));width:var(--rv-width);
-  max-height:min(70dvh,calc(100dvh - var(--topbar-h) - 22px));box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
+  max-height:min(65dvh,calc(100dvh - var(--topbar-h) - 16px));box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
   border:var(--bw) solid var(--rule);box-shadow:var(--shadow-panel);padding:0 var(--sp-3) var(--sp-3);
   background:linear-gradient(165deg,var(--paper-raised),var(--paper) 60%,var(--paper-shade));color:var(--ink);
   font:var(--fs-sm)/var(--lh-body) var(--font-body);overflow-wrap:anywhere; }
 .rv-stock-head { margin:0 calc(-1 * var(--sp-3)) var(--sp-1);padding:var(--sp-2) var(--sp-3);
   background:var(--frame-deep);color:var(--frame-text);border-bottom:var(--bw) solid var(--frame-line) }
 .rv-stock-head h3 { margin:0;font:800 var(--fs-lg)/var(--lh-tight) var(--font-display) }
-.rv-book .rv-chapter,.rv-book .rv-chapter[open] { margin:0;padding:0;border:0;border-bottom:1px solid var(--rule-soft) }
-.rv-chapter>summary { padding:var(--sp-2) var(--sp-1);font:700 var(--fs-md)/1.2 var(--font-display);list-style:none }
-.rv-chapter>summary:hover,.rv-chapter>summary:focus-visible { background:var(--paper-sunk) }
-.rv-chapter>summary b { margin-inline-start:auto;font:600 var(--fs-sm)/1 var(--font-body);color:var(--pencil) }
-.rv-chapter>summary .icon { color:var(--pencil);flex:none }
 .rv-stockbook .rv-lines { list-style:none;margin:0;padding:0 0 var(--sp-2) }
 .rv-stockbook .rv-lines li,.rv-figures>div { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:var(--sp-2);
   padding:var(--sp-1) var(--sp-1);border-bottom:1px dotted var(--rule-dotted) }
@@ -66,24 +82,31 @@
 .rv-stockbook h4 { margin:var(--sp-3) 0 var(--sp-1);color:var(--ink-2);font:700 var(--fs-sm)/1.3 var(--font-display) }
 .rv-figures,.rv-figures dd { margin:0 }
 .rv-figures>div { grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) }
-.rv-stockbook summary:focus-visible { outline:2px solid var(--ink);outline-offset:-2px }
-/* The worker's survey notice is a status strip, not a fourth full-size ledger plate. */
-.topbar:has(>.rv-summary)>[role=status].tb-plate { order:4;display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sp-1) var(--sp-2);
+/* Survey notice stays on its own row and does not squeeze the native plate. */
+.topbar:has(>.rv-strip)>[role=status].tb-plate { order:5;display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sp-1) var(--sp-2);
   width:100%;height:auto;min-height:28px;box-sizing:border-box;text-align:center;padding:2px var(--sp-2);font-size:var(--fs-sm) }
-.topbar:has(>.rv-summary)>[role=status]>.tb-btn { height:auto;min-height:24px;text-decoration:underline }
-@media(min-width:641px) { .topbar:has(>.rv-summary):has(>[role=status]) { flex-wrap:wrap } }
-@media(max-width:640px) {
-  .topbar:has(>.rv-summary):has(>[role=status]) { grid-template-areas:"city city clock end" "speed ledger ledger ledger" "survey survey survey survey" }
-  .topbar:has(>.rv-summary)>[role=status] { grid-area:survey;border-top:1px solid var(--frame-line) }
+.topbar:has(>.rv-strip)>[role=status]>.tb-btn { height:auto;min-height:24px;text-decoration:underline }
+@media (min-width:1280px) and (max-width:1399px) and (min-height:501px) {
+  .topbar:has(>.rv-strip)::after { content:"";order:2;flex-basis:100%;height:0 }
+  .topbar:has(>.rv-strip)>.stats { order:3;margin-inline:0 }
+  .topbar:has(>.rv-strip)>.tb-end { margin-inline-start:auto }
 }
-@media(max-width:800px),(max-height:500px){
-  .rv-title { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%) }
-  .rv-trigger { gap:var(--sp-1) }
-  .topbar .stats.rv-summary { max-width:100%;margin-inline:0 }
+@media (max-width:640px) {
+  .topbar:has(>.rv-strip) { grid-template-areas:"city city clock end" "speed ledger ledger ledger" "stock stock stock stock" }
+  .topbar:has(>.rv-strip):has(>[role=status]) { grid-template-areas:"city city clock end" "speed ledger ledger ledger" "stock stock stock stock" "survey survey survey survey" }
+  .topbar:has(>.rv-strip)>[role=status] { grid-area:survey;border-top:1px solid var(--frame-line) }
+  .rv-strip { grid-area:stock;min-width:0;box-shadow:none;border:0;border-top:1px solid var(--frame-line);padding:0;background:transparent }
+}
+@media(max-width:640px),(max-height:500px){
+  .rv-stock-group dl { grid-template-rows:repeat(3,max-content) }
+  .rv-stock-group { padding-inline:var(--sp-1); }
+  .rv-trigger { padding-inline:var(--sp-1);gap:var(--sp-1) }
+  .rv-trigger>span { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%) }
 }
 @media(max-height:500px) and (min-width:641px) {
-  .topbar:has(>.rv-summary)>.stats.rv-summary { order:0;flex:1 1 0 }
+  .topbar:has(>.rv-strip)>.stats { order:0;flex:1 1 0 }
 }
+
 /* Embedded inspectors read like sections of the existing sheets, not standalone form cards. */
 details.rv-book { border:0;border-block-start:1px solid var(--rule-soft);padding:var(--sp-2) 0;background:transparent }
 details.rv-book>summary,.rv-book h3,.rv-order legend { font-family:var(--font-display);font-weight:750 }

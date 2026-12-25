@@ -1,4 +1,4 @@
-import {ResourceStats} from "./ResourceInspectors";
+import {ResourceHudChips,ResourceStocks,useResourceSummary} from "./ResourceStats";
 import {resourcePort} from "./resourcePort";
 import { GOODS as GOOD_LIST, GOOD_NAMES, goodsTotal } from "../sim/goods";
 import type { View } from "../view/view";
@@ -130,6 +130,8 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [view, city.lng, city.lat]);
+  const port = resourcePort.value;
+  const resources = useResourceSummary(port);
   const p = people.value;
   const st = stock.value;
   const eco = economy.value;
@@ -179,7 +181,7 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
           <NightBoost />
         </div>
       </div>
-      {resourcePort.value ? <ResourceStats port={resourcePort.value}/> : p && st && eco && (
+      {p && st && eco && (
         <section class="stats" aria-label={L("Состояние поселения", "Settlement status")}>
           {wx && (
             <BarStat
@@ -222,6 +224,7 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
               </>
             }
           />
+          {port ? <ResourceHudChips registry={port.registry} summary={resources.value}/> : <>
           <BarStat
             icon="food"
             value={`${tons(st.food)} ${L("т", "t")}`}
@@ -273,7 +276,7 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
                 }
               />
             );
-          })}
+          })}</>}
           <BarStat
             icon="mood"
             value={mood > 0 ? String(mood) : "—"}
@@ -307,6 +310,7 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
         </button>
         <MainMenu />
       </div>
+      {port&&<ResourceStocks port={port} read={resources}/>}
     </header>
   );
 }
@@ -420,6 +424,8 @@ function MainMenu() {
 
 // Problems as icon + text chips under the bar.
 export function currentWarnings() {
+  const port = resourcePort.value;
+  const resources = useResourceSummary(port);
   const p = people.value;
   const st = stock.value;
   const eco = economy.value;

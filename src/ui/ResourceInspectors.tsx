@@ -7,7 +7,6 @@ import {useRead,useAction} from "./resourceRead";
 import type {GearOp,ResourcePort} from "./resourcePort";
 import {batchKey,batchName,qty,roman,tr} from "./resourceText";
 const list=(r:ItemRegistry,rows:readonly Batch[])=>rows.map(b=>batchName(r,b)+" "+qty(r,b.itemId,b.q)).join(", ");
-export {ResourceStats} from "./ResourceStats";
 export function Diplomacy({port}:{port:ResourcePort}){
  const d=useRead(port.diplomacy?"diplomacy":"",()=>port.diplomacy!(),port.revision.value),a=useAction(),v=d.value;
  if(!port.diplomacy)return null;if(!v)return <ReadNote error={d.failed} retry={d.reload}/>;
