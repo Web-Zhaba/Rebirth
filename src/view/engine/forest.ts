@@ -23,6 +23,8 @@ import { shelterClearings } from "../layers/shelters";
 import { approaches } from "../layers/approaches";
 import { APPROACH_CLEAR_WIDTH } from "../../map/approachMesh";
 import { mppAtZoom } from "../view";
+import { remoteTownMask } from "./neighborTowns";
+import type { ModelItem } from "../../map/modelItems";
 
 // The forest on the engine (engine/scene/forest.ts): the old tree layer's models, look and rules, grown on the GPU
 // from the land cover. The game's side is the mask of what keeps the forest away (lots, roads, fields, a
@@ -80,6 +82,7 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
     void shelterClearings.value;
     void forestrySteps.value;
     void ruins.value;
+    void remoteTownMask.value;
     dirty = true;
   });
 
@@ -95,7 +98,8 @@ export function attachForest(engine: Engine, o: ForestOptions): Forest {
     if (dirty) {
       dirty = false;
       const tf = frame.peek();
-      const mask = tf ? buildMask(tf, ruins.peek(), pins) : null;
+      const remote=remoteTownMask.peek();
+      const mask = remote ? buildMask(remote.frame,null,[],remote.items) : tf ? buildMask(tf, ruins.peek(), pins) : null;
       const version=forest.maskVersion;
       const texture=forest.setMask(mask);
       if(version!==forest.maskVersion || !maskReady) {
@@ -173,7 +177,7 @@ const forestrySteps = computed(() =>
 type Box = [number, number, number, number];
 
 // The mask over the town (town metres, y north), or null when nothing in the town keeps the forest away.
-function buildMask(tf: Frame, ruins: readonly { ring: [number, number][] }[] | null, pins: readonly { x: number; y: number }[]): ForestMask | null {
+function buildMask(tf: Frame, ruins: readonly { ring: [number, number][] }[] | null, pins: readonly { x: number; y: number }[], remote?:readonly ModelItem[]): ForestMask | null {
   const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
   const grow = (x: number, y: number, r: number) => {
     box[0] = Math.min(box[0], x - r);
@@ -182,14 +186,17 @@ function buildMask(tf: Frame, ruins: readonly { ring: [number, number][] }[] | n
     box[3] = Math.max(box[3], y + r);
   };
   // each lot as its rotated rectangle (w along the road, d across; both in cells) and a margin, in town metres
-  const lots = Object.values(buildings.peek() ?? {}).map(({ lot }) => {
+  const lots = remote ? remote.filter(i=>i.style==="town").map(({ring})=>{
+    const cx=ring.reduce((a,p)=>a+p[0],0)/ring.length,cy=ring.reduce((a,p)=>a+p[1],0)/ring.length;
+    return ring.map(([x,y]):[number,number]=>{const r=Math.hypot(x-cx,y-cy)||1;return [x+(x-cx)*2/r,y+(y-cy)*2/r];});
+  }) : Object.values(buildings.peek() ?? {}).map(({ lot }) => {
     const hw = (lot.w * CELL_SIZE) / 2 + LOT_MARGIN;
     const hd = (lot.d * CELL_SIZE) / 2 + LOT_MARGIN;
     const co = Math.cos(lot.angle);
     const si = Math.sin(lot.angle);
     return ([[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]] as const).map(([u, v]): [number, number] => [lot.cx + u * co - v * si, lot.cy + u * si + v * co]);
   });
-  const g = roads.peek();
+  const g = remote?null:roads.peek();
   const lines: { a: [number, number]; b: [number, number]; w: number }[] = [];
   if (g)
     for (const e of Object.values(g.edges)) {
@@ -197,16 +204,17 @@ function buildMask(tf: Frame, ruins: readonly { ring: [number, number][] }[] | n
       const b = g.nodes[e.b];
       if (a && b) lines.push({ a: [a.x, a.y], b: [b.x, b.y], w: (ROAD_KINDS[e.kind]?.width ?? 3) + 4 });
     }
-  for (const { pts } of approaches.peek()) for (let i = 1; i < pts.length; i++)
+  if(remote)for(const it of remote)if(it.style==="road"||it.style==="approach")for(let j=1;j<it.ring.length;j++)lines.push({a:it.ring[j-1],b:it.ring[j],w:it.style==="approach"?APPROACH_CLEAR_WIDTH:(ROAD_KINDS[it.kind as keyof typeof ROAD_KINDS]?.width??3)+4});
+  for (const { pts } of remote?[]:approaches.peek()) for (let i = 1; i < pts.length; i++)
     lines.push({ a: pts[i - 1], b: pts[i], w: APPROACH_CLEAR_WIDTH });
-  const z = zones.peek();
-  const polys = [
+  const z = remote?null:zones.peek();
+  const polys = remote?[]:[
     ...shelterClearings.peek().map((pts) => ({ pts, share: 1 })),
     ...(z?.fields ?? []).map((f) => ({ pts: f.pts, share: 1 })),
     ...(state.peek()?.clearings ?? []).map((c) => ({ pts: c.pts, share: Math.floor((c.done / Math.max(c.labor, 1e-9)) * PROGRESS_STEPS) / PROGRESS_STEPS })),
   ].filter((p) => p.share > 0 && p.pts.length > 2);
   const rings = (ruins ?? []).map((f) => f.ring).filter((r) => r.length > 2);
-  const forestry = (state.peek()?.fieldPatches ?? []).filter((p) => p.kind === "forestry");
+  const forestry = (remote?[]:state.peek()?.fieldPatches ?? []).filter((p) => p.kind === "forestry");
   for (const l of lines) (grow(l.a[0], l.a[1], l.w / 2), grow(l.b[0], l.b[1], l.w / 2));
   for (const p of [...lots, ...polys.map((q) => q.pts), ...rings]) for (const [x, y] of p) grow(x, y, 0);
   for (const p of forestry) grow(p.x, p.y, p.r + 2);

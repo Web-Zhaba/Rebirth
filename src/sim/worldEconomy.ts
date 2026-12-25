@@ -24,16 +24,18 @@ export interface DayOptions {day:number;season:0|1|2|3;hubs:Readonly<Record<stri
  disputes?:readonly {town:string;claimant:string;support:number}[]}
 export type NationRole=Hub["role"];
 // Run on a virgin canonical world only. This is a declared INITIAL endowment, not daily replenishment.
+export function initialAggregateEndowment(n:Extract<MarketWorld["settlements"][string],{mode:"aggregate"}>,kind:NationRole){
+ const days=kind==="supplies"?9:kind==="workshop"?3:6,food=consumptionPlan(n).foodQ,parts=kind==="workshop"?5:1;
+ const a=initialIndustry(n.population,kind),fieldTools=Math.ceil(a.fieldCrew*(kind==="independent"?.75:1));
+ return {asset:a,town:{...n,batches:[batchOf("food.grain",Math.max(1,food*days)),batchOf("raw.logs",Math.max(1,n.population*100*parts)),
+  ...(fieldTools?[batchOf("gear.tool.field.simple",fieldTools)]:[]),...(a.joiners?[batchOf("gear.tool.workshop.simple",a.joiners),batchOf("raw.stone",Math.max(1,n.population*10))]:[])]}};
+}
 export function equipInitialMarkets(w:MarketWorld,role:(id:string)=>NationRole):MarketWorld {
  if(w.day||w.playerSettlementId||w.market.endowed)throw new Error("Initial economy already started");
  const settlements={...w.settlements},assets={...w.market.assets};
  for(const n of Object.values(settlements)){if(n.mode!=="aggregate"||n.batches.length)throw new Error("Expected empty aggregate");
-  const kind=role(n.id),days=kind==="supplies"?9:kind==="workshop"?3:6,food=consumptionPlan(n).foodQ,parts=kind==="workshop"?5:1;
-  const a=assets[n.id]=initialIndustry(n.population,kind),fieldTools=Math.ceil(a.fieldCrew*(kind==="independent"?.75:1));
-  // Existing work crews have a finite initial communal kit, not a daily source of gear.
-  // Workshop villages also hold a finite starting common-material reserve for B's simple-tool recipe.
-  settlements[n.id]={...n,batches:[batchOf("food.grain",Math.max(1,food*days)),batchOf("raw.logs",Math.max(1,n.population*100*parts)),
-   ...(fieldTools?[batchOf("gear.tool.field.simple",fieldTools)]:[]),...(a.joiners?[batchOf("gear.tool.workshop.simple",a.joiners),batchOf("raw.stone",Math.max(1,n.population*10))]:[])]};
+  const initial=initialAggregateEndowment(n,role(n.id));
+  assets[n.id]=initial.asset;settlements[n.id]=initial.town;
  }
  return {...w,settlements,market:{...w.market,endowed:true,assets}};
 }

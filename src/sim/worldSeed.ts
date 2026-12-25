@@ -4,6 +4,7 @@ import { CANON_FACTIONS, CANON_NODES, INDEPENDENT_NODES, factionCard, type Canon
 import { compareId, distanceKm, isLngLat } from "./canon/earth";
 import { influenceAt, recalculateAffectedCells } from "./worldTerritory";
 import type { Region, RegionOrigin } from "./region";
+import { MAX_REGIONAL_COMMUNITIES, regionalCommunityId, regionalCommunityNodes, validRegionalCommunity } from "./regionalCommunities";
 export const CANON_SEED=0x52425631;
 export const PLAYER_SETTLEMENT_ID="settlement.player.01";
 const nodesById=new Map([...CANON_NODES,...INDEPENDENT_NODES].map(n=>[n.id,n]));
@@ -13,7 +14,7 @@ export const canonIdentity=(kind:"faction"|"culture"|"leader",id:string)=>
 export function canonRoster(fs:readonly string[],ns:readonly string[],seed:number){
   const f=new Set(fs),n=new Set(ns);
   return seed===CANON_SEED&&f.size===fs.length&&n.size===ns.length&&f.size===CANON_FACTIONS.length&&CANON_FACTIONS.every(c=>f.has(c.id))&&
-    CANON_NODES.every(c=>n.has(c.id))&&(INDEPENDENT_NODES.every(c=>n.has(c.id))||INDEPENDENT_NODES.every(c=>!n.has(c.id)))&&n.has(PLAYER_SETTLEMENT_ID)&&ns.every(id=>id===PLAYER_SETTLEMENT_ID||nodesById.has(id));
+    CANON_NODES.every(c=>n.has(c.id))&&(INDEPENDENT_NODES.every(c=>n.has(c.id))||INDEPENDENT_NODES.every(c=>!n.has(c.id)))&&n.has(PLAYER_SETTLEMENT_ID)&&ns.filter(regionalCommunityId).length<=MAX_REGIONAL_COMMUNITIES&&ns.every(id=>id===PLAYER_SETTLEMENT_ID||nodesById.has(id)||regionalCommunityId(id));
 }
 // Run after structural SaveV5 validation: old owners and starting eras are deliberately NOT forced on live cities.
 export function validWorldIdentities(w:WorldState):boolean{
@@ -22,6 +23,7 @@ export function validWorldIdentities(w:WorldState):boolean{
       const s=w.factions[f.id];return !!s&&s.id===f.id&&s.canonId===f.id&&leaders.has(s.leaderId)&&s.leaderId.slice(0,-2)===f.leaderId.slice(0,-2)&&s.capitalId===f.capitalId&&s.treasuryAccountId===f.id+"/treasury";
     })&&Object.entries(w.settlements).every(([id,n])=>{
       if(id===PLAYER_SETTLEMENT_ID)return n.id===id&&n.mode==="localRef"&&cultures.has(n.cultureId)&&isLngLat(n.lngLat)&&!["water","restricted"].includes(influenceAt(n.lngLat).kind)&&[...nodesById.values()].every(c=>!Object.hasOwn(w.settlements,c.id)||distanceKm(c.lngLat,n.lngLat)>=3);
+      if(regionalCommunityId(id))return id===n.id&&validRegionalCommunity(w,n);
       const c=nodesById.get(id);return !!c&&id===n.id&&c.cultureId===n.cultureId&&c.lngLat.every((a,i)=>a===n.lngLat[i]);
     });
 }
@@ -102,6 +104,7 @@ export function canonicalRegion(w:WorldState,o:Pick<RegionOrigin,"lng"|"lat">,ra
   const picks=new Map<string,CanonNode>();
   for(let y=Math.floor((p[1]-dy)/5)*5;y<=p[1]+dy;y+=5)for(let x=Math.floor((p[0]-dx)/5)*5;x<=p[0]+dx;x+=5)
     for(const n of spatial.get(bin(x,y))??[])if(Object.hasOwn(w.settlements,n.id))picks.set(n.id,n);
+  for(const n of regionalCommunityNodes(w))if(Object.hasOwn(w.settlements,n.id))picks.set(n.id,n);
   const hits=[...picks.values()].map(n=>({n,d:distanceKm(p,n.lngLat)})).filter(({n,d})=>n.id!==w.playerSettlementId&&d<=radius)
     .sort((a,b)=>a.d-b.d||compareId(a.n,b.n)).slice(0,64);
   return {origin:[...p],neighbors:hits.map(({n})=>{

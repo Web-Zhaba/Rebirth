@@ -16,7 +16,7 @@ describe("frozen Earth canon",()=>{
     expect(validateCanon()).toEqual([]);expect(CANON_NODES).toHaveLength(57);
     for(const f of CANON_FACTIONS){
       for(const field of [f.name,f.region,f.leader,f.symbol,f.policy,...f.nodes.map(n=>n.name)])expect(field.every(Boolean)).toBe(true);
-      expect(f.nodes.map(n=>n.population)).toEqual(f.nodes[0].eraId===3?[520,180,90]:[300,130,80]);
+      expect(f.nodes.map(n=>n.population)).toEqual(f.nodes[0].eraId===3?[5200,1800,1200]:[3000,1500,1000]);
       expect(f.nodes.map(n=>n.eraId)).toEqual([f.nodes[0].eraId,2,1]);
       for(const n of f.nodes)expect(isCanonLand(n.lngLat)).toBe(true);
     }

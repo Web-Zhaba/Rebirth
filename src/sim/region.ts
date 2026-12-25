@@ -56,7 +56,10 @@ export interface RegionalBarter {
   receipts: BarterReceipt[];
 }
 
+export type WorldSceneMarker=Pick<Neighbor,"id"|"name"|"lng"|"lat"|"population">&{cultureId:string;eraId:import("./epochDefs").EraId;mode:"aggregate"|"localRef"};
 export interface Region {
+  communities?: readonly string[]; // transient worker survey: newly verified independent candidate IDs
+  worldScenes?: readonly WorldSceneMarker[]; // transient global visual projection, never local simulation
   resourceCaravans?:readonly import("./resourceMarketRuntime").ResourceCaravan[]; // V5 transient view only
   caravans?:Caravan[];
   caravanLog?:CaravanEvent[];

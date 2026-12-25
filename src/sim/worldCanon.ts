@@ -27,7 +27,7 @@ export const CANON_FACTIONS:readonly CanonFaction[]=freeze(source.map((f):CanonF
     const key=f.key+".0"+(i+1), third=f.capitalEra===3;
     return {id:"settlement."+key,name:pair(n.name),ownerId:id,cultureId,lngLat:point(PADS[key]),
       role:(["capital","supplies","workshop"] as const)[i],eraId:(i===0?f.capitalEra:i===1?2:1) as EraId,
-      population:(third?[520,180,90]:[300,130,80])[i]};
+      population:(third?[5200,1800,1200]:[3000,1500,1000])[i]};
   });
   return {id,key:f.key,number:f.number,name:pair(f.name),color:f.color,cultureId,leaderId:"leader."+f.key+".01",
     capitalId:nodes[0].id,region:pair(f.region),leader:pair(f.leader),symbol:pair(f.symbol),policy:pair(f.policy),nodes};

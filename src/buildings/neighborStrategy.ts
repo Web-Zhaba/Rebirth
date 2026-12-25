@@ -31,3 +31,11 @@ export function canFundQuarry(stock:Materials):boolean {
   const bill=RULES.quarry.materials;
   return stock.logs>=bill.logs && stock.planks>=bill.planks && stock.stone>=bill.stone;
 }
+
+// Aggregate towns have a bounded visual housing and service pattern. This is
+// the pre-existing built environment represented by the aggregate economy,
+// not a second registry of construction costs or local resource owners.
+export function aggregateHousing(era:number){
+ return era>=2?{residence:RULES.izba5.id,small:RULES.izba.id,occupancy:8,serviceEvery:20,services:["townhall","market","warehouse","tavern","school","chapel","carpentry","smithy"]}:
+  {residence:RULES.izba.id,small:RULES.izba.id,occupancy:4,serviceEvery:12,services:["market","barn","well","gumno"]};
+}

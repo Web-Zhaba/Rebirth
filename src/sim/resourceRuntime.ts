@@ -1,7 +1,9 @@
 import { CANON_NODES, INDEPENDENT_NODES, INITIAL_RELATIONS } from "./worldCanon";
 import { applyFoundingGeography, canonIdentity, canonRoster, canonicalRegion, makeWorld, includeIndependentCommunities, validWorldIdentities, worldSummary, type WorkerSiteSurvey } from "./worldSeed";
 import { commitCharter, prepareMarketWorld, tradeAccount, type MarketWorld } from "./marketDomain";
-import { equipInitialMarkets } from "./worldEconomy";
+import { equipInitialMarkets, initialAggregateEndowment } from "./worldEconomy";
+import { regionalCommunityNodes, stageRegionalCommunities } from "./regionalCommunities";
+import type { WorldSceneMarker } from "./region";
 import { validateMarketWorld } from "./worldMarketValidation";
 import { type SaveV5Policy, parseSaveV5 } from "./saveV5";
 import type { FoundRequest, LocalResourceState, SaveV5 } from "./worldTypes";
@@ -220,6 +222,16 @@ export function resourceTownRead(r:ResourceRuntime):TownRead {
 }
 interface QuietRegion {settlements:ResourceRuntime["world"]["settlements"];playerId:string;lng:number;lat:number;view:Region}
 const quietRegions=new WeakMap<object,QuietRegion>();
+const worldSceneCache=new WeakMap<City,{key:string;rows:WorldSceneMarker[]}>();
+function worldSceneProjection(r:ResourceRuntime):WorldSceneMarker[]{
+ const key=Object.values(r.world.settlements).map(n=>[n.id,n.population,n.eraId,n.mode].join(":")).join("|");
+ const old=worldSceneCache.get(r.city);if(old?.key===key)return old.rows;
+ const cards=[...CANON_NODES,...INDEPENDENT_NODES,...regionalCommunityNodes(r.world)];
+ const rows:WorldSceneMarker[]=cards.flatMap(c=>{
+  const n=r.world.settlements[c.id];return n?[{id:n.id,name:[...c.name],lng:n.lngLat[0],lat:n.lngLat[1],population:n.population,eraId:n.eraId,cultureId:n.cultureId,mode:n.mode}]:[];
+ });
+ worldSceneCache.set(r.city,{key,rows});return rows;
+}
 function rendererRegion(r:ResourceRuntime):Region {
   // With no local details or active freight the projection is purely a function
   // of immutable canonical rows and the surveyed geometry. A fresh object on every
@@ -233,7 +245,8 @@ function rendererRegion(r:ResourceRuntime):Region {
     const w=r.world.settlements[n.id],local=w.mode==="localRef"?r.details[w.localRef]:undefined;
     return local?{...n,local:local.town}:n;
   });
-  const value:Region={...source,neighbors,resourceCaravans:freightActive?resourceCaravanView(r):NO_FREIGHT};
+  const worldScenes=worldSceneProjection(r);
+  const value:Region={...source,neighbors,worldScenes,resourceCaravans:freightActive?resourceCaravanView(r):NO_FREIGHT};
   if(quiet)quietRegions.set(key,{settlements:r.world.settlements,playerId:r.world.playerSettlementId,lng:r.city.lng,lat:r.city.lat,view:value});
   return value;
 }
@@ -278,6 +291,17 @@ export function advanceResourceTo(r:ResourceRuntime,now:number,pace:Pace,free=fa
 /** Survey results provide geometry/roster only. Promotion transfers existing aggregate batches and bags,
  * never creating a second initial stock. If real capacity or a complete roster is absent stay aggregate. */
 export function acceptResourceSurvey(r:ResourceRuntime,survey:Region):ResourceRuntime {
+  // Surveyed newly founded independent villages get their finite starting kit
+  // once and a zero-balance wallet. The existing monetary supply is unchanged.
+  const staged=stageRegionalCommunities(r.world,survey.communities??[]);
+  if(staged!==r.world){
+    const settlements={...staged.settlements},assets={...staged.market.assets},balances={...staged.money.balances};
+    for(const n of Object.values(settlements))if(!Object.hasOwn(r.world.settlements,n.id)&&n.mode==="aggregate"){
+      const initial=initialAggregateEndowment(n,"independent");settlements[n.id]=initial.town;
+      assets[n.id]=initial.asset;balances[tradeAccount(n.id)]=0;
+    }
+    r={...r,world:{...staged,settlements,market:{...staged.market,assets},money:{...staged.money,balances}}};
+  }
   const geometry=restoreCanonicalRegionGeometry(r.world,r.city,{...survey,neighbors:undefined});
   if(!geometry)throw Error("Invalid canonical survey");
   let out={...r,region:geometry};

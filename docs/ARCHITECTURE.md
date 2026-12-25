@@ -107,8 +107,20 @@ of town buildings, discoveries and simulation state.
   not a new game building or an exact reconstruction. Without a usable plan, a geographic seed chooses
   a branching street pattern. Both paths still require surveyed dry land, elevation and an accessible market.
 - `sim/neighborDistrict` re-surveys the next road project as the frontier grows. It does not rebuild a
-  town already in a save. Larger settlements handled by the aggregate economy retain their populations
-  and trade; the view does not invent a local scene for them.
+  town already in a save. Larger V5 settlements retain their authoritative aggregate population, stock,
+  assets and trade. A global compact scene-marker projection lets the camera draw their visible built
+  environment anywhere on Earth. `view/engine/aggregateTown` derives occupied housing and connected,
+  culturally styled streets from the population and displayed dry terrain; it does not create local
+  residents, owner ledgers, tradable road edges or buildings in the simulation. The nearest rendered town
+  owns one mesh and vegetation clearing mask; zooming away cancels mesh generation and releases both.
+  Local worker scenes always take precedence. Existing saves preserve actual population; the new canon
+  starts state capitals at 3,000/5,200 and their smaller settlements at 1,000–1,800.
+- `sim/regionalCommunities` derives a bounded roster of candidates from the player's immutable geographic
+  anchor. Only strict worker land/DEM observations can admit up to three independent communities.
+  Each gains its declared finite starting aggregate assets once, a zero-balance trade account (no extra
+  minted money), and normal markets. The current V5 save retains identity/stock/ownership and validates
+  candidate coordinates independently. Surveyed small towns use the same local promotion path as the
+  fixed independent boroughs; failed promotion keeps their aggregate authority intact.
 - `sim/regionNetwork` looks for complete paths in the measured network, including bounded detailed
   corridors when coarse tiles miss a connection. Different street ends, bridge decks and settlement
   labels do not imply junctions. `sim/regionTerrainLinks` certifies new terminal spurs and falls back

@@ -11,6 +11,7 @@ import { L, lang } from "../../i18n";
 import { computed } from "@preact/signals";
 import { state } from "../../simClient";
 import { TOWN_START_MPP } from "../scale";
+import { sceneMarkers } from "./worldScenes";
 
 // Place and landmark names from tiles around the camera target. The worker reads the vector data; each frame
 // labels are projected and placed in priority order so settlement names stay legible among natural landmarks.
@@ -143,10 +144,12 @@ export function attachPlaceLabels(engine: Engine, container: HTMLElement): void 
   // Living settlements are map text even when the optional historical names are off.
   // Place them in the very same collision pass; never overlay an interactive marker.
   const region = computed(() => state.value?.region);
-  const neighbors = computed<Place[]>(() => (region.value?.neighbors ?? []).map(n => ({
+  const neighbors = computed<Place[]>(() => {
+    const r=region.value,all=sceneMarkers(r);
+    return (all.length?all:r?.neighbors??[]).map(n => ({
     key: ["neighbor", n.id, n.lng, n.lat, L(...n.name)].join("|"), name: L(...n.name),
-    cls: "village", priority: -1, lng: n.lng, lat: n.lat,
-  })));
+    cls: n.population>=3000?"city":n.population>=1000?"town":"village", priority: -1, lng: n.lng, lat: n.lat,
+  }));});
 
   const hidden = labelSight(engine);
   engine.onFrame(() => {

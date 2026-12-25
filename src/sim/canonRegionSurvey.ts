@@ -13,6 +13,7 @@ import { distanceKm, isLngLat, normalizedLng } from "./canon/earth";
 import { surveyLocalCandidate } from "./canonLocalSurvey";
 import { CANON_NODES,INDEPENDENT_NODES } from "./worldCanon";
 import type { MappedCandidate } from "./regionNetwork";
+import { MAX_REGIONAL_COMMUNITIES, regionalCommunityId, regionalCommunityNodes, stageRegionalCommunities } from "./regionalCommunities";
 
 // Independent worker evidence for the selected point. The frontend Site describes a neighbourhood.
 export async function surveyFoundSite(lngLat:LngLat):Promise<WorkerSiteSurvey|null>{
@@ -25,10 +26,37 @@ export async function surveyFoundSite(lngLat:LngLat):Promise<WorkerSiteSurvey|nu
 }
 // V5 never calls V4 worldRegion, selectPlaces or procedural makeRegion, even on an offline first run.
 export async function surveyCanonicalRegion(w:WorldState,origin:RegionOrigin,home:SimState,prior?:Region):Promise<Region>{
+  // Independent communities return even when the player starts far from any
+  // canonical town. An unknown tile is not dry land. Bounded and repeatable.
+  const available=MAX_REGIONAL_COMMUNITIES-Object.keys(w.settlements).filter(regionalCommunityId).length;
+  const verified:string[]=[];
+  if(available>0){
+    const candidates=regionalCommunityNodes(w).filter(c=>!Object.hasOwn(w.settlements,c.id));
+    const memo=new Map<string,Promise<Float32Array>>();
+    for(let i=0;i<candidates.length&&verified.length<available;i+=3){
+      const sites=candidates.slice(i,i+3);
+      const answers=await Promise.all(sites.map(async n=>{
+        const tf=makeFrame(n.lngLat[1],n.lngLat[0]);
+        try{
+          const rows=await Promise.all([[0,0],[32,0],[-32,0],[0,32],[0,-32]].map(async([x,y])=>{
+            const [lng,lat]=tf.toLngLat(x,y);
+            const [land,t]=await Promise.all([landAt(lng,lat,true),terrainAt(lng,lat,memo)]);
+            return !t.incomplete&&Number.isFinite(t.elevation)&&t.slope<=10&&land!=="water"&&land!=="ice"&&land!=="wetland";
+          }));
+          return rows.every(Boolean);
+        }catch{return false;}
+      }));
+      for(let j=0;j<sites.length&&verified.length<available;j++)if(answers[j]){
+        const next=stageRegionalCommunities(w,[...verified,sites[j].id]);
+        if(Object.hasOwn(next.settlements,sites[j].id))verified.push(sites[j].id);
+      }
+    }
+    w=stageRegionalCommunities(w,verified);
+  }
   const region=canonicalRegion(w,origin);
   const player=w.settlements[w.playerSettlementId];
   const homeTerminal=player?.mode==="localRef"&&player.lngLat[0]===origin.lng&&player.lngLat[1]===origin.lat?player.id:undefined;
-  const result:Region={...region,origin:[origin.lng,origin.lat],...(homeTerminal&&{homeTerminal})};
+  const result:Region={...region,...(verified.length&&{communities:verified}),origin:[origin.lng,origin.lat],...(homeTerminal&&{homeTerminal})};
   if(!region.neighbors.length)return result;
   const priorGeometry=prior&&restoreCanonicalRegionGeometry(w,origin,{...prior,neighbors:undefined});
   const mask=playerLandMask(home);
@@ -41,7 +69,7 @@ export async function surveyCanonicalRegion(w:WorldState,origin:RegionOrigin,hom
   const saved=priorGeometry?.links??[];
   result.links=saved;
   if(priorGeometry?.homeAccess)result.homeAccess=priorGeometry.homeAccess;
-  if(priorGeometry?.networkVersion===2 && saved.length){result.networkVersion=2;return result;}
+  if(priorGeometry?.networkVersion===2 && saved.length&&!verified.length){result.networkVersion=2;return result;}
   try{
     const map=await surveyMapRegion(origin);
     // Mapped home endpoint is a geographic pin, not a fictional second settlement or a market.
