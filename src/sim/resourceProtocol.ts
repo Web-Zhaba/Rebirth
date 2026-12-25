@@ -8,6 +8,7 @@ export type ResourceRequest =
  | {kind:"found";request:FoundRequest;confirmed:boolean;now:number}
  | {kind:"town"}
  | {kind:"summary"}
+ | {kind:"territories"}
  | {kind:"atlas";bounds:Bounds;lod:number}
  | {kind:"market";partnerId?:string}
  | {kind:"quote";order:Order}

@@ -66,6 +66,7 @@ export function createEngineView(
   const overlays = new Map<OverlayId, Overlay>();
 
   return {
+    setRegions:(pixels,palette,selected)=>engine.terrain.setRegions(pixels,palette,selected),
     canvas,
     container,
     get firstPerson() {

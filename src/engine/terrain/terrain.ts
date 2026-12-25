@@ -29,6 +29,8 @@ import "../sky/atmosphere";
 import terrainWgsl from "./terrain.wgsl?raw";
 import waterWgsl from "./water.wgsl?raw";
 
+import regionsWgsl from "./regions.wgsl?raw";
+registerWgsl("regions",regionsWgsl);
 registerWgsl("water", waterWgsl);
 
 // Globe terrain renderer: quadtree selection, vertex slots, height pages, the per-frame chunk table and one instanced
@@ -113,6 +115,26 @@ export class Terrain {
   private shadowPipeline: GPURenderPipeline;
   private readonly rowBounds = new Float64Array(MAX_NODES * 4); // per drawn row: bounding sphere centre (ECEF), radius
   private bindGroup: GPUBindGroup;
+  private lastRegionMap:Uint16Array<ArrayBuffer>|null=null;
+  private regionTexture: GPUTexture;
+  private regionStyle: GPUBuffer;
+  private makeBindings: (texture:GPUTexture)=>GPUBindGroup;
+  setRegions(pixels:Uint16Array<ArrayBuffer>|null, palette:readonly string[], selected:number){
+    const data=new ArrayBuffer(33*16);
+    if(pixels){
+      if(this.regionTexture.width===1){
+        this.regionTexture.destroy();
+        this.regionTexture=this.device.createTexture({label:"political surface",size:[3600,1800],format:"r16uint",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+        this.bindGroup=this.makeBindings(this.regionTexture);
+      }
+      if(this.lastRegionMap!==pixels)this.device.queue.writeTexture({texture:this.regionTexture},pixels,{bytesPerRow:7200},[3600,1800]);
+      const rgb=new Float32Array(data);
+      palette.forEach((s,i)=>{for(let k=0;k<3;k++)rgb[4*i+k]=parseInt(s.slice(1+2*k,3+2*k),16)/255;});
+      new Uint32Array(data,32*16).set([1,selected]);
+    }
+    this.lastRegionMap=pixels;
+    this.device.queue.writeBuffer(this.regionStyle,0,data);
+  }
   private nodeBuf: GPUBuffer;
   private vertBuf: GPUBuffer;
   private indexBuf: GPUBuffer;
@@ -175,12 +197,14 @@ export class Terrain {
         { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "uint", viewDimension: "2d-array" } },
         { binding: 7, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
         { binding: 8, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "3d" } },
+        { binding: 10, visibility: GPUShaderStage.FRAGMENT, texture: {sampleType:"uint"} },
+        { binding: 11, visibility: GPUShaderStage.FRAGMENT, buffer: {type:"uniform"} },
         { binding: 9, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
       ],
     });
-    this.bindGroup = device.createBindGroup({
-      layout,
-      entries: [
+    this.regionStyle=device.createBuffer({label:"political palette",size:33*16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    this.regionTexture=device.createTexture({size:[1,1],format:"r16uint",usage:GPUTextureUsage.TEXTURE_BINDING});
+    const entries:GPUBindGroupEntry[]=[
         { binding: 0, resource: { buffer: this.nodeBuf } },
         { binding: 1, resource: { buffer: this.vertBuf } },
         { binding: 2, resource: this.pages.texture.createView({ dimension: "2d-array" }) },
@@ -194,8 +218,10 @@ export class Terrain {
           magFilter: "linear", minFilter: "linear", mipmapFilter: "linear",
           addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat",
         }) },
-      ],
-    });
+        {binding:11,resource:{buffer:this.regionStyle}},
+      ];
+    this.makeBindings=texture=>device.createBindGroup({layout,entries:[...entries,{binding:10,resource:texture.createView()}]});
+    this.bindGroup=this.makeBindings(this.regionTexture);
     const wet = COVER_TABLE.flatMap((c, i) => (c.key.startsWith("wetland") ? [i + 1] : []));
     const module = createShader(device, "terrain", terrainWgsl, { REGIONAL_LAYERS: REGION_PAGES, GRID, DRAPE_SIZE, DRAPE_FINEST: DRAPE_MAX_ZOOM, WOOD: coverIdOf("wood", ""), WET_LO: Math.min(...wet), WET_HI: Math.max(...wet),
       ALPINE: linearVec3(C.fell), ROCK: linearVec3(C.rock), SNOW: linearVec3(C.ice), SHORE_PAD: SHORE_PAD.toFixed(1) });

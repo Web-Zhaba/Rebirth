@@ -21,6 +21,28 @@ function scan(p:LngLat,k:number,idx:DataView,data:DataView,stride:number) {
 }
 export function isCanonLand(p:LngLat){return isLngLat(p)&&scan(p,packed.fine,ends,edges,2)===1;}
 export function bakedCode(p:LngLat){return isLngLat(p)?scan(p,packed.coarse,rows,runs,3):0;}
+// Expand the baked scanlines once, on demand, without millions of point queries.
+export function canonRaster(){
+ const width=3600,out=new Uint16Array(width*1800),row=new Uint16Array(width);
+ for(let y=0;y<1800;y++){
+   if(y%5===0){
+     row.fill(0);const r=Math.floor(y/5);
+     let x=0;for(let i=rows.getUint32(r*4,true);i<rows.getUint32(r*4+4,true);i++){
+       const end=runs.getUint16(i*3,true)*5,code=runs.getUint8(i*3+2);
+       row.fill(Math.max(0,(code&31)-2)|(code&32),x,end);x=end;
+     }
+   }
+   const start=y*width;out.set(row,start);
+   for(let dy=0;dy<2;dy++){
+     const r=2*y+dy, a=ends.getUint32(r*4,true),b=ends.getUint32(r*4+4,true);
+     for(let i=a;i<b;i+=2){
+       const end=i+1<b?edges.getUint16((i+1)*2,true):width*2;
+       for(let x=edges.getUint16(i*2,true);x<end;x++)out[start+(x>>1)]|=1<<(8+dy*2+(x&1));
+     }
+   }
+ }
+ return out;
+}
 export function distanceKm(a:LngLat,b:LngLat) {
   const r=Math.PI/180, q=Math.sin((a[1]-b[1])*r/2)**2+Math.cos(a[1]*r)*Math.cos(b[1]*r)*Math.sin((a[0]-b[0])*r/2)**2;
   return 12742*Math.asin(Math.sqrt(Math.min(1,Math.max(0,q))));

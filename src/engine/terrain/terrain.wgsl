@@ -4,6 +4,7 @@
 #include "shadow"
 #include "light"
 #include "water"
+#include "regions"
 
 // Globe terrain: one instanced draw, an instance per selected quadtree node. Node i's chunk-table entry carries its
 // origin relative to the eye (f64 subtraction on the CPU, stored f32), its vertex slot, its height page and the page
@@ -522,6 +523,7 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     let fade = (1.0 - smoothstep(10.0, 24.0, range)) * (1.0 - smoothstep(0.012, 0.05, foot));
     out += vec3f(0.44, 0.52, 0.59) * impact * fade * (0.25 + 0.75 * light) * (1.0 - ice);
   }
+  out = regionPaint(out,up,foot,water,v.pos.xy);
   out = mix(out, frame.highlight.rgb, lit * frame.highlight.a);
   if (ov.a > 0.0) {
     let paint = pow(ov.rgb / ov.a, vec3f(1.0 / 2.2)) * mix(OVERLAY_NIGHT, 1.0, light);

@@ -175,6 +175,7 @@ export class ResourceController {
   async request(req:ResourceRequest,view:SaveV4|null):Promise<{data:unknown;view?:SaveV4}>{
     if(!rec(req)||typeof req.kind!=="string")throw Error("Invalid resource request");
     if(req.kind==="preview")return {data:foundingPreview(this.game?.world??this.initial(),req.factionId,req.lngLat)};
+    if(req.kind==="territories")return {data:Object.values((this.game?.world??this.initial()).territory)};
     if(req.kind==="atlas")return {data:cellsInBounds(req.bounds,req.lod,this.game?.world??this.initial())};
     if(req.kind==="legacyArchive")return {data:await this.session.exportLegacy()};
     if(!this.game||!view)return {data:failed("no-settlement")};

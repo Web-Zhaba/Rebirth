@@ -38,6 +38,7 @@ function installV5Adapter(legacy=false){
     },
     town:()=>resourceCall({kind:"town"}),
     summary:()=>resourceCall({kind:"summary"}),
+    territories:()=>resourceCall({kind:"territories"}),
     atlas:(bounds,lod)=>resourceCall({kind:"atlas",bounds,lod}),
     market:partnerId=>resourceCall({kind:"market",partnerId}),
     quote:order=>resourceCall({kind:"quote",order}),
