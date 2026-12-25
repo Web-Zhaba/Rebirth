@@ -32,28 +32,37 @@ fn smoothPoliticalCode(p:vec2f)->u32{
  let near=regionRaw(vec2i(floor(p)));
  return best|select(0u,near&32u,(near&31u)==best);
 }
-fn regionCode(p:vec2f)->u32 {
- let xy=regionXY(vec2i(floor(p)));
- let entry=textureLoad(regionIndex,vec2i(xy/vec2u(100u)),0);
- if(entry.r==0u||!regionLand(p)){return 0u;}
- let base=smoothPoliticalCode(p);
+fn resolveRegionClaims(base:u32,p:vec2f,entry:vec4u,player:bool)->u32 {
  var answer=base;var best=1e9;
  let lat=90.0-p.y*0.01;let lng=p.x*0.01-180.0;
  for(var i=0u;i<entry.b;i++){
    let c=regionClaims[entry.g+i];
+   let flags=u32(c.w+0.5);let id=flags&31u;
+   if(((flags&256u)!=0u)!=player){continue;}
    let dx=fract((lng-c.x+180.0)/360.0)*360.0-180.0;
    let dy=lat-c.y;
    let dlat=radians(dy)*0.5;let dlon=radians(dx)*0.5;
    let hav=sin(dlat)*sin(dlat)+cos(radians(lat))*cos(radians(c.y))*sin(dlon)*sin(dlon);
    let dist=12742.0*asin(sqrt(clamp(hav,0.0,1.0)));
-   let flags=u32(c.w+0.5);let id=flags&31u;
    if(dist>c.z||dist>=best){continue;}
-   if((flags&128u)==0u&&dist>=0.25&&(((base&31u)!=0u&&(base&31u)!=id)||(base&32u)!=0u)){continue;}
+   let sponsor=select(id,(flags>>9u)&31u,player);
+   let mayCross=(!player&&((flags&128u)!=0u||dist<0.25))||(player&&(flags&16384u)!=0u&&dist<0.25);
+   if(!mayCross&&(((base&31u)!=0u&&(base&31u)!=sponsor)||(base&32u)!=0u)){continue;}
    let origin=vec2f((c.x+180.0)*100.0,(90.0-c.y)*100.0);let delta=vec2f(dx,-dy)*100.0;
    if(!regionLand(origin+delta*0.25)||!regionLand(origin+delta*0.5)||!regionLand(origin+delta*0.75)){continue;}
    best=dist;answer=select(id|64u,0u,id==0u);
  }
  return answer;
+}
+fn regionCode(p:vec2f)->u32 {
+ let xy=regionXY(vec2i(floor(p)));
+ let entry=textureLoad(regionIndex,vec2i(xy/vec2u(100u)),0);
+ if(entry.r==0u||!regionLand(p)){return 0u;}
+ let base=smoothPoliticalCode(p);
+ if(entry.b==0u){return base;}
+ let existing=resolveRegionClaims(base,p,entry,false);
+ if((existing&64u)!=0u){return existing;}
+ return resolveRegionClaims(existing,p,entry,true);
 }
 fn regionPaint(base:vec3f,up:vec3f,foot:f32,water:f32,screen:vec2f)->vec3f {
  if(regionStyle.settings.x==0u || water>0.98){return base;}

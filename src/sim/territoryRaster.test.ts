@@ -52,6 +52,46 @@ describe("One political geometry for the globe, local map and worker",()=>{
    expect(claimCode(6,p,[{...c,override:true}],()=>true)).toBe(4|64);
    expect(claimCode(0,p,[c],()=>false)).toBe(0);
  });
+ it.each([
+   {at:[-6.84087999999997,34.058732185842665] as LngLat,hit:[-6.84087999999997,34.04883964817756] as LngLat,sponsor:"faction.east_ports",prior:"faction.atlas"},
+   {at:[-86.66786377388013,41.843428126697624] as LngLat,hit:[-86.66472656319638,41.84208026763093] as LngLat,sponsor:"faction.atlas",prior:"faction.lakes"}
+ ])("clips a new charter against the already controlled $prior at the real audited point",({at,hit,sponsor,prior})=>{
+   const world=makeWorld();const before=influenceAt(hit,world);
+   expect(before.ownerId).toBe(prior);
+   const request={name:"Audited overlap",lngLat:at,factionId:sponsor,canonVersion:CANON_VERSION,clientNonce:"overlap.test"};
+   const found=applyFoundingGeography(world,request,{lngLat:at,dry:true,buildable:true});if(!found.allowed)throw Error(found.reason);
+   expect(influenceAt(at,found.world).ownerId).toBe(sponsor);
+   // All earlier controlled points survive, not just the specific red sample. This includes
+   // tiny strips next to the newly issued charter, where distance-only claiming used to steal land.
+   const afterMap=territoryRaster(territoryGeometry(found.world));
+   expect(influenceAt(hit,found.world)).toEqual(before);
+   expect(sampleTerritory(afterMap,hit)).toBe(expected(before));
+   for(let d=.05;d<PLAYER_CLAIM_KM;d+=.3)for(let a=0;a<360;a+=10){
+     const p=toward(at,d,a),old=influenceAt(p,world),now=influenceAt(p,found.world);
+     if(old.ownerId)expect(now.ownerId,String(p)).toBe(old.ownerId);
+     if(old.kind==="water")expect(now.kind).toBe("water");
+     expect(sampleTerritory(afterMap,p),String(p)).toBe(expected(now));
+   }
+   const player=found.world.settlements[found.world.playerSettlementId];
+   player.ownerId="faction.masonry";recalculateAffectedCells(found.world,[player.id]);
+   expect(influenceAt(at,found.world).ownerId).toBe("faction.masonry");
+   expect(influenceAt(hit,found.world).ownerId).toBe(prior);
+   player.ownerId=null;recalculateAffectedCells(found.world,[player.id]);
+   expect(influenceAt(at,found.world).ownerId).toBeNull();
+   expect(influenceAt(hit,found.world).ownerId).toBe(prior);
+ });
+ it("keeps the original sponsor footprint after accession, including clipped third-party spheres",()=>{
+   const at=[2,49] as const,p=toward(at,2,90);
+   const old={id:"old",at,radius:4,code:6,override:false};
+   const player={id:"player",at:p,radius:8,code:4,override:true,player:true,sponsorCode:3};
+   // A transfer can replace the original sponsor's influence, not a third state's nor an older home.
+   expect(claimCode(3,p,[player],()=>true)).toBe(4|64);
+   expect(claimCode(9,p,[player],()=>true)).toBe(9);
+   expect(claimCode(0,p,[player,old],()=>true)).toBe(6|64);
+   expect(claimCode(0,p,[old,player],()=>true)).toBe(6|64);
+   expect(claimCode(3,p,[{...player,code:0}],()=>true)).toBe(0);
+   expect(claimCode(3,p,[player],()=>false)).toBe(0);
+ });
  it("uses a continuous interpolated contour instead of snapping to a whole square",()=>{
    const raw=(x:number,y:number)=>x<=18000&&y<=4000?4:0;
    // Both points occupy the same raster cell, but the interpolated rounded corner splits them.

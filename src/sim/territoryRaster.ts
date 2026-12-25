@@ -25,7 +25,7 @@ export function territoryRaster(geometry:TerritoryGeometry){
    index[key*4]=i+1;
    const list=lists.get(key);
    if(list){index[key*4+1]=claims.length/4;index[key*4+2]=list.length;
-     for(const c of list)claims.push(c.at[0],c.at[1],c.radius,c.code+(c.override?128:0))}
+     for(const c of list)claims.push(c.at[0],c.at[1],c.radius,c.code+(c.override?128:0)+(c.player?256:0)+(c.sponsorCode??c.code)*512+(c.legacyCore?16384:0))}
    const x=(i%ATLAS_COLUMNS)*TILE_PIXELS,y=Math.floor(i/ATLAS_COLUMNS)*TILE_PIXELS;
    for(let r=0;r<TILE_PIXELS;r++)pixels.set(tile.subarray(r*TILE_PIXELS,(r+1)*TILE_PIXELS),(y+r)*ATLAS_WIDTH+x);
    i++;
