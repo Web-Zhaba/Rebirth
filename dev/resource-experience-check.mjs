@@ -11,7 +11,7 @@ const port=5547,url="http://127.0.0.1:"+port;await mkdir(output,{recursive:true}
 const server=await createServer({root,cacheDir:join(output,"cache"),server:{host:"127.0.0.1",port,strictPort:true,fs:{allow:[root,dep,await realpath(join(root,"node_modules"))]},watch:{ignored:["**/.capture/**","**/perf/bench/ui/out/**"]}},logLevel:"error"});
 await server.listen();let browser;
 try{
- browser=await chromium.launch({channel:"msedge",headless:true,args:["--enable-unsafe-webgpu","--ignore-gpu-blocklist","--enable-gpu","--mute-audio"]});
+ browser=await chromium.launch({channel:"msedge",executablePath:process.env.QA_BROWSER,headless:true,args:["--enable-unsafe-webgpu","--ignore-gpu-blocklist","--enable-gpu","--mute-audio"]});
  const report={browser:browser.version(),fixture:"two real canonical settlements on an explicit 4.8 km QA road; buyer demand set at 10 kg; no personal storage",cases:[]};
  for(const [lang,width,height] of [["ru",1440,900],["en",390,844]]){
  const context=await browser.newContext({viewport:{width,height},locale:lang,offline:false,reducedMotion:"reduce"}),page=await context.newPage(),errors=[];
@@ -26,13 +26,13 @@ try{
  const ports=aggregatePorts(w);ports[buyer.id]={...ports[buyer.id],demand:()=>10000};
  const {signal,h,render}=await import("/dev/resource-experience-tools.ts");
  let ctx={world:w,locals:{},ports,route:networkTradeRoute([{id:"qa.link",a:seller.id,b:buyer.id,metres:4800,open:true}])};
- const rev=signal(0),accepted=[],previews=[],foundAttempts=[],reads={town:0,summary:0};const a={roster:CANON_FACTIONS.map(f=>({...f,cultureName:styles.cultureSummary(f.cultureId)?.token.name})),registry:ITEM_REGISTRY,revision:rev,preview:async(f,p)=>{const v=foundingPreview(ctx.world,f,p);previews.push(v);return v},found:async request=>{foundAttempts.push(request);await new Promise(r=>setTimeout(r,60));return {ok:false,reason:"unverified-site"}},atlas:async(b,l)=>cellsInBounds(b,l,ctx.world),summary:async()=>{reads.summary++;return {treasuryMinor:10000,foodDays:12}},town:async()=>{reads.town++;return {world:worldSummary(ctx.world),treasuryMinor:10000,foodDays:12,incoming:[],stock:{rows:[],truncated:false},era:1}},
+ const rev=signal(0),accepted=[],previews=[],foundAttempts=[],reads={town:0,summary:0};const a={roster:CANON_FACTIONS.map(f=>({...f,cultureName:styles.cultureSummary(f.cultureId)?.token.name})),registry:ITEM_REGISTRY,revision:rev,preview:async(f,p)=>{const v=foundingPreview(ctx.world,f,p);previews.push(v);return v},found:async request=>{foundAttempts.push(request);await new Promise(r=>setTimeout(r,60));return {ok:false,reason:"unverified-site"}},atlas:async(b,l)=>cellsInBounds(b,l,ctx.world),summary:async()=>{reads.summary++;return {treasuryMinor:10000,foodDays:12,stock:{rows:[],truncated:false},era:1}},town:async()=>{reads.town++;return {world:worldSummary(ctx.world),treasuryMinor:10000,foodDays:12,incoming:[],stock:{rows:[],truncated:false},era:1}},
  market:async(id)=>({playerId:buyer.id,partners:[{id:seller.id,name:seller.name}],available:id===seller.id?ctx.world.settlements[seller.id].batches:[],local:ctx.world.settlements[buyer.id].batches,deliveries:Object.values(ctx.world.shipments).map(s=>({...s,canRecall:!s.recalling})),reserveMinor:Object.values(ctx.world.money.escrow).reduce((a,b)=>a+b.minor,0)}),
  quote:async o=>shipping.quoteOrder(ctx,{...o,seq:shipping.nextOrderSequence(ctx.world,o.from)}),
  dispatch:async (o,expected)=>{const order={...o,seq:shipping.nextOrderSequence(ctx.world,o.from)},q=shipping.quoteOrder(ctx,order);if(!q.ok)return q;if(JSON.stringify(q)!==JSON.stringify(expected))return {ok:false,reason:"quote-changed"};const r=shipping.dispatchOrder(ctx,order);if(!r.ok)return r;accepted.push(o);ctx=r.ctx;rev.value++;return {ok:true}},
  recall:async id=>{const r=shipping.recallShipment(ctx,id,buyer.id);if(!r.ok)return r;ctx=r.ctx;rev.value++;return {ok:true}}};
  ui.installResourcePort(a);window.qa={accepted,previews,foundAttempts,rev,advance:()=>{ctx=shipping.advanceShipments(ctx,9999);rev.value++},stats:()=>({shipments:Object.keys(ctx.world.shipments).length,reserved:Object.values(ctx.world.money.escrow).reduce((a,b)=>a+b.minor,0),money:ctx.world.money.balances[tradeAccount(buyer.id)],stock:ctx.world.settlements[buyer.id].batches.find(b=>b.itemId==="food.grain")?.q}),
- market:async()=>{const {ResourceMarket}=await import("/src/ui/ResourceMarket.tsx");render(h(ResourceMarket,{port:a}),document.getElementById("ui"))},resourceStats:async()=>{const {ResourceStats}=await import("/src/ui/ResourceInspectors.tsx");reads.town=0;reads.summary=0;render(h(ResourceStats,{port:a}),document.getElementById("ui"));},reads};
+ market:async()=>{const {ResourceMarket}=await import("/src/ui/ResourceMarket.tsx");render(h(ResourceMarket,{port:a}),document.getElementById("ui"))},resourceStats:async()=>{const {ResourceStocks,useResourceSummary}=await import("/src/ui/ResourceStats.tsx");function Fixture(){return h(ResourceStocks,{port:a,read:useResourceSummary(a)})}reads.town=0;reads.summary=0;render(h(Fixture,{}),document.getElementById("ui"));},reads};
  return {realms:a.roster.length,nodes:CANON_NODES.length,seller:seller.id,first:CANON_FACTIONS[0].name,cards:CANON_FACTIONS.map(r=>({id:r.id,name:r.name,capital:r.nodes[0].lngLat})),renderer:!!window.__engine,adapter:(await navigator.gpu?.requestAdapter())?.info?.description||null};
  },{domain:"/@fs/"+dep.replaceAll("\\","/")});
  await page.locator(".rv-picker-trigger .btn").click();await page.waitForSelector(".rv-realm-list button");assert.equal(await page.locator(".rv-realm-list button").count(),19);
@@ -72,10 +72,10 @@ try{
  await page.evaluate(()=>window.qa.rev.value++);
  await page.waitForFunction(()=>window.qa.reads.summary===2);
  assert.equal(await page.evaluate(()=>window.qa.reads.town),0);
- await page.locator(".rv-summary > summary").click();await page.waitForFunction(()=>window.qa.reads.town===1);await page.locator(".rv-summary .rv-book details").first().waitFor();
- await page.locator(".rv-summary > summary").click();await page.waitForFunction(()=>window.qa.reads.summary===3);assert.equal(await page.locator(".rv-summary .rv-book").count(),0);
- await page.evaluate(()=>window.qa.rev.value++);await page.waitForFunction(()=>window.qa.reads.summary===4);
- const reads=await page.evaluate(()=>window.qa.reads);assert.deepEqual(reads,{town:1,summary:4});
+ await page.locator(".rv-summary > summary").click();await page.waitForFunction(()=>window.qa.reads.town===1);await page.locator(".rv-summary .rv-book").waitFor();
+ await page.locator(".rv-summary > summary").click();await page.locator(".rv-summary .rv-book").waitFor({state:"detached"});assert.equal(await page.evaluate(()=>window.qa.reads.summary),2);
+ await page.evaluate(()=>window.qa.rev.value++);await page.waitForFunction(()=>window.qa.reads.summary===3);
+ const reads=await page.evaluate(()=>window.qa.reads);assert.deepEqual(reads,{town:1,summary:3});
  assert.deepEqual(errors,[]);report.cases.push({lang,width,height,...setup,charters,orbit,selectionToPaintMs:elapsed,before,middle,end,delivered,reads,errors});await context.close();
  }
  if(process.env.REBIRTH_FREIGHT_CHECK==="1"){
