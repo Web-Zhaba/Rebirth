@@ -1,2 +1,2 @@
-// Kept as a compatible entry point for the earlier ledger acceptance check.
-import "./check-native-resource-bar.mjs";
+// Stable entry point for the current resource HUD acceptance check.
+import "./check-resource-sidebar.mjs";

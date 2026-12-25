@@ -67,13 +67,13 @@ try{
  await page.evaluate(()=>window.qa.advance());const delivered=await page.evaluate(()=>window.qa.stats());assert.equal(delivered.stock,before.stock+8000);assert.equal(delivered.reserved,0);assert.ok(delivered.money<before.money);
  await page.evaluate(()=>window.qa.resourceStats());
  await page.waitForFunction(()=>window.qa.reads.summary===1);
- assert.equal(await page.locator(".rv-summary .rv-book").count(),0);
+ assert.equal(await page.locator(".rv-stockbook").count(),0);
  assert.equal(await page.evaluate(()=>window.qa.reads.town),0);
  await page.evaluate(()=>window.qa.rev.value++);
  await page.waitForFunction(()=>window.qa.reads.summary===2);
  assert.equal(await page.evaluate(()=>window.qa.reads.town),0);
- await page.locator(".rv-summary > summary").click();await page.waitForFunction(()=>window.qa.reads.town===1);await page.locator(".rv-summary .rv-book").waitFor();
- await page.locator(".rv-summary > summary").click();await page.locator(".rv-summary .rv-book").waitFor({state:"detached"});assert.equal(await page.evaluate(()=>window.qa.reads.summary),2);
+ await page.locator(".rv-stock-sidebar .rv-all").click();await page.waitForFunction(()=>window.qa.reads.town===1);await page.locator(".rv-stockbook").waitFor();
+ await page.locator(".rv-stockbook .rv-detail-close").click();await page.locator(".rv-stockbook").waitFor({state:"detached"});assert.equal(await page.evaluate(()=>window.qa.reads.summary),2);
  await page.evaluate(()=>window.qa.rev.value++);await page.waitForFunction(()=>window.qa.reads.summary===3);
  const reads=await page.evaluate(()=>window.qa.reads);assert.deepEqual(reads,{town:1,summary:3});
  assert.deepEqual(errors,[]);report.cases.push({lang,width,height,...setup,charters,orbit,selectionToPaintMs:elapsed,before,middle,end,delivered,reads,errors});await context.close();
