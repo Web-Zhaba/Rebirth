@@ -4,8 +4,12 @@ import { type Model, type XY, pointInRing } from "../../map/modelGeometry";
 import { seatedModelOf } from "../../map/modelItems";
 import { planRoadside, uncoveredRoad } from "../../map/regionalWayposts";
 import { waypostModel } from "../../map/waypostModel";
-import { state, frame } from "../../simClient";
+import { state, frame, city } from "../../simClient";
 import type { Region } from "../../sim/region";
+import { ROAD_KINDS } from "../../sim/roads";
+import type { RoadGraph, RoadKind } from "../../sim/types";
+import { roadChains, connectedRoadNodes } from "../../map/roadChains";
+import { roadJunctions } from "../../map/roadJunctions";
 import { makeFrame, type Frame } from "../../world/frame";
 import { distToSegment } from "../../world/landcover";
 import { knownSettlementLand } from "../../world/regionalTiles";
@@ -27,6 +31,7 @@ function sameNetwork(a:Region["links"],b:Region["links"]):boolean {
       });
   });
 }
+export const REGIONAL_MODEL_MPP=1.15;
 export function attachRoadside<P>(engine:Engine,town:TownMesh,projector:(f:Frame)=>(m:Model,lamp:number)=>P,merge:(list:P[])=>TownMeshData) {
   let tf:Frame|null=null,links:Region["links"], names="",plan:ReturnType<typeof planRoadside>|undefined;
   let cache=new Map<string,P>(),lastRoad="",lastProps="",next=0,mesh:TownMesh|undefined;
@@ -39,14 +44,15 @@ export function attachRoadside<P>(engine:Engine,town:TownMesh,projector:(f:Frame
     if(mesh)mesh.look=town.look;
     if(now<next)return;next=now+250;
     const s=state.peek(),r=s?.region,f=frame.peek();
-    if(!r?.links?.length || !f || engine.metersPerPixel()>.48){clear();return;}
-    const nk=r.neighbors.map(n=>[n.id,n.lng,n.lat,...n.name].join("|")).join("/");
+    if(!r?.links?.length || !f || engine.metersPerPixel()>REGIONAL_MODEL_MPP){clear();return;}
+    const homeName=r.homeTerminal?city.peek()?.name:undefined;
+    const nk=[r.homeTerminal,r.homeAccess,r.origin,homeName,r.worldScenes!==undefined,r.neighbors.map(n=>[n.id,n.lng,n.lat,...n.name].join("|")).join("/")].join("/");
     if(f!==tf || nk!==names || !sameNetwork(r.links,links)){
-      clear();tf=f;names=nk;plan=planRoadside(r,f);land=new Map();
+      clear();tf=f;names=nk;plan=planRoadside(r,f,homeName);land=new Map();
       const [lng,lat]=f.toLngLat(0,0);mesh?.setOrigin(lat,lng);
     }
     links=r.links;
-    const cx=f.toLocal(engine.state.lng,engine.state.lat), roads=plan!.nearbyRoads(...cx,150);
+    const cx=f.toLocal(engine.state.lng,engine.state.lat), radius=Math.max(150,Math.min(450,engine.metersPerPixel()*400)),roads=plan!.nearbyRoads(...cx,radius);
     const posts=plan!.posts.filter(p=>distance(cx,p.at)<155).sort((a,b)=>distance(cx,a.at)-distance(cx,b.at)).slice(0,6);
     if(!roads.length&&!posts.length){clear();return;}
     const coords=(p:XY)=>{const [lng,lat]=f.toLngLat(...p);return [lat,lng] as const;};
@@ -64,35 +70,55 @@ export function attachRoadside<P>(engine:Engine,town:TownMesh,projector:(f:Frame
     };
     // Omit geometry already supplied by a built local street. Visiting a remote gate must not
     // stack its road and ours; a crossing with a different heading is still a crossing.
-    const local:[XY,XY][]=[], lots:XY[][]=[];
+    const local:[XY,XY][]=[], localDecks:[XY,XY][]=[], lots:XY[][]=[];
     function collect(roads:NonNullable<typeof s>["roads"], buildings:NonNullable<typeof s>["buildings"], localFrame:Frame){
       const convert=(p:XY):XY=>localFrame===f?p:f!.toLocal(...localFrame.toLngLat(...p));
       for(const e of Object.values(roads.edges)){const a=roads.nodes[e.a],b=roads.nodes[e.b];if(!a||!b||e.done<e.labor)continue;
-        const p=convert([a.x,a.y]),q=convert([b.x,b.y]);if(distToSegment(...cx,...p,...q)<240)local.push([p,q]);}
+        const p=convert([a.x,a.y]),q=convert([b.x,b.y]);if(distToSegment(...cx,...p,...q)<radius+90)(ROAD_KINDS[e.kind].crossesWater?localDecks:local).push([p,q]);}
       for(const b of Object.values(buildings)){if(b.state==="planned"||!b.footprint.length)continue;
         const p=convert(b.footprint[0]);if(distance(p,cx)<220)lots.push(b.footprint.map(convert));}
     }
     if(distance(cx,[0,0])<3500)collect(s!.roads,s!.buildings,f);
     for(const n of r.neighbors)if(n.scene && distance(cx,f.toLocal(n.lng,n.lat))<3500)collect(n.scene.roads,n.scene.buildings,makeFrame(n.lat,n.lng));
     const project=projector(f), nextCache=new Map<string,P>(), rk:string[]=[],pk:string[]=[];
+    // Draw connected ground strips with the same mitered chains and aprons as
+    // local roads, rather than a separate, square-ended ribbon for every short chord.
+    const graph:RoadGraph={nodes:{},edges:{},nextId:1},ids=new Map<string,number>();
+    const node=(p:XY)=>{const k=p.map(v=>Math.round(v*1000)).join(":");let id=ids.get(k);if(id===undefined){id=graph.nextId++;ids.set(k,id);graph.nodes[id]={id,x:p[0],y:p[1]};}return id;};
+    const strip=(a:XY,b:XY,kind:RoadKind)=>{const u=node(a),v=node(b);if(u===v)return;const id=graph.nextId++;graph.edges[id]={id,a:u,b:v,kind,length:distance(a,b),labor:1,done:1};};
     const packed=(key:string,keys:string[],model:()=>Model)=>{
       let v=cache.get(key);if(!v)v=project(model(),0);nextCache.set(key,v);keys.push(key);
     };
-    for(const road of roads){
+    for(const road of [...roads].sort((a,b)=>a.key.localeCompare(b.key))){
       const line=road.line, start=line[0],end=line.at(-1)!;
       const spans=uncoveredRoad(start,end,local);
-      if(road.bridge && !(spans.length===1 && spans[0][0]===start && spans[0][1]===end))continue;
+      // Do not discard an entire deck because a different road crosses its chord.
+      // Omit it only when the complete original deck has already been modeled locally.
+      if(road.bridge && line.slice(1).every((p,i)=>!uncoveredRoad(line[i],p,localDecks).length))continue;
       for(const ps of (road.bridge?[line]:spans)){
       const a=ps[0],b=ps.at(-1)!,mid:XY=[(a[0]+b[0])/2,(a[1]+b[1])/2];
       if([a,mid,b].some(p=>ground(p)===null))continue;
       if(!road.bridge && [a,mid,b].some(p=>{
         const w=engine.terrain.waterAt(...coords(p));return w===null?!dry(p):w>=.5;
       }))continue;
-      const key=road.key+road.kind+":"+a+":"+b+":"+[a,mid,b].map(p=>engine.groundZoomAt(...coords(p))).join(",");
-      packed(key,road.bridge?pk:rk,()=>seatedModelOf({style:"road",kind:road.kind,ring:ps,id:key,height:0,ends:[true,true],progress:1},(x,y)=>ground([x,y])??ground(mid)!));
+      if(!road.bridge){strip(a,b,road.kind);continue;}
+      // A deck is atomic, including when a curved complete source polyline is loaded.
+      const key=road.key+road.kind+":"+ps.map(p=>engine.groundZoomAt(...coords(p))).join(",");
+      packed(key,pk,()=>seatedModelOf({style:"road",kind:road.kind,ring:ps,id:key,height:0,ends:[true,true],progress:1},(x,y)=>ground([x,y])??ground(mid)!));
       }
     }
-    const clearAt=(p:XY)=>!local.some(([a,b])=>distToSegment(...p,...a,...b)<4.4) &&
+    const connected=connectedRoadNodes(graph,()=>true);
+    const xy=(id:number):XY=>[graph.nodes[id].x,graph.nodes[id].y];
+    for(const chain of roadChains(graph,()=>"built")){
+      const ps=chain.nodes.map(xy),ends:[boolean,boolean]=[connected.has(chain.nodes[0]),connected.has(chain.nodes.at(-1)!)];
+      const key=["chain",chain.kind,ends,ps,ps.map(p=>engine.groundZoomAt(...coords(p)))].join("/");
+      packed(key,rk,()=>seatedModelOf({style:"road",kind:chain.kind,ring:ps,id:key,height:0,ends,progress:1},(x,y)=>ground([x,y])??ground(ps[0])!));
+    }
+    for(const j of roadJunctions(graph,()=>true)){
+      const kind=j.arms[0].kind,key=["junction",...j.p,kind,...j.arms.flatMap(a=>[a.kind,...a.dir,a.len]),engine.groundZoomAt(...coords(j.p))].join("/");
+      packed(key,rk,()=>seatedModelOf({style:"junction",kind,ring:[j.p],junction:j,id:key,height:0,progress:1},(x,y)=>ground([x,y])??ground(j.p)!));
+    }
+    const clearAt=(p:XY)=>![...local,...localDecks].some(([a,b])=>distToSegment(...p,...a,...b)<4.4) &&
       !lots.some(poly=>pointInRing(...p,poly)||poly.some((a,i)=>distToSegment(...p,...a,...poly[(i+1)%poly.length])<2.5));
     for(const p of posts){
       const at=p.shoulders.find(p=>clearAt(p) && dry(p)); if(!at)continue;

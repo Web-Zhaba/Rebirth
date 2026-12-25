@@ -59,3 +59,24 @@ it("clips short owned road sections without hiding the two regional ends or a cr
   expect(uncoveredRoad([0,0],[64,0],[[[16,0],[24,0]],[[32,0],[24,0]],[[48,-6],[48,6]]])).toEqual([[[0,0],[16,0]],[[32,0],[64,0]]]);
   expect(uncoveredRoad([0,0],[64,0],[[[-2,.1],[80,.2]]])).toEqual([]);
 });
+
+it("restores the complete V5 road to a player entrance, signs it with the player name, and rejects the camp centre masquerading as its gate",()=>{
+ const home=town("home",["Camp","Camp"],[300,0]),remote=town("remote",["Remote","Remote"],[4000,0]);
+ const l=line(home,remote,[[300,0],[1000,0],[4000,0]]);
+ const r:Region={neighbors:[remote],homeTerminal:home.id,homeAccess:pos(300,0),origin:pos(0,0),worldScenes:[],links:[l]};
+ const p=planRoadside(r,f,"River Town");
+ expect(p.nearbyRoads(350,0,100).length).toBeGreaterThan(0);
+ expect(p.posts).toHaveLength(2);
+ expect(p.posts.every(post=>post.arrows.some(a=>a.id==="home"&&a.name[0]==="River Town"&&a.name[1]==="River Town"))).toBe(true);
+ expect(planRoadside({...r,homeAccess:undefined},f).nearbyRoads(350,0,100)).toEqual([]);
+ expect(planRoadside({...r,homeTerminal:undefined},f).posts).toEqual([]);
+});
+
+it("does not put a junction or sign on a coincident bridge-interior vertex",()=>{
+ const a=town("a",["A","A"],[-1200,0]),b=town("b",["B","B"],[1200,0]),c=town("c",["C","C"],[0,-1000]),d=town("d",["D","D"],[0,1000]);
+ const l=line(a,b,[[-1200,0],[-20,0]]);
+ l.sections.push({bridge:true,points:[pos(-20,0),pos(0,0),pos(20,0)]},{bridge:false,points:[pos(20,0),pos(1200,0)]});
+ const p=planRoadside({neighbors:[a,b,c,d],worldScenes:[],links:[l,line(c,d,[[0,-1000],[0,0],[0,1000]])]},f);
+ expect(p.posts.every(x=>!x.junction)).toBe(true);
+ expect(p.nearbyRoads(0,0,50).filter(x=>x.bridge)).toHaveLength(1);
+});

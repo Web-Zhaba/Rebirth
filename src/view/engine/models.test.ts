@@ -13,7 +13,7 @@ import { attachModels } from "./models";
 
 vi.mock("../../simClient", async () => {
   const { signal } = await import("@preact/signals");
-  return { frame: signal(null), lifeRests: signal([]), state: signal(null), fpView: signal(null) };
+  return { frame: signal(null), city: signal(null), lifeRests: signal([]), state: signal(null), fpView: signal(null) };
 });
 vi.mock("../layers/buildings", async () => ({ buildingItems: (await import("@preact/signals")).signal([]) }));
 vi.mock("../layers/fieldModels", async () => {

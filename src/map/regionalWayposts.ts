@@ -16,7 +16,7 @@ const cell = ([x,y]: Pt) => Math.floor(x/100) + ":" + Math.floor(y/100);
 // Consume only complete named links. A crossing without a shared survey vertex is not a junction.
 export type RoadPiece = { key: string; kind: "path"|"dirt"|"stone"|"footbridge"|"bridge"|"stonebridge"; line: Pt[]; bridge: boolean };
 const rank = {path:0,dirt:1,stone:2,footbridge:0,bridge:1,stonebridge:2};
-export function planRoadside(region: Region, frame: Frame) {
+export function planRoadside(region: Region, frame: Frame, homeName?:string) {
   const tiles = new Map<string, Set<RoadPiece>>(), unique = new Map<string,RoadPiece>();
   function addRoad(kind:RoadPiece["kind"],line:Pt[],bridge=false) {
     const ids=line.map(pointKey), seq=ids.join(";"), rev=ids.reverse().join(";"), key=(seq<rev?seq:rev)+(bridge?"b":"");
@@ -29,11 +29,17 @@ export function planRoadside(region: Region, frame: Frame) {
       for(let j=1;j<=n;j++)insert(j===n?b:[a[0]+(b[0]-a[0])*j/n,a[1]+(b[1]-a[1])*j/n]);
     }
   }
-  const towns = new Map(region.neighbors.map(n => [n.id, n]));
+  const towns = new Map<string,{id:string;name:[string,string];lng:number;lat:number}>(region.neighbors.map(n => [n.id, n]));
+  // The player is not in the neighbor roster. The surveyed entrance, not the
+  // camp centre, is the physical endpoint of pre-existing regional roads.
+  const access=region.homeAccess??region.origin;
+  if(region.homeTerminal&&!towns.has(region.homeTerminal)&&access&&access.every(Number.isFinite)){
+    const [lng,lat]=access;towns.set(region.homeTerminal,{id:region.homeTerminal,lng,lat,name:homeName?[homeName,homeName]:["Ваше поселение","Your settlement"]});
+  }
   const vertices = new Map<string, Vertex>();
   const index = new Map<string, [Pt,Pt][]>();
-  const node = (p: Pt) => {
-    const key = pointKey(p);
+  const node = (p: Pt, deck?:string) => {
+    const key = deck?deck+":"+pointKey(p):pointKey(p);
     let v = vertices.get(key);
     if (!v) { v = {p, adj: new Map()}; vertices.set(key,v); }
     return v;
@@ -81,8 +87,17 @@ export function planRoadside(region: Region, frame: Frame) {
       if(len>=4-1e-6&&len<=(generated?(BASE_SPAN[kind]??0)+20.10:MAPPED_BRIDGE_MAX_M)+1e-6)addRoad(kind,ps,true);
     }
     const length=along.at(-1)!;
+    // Shared dry vertices form junctions; an intermediate point on a bridge
+    // is private to that complete deck, even if a ground route crosses below.
+    const deckAt=new Map<number,string>();
+    for(let i=0;i<wet.length;i++)if(wet[i]){
+      const first=i;while(wet[i+1])i++;
+      const seq=points.slice(first,i+2).map(pointKey),forward=seq.join(";"),reverse=[...seq].reverse().join(";");
+      const key="deck:"+(forward<reverse?forward:reverse);
+      for(let j=first+1;j<=i;j++)deckAt.set(j,key);
+    }
     for(let i=1;i<points.length;i++){
-      const a=node(points[i-1]), b=node(points[i]); if(a===b) continue;
+      const a=node(points[i-1],deckAt.get(i-1)), b=node(points[i],deckAt.get(i)); if(a===b) continue;
       if(!wet[i-1]){
         // Canonical orientation means both directions split even a 10km edge at identical stations.
         const [p,q]=pointKey(a.p)<pointKey(b.p)?[a.p,b.p]:[b.p,a.p];
@@ -169,7 +184,7 @@ export function planRoadside(region: Region, frame: Frame) {
       for(let j=Math.floor((y-extra)/100);j<=Math.floor((y+extra)/100);j++)
         for(const p of tiles.get(i+":"+j)??[])selected.add(p);
     return [...selected].map(p=>({p,d:Math.min(...p.line.slice(1).map((b,i)=>distToSegment(x,y,...p.line[i],...b)))}))
-      .filter(s=>s.d<=r).sort((a,b)=>a.d-b.d).slice(0,80).map(s=>s.p);
+      .filter(s=>s.d<=r).sort((a,b)=>a.d-b.d).slice(0,200).map(s=>s.p);
   }};
 }
 
