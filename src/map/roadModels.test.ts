@@ -73,6 +73,8 @@ describe("buildRoadModel", () => {
     expect(joints(buildRoadModel(STRAIGHT, "dirt"))).toBeGreaterThan(0);
     expect(joints(buildRoadModel(STRAIGHT, "dirt", { start: true, end: true }))).toBe(0);
     expect(joints(buildRoadModel(BENT, "dirt", { start: true, end: true }))).toBeGreaterThan(0); // the bend keeps its own
+    const mapped=buildRoadModel(BENT,"dirt",{start:true,end:true,mitredBends:true});
+    check(mapped);expect(joints(mapped)).toBe(0); // same centerline and width; no visible disc at every surveyed turn
   });
   it("raises bridges over the water and brings them down to the banks", () => {
     for (const kind of ["footbridge", "bridge", "stonebridge"] as RoadKind[]) {

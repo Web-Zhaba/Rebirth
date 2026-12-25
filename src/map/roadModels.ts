@@ -151,7 +151,7 @@ const stationIndex = (st: readonly Station[], x: Station) => st.indexOf(x);
 
 // `joined`: the chain's first/last node is a junction, so that end gets no round joint (its cap would stick out of the
 // junction apron, roadJunctions.ts, which covers the node and the cut instead).
-function groundRoad(mesh: Mesh, pts: readonly XY[], kind: RoadKind, joined: { start?: boolean; end?: boolean }): void {
+function groundRoad(mesh: Mesh, pts: readonly XY[], kind: RoadKind, joined: { start?: boolean; end?: boolean; mitredBends?: boolean }): void {
   const st = stations(pts, GROUND_STEP);
   const w = ROAD_KINDS[kind].width, hw = w / 2;
   const z = groundRoadZ(kind);
@@ -168,7 +168,7 @@ function groundRoad(mesh: Mesh, pts: readonly XY[], kind: RoadKind, joined: { st
   for (let i = 0; i < st.length; i++) {
     const open = (i === 0 && joined.start) || (i === st.length - 1 && joined.end);
     if ((i === 0 || i === st.length - 1) && !open) disc(mesh, st[i].p, hw, z, col, pat, w);
-    else if (i > 0 && i < st.length - 1 && st[i].k > 1 / Math.cos(JOINT_TURN / 2)) disc(mesh, st[i].p, hw, z, col, pat, w);
+    else if (i > 0 && i < st.length - 1 && st[i].k > (joined.mitredBends ? 1.8 : 1 / Math.cos(JOINT_TURN / 2))) disc(mesh, st[i].p, hw, z, col, pat, w);
   }
 }
 
@@ -259,7 +259,7 @@ function stoneBridge(mesh: Mesh, pts: readonly XY[]): void {
 
 // Builds the model of one built road chain (centre line in town metres, chain order). `joined` marks the ends that meet
 // another road at a junction: those get no round joint, the junction apron covers the cut.
-export function buildRoadModel(pts: readonly XY[], kind: RoadKind, joined: { start?: boolean; end?: boolean } = {}): Model {
+export function buildRoadModel(pts: readonly XY[], kind: RoadKind, joined: { start?: boolean; end?: boolean; mitredBends?: boolean } = {}): Model {
   const mesh = new Mesh({ cx: 0, cy: 0, ux: 1, uy: 0, len: 0, wid: 0 });
   if (kind === "footbridge") footbridge(mesh, pts);
   else if (kind === "bridge") pileBridge(mesh, pts);

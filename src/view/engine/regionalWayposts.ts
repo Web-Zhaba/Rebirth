@@ -112,7 +112,7 @@ export function attachRoadside<P>(engine:Engine,town:TownMesh,projector:(f:Frame
     for(const chain of roadChains(graph,()=>"built")){
       const ps=chain.nodes.map(xy),ends:[boolean,boolean]=[connected.has(chain.nodes[0]),connected.has(chain.nodes.at(-1)!)];
       const key=["chain",chain.kind,ends,ps,ps.map(p=>engine.groundZoomAt(...coords(p)))].join("/");
-      packed(key,rk,()=>seatedModelOf({style:"road",kind:chain.kind,ring:ps,id:key,height:0,ends,progress:1},(x,y)=>ground([x,y])??ground(ps[0])!));
+      packed(key,rk,()=>seatedModelOf({style:"road",kind:chain.kind,ring:ps,id:key,height:0,ends,mitredBends:true,progress:1},(x,y)=>ground([x,y])??ground(ps[0])!));
     }
     for(const j of roadJunctions(graph,()=>true)){
       const kind=j.arms[0].kind,key=["junction",...j.p,kind,...j.arms.flatMap(a=>[a.kind,...a.dir,a.len]),engine.groundZoomAt(...coords(j.p))].join("/");

@@ -46,6 +46,7 @@ export interface ModelItem {
   upgrading?: boolean; // town: a rebuild in progress
   lamp?: Light["kind"]; // lit in the evening like this (sim/life.ts lights), absent: dark
   junction?: RoadJunction; // junction: the arms meeting at ring[0]
+  mitredBends?: true; // inherited survey: avoid a disc at every mapped corner, without moving the physical centerline
   ends?: [boolean, boolean]; // road: its first/last node is a junction (no round joint there)
   radius?: number; // patch: radius in m
   seed?: number; // patch/field: deterministic look seed
@@ -110,7 +111,7 @@ export function modelOf(it: ModelItem): Model {
   if (it.style === "approach") return approachMesh(it.ring);
   if (it.style === "junction") return buildJunctionModel(it.junction!);
   if (it.style === "shelter") return buildShelterModel(it.ring, it.height, it.kind, styleFromId(it.styleId));
-  if (it.style === "road") return buildRoadModel(it.ring, isRoadKind(it.kind) ? it.kind : "path", { start: it.ends?.[0], end: it.ends?.[1] });
+  if (it.style === "road") return buildRoadModel(it.ring, isRoadKind(it.kind) ? it.kind : "path", { start: it.ends?.[0], end: it.ends?.[1], mitredBends: it.mitredBends });
   if (it.progress < 1) return buildScaffold(it.ring, it.height, it.progress);
   if (it.style === "heritage") return buildHeritageModel(it.ring, it.height, it.kind);
   return buildTownModel(it.ring, it.height, it.kind, { culture: styleFromId(it.styleId), lod: it.lod, level: it.level, front: it.front, tint: it.tint || null, upgrading: it.upgrading, flag: it.flag });
@@ -151,7 +152,7 @@ export const keyOf = (it: ModelItem, p: number, k: number): string => {
   }
   if (it.style === "patch") return `patch|${it.kind}|${it.seed ?? 0}|${it.radius ?? 9}|${ring}`;
   if (it.style === "approach") return `approach|${ring}`;
-  if (it.style === "road") return `road|${it.kind}|${it.ends?.map((e) => (e ? 1 : 0)).join("") ?? ""}|${ring}`;
+  if (it.style === "road") return `road|${it.kind}${it.mitredBends?"|mitred":""}|${it.ends?.map((e) => (e ? 1 : 0)).join("") ?? ""}|${ring}`;
   if (it.style === "junction") return `junction|${it.junction ? armKey(it.junction) : ""}|${ring}`;
   if (p < 1) return `site|${it.height}|${p}|${ring}`;
   const f = it.front ? `${it.front[0].toFixed(3)},${it.front[1].toFixed(3)}` : "";
