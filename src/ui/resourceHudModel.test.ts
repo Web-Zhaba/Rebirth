@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {ITEM_REGISTRY,catalogAt} from "../sim/goods";
-import {hudGroups,hudTotals} from "./resourceHudModel";
+import {hudGroups,hudSidebarRows,hudTotals} from "./resourceHudModel";
 
 describe("native V5 resource ledger",()=>{
   it.each([1,2,3,4,5] as const)("shows every current-era item exactly once (%s), including zero stock",era=>{
@@ -33,5 +33,26 @@ describe("native V5 resource ledger",()=>{
     expect(rows.find(x=>x.d.id==="food.grain")?.q).toBe(1001);
     expect(rows.find(x=>x.d.id==="food.fish")?.q).toBeNull();
     expect(hudTotals(ITEM_REGISTRY,stock).food).toBeNull();
+  });
+});
+
+describe("compact map stock rail",()=>{
+  it("keeps all holdings and critical zero stockouts, without rows for every unused catalogue good",()=>{
+    const stock={rows:[{itemId:"food.fish",q:999},{itemId:"gear.tool.field.simple",q:5},{itemId:"mat.steel",q:12345}],truncated:false};
+    const rows=hudSidebarRows(ITEM_REGISTRY,1,stock);
+    expect(rows.map(x=>x.d.id)).toEqual(["food.grain","food.fish","raw.logs","raw.stone","mat.planks","mat.steel","gear.tool.field.simple"]);
+    expect(rows.find(x=>x.d.id==="food.fish")?.q).toBe(999);
+    expect(rows.find(x=>x.d.id==="mat.planks")?.q).toBe(0);
+    expect(rows.some(x=>x.d.id==="food.meat")).toBe(false);
+  });
+  it("handles all 60 stock types without dropping one or summing unlike units",()=>{
+    const stock={rows:catalogAt(5).map((d,i)=>({itemId:d.id,q:(i+1)*d.quantaPerUnit})),truncated:false};
+    const rows=hudSidebarRows(ITEM_REGISTRY,5,stock);
+    expect(rows.length).toBe(60);
+    for(const b of stock.rows)expect(rows.find(x=>x.d.id===b.itemId)?.q).toBe(b.q);
+  });
+  it("does not claim unknown essential holdings are zero in a partial read",()=>{
+    const rows=hudSidebarRows(ITEM_REGISTRY,1,{rows:[],truncated:true});
+    expect(rows).toHaveLength(4);expect(rows.every(x=>x.q===null)).toBe(true);
   });
 });

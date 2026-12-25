@@ -34,3 +34,12 @@ export function hudTotals(registry:ItemRegistry,stock:StockView){
   }
   return {food:stock.truncated?null:food,pieces:stock.truncated?null:pieces,logs:known("raw.logs"),planks:known("mat.planks"),stone:known("raw.stone")};
 }
+
+// The on-map rail is an inventory, not the catalog: all holdings stay immediately available,
+// and the essential building inputs still show a literal zero when they run out.
+const SIDEBAR_ICONS:Readonly<Record<string,IconName>>={"raw.logs":"log","raw.stone":"stone","mat.planks":"planks","goods.dishes":"wares","goods.furnishings":"chair"};
+const ALWAYS_VISIBLE=new Set(["food.grain","raw.logs","mat.planks","raw.stone"]);
+export function hudSidebarRows(registry:ItemRegistry,era:number,stock:StockView){
+  return hudGroups(registry,era,stock).flatMap(g=>g.rows.filter(({d,q})=>
+    (q!==null&&q>0)||ALWAYS_VISIBLE.has(d.id)).map(row=>({...row,icon:SIDEBAR_ICONS[row.d.id]??g.icon})));
+}

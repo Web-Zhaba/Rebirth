@@ -35,82 +35,97 @@ button.realm-name:focus-visible{outline:2px solid #fff4d8;outline-offset:3px}
 .rv-sheet .cv-tabs .btn[aria-pressed=true]{background:var(--resin);color:var(--ink)}.rv-sheet{max-height:90dvh;display:flex;flex-direction:column;min-height:0}.rv-sheet>.rv-book{min-height:0}
 .rv-charter .rv-picker-trigger{position:static;padding:0;z-index:auto}
 @media(max-width:650px){.rv-atlas-grid{grid-template-columns:minmax(0,1fr);gap:.4rem}.rv-realm-list{max-height:17dvh}.rv-card ul{margin:.3rem 0}.rv-picker-trigger{left:12px;right:auto;bottom:16px}.rv-atlas-dialog{max-height:90dvh}}
-/* Keep main's three tar plates and original Stat/Tooltip. V5 has too many distinct goods for one 48px strip,
-   so the stock ledger is the next tar plate, always showing real quantities. Scroll, never expand categories. */
-.topbar:has(>.rv-strip) { flex-wrap:wrap }
-.topbar:has(>.rv-strip)>.stats { max-width:100% }
-.rv-strip { order:4; flex:1 0 100%;min-width:0;box-sizing:border-box;display:flex;align-items:flex-start;
-  background:var(--frame-lenticel) left bottom 3px / 100% 1px no-repeat,linear-gradient(180deg,var(--frame),var(--frame-deep) 85%);
-  color:var(--frame-text);border:var(--bw) solid var(--frame-edge);box-shadow:inset 0 1px 0 rgba(233,236,223,.08),var(--shadow-hard-sm);
-  padding:0 var(--sp-1) var(--sp-1);pointer-events:auto }
-.rv-strip-scroll { display:flex;flex:1 1 0;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;align-items:stretch;
-  scrollbar-color:var(--frame-line) var(--frame-deep);scrollbar-width:thin }
-.rv-stock-group { flex:1 0 auto;min-width:min-content;padding:var(--sp-1) var(--sp-2);border-inline-end:var(--bw-hair) solid var(--frame-line) }
-.rv-stock-group h3 { display:flex;align-items:center;gap:var(--sp-1);color:var(--frame-dim);
-  font:700 var(--fs-sm)/1.2 var(--font-display);margin:0 0 var(--sp-1) }
-.rv-stock-group h3 .icon { flex:none }
-.rv-stock-group dl { display:grid;grid-template-rows:repeat(5,max-content);grid-auto-flow:column;grid-auto-columns:max-content;column-gap:var(--sp-3);margin:0 }
-.rv-stock-group dl>div { display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:var(--sp-2);align-items:baseline;
-  font:var(--fs-sm)/1.4 var(--font-body);white-space:nowrap; padding:1px 0 }
-.rv-stock-group dd { margin:0;text-align:end; }
-.rv-stock-group dd>b { font:800 var(--fs-sm)/1.4 var(--font-display);font-variant-numeric:tabular-nums }
-.rv-stock-group .is-zero { color:var(--frame-dim) }
-.rv-strip-note { padding:var(--sp-2) }
-.rv-trigger,.rv-stock-head { display:flex;align-items:center;gap:var(--sp-2) }
-.rv-strip-tools { flex:none;align-self:stretch;border-inline-start:var(--bw-hair) solid var(--frame-line) }
-.rv-summary.rv-more { flex:none }
-.rv-scroll-controls { display:flex;justify-content:center;gap:2px;padding:0 2px }
-.rv-scroll-controls button { display:grid;place-items:center;width:22px;height:24px;padding:0;border:1px solid var(--frame-line);color:var(--frame-text);background:var(--frame-deep);cursor:pointer }
-.rv-scroll-controls button:hover:not(:disabled) { background:var(--frame-raise) }
-.rv-scroll-controls button:first-child .icon { transform:rotate(180deg) }
-.rv-scroll-controls button:disabled { opacity:.35;cursor:default }
-.rv-trigger { box-sizing:border-box;cursor:pointer;min-width:0;color:var(--frame-text);padding:var(--sp-2);
-  font:700 var(--fs-sm)/1.2 var(--font-display);white-space:nowrap;list-style:none }
-.rv-trigger:hover,.rv-summary[open]>.rv-trigger { background-color:var(--frame-raise) }
-.rv-trigger::-webkit-details-marker { display:none }
-.rv-summary[open]>.rv-trigger>.icon:last-child { transform:rotate(180deg) }
-.topbar:has(.rv-summary[open]) { z-index:var(--z-tooltip) }
-.rv-summary>.rv-stockbook { --rv-width:min(410px,calc(100vw - 16px)); position:fixed;top:calc(var(--topbar-h) + 6px);
-  left:clamp(8px,var(--rv-anchor,8px),calc(100vw - var(--rv-width) - 8px));width:var(--rv-width);
-  max-height:min(65dvh,calc(100dvh - var(--topbar-h) - 16px));box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
-  border:var(--bw) solid var(--rule);box-shadow:var(--shadow-panel);padding:0 var(--sp-3) var(--sp-3);
-  background:linear-gradient(165deg,var(--paper-raised),var(--paper) 60%,var(--paper-shade));color:var(--ink);
-  font:var(--fs-sm)/var(--lh-body) var(--font-body);overflow-wrap:anywhere; }
-.rv-stock-head { margin:0 calc(-1 * var(--sp-3)) var(--sp-1);padding:var(--sp-2) var(--sp-3);
+/* V5 resource rail: one quiet translucent map overlay, not a second full-width HUD.
+   A 74% tar scrim keeps the light type AA even over white snow, without blurring the actual map. */
+.rv-stock-sidebar {
+  width:246px;max-width:100%;flex:none;box-sizing:border-box;padding:6px 9px;
+  color:var(--frame-text);background:color-mix(in srgb,var(--frame-deep) 74%,transparent);
+  pointer-events:auto;font:var(--fs-sm)/1.32 var(--font-body);
+  font-variant-numeric:tabular-nums;
+}
+.side-col .rv-stock-sidebar :focus-visible { outline:2px solid var(--frame-text);outline-offset:-2px }
+.rv-sidebar-head { display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);margin-bottom:3px }
+.rv-sidebar-head h2 { margin:0;font:700 var(--fs-md)/1.2 var(--font-display) }
+.rv-all { display:inline-flex;align-items:center;gap:5px;min-height:26px;padding:3px 4px;color:inherit;
+  border:0;background:transparent;font:600 var(--fs-sm)/1.2 var(--font-body);cursor:pointer;white-space:nowrap }
+.rv-stock-sidebar .rv-all:hover,.rv-stock-sidebar .rv-all[aria-expanded=true] { background:var(--frame-raise) }
+.rv-all[aria-expanded=true]>.icon { transform:rotate(180deg) }
+.rv-stock-overview { display:grid;gap:1px;margin:0 0 4px;padding-block-end:5px;
+  border-bottom:1px dotted color-mix(in srgb,var(--frame-text) 54%,transparent) }
+.rv-stock-overview>div { display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:var(--sp-1);align-items:start }
+.rv-stock-overview dt { display:flex;align-items:center;gap:6px;min-width:0 }
+.rv-stock-overview dd { margin:0;text-align:end; }
+.rv-stock-overview b { font-weight:700;white-space:nowrap }
+.rv-stock-overview small { display:inline;color:color-mix(in srgb,var(--frame-text) 88%,var(--frame-dim));font-size:var(--fs-xs);font-weight:400 }
+.rv-stock-list { max-height:min(250px,28dvh);overflow-y:auto;overscroll-behavior-y:auto;
+  scrollbar-color:var(--frame-dim) transparent;scrollbar-width:thin }
+.rv-stock-row { box-sizing:border-box;display:grid;grid-template-columns:15px minmax(0,1fr) max-content;gap:6px;
+  align-items:baseline;width:100%;min-height:24px;padding:2px 2px 2px 0;color:inherit;
+  border:0;background:transparent;cursor:pointer;text-align:start;font:inherit; }
+.rv-stock-row .icon { align-self:center; color:color-mix(in srgb,var(--frame-text) 88%,var(--frame-dim)) }
+.rv-stock-row span { overflow-wrap:anywhere;line-height:1.28 }
+.rv-stock-row>b { text-align:end;font:700 var(--fs-sm)/1.3 var(--font-body);font-variant-numeric:tabular-nums;white-space:nowrap }
+.rv-stock-sidebar .rv-stock-row:hover,.rv-stock-sidebar .rv-stock-row[aria-expanded=true] { background:var(--frame-raise) }
+.rv-stock-row.is-zero { color:color-mix(in srgb,var(--frame-text) 88%,var(--frame-dim)) }
+.rv-sidebar-note { margin:4px 0;color:inherit;font-size:var(--fs-sm) }
+.rv-stockbook {
+  position:fixed;z-index:var(--z-tooltip);left:var(--rv-detail-x,8px);top:var(--rv-detail-y,calc(var(--topbar-h) + 6px));
+  width:min(410px,calc(100vw - 16px));max-height:min(72dvh,calc(100dvh - var(--rv-detail-y,calc(var(--topbar-h) + 6px)) - 8px));
+  box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;
+  color:var(--ink);background:linear-gradient(165deg,var(--paper-raised),var(--paper) 75%,var(--paper-shade));
+  border:var(--bw) solid var(--rule);box-shadow:var(--shadow-panel);pointer-events:auto;font:var(--fs-sm)/1.4 var(--font-body)
+}
+.rv-stock-head { display:flex;flex:none;align-items:center;justify-content:space-between;gap:var(--sp-2);padding:4px var(--sp-3);
   background:var(--frame-deep);color:var(--frame-text);border-bottom:var(--bw) solid var(--frame-line) }
-.rv-stock-head h3 { margin:0;font:800 var(--fs-lg)/var(--lh-tight) var(--font-display) }
-.rv-stockbook .rv-lines { list-style:none;margin:0;padding:0 0 var(--sp-2) }
-.rv-stockbook .rv-lines li,.rv-figures>div { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:var(--sp-2);
-  padding:var(--sp-1) var(--sp-1);border-bottom:1px dotted var(--rule-dotted) }
-.rv-lines li>b,.rv-figures dd { text-align:end;font-variant-numeric:tabular-nums }
-.rv-lines li>small,.rv-lines li>span>small { display:block;color:var(--pencil);font-size:var(--fs-xs) }
-.rv-stockbook h4 { margin:var(--sp-3) 0 var(--sp-1);color:var(--ink-2);font:700 var(--fs-sm)/1.3 var(--font-display) }
+.rv-stock-head h2 { margin:0;font:800 var(--fs-lg)/var(--lh-tight) var(--font-display) }
+.rv-stock-head .icon-btn { color:var(--frame-text) }
+.rv-stock-head .icon-btn:hover { background:var(--frame-raise) }
+.rv-stock-head .icon-btn:focus-visible { outline:2px solid var(--frame-text);outline-offset:-2px }
+.rv-stock-search { display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--rule-soft) }
+.rv-stock-search .icon { color:var(--pencil);flex:none }
+.rv-stock-search input { box-sizing:border-box;min-width:0;flex:1;padding:5px 6px;border:1px solid var(--rule);border-radius:0;
+  background:var(--paper-raised);color:var(--ink);font:inherit }
+.rv-stock-search input::placeholder { color:var(--pencil);opacity:1 }
+.rv-stock-search>span { white-space:nowrap;color:var(--pencil);font-size:var(--fs-xs) }
+.rv-detail-body { min-height:0;overflow-y:auto;overscroll-behavior-y:contain;padding:0 var(--sp-3) var(--sp-3) }
+.rv-detail-body h3 { display:flex;align-items:center;gap:var(--sp-1);margin:var(--sp-3) 0 var(--sp-1);
+  font:700 var(--fs-md)/1.3 var(--font-display);color:var(--ink) }
+.rv-detail-body h3 .icon { color:var(--pencil) }
+.rv-full-line,.rv-batch-line,.rv-figures>div,.rv-stockbook .rv-lines li {
+  display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:baseline;gap:var(--sp-2);padding:3px 0;overflow-wrap:anywhere
+}
+.rv-detail-item { border-block-end:1px dotted var(--rule-dotted);padding:1px 3px }
+.rv-detail-item.is-selected { background:var(--paper-sunk) }
+.rv-detail-item.is-zero { color:var(--pencil) }
+.rv-full-line b,.rv-batch-line b,.rv-figures dd,.rv-lines li>b { text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap }
+.rv-batch-line { padding:2px 0 3px 12px;color:var(--pencil);font-size:var(--fs-xs) }
+.rv-batch-line small { display:block;font-size:inherit }
+.rv-detail-note { color:var(--pencil);font-size:var(--fs-sm) }
+.rv-stockbook .rv-lines { list-style:none;margin:0;padding:0 }
 .rv-figures,.rv-figures dd { margin:0 }
-.rv-figures>div { grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) }
-/* Survey notice stays on its own row and does not squeeze the native plate. */
-.topbar:has(>.rv-strip)>[role=status].tb-plate { order:5;display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sp-1) var(--sp-2);
+.rv-figures>div { grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);border-bottom:1px dotted var(--rule-dotted) }
+.rv-figures dd { white-space:normal }
+html.fp-mode .rv-stockbook { display:none }
+/* V5 survey warning keeps its own row, without the discarded resource stripe. */
+.topbar.rv-campaign:has(>[role=status]) { flex-wrap:wrap }
+.topbar.rv-campaign>[role=status].tb-plate { order:5;display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sp-1) var(--sp-2);
   width:100%;height:auto;min-height:28px;box-sizing:border-box;text-align:center;padding:2px var(--sp-2);font-size:var(--fs-sm) }
-.topbar:has(>.rv-strip)>[role=status]>.tb-btn { height:auto;min-height:24px;text-decoration:underline }
-@media (min-width:1280px) and (max-width:1399px) and (min-height:501px) {
-  .topbar:has(>.rv-strip)::after { content:"";order:2;flex-basis:100%;height:0 }
-  .topbar:has(>.rv-strip)>.stats { order:3;margin-inline:0 }
-  .topbar:has(>.rv-strip)>.tb-end { margin-inline-start:auto }
+.topbar.rv-campaign>[role=status]>.tb-btn { height:auto;min-height:24px;text-decoration:underline }
+@media(max-width:640px) {
+  .topbar.rv-campaign:has(>[role=status]) { grid-template-areas:"city city clock end" "speed ledger ledger ledger" "survey survey survey survey" }
+  .topbar.rv-campaign>[role=status] { grid-area:survey;border-top:1px solid var(--frame-line) }
+  .rv-stock-sidebar { width:238px }
+  .rv-stock-list { max-height:min(178px,24dvh) }
 }
-@media (max-width:640px) {
-  .topbar:has(>.rv-strip) { grid-template-areas:"city city clock end" "speed ledger ledger ledger" "stock stock stock stock" }
-  .topbar:has(>.rv-strip):has(>[role=status]) { grid-template-areas:"city city clock end" "speed ledger ledger ledger" "stock stock stock stock" "survey survey survey survey" }
-  .topbar:has(>.rv-strip)>[role=status] { grid-area:survey;border-top:1px solid var(--frame-line) }
-  .rv-strip { grid-area:stock;min-width:0;box-shadow:none;border:0;border-top:1px solid var(--frame-line);padding:0;background:transparent }
+@media(max-height:500px){
+  .rv-stock-sidebar { width:234px }
+  .rv-stock-list { max-height:min(100px,23dvh) }
 }
-@media(max-width:640px),(max-height:500px){
-  .rv-stock-group dl { grid-template-rows:repeat(3,max-content) }
-  .rv-stock-group { padding-inline:var(--sp-1); }
-  .rv-trigger { padding-inline:var(--sp-1);gap:var(--sp-1) }
-  .rv-trigger>span { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%) }
+@media (hover:none) and (pointer:coarse) {
+  .rv-all,.rv-stock-head .icon-btn { min-height:44px }
+  .rv-stock-row { min-height:44px;align-items:center }
 }
-@media(max-height:500px) and (min-width:641px) {
-  .topbar:has(>.rv-strip)>.stats { order:0;flex:1 1 0 }
-}
+@media(prefers-reduced-motion:no-preference){.rv-stockbook{animation:sheet-in 160ms cubic-bezier(.16,1,.3,1)}}
 
 /* Embedded inspectors read like sections of the existing sheets, not standalone form cards. */
 details.rv-book { border:0;border-block-start:1px solid var(--rule-soft);padding:var(--sp-2) 0;background:transparent }
