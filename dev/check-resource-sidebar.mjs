@@ -16,7 +16,9 @@ try{
  const report=[];
  for(const [lang,w,h] of [["ru",1440,900],["en",390,844],["en",800,450]]){
  if(process.env.QA_WIDTH&&w!==Number(process.env.QA_WIDTH))continue;
- const c=await browser.newContext({viewport:{width:w,height:h},locale:lang,reducedMotion:"reduce"}),p=await c.newPage(),errors=[];
+ const touch=process.env.QA_TOUCH==="1"&&w<=640;
+ const c=await browser.newContext({viewport:{width:w,height:h},locale:lang,reducedMotion:"reduce",hasTouch:touch}),p=await c.newPage(),errors=[];
+ const activate=locator=>touch?locator.tap():locator.click();
  p.on("pageerror",e=>errors.push(String(e)));
  await p.addInitScript(l=>{localStorage.setItem("rebirth.welcome.seen","1");localStorage.setItem("rebirth.lang",l)},lang);
  await p.goto(url);await p.waitForFunction(()=>window.simClient?.loaded.value&&window.__engine,null,{timeout:90000});
@@ -62,11 +64,18 @@ try{
   assert.ok(bounds.x>=0&&bounds.y>=lb.y+lb.height&&bounds.width<=270&&bounds.x+bounds.width<=w);
   const list=panel.locator(".rv-stock-list"),visible=await list.evaluate(el=>({height:el.clientHeight,total:el.scrollHeight,overflowX:el.scrollWidth-el.clientWidth}));assert.ok(visible.overflowX<=1);
   assert.ok(visible.height>0&&visible.height<=250);
+  if(touch&&visible.total>visible.height){
+    const cdp=await c.newCDPSession(p),r=await list.boundingBox(),x=r.x+r.width*.5,y=r.y+r.height-12;
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
+    for(let i=1;i<=5;i++){await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x,y:y-i*20}]});await p.waitForTimeout(20)}
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});await p.waitForFunction(()=>document.querySelector(".rv-stock-list").scrollTop>0);
+    await list.evaluate(e=>e.scrollTop=0);await p.waitForTimeout(200);
+  }
   const readRows=locator=>locator.evaluateAll(els=>els.map(e=>({id:e.dataset.itemId,q:e.dataset.q===undefined?null:Number(e.dataset.q),value:e.querySelector("b").innerText})));
   const immediate=await readRows(panel.locator("[data-item-id]"));
   for(const item of expected.rows)assert.equal(immediate.find(r=>r.id===item.itemId)?.q,item.q);
   // One action opens every current-era item, including zeroes, quality and location.
-  const trigger=panel.locator(".rv-all");await trigger.click();
+  const trigger=panel.locator(".rv-all");await activate(trigger);
   const detail=p.locator(".rv-stockbook");await detail.waitFor();
   await detail.locator("[data-item-id='food.grain']").waitFor({timeout:30000});
   const rows=await readRows(detail.locator("[data-item-id]"));
@@ -82,13 +91,13 @@ try{
   await shot("quality");await p.keyboard.press("Escape");await detail.waitFor({state:"detached"});
   assert.ok(await trigger.evaluate(e=>document.activeElement===e));
   // A direct click on any visible item opens its quality/lot details without a second navigation step.
-  const direct=panel.locator("[data-item-id='gear.clothing.shirt']");await direct.click();await detail.waitFor();
+  const direct=panel.locator("[data-item-id='gear.clothing.shirt']");await activate(direct);await detail.waitFor();
   await p.waitForFunction(()=>{const root=document.querySelector(".rv-detail-body"),item=root?.querySelector("[data-item-id='gear.clothing.shirt']");if(!root||!item||!item.innerText.match(/обычное|normal/))return false;const a=root.getBoundingClientRect(),b=item.getBoundingClientRect();return b.top>=a.top-1&&b.bottom<=a.bottom+1});await shot("direct");
-  await detail.locator(".rv-detail-close").click();await detail.waitFor({state:"detached"});
+  await activate(detail.locator(".rv-detail-close"));await detail.waitFor({state:"detached"});
   if(visible.total>visible.height){await list.evaluate(e=>e.scrollTop=e.scrollHeight);assert.ok(await list.evaluate(e=>e.scrollTop>0));}
   // Alerts/guide remain after the rail and reachable by scrolling the enclosing column.
   if(h<=500){const column=p.locator(".side-col"),guide=column.locator(".guide-bar");if(await guide.count()){await column.evaluate(e=>e.scrollTop=e.scrollHeight);const a=await column.boundingBox(),b=await guide.boundingBox();assert.ok(b.y<a.y+a.height&&b.y+b.height>a.y);}}
-  assert.deepEqual(errors,[]);report.push({lang,w,h,expected,world,bounds,layer:lb,visible,immediate,rows,book,errors});
+  assert.deepEqual(errors,[]);report.push({lang,w,h,touch,expected,world,bounds,layer:lb,visible,immediate,rows,book,errors});
  }else report.push({lang,w,h,expected,world,errors});
  if(process.env.QA_SCENE==="1"){
    await p.evaluate(()=>window.__engine.view.jumpTo({center:[12.21,46.54],distance:8500,heading:200,pitch:72}));
