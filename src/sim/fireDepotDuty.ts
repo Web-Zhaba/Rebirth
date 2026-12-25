@@ -8,6 +8,7 @@ import { calendar } from "./time";
 import { residentMoveFactor } from "./needs";
 import { ageOf, isAdultAge, lotFront } from "./people";
 import { roadNet } from "./roadNetCache";
+import { navigationRoads } from "./navigationRoads";
 import type { Building, Resident, SimState } from "./types";
 import { polyLength, snapToRoad, spotTree, walkTo, WALK_SPEED, type Spot, type Tree } from "./walkNet";
 
@@ -66,7 +67,7 @@ export function planDepotTrips(s: SimState, points: readonly FirePoint[], statio
     if (cap > 0) depots.set(b.id, { b, door: lotFront(b), radius: fireDepotRadius(b), cap, crew: [] });
   }
   if (!depots.size) return [];
-  const net = roadNet(s.roads);
+  const walkRoads=navigationRoads(s),net = roadNet(walkRoads);
   if (!net.edges.length) return [];
   for (const k in s.residents) {
     const r = s.residents[k], d = r.job != null && depots.get(r.job);
@@ -88,7 +89,7 @@ export function planDepotTrips(s: SimState, points: readonly FirePoint[], statio
     if (!per) cache.set(d, per = new Map());
     const known = per.get(p);
     if (known !== undefined) return known && known.metres <= limit ? known : null;
-    if (d.from === undefined) d.from = feet.roadAccess(s.roads, d.door, snapToRoad(net, ...d.door));
+    if (d.from === undefined) d.from = feet.roadAccess(walkRoads, d.door, snapToRoad(net, ...d.door));
     if (!d.from || d.from.off > 16) return null;
     const tree = d.tree ??= spotTree(net, d.from, FIRE_DEPOT_RADIUS.max);
     let dst = targetSpots.get(p);
@@ -96,7 +97,7 @@ export function planDepotTrips(s: SimState, points: readonly FirePoint[], statio
       const snapped = snapToRoad(net, ...goal);
       dst = null;
       if (snapped) {
-        if (roof && snapped.off <= 16 && feet.roadAccess(s.roads, goal, snapped)) dst = { spot: snapped, tail: [snapped.at, goal] };
+        if (roof && snapped.off <= 16 && feet.roadAccess(walkRoads, goal, snapped)) dst = { spot: snapped, tail: [snapped.at, goal] };
         else if (!roof) {
           const last = feet.between(snapped.at, goal, FIRE_DEPOT_RADIUS.max);
           if (last) dst = { spot: { ...snapped, off: last.metres }, tail: last.pts };
@@ -106,7 +107,7 @@ export function planDepotTrips(s: SimState, points: readonly FirePoint[], statio
     }
     const walk = dst && walkTo(tree, d.from, dst.spot, FIRE_DEPOT_RADIUS.max);
     if (!walk || !dst) { per.set(p, null); return null; }
-    const all: XY[] = [d.door, d.from.at, ...walk.nodes.map((id): XY => [s.roads.nodes[id].x, s.roads.nodes[id].y]), ...dst.tail];
+    const all: XY[] = [d.door, d.from.at, ...walk.nodes.map((id): XY => [walkRoads.nodes[id].x, walkRoads.nodes[id].y]), ...dst.tail];
     const pts = all.filter((pt, i) => !i || pt[0] !== all[i-1][0] || pt[1] !== all[i-1][1]);
     const found = pts.length >= 2 ? { pts, metres: walk.metres } : null;
     per.set(p, found);

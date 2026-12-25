@@ -6,6 +6,7 @@ import { floorBlocker } from "./foundationLots";
 import { ageOf, countResidents, isAdultAge, isFinishedHouse, lotFront, rebalanceJobs } from "./people";
 import { snapToRoad, spotTree, walkMetres, type Net, type Spot } from "./walkNet";
 import { roadNet } from "./roadNetCache";
+import {navigationRoads} from "./navigationRoads";
 import { servicePreviewIndex } from "./servicePreviewIndex";
 import { CAMP, countServices, covers, isService, learnPerDay, SERVICE, SERVICE_IDS, SERVICE_LIST, SERVICES, withService } from "./services";
 import { classPupils, schoolSeats } from "./school";
@@ -16,11 +17,11 @@ import { L } from "../i18n";
 
 // ---------- coverage ----------
 
-export function computeCoverage(s: Pick<SimState, "buildings" | "roads" | "residents">): Record<number, number> {
+export function computeCoverage(s: Pick<SimState, "buildings" | "roads" | "residents" | "region">): Record<number, number> {
   const out: Record<number, number> = {};
   const services = Object.values(s.buildings).filter((b) => b.state === "active" && isService(b.template));
   if (services.length === 0) return out;
-  const net = roadNet(s.roads);
+  const net = roadNet(navigationRoads(s));
   if (net.edges.length === 0) return out;
   const workers = new Map<number, number>();
   for (const r of Object.values(s.residents)) if (r.job !== null) workers.set(r.job, (workers.get(r.job) ?? 0) + 1);

@@ -1,3 +1,5 @@
+import {makeFrame} from "../world/frame";
+import type {Region} from "./region";
 import { describe, expect, it } from "vitest";
 import { BUILDINGS } from "./buildings";
 import { emptyGrowth } from "./growth";
@@ -102,6 +104,17 @@ const edgeBetween = (g: RoadGraph, x0: number, x1: number) =>
   Object.values(g.edges).find((e) => [g.nodes[e.a].x, g.nodes[e.b].x].sort((p, q) => p - q).join() === [x0, x1].join())!.id;
 
 describe("walkers", () => {
+  it("uses the actual inherited road between two built feeder branches, not an off-road teleport",()=>{
+    const f=makeFrame(56,37),a=f.toLngLat(200,-800),b=f.toLngLat(200,800);
+    const region:Region={origin:[37,56],neighbors:[{id:"a",name:["A","A"],lng:a[0],lat:a[1],population:24,form:"republic"},{id:"b",name:["B","B"],lng:b[0],lat:b[1],population:32,form:"republic"}],links:[{from:"a",to:"b",level:"stone",sections:[{bridge:false,points:[a,b]}]}]};
+    const g=lay(lay(emptyRoads(),[[0,0],[200,0]]),[[200,450],[0,450]]);
+    const s={...town([building(1,"izba",20),building(2,"smithy",20,450)],[{home:1,jobs:[2]}],g),region};
+    const trips=walks(computeLife(s).trips).filter(t=>t.purpose==="work"||t.purpose==="home");
+    expect(trips.length).toBeGreaterThan(0);
+    expect(trips.some(t=>t.pts.some(([x,y])=>Math.abs(x-200)<8&&y<10)&&t.pts.some(([x,y])=>Math.abs(x-200)<8&&y>440))).toBe(true);
+    expect(walks(computeLife({...s,region:{...region,links:[]}}).trips).some(t=>t.pts.some(([x,y])=>Math.abs(x-200)<8&&y>440))).toBe(false);
+  });
+
   it("arrive by 07:00 and leave from 19:00", () => {
     const bs = [...Array.from({ length: 30 }, (_, i) => building(i + 1, "izba", 100 + i * 100)), building(100, "smithy", 3000), building(101, "shop", 2000)];
     const s = town(bs, Array.from({ length: 30 }, (_, i) => ({ home: i + 1, jobs: [i % 2 ? 100 : 101] })));

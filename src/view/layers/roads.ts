@@ -1,8 +1,9 @@
+import {navigationRoads} from "../../sim/navigationRoads";
 import { computed, type ReadonlySignal } from "@preact/signals";
 import type { Feature, FeatureCollection } from "geojson";
 import { cutOffEdges, ROAD_KINDS, stoneOwed, workableEdges } from "../../sim/roads";
 import type { RoadEdge, RoadGraph, Stock } from "../../sim/types";
-import { frame, roads, stock } from "../../simClient";
+import { frame, roads, stock, state as simState } from "../../simClient";
 import type { ModelItem } from "../../map/modelItems";
 import { connectedRoadNodes, roadChains, type RoadChain, type RoadState } from "../../map/roadChains";
 import { roadJunctions } from "../../map/roadJunctions";
@@ -17,8 +18,9 @@ import { approaches } from "./approaches";
 // A built edge being rebuilt is "built" (it serves as it is); its rebuilding shows as `active` or not.
 const stockOf = (g: RoadGraph) => (Object.values(g.edges).some((e) => stoneOwed(e) > 0) ? stock.value : null);
 const stateOf = (g: RoadGraph, st: Stock | null): { of: (e: RoadEdge) => RoadState; active: Set<number> } => {
-  const active = new Set(workableEdges(g, st ?? undefined));
-  const cut = cutOffEdges(g);
+  const travel=navigationRoads({roads:g,region:simState.value?.region});
+  const active = new Set(workableEdges(travel, st ?? undefined));
+  const cut = cutOffEdges(travel);
   return { of: (e) => (e.done >= e.labor ? "built" : active.has(e.id) ? "active" : cut.has(e.id) ? "cut" : "waiting"), active };
 };
 

@@ -1,3 +1,4 @@
+import {navigationRoads} from "./navigationRoads";
 import { BUILDINGS, JOB_GROUPS } from "./buildings";
 import { residentJobCounts } from "./residentJobs";
 import { jobsOf, assignFields } from "./fields";
@@ -32,7 +33,7 @@ export function jobReport(s: SimState): JobReport {
       if (r && r.job === null && !r.inClass && isAdultAge(ageOf(r.born, s.gameMinutes))) tentAdults++;
     }
   }
-  const construction = constructionWork(s.buildings, s.roads, s.clearings, s.stock);
+  const construction = constructionWork(s.buildings, navigationRoads(s), s.clearings, s.stock);
   return {
     groups: JOB_GROUPS.map((k) => rows.get(k)!),
     adults: c.adults,

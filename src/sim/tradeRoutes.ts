@@ -51,9 +51,9 @@ const noLocalRoads = {dist:new Map<number,number>(),prev:new Map<number,number>(
 const zeroReach = {metres:0, haulMetres:0};
 
 // Seed only the surveyed origin terminal. The shared router validates geometry, bridge seams and road grade.
-export function neighborReach(region:Region): (from:string) => ReadonlyMap<string,Reach> {
+export function neighborReach(region:Region,roads?:SimState["roads"]): (from:string) => ReadonlyMap<string,Reach> {
   const frame = region.origin && makeFrame(region.origin[1],region.origin[0]);
-  const plan = frame && haul(region,frame,emptyNet);
+  const plan = frame && haul(region,frame,roads?netOf(roads):emptyNet);
   return from => plan?.(noLocalRoads,0,new Map([[from,zeroReach]])) ?? new Map();
 }
 
@@ -138,7 +138,8 @@ export function shipmentPath(region:Region, from:string,to:string, home:Pick<Sim
   } else {
     const source=town(from);if(!source)return;
     const first=feeder(source,fromMarket);if(!first)return;
-    const route=haul(region,frame,emptyNet)?.(noLocalRoads,0,new Map([[from,zeroReach]]),{target:to,permit,prefix:()=>[]}).get(to)?.path;
+    const through=home?tracedNet(home.roads,p=>p):emptyNet;
+    const route=haul(region,frame,through)?.(noLocalRoads,0,new Map([[from,zeroReach]]),{target:to,permit,prefix:()=>[]}).get(to)?.path;
     if(route)points=[...first,...route];
   }
   if(!points)return;

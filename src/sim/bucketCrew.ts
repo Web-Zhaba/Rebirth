@@ -3,6 +3,7 @@ import { BUILDINGS } from "./buildings";
 import { residentMoveFactor } from "./needs";
 import { ageOf, isAdultAge, lotFront } from "./people";
 import { roadNet } from "./roadNetCache";
+import { navigationRoads } from "./navigationRoads";
 import type { Building, Resident, SimState } from "./types";
 import { snapToRoad, spotTree, walkMetres, walkTo, type Spot } from "./walkNet";
 
@@ -62,7 +63,7 @@ export function planBuckets(s: SimState): BucketTrip[] {
   }
   const trips: BucketTrip[] = planDepotTrips(s, points, stations, unsafe, BUCKETS.total, BUCKETS.perRoof);
   if (!roofs.length || !wells.length || trips.length >= BUCKETS.total) return trips;
-  const net = roadNet(s.roads);
+  const walkRoads=navigationRoads(s),net = roadNet(walkRoads);
   if (!net.edges.length) return [];
   const assigned = new Set(trips.map(t => t.residentId));
   for (const r of s.weather.depotReturns ?? []) if (r.until > s.gameMinutes) assigned.add(r.residentId);
@@ -128,7 +129,7 @@ export function planBuckets(s: SimState): BucketTrip[] {
       const walk = walkTo(tree, end, spot, w.reach);
       if (!walk) continue;
       const path: XY[] = [w.door, spot.at];
-      for (const n of walk.nodes.reverse()) path.push([s.roads.nodes[n].x, s.roads.nodes[n].y]);
+      for (const n of walk.nodes.reverse()) path.push([walkRoads.nodes[n].x, walkRoads.nodes[n].y]);
       path.push(end.at, door);
       const pts = path.filter(([x, y], i) => !i || x !== path[i - 1][0] || y !== path[i - 1][1]);
       for (const r of w.carriers ??= recruit(w, spot)) {

@@ -7,6 +7,7 @@ import { polyLength, walkTo, WALK_SPEED, MAX_COMMUTE, snapToRoad, spotTree, tree
 import { ageOf, buildingCentre, constructionWork, isAdultAge, isFinishedHouse, isWorkplace, lotFront } from "./people";
 import { footRoutes, OFFROAD_SPEED } from "./footRoutes";
 import { roadNet } from "./roadNetCache";
+import { navigationRoads } from "./navigationRoads";
 import { residentMoveFactor } from "./needs";
 import { SHELTER_DRAW_DISTANCE, shelterDoor, shelterPoint } from "./shelters";
 import { worksFromCamp } from "./jobs";
@@ -92,6 +93,7 @@ export function lifeLayoutChanged(before: SimState, after: SimState): boolean {
     for (const id in b) if (!(id in a) || (a[id] !== b[id] && changed(a[id], b[id]))) return true;
     return false;
   };
+  if (before.region?.links !== after.region?.links || before.region?.homeAccess !== after.region?.homeAccess) return true;
   if (before.roads.nodes !== after.roads.nodes || differs(before.roads.edges, after.roads.edges, (a, b) =>
     a.kind !== b.kind || a.a !== b.a || a.b !== b.b || (a.done >= a.labor) !== (b.done >= b.labor) ||
     a.upgrade?.kind !== b.upgrade?.kind || a.stone !== b.stone)) return true;
@@ -110,7 +112,7 @@ interface Commuter {
 }
 
 export function computeLife(s: SimState, day = 0): LifeData {
-  const net = roadNet(s.roads);
+  const walkRoads=navigationRoads(s),net = roadNet(walkRoads);
   const foot = footRoutes(s);
   const trips: Trip[] = [];
   const traffic: Record<number, number> = {};
@@ -261,21 +263,21 @@ export function computeLife(s: SimState, day = 0): LifeData {
     let l = spot.get(b.id);
     if (l === undefined) {
       const [x, y] = lotFront(b);
-      l = foot.roadAccess(s.roads, [x, y], snapToRoad(net, x, y));
+      l = foot.roadAccess(walkRoads, [x, y], snapToRoad(net, x, y));
       spot.set(b.id, l);
     }
     return l;
   };
   // a walk drawn as points: the first door, the road where the walk joins it, the nodes passed, the road where it leaves, the last door
   const trail = (nodes: number[], from: [number, number], to: [number, number], doors: [[number, number], [number, number]]): [number, number][] => {
-    const pts: [number, number][] = [doors[0], from, ...nodes.map((n): [number, number] => [s.roads.nodes[n].x, s.roads.nodes[n].y]), to, doors[1]];
+    const pts: [number, number][] = [doors[0], from, ...nodes.map((n): [number, number] => [walkRoads.nodes[n].x, walkRoads.nodes[n].y]), to, doors[1]];
     return pts.filter((p, i) => i === 0 || p[0] !== pts[i - 1][0] || p[1] !== pts[i - 1][1]);
   };
 
   // edge between two adjacent nodes (the shortest one if several run in parallel)
   const edgeOf = new Map<number, { id: number; len: number }>();
   const pair = (a: number, b: number) => (a < b ? a * 67108864 + b : b * 67108864 + a);
-  for (const e of Object.values(s.roads.edges)) {
+  for (const e of Object.values(walkRoads.edges)) {
     if (e.done < e.labor) continue;
     const k = pair(e.a, e.b);
     const old = edgeOf.get(k);
@@ -283,9 +285,9 @@ export function computeLife(s: SimState, day = 0): LifeData {
   }
 
   const footTrail = (nodes: number[], from: Spot, to: Spot, doors: [[number, number], [number, number]], who: number) => {
-    const pts: [number, number][] = [doors[0], from.at, ...nodes.map((n): [number, number] => [s.roads.nodes[n].x, s.roads.nodes[n].y]), to.at, doors[1]];
+    const pts: [number, number][] = [doors[0], from.at, ...nodes.map((n): [number, number] => [walkRoads.nodes[n].x, walkRoads.nodes[n].y]), to.at, doors[1]];
     const widths = [0];
-    const width = (edge: number | undefined) => edge === undefined ? 0 : ROAD_KINDS[s.roads.edges[edge].kind].width;
+    const width = (edge: number | undefined) => edge === undefined ? 0 : ROAD_KINDS[walkRoads.edges[edge].kind].width;
     if (!nodes.length) widths.push(width(from.edge.id));
     else {
       widths.push(width(from.edge.id));
@@ -311,7 +313,7 @@ export function computeLife(s: SimState, day = 0): LifeData {
         if (e) used.add(e.id);
       }
     }
-    for (const id of used) traffic[id] = (traffic[id] ?? 0) + 1;
+    for (const id of used) if(s.roads.edges[id]) traffic[id] = (traffic[id] ?? 0) + 1;
   };
 
   const trees = new Map<Spot, Map<number, ReturnType<typeof spotTree>>>();
@@ -332,14 +334,14 @@ export function computeLife(s: SimState, day = 0): LifeData {
   };
 
   const limit = MAX_COMMUTE * WALK_SPEED;
-  const camp = foot.roadAccess(s.roads, [0, 0], snapToRoad(net, 0, 0));
+  const camp = foot.roadAccess(walkRoads, [0, 0], snapToRoad(net, 0, 0));
   const restByResident = new Map(rests.map((r) => [r.who, r]));
   const temporarySpots = new Map<string, Spot | null>();
   const temporarySpot = (at: Pt): Spot | null => {
     const key = at.join(":");
     let spot = temporarySpots.get(key);
     if (spot === undefined) {
-      spot = foot.roadAccess(s.roads, at, snapToRoad(net, ...at));
+      spot = foot.roadAccess(walkRoads, at, snapToRoad(net, ...at));
       temporarySpots.set(key, spot);
     }
     return spot;
@@ -654,14 +656,14 @@ export function computeLife(s: SimState, day = 0): LifeData {
     // families on their way: a cart from the built node farthest from the camp to the promised house,
     // timed to arrive when they do (the trip repeats daily, but the family is gone by then)
     let far: number | null = null;
-    for (const [node, d] of tree.dist) if (far === null || d > tree.dist.get(far)! || (d === tree.dist.get(far) && node < far)) far = node;
+    for (const [node, d] of tree.dist) if (s.roads.nodes[node] && (far === null || d > tree.dist.get(far)! || (d === tree.dist.get(far) && node < far))) far = node;
     const fromFar = far === null || s.incoming.length === 0 ? null : treeFrom(net, [[far, 0]], CART_RANGE);
     for (const f of s.incoming) {
       const house = s.buildings[f.house];
       const l = fromFar && isFinishedHouse(house) ? locate(house) : null;
       const walk = l && fromFar && walkTo(fromFar, null, l, CART_RANGE);
       if (!l || !walk || far === null) continue;
-      const farAt: [number, number] = [s.roads.nodes[far].x, s.roads.nodes[far].y];
+      const farAt: [number, number] = [walkRoads.nodes[far].x, walkRoads.nodes[far].y];
       const pts = round2(trail(walk.nodes, farAt, l.at, [farAt, lotFront(house)]));
       const depart = f.arrive - polyLength(pts) / CART_SPEED;
       trips.push({ id: CART_ID0 + n++, kind: "cart", pts, depart: (((depart + START_MINUTE_OF_DAY) % 1440) + 1440) % 1440, speed: CART_SPEED, cargo: "settlers" });
@@ -781,12 +783,12 @@ interface CrewSite {
   spot: (who: number) => [number, number];
 }
 function constructionSites(s: SimState, toloka: boolean): CrewSite[] {
-  if (!constructionWork(s.buildings, s.roads, s.clearings, s.stock)) return [];
+  if (!constructionWork(s.buildings, navigationRoads(s), s.clearings, s.stock)) return [];
   const roads: CrewSite[] = [];
   if (!toloka) {
-    const net = roadNet(s.roads);
+    const net = roadNet(navigationRoads(s));
     const radius = (node: { x: number; y: number }) => Math.hypot(node.x, node.y);
-    for (const id of workableEdges(s.roads, s.stock)) {
+    for (const id of workableEdges(navigationRoads(s), s.stock)) {
       const e = s.roads.edges[id];
       const [p, q] = [s.roads.nodes[e.a], s.roads.nodes[e.b]];
       const a = net.adj.has(e.a) || radius(p) <= ORIGIN_RADIUS;

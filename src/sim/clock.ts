@@ -1,3 +1,4 @@
+import {navigationRoads} from "./navigationRoads";
 import {advanceCaravans} from "./caravans";
 import { neighborTick } from "./neighborEconomy";
 import type { ResourceTown } from "./resourceTown";
@@ -150,7 +151,7 @@ export function step(s: SimState, sleeping = false, resource?: ResourceTown, cul
     const hand = (BASE_TICK * bf * crewEfficiency(s)) / 60; // person-hours of one builder in a tick
     const hours = builderCount(s) * hand;
     const physical=resource?townPhysicalPorts(resource,s):undefined;
-    const r = toloka ? { roads: s.roads, left: hours, stock: s.stock } : spendOnRoads(s.roads, hours, resource?undefined:s.stock, hand,physical?.chargeStone);
+    const r = toloka ? { roads: s.roads, left: hours, stock: s.stock } : spendOnRoads(s.roads, hours, resource?undefined:s.stock, hand,physical?.chargeStone,navigationRoads(s));
     const roadStock = resource?displayStock(resource,s):r.stock ?? s.stock; // stone the roads took when work on them started
     roads = r.roads;
     buildings = releaseSites(buildings, roads); // a site whose road got built is worked on from now

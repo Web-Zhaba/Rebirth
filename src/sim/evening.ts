@@ -1,3 +1,4 @@
+import {navigationRoads} from "./navigationRoads";
 import { ADULT_MAX, ADULT_MIN, ageOf, isFinishedHouse, lotFront } from "./people";
 import { buildNet, snapToRoad, spotTree, walkMetres, type Spot } from "./walkNet";
 import { BUILDINGS } from "./buildings";
@@ -47,7 +48,7 @@ export function eveningStep(s: SimState, dt: number,resourceWork?:(progressPiece
 
 // Dwellings whose households gather in the evening: covered by a chapel, or within reach of a staffed tavern. A
 // dwelling is a finished house's id, or CAMP for the tent families.
-export function gatherHouses(s: Pick<SimState, "buildings" | "roads" | "residents" | "coverage">): Set<number> {
+export function gatherHouses(s: Pick<SimState, "buildings" | "roads" | "residents" | "coverage" | "region">): Set<number> {
   const out = new Set<number>();
   for (const b of Object.values(s.buildings)) if (isFinishedHouse(b) && covers(s.coverage[b.id], "chapel")) out.add(b.id);
   if (covers(s.coverage[CAMP], "chapel")) out.add(CAMP);
@@ -55,7 +56,7 @@ export function gatherHouses(s: Pick<SimState, "buildings" | "roads" | "resident
   for (const r of Object.values(s.residents)) if (r.job !== null) workers.add(r.job);
   const taverns = Object.values(s.buildings).filter((b) => BUILDINGS[b.template]?.evenings && b.state === "active" && workers.has(b.id));
   if (taverns.length === 0) return out;
-  const net = buildNet(s.roads);
+  const net = buildNet(navigationRoads(s));
   if (net.edges.length === 0) return out;
   const spots: { id: number; spot: Spot }[] = [];
   const camp = snapToRoad(net, 0, 0);

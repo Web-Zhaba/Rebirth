@@ -1,10 +1,12 @@
 import type { Region } from "../sim/region";
 import type { Frame } from "../world/frame";
+import {projectRegionalLinks,regionalVertexKey} from "../sim/regionalGeometry";
+import type {RegionalLink} from "../sim/region";
 
 type Pt = [number, number];
-type Piece = { a: Pt; b: Pt; ids: readonly string[] };
+type Piece = { a: Pt; b: Pt; ids: readonly string[]; level:RegionalLink["level"] };
 type Box = { minX: number; minY: number; maxX: number; maxY: number; parts?: Piece[]; kids?: Box[] };
-export type Junction = { x: number; y: number; ids: readonly string[] };
+export type Junction = { x: number; y: number; ids: readonly string[]; level:RegionalLink["level"] };
 const distance = (a: Pt,b: Pt) => Math.hypot(a[0]-b[0],a[1]-b[1]);
 function index(parts: Piece[]): Box {
   const b: Box = {minX:Infinity,minY:Infinity,maxX:-Infinity,maxY:-Infinity};
@@ -23,41 +25,33 @@ function index(parts: Piece[]): Box {
 // Same endpoint and section continuity requirements as regionalHaul. The
 // preview estimates partners on this regional component, not player connectivity.
 export function makeRegionalJunctions(region: Region, frame: Frame){
-  const pos=new Map(region.neighbors.map(n=>[n.id,frame.toLocal(n.lng,n.lat)]));
-  const adjacency=new Map<string,Set<string>>();
-  const valid: {from:string; pieces: {a:Pt;b:Pt}[]}[]=[];
-  for(const link of region.links??[]){
-    const from=pos.get(link.from),to=pos.get(link.to);
-    if(!from||!to||!link.sections.length)continue;
-    const pieces:{a:Pt;b:Pt}[]=[];let first:Pt|undefined,last:Pt|undefined,ok=true,len=0;
-    for(const section of link.sections){
-      const pts=section.points.map(p=>frame.toLocal(...p));
-      if(pts.length<2||(last&&distance(last,pts[0])>.1)){ok=false;break;}
-      first??=pts[0];last=pts.at(-1);
-      for(let i=1;i<pts.length;i++){
-        const a=pts[i-1],b=pts[i],d=distance(a,b);len+=d;
-        if(!section.bridge&&d>1e-6)pieces.push({a,b});
+  const runs=projectRegionalLinks(region,frame),parent=new Map<string,string>(),vertices=new Map<string,string>();
+  const rootOf=(id:string):string=>{const p=parent.get(id);if(!p||p===id)return id;const root=rootOf(p);parent.set(id,root);return root;};
+  const join=(a:string,b:string)=>parent.set(rootOf(a),rootOf(b));
+  const pending:{a:Pt;b:Pt;from:string;level:RegionalLink["level"]}[]=[];
+  for(const r of runs){
+    join(r.from,r.to);
+    for(let i=0;i<r.sections.length;i++){
+      const section=r.sections[i],ps=section.points;
+      const exposed=(j:number)=>!section.bridge||j===0&&!r.sections[i-1]?.bridge||j===ps.length-1&&!r.sections[i+1]?.bridge;
+      for(let j=0;j<ps.length;j++)if(exposed(j)){
+        const key=regionalVertexKey(ps[j]),old=vertices.get(key);if(old)join(r.from,old);else vertices.set(key,r.from);
       }
+      if(!section.bridge)for(let j=1;j<ps.length;j++)if(distance(ps[j-1],ps[j])>1e-6)pending.push({a:ps[j-1],b:ps[j],from:r.from,level:r.link.level});
     }
-    if(!ok||!first||!last||!(len>0)||!((distance(first,from)<=4&&distance(last,to)<=4)||(distance(first,to)<=4&&distance(last,from)<=4)))continue;
-    for(const [a,b] of [[link.from,link.to],[link.to,link.from]]){let set=adjacency.get(a);if(!set)adjacency.set(a,set=new Set());set.add(b);}
-    valid.push({from:link.from,pieces});
   }
-  const components=new Map<string,string[]>(),parts:Piece[]=[];
-  for(const v of valid){
-    let ids=components.get(v.from);
-    if(!ids){const seen=new Set<string>(),q=[v.from];while(q.length){const a=q.pop()!;if(seen.has(a))continue;seen.add(a);q.push(...(adjacency.get(a)??[]));}ids=[...seen];for(const id of ids)components.set(id,ids);}
-    for(const p of v.pieces)parts.push({...p,ids});
-  }
+  const components=new Map<string,string[]>();
+  for(const id of new Set(runs.flatMap(r=>[r.from,r.to]))){const key=rootOf(id),ids=components.get(key)??[];ids.push(id);components.set(key,ids);}
+  const parts:Piece[]=pending.map(({a,b,from,level})=>({a,b,ids:components.get(rootOf(from))!,level}));
   const root=index(parts);
   return (x:number,y:number,tol:number):Junction|null=>{
     let best=tol*tol, hit:Junction|null=null;
     const visit=(box:Box)=>{
       if(x+tol<box.minX||x-tol>box.maxX||y+tol<box.minY||y-tol>box.maxY)return;
-      for(const {a,b,ids} of box.parts??[]){
+      for(const {a,b,ids,level} of box.parts??[]){
         const dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy)));
         const px=a[0]+t*dx,py=a[1]+t*dy,ds=(x-px)**2+(y-py)**2;
-        if(ds<=best){best=ds;hit={x:px,y:py,ids};}
+        if(ds<=best){best=ds;hit={x:px,y:py,ids,level};}
       }
       for(const k of box.kids??[])visit(k);
     };

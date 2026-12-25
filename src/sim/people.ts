@@ -21,6 +21,7 @@ import { CELL_SIZE } from "./zones";
 import { isEn, L } from "../i18n";
 import { MAX_COMMUTE, snapToRoad, spotTree, walkMetres, WALK_SPEED, type Spot } from "./walkNet";
 import { roadNet } from "./roadNetCache";
+import { navigationRoads } from "./navigationRoads";
 import { footRoutes, OFFROAD_SPEED } from "./footRoutes";
 
 export const FOUNDERS = 14;
@@ -289,7 +290,7 @@ export const FORAGE = { day: 1.2, winter: 0.4 };
 export const forageRate = (gameMinutes: number): number => (calendar(gameMinutes).season === 3 ? FORAGE.winter : FORAGE.day);
 
 function forEachIdle(s: ArtelState, visit: (r: Resident) => void): void {
-  if (constructionWork(s.buildings, s.roads, s.clearings, s.stock)) return;
+  if (constructionWork(s.buildings, navigationRoads(s), s.clearings, s.stock)) return;
   const farmless = idleGumnos(s);
   const orchards = idleOrchards(s);
   for (const r of Object.values(s.residents)) {
@@ -320,7 +321,7 @@ export function artel(s: ArtelState): { hands: number; drafted: number; employed
   const idle = idleWorkers(s);
   const hands = c.jobless + idle;
   let drafted = 0;
-  if (constructionWork(s.buildings, s.roads, s.clearings, s.stock)) {
+  if (constructionWork(s.buildings, navigationRoads(s), s.clearings, s.stock)) {
     const min = buildFloor(c.adults, s.levers);
     drafted = Math.max(0, Math.min(min - hands, c.employed - idle));
   }
@@ -399,7 +400,7 @@ export function foodPerDay(residents: Record<number, Resident>, now: number, lev
 
 export function peopleStats(s: ArtelState & Pick<SimState, "households">): PeopleStats {
   const c = countResidents(s.residents, s.gameMinutes);
-  const work = constructionWork(s.buildings, s.roads, s.clearings, s.stock);
+  const work = constructionWork(s.buildings, navigationRoads(s), s.clearings, s.stock);
   const farmers = idleFarmers(s);
   const blocked = idleWorkers(s) - farmers;
   let tents = 0;
@@ -543,7 +544,7 @@ function jobsStep(w: Pick<W, "residents" | "households" | "now">, s: SimState, w
   if (wps.length === 0) {
     for (const r of Object.values(w.residents)) lose(r);
   } else {
-    const net = roadNet(s.roads);
+    const walkRoads=navigationRoads(s),net = roadNet(walkRoads);
     const foot = footRoutes({ ...s, households: w.households });
     type Place = { door: [number, number]; spot: Spot | null };
     const spots = new Map<string, Spot | null>();
@@ -551,7 +552,7 @@ function jobsStep(w: Pick<W, "residents" | "households" | "now">, s: SimState, w
       const key = door.join(":");
       let spot = spots.get(key);
       if (spot === undefined) {
-        spot = foot.roadAccess(s.roads, door, snapToRoad(net, ...door));
+        spot = foot.roadAccess(walkRoads, door, snapToRoad(net, ...door));
         spots.set(key, spot);
       }
       return { door, spot };
@@ -691,7 +692,7 @@ export function dailyStep(s: SimState, opts: RuleOpts = {}, provisions?:(kind:"l
     });
   const on = (r: Rule) => !opts.only || opts.only.includes(r);
   const now = w.now;
-  const work = constructionWork(buildings, s.roads, s.clearings, s.stock);
+  const work = constructionWork(buildings, navigationRoads(s), s.clearings, s.stock);
   const ids = () => Object.keys(w.residents).map(Number);
 
   if (on("death")) {
@@ -939,7 +940,7 @@ export function queryBuilding(s: SimState, id: number): BuildingQuery | null {
   if (!b || !t) return null;
   const now = s.gameMinutes;
   if (b.zone === "res") {
-    const work = constructionWork(s.buildings, s.roads, s.clearings, s.stock);
+    const work = constructionWork(s.buildings, navigationRoads(s), s.clearings, s.stock);
     const idle = idleWorkplaces(s);
     const households = Object.values(s.households)
       .filter((h) => h.home === id)
@@ -989,7 +990,7 @@ export function queryResident(s: SimState, id: number): ResidentQuery | null {
   const r = s.residents[id];
   if (!r) return null;
   const age = ageOf(r.born, s.gameMinutes);
-  const work = constructionWork(s.buildings, s.roads, s.clearings, s.stock);
+  const work = constructionWork(s.buildings, navigationRoads(s), s.clearings, s.stock);
   const idle = idleWorkplaces(s);
   const mood = s.households[r.household]?.mood ?? MOOD_NEUTRAL;
   return {

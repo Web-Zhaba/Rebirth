@@ -1,3 +1,4 @@
+import {navigationRoads} from "./navigationRoads";
 import { L } from "../i18n";
 import { aimAtEntrance, canStandInRoom, fixtureFor, fixtureInReach, interiorLayout } from "../buildings/interior";
 import { BUILDINGS, isFarm, levelHeight, materialsOf, recipeOf, upgradeMaterials } from "./buildings";
@@ -1294,7 +1295,7 @@ export function fpViewOf(sim: SimState): FirstPersonView | null {
   const hh = sim.households[r.household];
   const mood = Math.round(hh?.mood ?? MOOD_NEUTRAL);
   const age = ageOf(r.born, sim.gameMinutes);
-  const work = constructionWork(sim.buildings, sim.roads, sim.clearings, sim.stock);
+  const work = constructionWork(sim.buildings, navigationRoads(sim), sim.clearings, sim.stock);
   const idle = idleWorkplaces(sim);
   const needs = needsOf(r);
   const favors: FirstPersonFavorView[] = (fp.favors ?? []).map((f) => {

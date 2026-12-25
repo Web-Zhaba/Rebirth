@@ -1,3 +1,4 @@
+import {navigationRoads} from "../sim/navigationRoads";
 import { play } from "../ui/sound";
 import type { View, ViewPointer } from "../view/view";
 import { effect, signal } from "@preact/signals";
@@ -246,12 +247,12 @@ export function attachRoadTool(view: View): void {
   const regional = (p: { x:number; y:number },tol:number) => {
     const r=state.peek()?.region, f=frame.peek();
     if(!r?.links?.length || !f)return null;
-    const sites=r.neighbors.map(n=>`${n.id}:${n.lng}:${n.lat}`).join(";");
+    const sites=[r.homeTerminal,r.homeAccess,r.origin,r.neighbors.map(n=>[n.id,n.lng,n.lat].join(":")).join(";")].join("|");
     if(regionCache?.links!==r.links || regionCache.frame!==f || regionCache.sites!==sites)regionCache={links:r.links,frame:f,sites,find:makeRegionalJunctions(r,f)};
     const hit=regionCache.find(p.x,p.y,Math.min(tol,24));
     if(!hit)return null;
-    const count=r.neighbors.filter(n=>hit.ids.includes(n.id)&&n.economy).length;
-    return {snap:{x:hit.x,y:hit.y,kind:"free" as const},guide:true,old:null,regional:L(` · Подъезд к региону: ${count} торговых партнёров в сети`, ` · Regional feeder: ${count} partners on network`)};
+    const count=r.neighbors.filter(n=>hit.ids.includes(n.id)).length;
+    return {snap:{x:hit.x,y:hit.y,kind:"free" as const},guide:true,old:null,regional:L(" · Стык с дорогой: "+count+" поселений в сети", " · Road junction: "+count+" settlements on network")};
   };
   const resolve = (g: NonNullable<typeof roads.value>, p: { x: number; y: number }, tol: number): { snap: Snap; guide: boolean; name?: string; regional?: string; old: OldRef | null } => {
     const k = drawT();
@@ -458,7 +459,7 @@ export function attachRoadTool(view: View): void {
           houses: roadHousesCmd(tool.peek()),
         }).then((res) => {
           if (!res.ok) flash(res.reason ?? L("Не удалось проложить", "Could not lay the road"));
-          else if (cutOffEdges(local.graph).size > cutOffEdges(g).size) {
+          else if (cutOffEdges(navigationRoads({roads:local.graph,region:state.peek()?.region})).size > cutOffEdges(navigationRoads({roads:g,region:state.peek()?.region})).size) {
             flash(L("Дорога не связана с лагерем — её не построят. Ведите её от лагеря или от готовой дороги", "The road is not connected to the camp and won’t be built. Lead it from the camp or from a finished road"));
           } else play("place");
           return res.ok;
@@ -741,7 +742,7 @@ export function attachRoadTool(view: View): void {
     if (restore === r) clearOverlay();
     if (built > 0) play("place");
     if (reason) flash(built > 0 ? L(`Восстановлено участков: ${built} из ${todo.length}. ${reason}`, `Sections restored: ${built} of ${todo.length}. ${reason}`) : reason);
-    else if (before && after && cutOffEdges(after).size > cutOffEdges(before).size) {
+    else if (before && after && cutOffEdges(navigationRoads({roads:after,region:state.peek()?.region})).size > cutOffEdges(navigationRoads({roads:before,region:state.peek()?.region})).size) {
       flash(L("Улица не связана с лагерем — её не построят. Восстановите сначала улицу, что ведёт к лагерю или к готовой дороге", "The street is not connected to the camp and won’t be built. First restore a street leading to the camp or to a finished road"));
     }
     if (lastEvent) onMove(lastEvent);

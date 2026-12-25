@@ -1,3 +1,4 @@
+import {navigationRoads} from "./navigationRoads";
 import { L, plural } from "../i18n";
 import { BUILDINGS, isFarm, recipeOf } from "./buildings";
 import { isCleared } from "./clearing";
@@ -293,7 +294,7 @@ function workResponse(sim: SimState, r: Resident, role: string, idle: ReadonlySe
       return L(`Моё дело: ${role}.${madeStr}${comStr}${missing}${fieldNote}`, `My job: ${role}.${madeStr}${comStr}${missing}${fieldNote}`);
     }
   }
-  const hasBuild = constructionWork(sim.buildings, sim.roads, sim.clearings, sim.stock);
+  const hasBuild = constructionWork(sim.buildings, navigationRoads(sim), sim.clearings, sim.stock);
   if (hasBuild) {
     const activeClear = sim.clearings.some((c) => !isCleared(c));
     return activeClear
@@ -339,7 +340,7 @@ export function buildDialogue(sim: SimState, targetId: number): DialogueQuery | 
   if (!target) return null;
   const hh = sim.households[target.household];
   const age = ageOf(target.born, sim.gameMinutes);
-  const work = constructionWork(sim.buildings, sim.roads, sim.clearings, sim.stock);
+  const work = constructionWork(sim.buildings, navigationRoads(sim), sim.clearings, sim.stock);
   const idle = idleWorkplaces(sim);
   const role = roleOf(sim, target, age, work, idle);
   const needs = needsOf(target);

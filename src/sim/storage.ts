@@ -1,3 +1,4 @@
+import {navigationRoads} from "./navigationRoads";
 import { BUILDINGS, CAMP_STORE, STORE_GROUPS, groupOf, storeRoom, type StoreGroup, type StoreRoom } from "./buildings";
 import { byGood, zeroStock } from "./goods";
 import { makeIdentityCache } from "./memo";
@@ -107,13 +108,13 @@ export class Ledger {
   private readonly roads: RoadGraph;
   private readonly set: StoreSet;
 
-  constructor(s: Pick<SimState, "stock" | "stores" | "buildings" | "roads">) {
+  constructor(s: Pick<SimState, "stock" | "stores" | "buildings" | "roads" | "region">) {
     this.stock = { ...s.stock };
     this.stores = {};
     for (const [id, h] of Object.entries(s.stores ?? {})) this.stores[Number(id)] = { ...h };
     this.set = storeSet(s.buildings);
     this.points = this.set.points;
-    this.roads = s.roads;
+    this.roads = navigationRoads(s);
     this.sync(s.stores === undefined); // a state from before the stores keeps all its stock
   }
 
@@ -259,7 +260,7 @@ export class Ledger {
 }
 
 // The stores brought in line with the stock (see Ledger.sync); the state itself when nothing moved.
-export function settleStores<S extends Pick<SimState, "stock" | "stores" | "buildings" | "roads">>(s: S): S {
+export function settleStores<S extends Pick<SimState, "stock" | "stores" | "buildings" | "roads" | "region">>(s: S): S {
   if (settled(s)) return s; // most ticks: nothing for a ledger to move
   const l = new Ledger(s);
   if (sameStores(l.stores, s.stores) && KINDS.every((g) => l.stock[g] === s.stock[g])) return s;
@@ -301,7 +302,7 @@ export function spreadStores(s: Pick<SimState, "stock" | "buildings" | "roads">)
   return l.stores;
 }
 // The state with its stock replaced and the stores spread to match, nothing lost (a debug grant, a test fixture).
-export const withStock = <S extends Pick<SimState, "stock" | "stores" | "buildings" | "roads">>(s: S, stock: Stock): S => ({ ...s, stock, stores: spreadStores({ ...s, stock }) });
+export const withStock = <S extends Pick<SimState, "stock" | "stores" | "buildings" | "roads" | "region">>(s: S, stock: Stock): S => ({ ...s, stock, stores: spreadStores({ ...s, stock }) });
 
 const zero = zeroStock;
 

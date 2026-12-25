@@ -1,17 +1,21 @@
 import type { Frame } from "../world/frame";
 import type { Neighbor, RegionalLink } from "./region";
 import { MinHeap, type Net, type Tree } from "./walkNet";
+import {mappedRegionalBridgeKind,regionalBridgeKind} from "../roadStandards";
+import type {RoadKind,RoadNode} from "./types";
+import {projectRegionalLinks,regionalTerminals,regionalVertexKey,REGIONAL_JOIN_M} from "./regionalGeometry";
 
 type XY = [number, number];
-type Line = { a: XY; b: XY; u: number; v: number; len: number; factor: number };
+type Line = { a: XY; b: XY; u: number; v: number; len: number; factor: number; level:RegionalLink["level"] };
 type Box = { x: number; y: number; X: number; Y: number; lines?: Line[]; children?: Box[] };
 export type Reach = { metres: number; haulMetres: number; path?: XY[] };
 type Trace = { target:string; prefix:(node:number)=>XY[]; permit?:(a:XY,b:XY,full?:boolean)=>boolean };
 type Access = { node: number; off: number; at: number; line: Line };
-type Edge = { to: number; len: number; work: number };
+type Edge = { to: number; len: number; work: number; terminal?:true };
+export type PhysicalEdge={u:number;v:number;len:number;kind?:RoadKind;localId?:number;terminal?:true};
 const d = (a: XY,b: XY) => Math.hypot(a[0]-b[0],a[1]-b[1]);
 const effort = { path: 1.6, dirt: 1, stone: 0.72 };
-const join = 4;
+const join=REGIONAL_JOIN_M;
 const box = (lines: Line[]): Box => {
   let x=Infinity, y=Infinity, X=-Infinity, Y=-Infinity;
   for (const {a,b} of lines) { x=Math.min(x,a[0],b[0]); y=Math.min(y,a[1],b[1]); X=Math.max(X,a[0],b[0]); Y=Math.max(Y,a[1],b[1]); }
@@ -22,90 +26,95 @@ const box = (lines: Line[]): Box => {
   return {x,y,X,Y,children:[box(lines.slice(0,m)),box(lines.slice(m))]};
 };
 
-// Only explicit shared vertices connect different surveyed paths. Their
-// geometric crossings don't. Bridge interiors are private to the surveyed run.
-export function regionalHaul(links: RegionalLink[], neighbors: Neighbor[], frame: Frame, net: Net, homeTerminal?:string,homeAccess?:XY) {
-  const pos=new Map(neighbors.map(n=>[n.id,frame.toLocal(n.lng,n.lat)]));
-  if(homeTerminal&&!pos.has(homeTerminal))pos.set(homeTerminal,homeAccess?frame.toLocal(...homeAccess):[0,0]);
-  const adjacency:Edge[][]=[], lines:Line[]=[];
-  const coordinates=new Map<string,number>(), terminals=new Map<string,number>();
+// A single read-only physical network. Owned edges remain in the player's save;
+// only their completed endpoints may split a positively surveyed ground run.
+export function regionalNetwork(links:RegionalLink[],neighbors:Neighbor[],frame:Frame,net:Net,homeTerminal?:string,homeAccess?:XY,planned:readonly RoadNode[]=[]){
+  const origin=frame.toLngLat(0,0),region={links,neighbors,homeTerminal,homeAccess,origin};
+  const pos=new Map(regionalTerminals(region).map(n=>[n.id,frame.toLocal(n.lng,n.lat)]));
+  const adjacency:Edge[][]=[], lines:Line[]=[],physicalEdges:PhysicalEdge[]=[];
+  const coordinates=new Map<string,number>(),terminals=new Map<string,number>(),localNodes=new Map<number,number>();
   const positions:XY[]=[];
   const append=(p:XY)=>{adjacency.push([]);positions.push(p);return adjacency.length-1;};
   const node=(p:XY)=>{
-    // Coordinates of a surveyed node are serialized from the same point.
-    // Millimetre quantization removes projection noise, not nearby roads.
-    const key=p.map(v=>Math.round(v*1000)).join(",");
-    let id=coordinates.get(key);
-    if(id===undefined){id=append(p);coordinates.set(key,id);}
-    return id;
+    const key=regionalVertexKey(p);let id=coordinates.get(key);
+    if(id===undefined){id=append(p);coordinates.set(key,id);}return id;
   };
-  const connect=(u:number,v:number,len:number,factor:number)=>{
+  const connect=(u:number,v:number,len:number,factor:number,info:Pick<PhysicalEdge,"kind"|"localId"|"terminal">={})=>{
     if(u===v)return;
-    const work=len*factor;
-    adjacency[u].push({to:v,len,work});adjacency[v].push({to:u,len,work});
+    const work=len*factor,terminal=info.terminal;
+    adjacency[u].push({to:v,len,work,...(terminal&&{terminal})});adjacency[v].push({to:u,len,work,...(terminal&&{terminal})});
+    physicalEdges.push({u,v,len,...info});
   };
   for(const id of pos.keys())terminals.set(id,append(pos.get(id)!));
-  for(const link of links){
-    const from=pos.get(link.from),to=pos.get(link.to);
-    if(!from||!to||!link.sections.length)continue;
-    let first:XY|undefined,last:XY|undefined, valid=true,length=0;
-    const sections:{bridge:boolean;points:XY[]}[]=[];
-    for(const section of link.sections){
-      if(section.points.length<2){valid=false;break;}
-      const points=section.points.map(p=>frame.toLocal(...p));
-      if(last && d(last,points[0])>0.1){valid=false;break;}
-      first??=points[0];last=points[points.length-1];
-      for(let i=1;i<points.length;i++)length+=d(points[i-1],points[i]);
-      sections.push({bridge:section.bridge,points});
-    }
-    if(!valid||!first||!last||!(length>0))continue;
-    let start=link.from,end=link.to;
-    if(d(first,from)>join || d(last,to)>join){
-      if(d(first,to)>join||d(last,from)>join)continue;
-      [start,end]=[end,start];
-    }
-    const factor=effort[link.level];
+  for(const run of projectRegionalLinks(region,frame)){
+    const {link,sections,from:start,to:end}=run,factor=effort[link.level];
     let lastVertex:number|undefined;
     for(let s=0;s<sections.length;s++){
-      const section=sections[s],points=section.points;
-      const previousBridge=sections[s-1]?.bridge;
-      const nextBridge=sections[s+1]?.bridge;
+      const section=sections[s],points=section.points,previousBridge=sections[s-1]?.bridge,nextBridge=sections[s+1]?.bridge;
       const ids=points.map((p,i)=>{
         if(i===0&&lastVertex!==undefined)return lastVertex;
-        // Don't expose the seam when a long bridge was divided into sections.
+        // A bridge seam or interior can never be used as a junction with a ground road.
         if(section.bridge&&(i>0&&i<points.length-1||i===0&&previousBridge||i===points.length-1&&nextBridge))return append(p);
         return node(p);
       });
-      if(s===0)connect(terminals.get(start)!,ids[0],d(points[0],pos.get(start)!),1);
+      if(s===0)connect(terminals.get(start)!,ids[0],d(points[0],pos.get(start)!),1,{terminal:true});
+      const length=points.slice(1).reduce((sum,p,i)=>sum+d(points[i],p),0);
+      const kind=link.source==="generated"?regionalBridgeKind(link.level):mappedRegionalBridgeKind(link.level,length);
       for(let i=1;i<points.length;i++){
         const a=points[i-1],b=points[i],len=d(a,b),u=ids[i-1],v=ids[i];
         if(len<=1e-6)continue;
-        connect(u,v,len,factor);
-        if(!section.bridge)lines.push({a,b,u,v,len,factor});
+        if(section.bridge)connect(u,v,len,factor,{kind});
+        else lines.push({a,b,u,v,len,factor,level:link.level});
       }
       lastVertex=ids.at(-1)!;
     }
-    if(lastVertex!==undefined)connect(lastVertex,terminals.get(end)!,d(last,pos.get(end)!),1);
+    const last=sections.at(-1)!.points.at(-1)!;
+    if(lastVertex!==undefined)connect(lastVertex,terminals.get(end)!,d(last,pos.get(end)!),1,{terminal:true});
   }
-  const access:Access[]=[];
-  if(lines.length){
-    const index=box(lines), visited=new Set<number>();
-    const gather=(node:number,x:number,y:number)=>{
-      if(visited.has(node))return;visited.add(node);
+  const local=(id:number,p:XY)=>{
+    let n=localNodes.get(id);if(n===undefined){n=append(p);localNodes.set(id,n);}return n;
+  };
+  for(const e of net.edges)connect(local(e.a,[e.ax,e.ay]),local(e.b,[e.bx,e.by]),e.length,1,{localId:e.id});
+  const finishedLocal=new Set(localNodes.keys());
+  for(const n of planned)local(n.id,[n.x,n.y]);
+  const accesses=new Map<Line,Access[]>(),joinedLocal=new Set<number>();
+  if(lines.length&&localNodes.size){
+    const index=box(lines);
+    for(const [id,n] of localNodes){
+      const [x,y]=positions[n];
       const visit=(v:Box)=>{
         if(x+join<v.x||x-join>v.X||y+join<v.y||y-join>v.Y)return;
         for(const l of v.lines??[]){
           const dx=l.b[0]-l.a[0],dy=l.b[1]-l.a[1];
           const t=Math.max(0,Math.min(1,((x-l.a[0])*dx+(y-l.a[1])*dy)/(l.len*l.len)));
           const off=Math.hypot(x-l.a[0]-t*dx,y-l.a[1]-t*dy);
-          if(off<=join)access.push({node,off,at:t*l.len,line:l});
+          if(off<=(finishedLocal.has(id)?join:.05)){
+            const rows=accesses.get(l)??[];rows.push({node:id,off,at:t*l.len,line:l});accesses.set(l,rows);joinedLocal.add(id);
+          }
         }
         v.children?.forEach(visit);
       };
       visit(index);
-    };
-    for(const e of net.edges){gather(e.a,e.ax,e.ay);gather(e.b,e.bx,e.by);}
+    }
   }
+  for(const l of lines){
+    let u=l.u,at=0;
+    for(const a of (accesses.get(l)??[]).sort((a,b)=>a.at-b.at||a.node-b.node)){
+      // Mid-segment attachments split only this road, not other geometric crossings.
+      const v=a.at-at<1e-6?u:l.len-a.at<1e-6?l.v:append([l.a[0]+(l.b[0]-l.a[0])*a.at/l.len,l.a[1]+(l.b[1]-l.a[1])*a.at/l.len]);
+      connect(u,v,a.at-at,l.factor,{kind:l.level});
+      connect(localNodes.get(a.node)!,v,a.off,1,{kind:"path"});
+      u=v;at=a.at;
+    }
+    connect(u,l.v,l.len-at,l.factor,{kind:l.level});
+  }
+  return {adjacency,positions,physicalEdges,terminals,localNodes,joinedLocal,finishedLocal};
+}
+
+// Only explicit shared vertices and completed owned junctions join different
+// surveyed roads. No visual crossing or bridge interior is a connection.
+export function regionalHaul(links:RegionalLink[],neighbors:Neighbor[],frame:Frame,net:Net,homeTerminal?:string,homeAccess?:XY){
+  const {adjacency,positions,terminals,localNodes,joinedLocal}=regionalNetwork(links,neighbors,frame,net,homeTerminal,homeAccess);
   return (tree:Tree,startOff:number,direct:Map<string,Reach>,trace?:Trace)=>{
     const distance=new Float64Array(adjacency.length).fill(Infinity);
     const physical=new Float64Array(adjacency.length);
@@ -118,13 +127,9 @@ export function regionalHaul(links: RegionalLink[], neighbors: Neighbor[], frame
       if(prev){prev[id]=parent;if(prefix)seeds.set(id,prefix);}
     };
     for(const [id,r] of direct){const node=terminals.get(id);if(node!==undefined)relax(node,r.metres,r.haulMetres,-1,trace?()=>r.path??[positions[node]]:undefined);}
-    for(const a of access){
-      const road=tree.dist.get(a.node);if(road===undefined)continue;
-      const base=road+startOff+a.off,{u,v,len,factor}=a.line;
-      const foot=():XY=>[a.line.a[0]+(a.line.b[0]-a.line.a[0])*a.at/len,a.line.a[1]+(a.line.b[1]-a.line.a[1])*a.at/len];
-      const prefix=trace ? ()=>[...trace.prefix(a.node),foot()] : undefined;
-      if(!trace?.permit || trace.permit(foot(),positions[u],true))relax(u,base+a.at,base+a.at*factor,-1,prefix);
-      const rem=len-a.at;if(!trace?.permit || trace.permit(foot(),positions[v],true))relax(v,base+rem,base+rem*factor,-1,prefix);
+    for(const id of joinedLocal){
+      const road=tree.dist.get(id);if(road===undefined)continue;
+      relax(localNodes.get(id)!,road+startOff,road+startOff,-1,trace?()=>trace.prefix(id):undefined);
     }
     while(heap.size){
       const [work,id]=heap.pop();if(work>distance[id])continue;

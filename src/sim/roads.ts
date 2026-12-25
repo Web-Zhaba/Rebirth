@@ -692,7 +692,7 @@ export const roadCrew = (e: Pick<RoadEdge, "length">): number => Math.min(ROAD_C
 // work in this tick; no limit by default); the hands left go on to the next edge.
 // An edge takes the stone it owes from `stock` when work on it starts; edges short of stone wait and the hands go on to the next.
 // Returns the graph, the stock and the person-hours no edge could use.
-export function spendOnRoads(g: RoadGraph, personHours: number, stock?: Stock, handHours = Infinity, chargeStone?:(edge:RoadEdge,tonnes:number)=>boolean): { roads: RoadGraph; left: number; stock?: Stock } {
+export function spendOnRoads(g: RoadGraph, personHours: number, stock?: Stock, handHours = Infinity, chargeStone?:(edge:RoadEdge,tonnes:number)=>boolean,access?:RoadGraph): { roads: RoadGraph; left: number; stock?: Stock } {
   if (personHours <= EPS) return { roads: g, left: personHours, stock };
   let edges = g.edges;
   let copied = false;
@@ -700,7 +700,7 @@ export function spendOnRoads(g: RoadGraph, personHours: number, stock?: Stock, h
   let st = stock;
   const used = new Map<number, number>(); // edge id -> person-hours it took in this call
   const room = (e: RoadEdge) => handHours * roadCrew(e) - (used.get(e.id) ?? 0);
-  let waiting = waitingEdges(g);
+  let waiting = waitingEdges(access??g);
   let cursor = 0;
   while (left > EPS) {
     const id = waiting.ids[cursor++];
@@ -742,7 +742,7 @@ export function spendOnRoads(g: RoadGraph, personHours: number, stock?: Stock, h
     left -= take;
     if (!unfinished(edges[e.id]) && left > EPS && (!waiting.reached.has(e.a) || !waiting.reached.has(e.b))) {
       // A completed edge can open earlier work that was out of reach.
-      waiting = waitingEdges({ ...g, edges });
+      waiting = waitingEdges(access&&access!==g?{...access,edges:{...access.edges,...edges}}:{ ...g, edges });
       cursor = 0;
     }
   }

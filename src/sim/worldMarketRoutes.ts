@@ -14,7 +14,7 @@ export function localTradeRoute(region:Region,home:Pick<SimState,"roads"|"buildi
   const fm=previous?(reverse?previous.toMarket:previous.fromMarket):first.market,tm=previous?(reverse?previous.fromMarket:previous.toMarket):last.market;
   const source=region.neighbors.find(n=>n.id===first.regionId),target=region.neighbors.find(n=>n.id===last.regionId);
   const locA=first.regionId===HOME?home:source?.local,locB=target?.local;
-  const deps=[first.regionId,last.regionId,fm,tm,region.links,region.origin?.[0],region.origin?.[1],locA?.roads,locB?.roads,locA?.buildings[fm],locB?.buildings[tm],source?.lng,source?.lat,target?.lng,target?.lat,region.neighbors];
+  const deps=[first.regionId,last.regionId,fm,tm,region.links,region.origin?.[0],region.origin?.[1],region.homeTerminal,region.homeAccess,home.roads,locA?.roads,locB?.roads,locA?.buildings[fm],locB?.buildings[tm],source?.lng,source?.lat,target?.lng,target?.lat,region.neighbors];
   if(previous){const cache=pinnedChecks.get(previous);if(cache&&deps.every((v,i)=>v===cache.deps[i]))return cache.ok?previous:undefined;}
   const old=previous?(reverse?previous.path.slice().reverse():previous.path):undefined;
   let points=shipmentPath(region,first.regionId,last.regionId,home,fm,tm,old);

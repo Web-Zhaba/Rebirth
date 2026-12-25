@@ -1,3 +1,4 @@
+import {navigationRoads} from "./navigationRoads";
 import { ITEM_REGISTRY, fullService } from "./goods";
 import { createItemLedger, uint, validBatch } from "./itemLedger";
 import { freeQ, FOOD_ORDER } from "./resourceNeeds";
@@ -7,19 +8,19 @@ import type { SimState, Stock } from "./types";
 import type { StoreGroup } from "./buildings";
 export interface ResourceLocation {owner:string;metres:number}
 export interface ResourceAccess {state:ItemLedgerState;stores:readonly ResourceLocation[];capacity:OwnerCapacity}
-export type TownSpace=Pick<SimState,"roads"|"buildings">;
+export type TownSpace=Pick<SimState,"roads"|"buildings"|"region">;
 type AccessGeometry=Pick<ResourceAccess,"stores"|"capacity">;
 const accessGeometry=new WeakMap<readonly StorePoint[],WeakMap<TownSpace["roads"],Map<string,AccessGeometry>>>();
 export function townAccess(settlementId:string,state:ItemLedgerState,town:TownSpace,at:[number,number]=[0,0]):ResourceAccess {
   // Both storePoints and the constructed road graph are immutable snapshots.
   // Cache only physical access geometry, never ledger, contents or reservations.
-  const points=storePoints(town.buildings),key=settlementId+"/"+at[0]+"/"+at[1];
+  const roads=navigationRoads(town),points=storePoints(town.buildings),key=settlementId+"/"+at[0]+"/"+at[1];
   let byRoad=accessGeometry.get(points);if(!byRoad){byRoad=new WeakMap();accessGeometry.set(points,byRoad);}
-  let origins=byRoad.get(town.roads);if(!origins){origins=new Map();byRoad.set(town.roads,origins);}
+  let origins=byRoad.get(roads);if(!origins){origins=new Map();byRoad.set(roads,origins);}
   let geometry=origins.get(key);
   if(!geometry){
     const prefix=settlementId+"/store/",rooms=new Map(points.map(p=>[prefix+p.id,p.room]));
-    const stores=points.map(p=>Object.freeze({owner:prefix+p.id,metres:haulMetres(town.roads,at,p.at)})).sort((a,b)=>a.metres-b.metres||a.owner.localeCompare(b.owner));
+    const stores=points.map(p=>Object.freeze({owner:prefix+p.id,metres:haulMetres(roads,at,p.at)})).sort((a,b)=>a.metres-b.metres||a.owner.localeCompare(b.owner));
     geometry={stores:Object.freeze(stores),capacity:(owner,group)=>rooms.get(owner)?.[group as StoreGroup]??0};
     // First-person/work sites can produce many distinct positions. Bound this
     // short-lived cache; eviction changes no route, stock or price.
