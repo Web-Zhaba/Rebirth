@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from "preact/hooks";
+import {useLayoutEffect,useRef,useState} from "preact/hooks";
 import {L,lang} from "../i18n";
 import type {Batch,ItemRegistry} from "../sim/itemTypes";
 import {Icon} from "./Icon";
@@ -26,16 +26,17 @@ export function ResourceStats({port}:{port:ResourcePort}) {
   const summary=last.current,t=d.value&&"stock" in d.value?d.value:null;
   const days=summary?.foodDays==null?L("Без расхода","No demand"):Math.floor(summary.foodDays)+L(" дн."," d");
   // An anchored note, not a blocking dialog: leave the map available and return keyboard focus on Escape.
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const el=root.current;if(!el||!open)return;
-    const escape=(e:KeyboardEvent)=>{if(e.key==="Escape"&&el.contains(e.target as Node)){e.preventDefault();e.stopPropagation();el.open=false;el.querySelector("summary")?.focus()}};
     const outside=(e:PointerEvent)=>{if(!el.contains(e.target as Node))el.open=false};
     const place=()=>el.style.setProperty("--rv-anchor",el.getBoundingClientRect().left+"px");
     place();const observer=new ResizeObserver(place);observer.observe(el.parentElement??el);
-    window.addEventListener("resize",place);document.addEventListener("pointerdown",outside);el.addEventListener("keydown",escape);
-    return ()=>{observer.disconnect();window.removeEventListener("resize",place);document.removeEventListener("pointerdown",outside);el.removeEventListener("keydown",escape)};
+    window.addEventListener("resize",place);document.addEventListener("pointerdown",outside);
+    return ()=>{observer.disconnect();window.removeEventListener("resize",place);document.removeEventListener("pointerdown",outside)};
   },[open]);
-  return <details ref={root} class="stats rv-summary" onToggle={e=>setOpen(e.currentTarget.open)}>
+  return <details ref={root} class="stats rv-summary" onToggle={e=>setOpen(e.currentTarget.open)} onKeyDown={e=>{
+    if(e.key==="Escape"&&e.currentTarget.open){e.preventDefault();e.stopPropagation();e.currentTarget.open=false;e.currentTarget.querySelector("summary")?.focus()}
+  }}>
     <summary class="rv-trigger">
       <span class="rv-title"><Icon name="notebook" size={18}/>{L("Снабжение","Supplies")}</span>
       {summary&&<><span class="bar-stat" title={L("Запас еды","Food supply")}><Stat icon="food" value={days} caption={L("Запас еды","Food supply")}/></span>
