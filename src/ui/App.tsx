@@ -1,3 +1,5 @@
+import {WorldBorders} from "./PoliticalSurface";
+import {resourcePort} from "./resourcePort";
 import { computed } from "@preact/signals";
 import type { View } from "../view/view";
 import { lazy, Suspense } from "preact/compat";
@@ -71,6 +73,7 @@ export function App({ view }: { view: View }) {
   return (
     <>
       {c ? <Hud city={c} view={view} /> : <FoundCity view={view} />}
+      {c && resourcePort.value && <WorldBorders port={resourcePort.value} view={view}/>}
       {c && <TerrainInspector view={view} />}
       {c && <CentreColumn view={view} />}
       {c && <FollowCamera view={view} />}

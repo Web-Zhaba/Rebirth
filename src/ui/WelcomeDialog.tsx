@@ -3,6 +3,7 @@ import goalImg from "./assets/welcome-goal.webp";
 import growthImg from "./assets/welcome-growth.webp";
 import heritageImg from "./assets/welcome-heritage.webp";
 import worldImg from "./assets/welcome-world.webp";
+import {resourcePort} from "./resourcePort";
 import { city } from "../simClient";
 import { Button, Dialog } from "./kit";
 import { Icon } from "./Icon";
@@ -18,7 +19,7 @@ const CARD_IMAGE: Record<WelcomeCard["id"], string> = {
 
 export function WelcomeDialog() {
   if (!isWelcomeOpen.value) return null;
-  const copy = welcomeCopy(city.value !== null);
+  const copy = welcomeCopy(city.value !== null,!!resourcePort.value);
   return (
     <Dialog title={copy.title} class="welcome-dialog" onClose={closeWelcome}>
       <p class="welcome-lead">{copy.lead}</p>

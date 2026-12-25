@@ -10,6 +10,10 @@
 .rv-realm-list span{width:2em;border-left:5px solid var(--realm);font-variant-numeric:tabular-nums;text-align:center}
 .rv-card h3,.rv-book h3{margin:.45rem 0}.rv-card p,.rv-book p{margin:.4rem 0}.rv-card dl{display:grid;grid-template-columns:auto 1fr;gap:.2rem .7rem}.rv-card dd{margin:0}
 .rv-card li,.rv-book li{padding:.15em 0}.rv-coordinates{margin-top:.65rem}.rv-coordinates .rv-controls{margin:.4rem 0}.rv-coordinates label{flex:1 1 4rem}.rv-legend,.rv-hint{color:var(--pencil);font-size:.8rem}
+.realm-names{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:1}
+.realm-names span{position:absolute;transform:translate(-50%,-50%);width:138px;text-align:center;text-wrap:balance;font:700 13px/1.16 "Bitter",serif;color:#fff4d8;text-shadow:0 1px 3px #201e18,0 0 2px #302c23,0 0 4px #302c23}
+.realm-overview .engine-place-labels{visibility:hidden}
+.rv-picker-retry{position:absolute;left:36px;top:142px;pointer-events:auto}
 .political-drape{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .polity-marker{pointer-events:auto;border:1px solid var(--ink);border-left:4px solid var(--realm);padding:2px 4px;font:700 11px/1.2 sans-serif;color:var(--ink);background:var(--paper-raised)}
 .rv-book{padding:var(--sp-3,12px);color:var(--ink);background:var(--paper);overflow:auto;min-width:0}

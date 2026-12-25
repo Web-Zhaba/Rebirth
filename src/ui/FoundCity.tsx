@@ -17,6 +17,7 @@ import {resourcePort} from "./resourcePort";
 import {useRead,useAction} from "./resourceRead";
 import {reason,money,unavailable} from "./resourceText";
 import {CANON_VERSION,STARTING_FUND_MINOR} from "../sim/worldTypes";
+import {useTerritoryMap} from "./PoliticalSurface";
 import {RealmPicker} from "./RealmPicker";
 import { SEMANTIC_IDS } from "./semanticIds";
 import { L } from "../i18n";
@@ -84,6 +85,29 @@ export function FoundCity({ view }: { view: View }) {
   const marker = useRef<ViewMarker | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
+  const map=useTerritoryMap(port,view,!!port,sponsor);
+  const [hover,setHover]=useState("");
+  const pickState=useRef({port,sponsor,map});pickState.current={port,sponsor,map};
+  function chooseRealm(id:string,at?:[number,number]){
+    if(foundLock.current||foundPending.peek())return;
+    const r=port?.roster.find(x=>x.id===id);if(!r)return;
+    marker.current?.remove();marker.current=null;setPoint(null);setSurveyed(null);setMsg("");setHover("");setSponsor(id);
+    view.flyTo({center:at??[...r.nodes[0].lngLat],mpp:220,heading:0,pitch:0});
+  }
+  function returnToGlobe(){
+    if(foundLock.current||foundPending.peek())return;
+    marker.current?.remove();marker.current=null;setPoint(null);setSurveyed(null);setSponsor("");setHover("");setMsg("");
+    view.flyTo({distance:12_000_000,heading:0,pitch:0});
+  }
+  useEffect(()=>{
+    if(port&&!sponsor&&view.camera().distance<2_000_000)view.jumpTo({distance:12_000_000,heading:0,pitch:0});
+  },[port]); // Fresh founding opens at political scale even after visiting a close-up dev URL.
+  useEffect(()=>{
+    if(!port||sponsor)return;
+    const off=view.on("pointermove",e=>{const r=pickState.current.map.at(e.lngLat);setHover(r?L(...r.name):"")});
+    const leave=()=>setHover("");view.canvas.addEventListener("pointerleave",leave);
+    return ()=>{off();view.canvas.removeEventListener("pointerleave",leave)};
+  },[port,sponsor,view]);
   function pickExact(at:[number,number]){
     if(foundLock.current||foundPending.peek())return;
     setMsg("");if(marker.current)marker.current.setLngLat(at);else marker.current=view.addMarker({color:"#c07a22"},at);
@@ -92,6 +116,14 @@ export function FoundCity({ view }: { view: View }) {
   useEffect(() => {
     const onClick = (e: ViewPointer) => {
       if (foundPending.peek() || foundLock.current) return;
+      const current=pickState.current;
+      if(current.port&&!current.sponsor){
+        if(!current.map.ready)return;
+        const r=current.map.at(e.lngLat);
+        if(r)chooseRealm(r.id,e.lngLat);
+        else setMsg(L("Здесь нет державы. Нажмите на окрашенную сушу.","No realm here. Click a colored land area."));
+        return;
+      }
       if (view.isWaterAt(e.point) && !resourcePort.peek()) {
         setPoint(null);
         marker.current?.remove();
@@ -107,7 +139,7 @@ export function FoundCity({ view }: { view: View }) {
       marker.current?.remove();
       marker.current = null;
     };
-  }, [view]);
+  }, [view,port]);
 
   // Survey the land under the marker; a newer click drops the older answer.
   useEffect(() => {
@@ -153,12 +185,13 @@ export function FoundCity({ view }: { view: View }) {
     <>
       <div class="found-vignette" aria-hidden="true" />
       <div class="logo-mark found-mark" role="img" aria-label="Rebirth" />
-      <PlaceSearch view={view} />
+      {(!port||sponsor)&&<PlaceSearch view={view} />}
       <div class="found-task" role="status" aria-live="polite">
-        {msg || L("Выберите место для нового поселения", "Choose a site for the new settlement")}
+        {msg || (port&&!sponsor ? map.failed?L("Не удалось открыть карту держав.","Could not load the realm map."):!map.ready?L("Открываем карту держав…","Loading the realm map…"):L("1. Нажмите на территорию державы","1. Click a realm’s territory")+(hover?" · "+hover:"") : (port?"2. ":"")+L("Выберите место для нового поселения", "Choose a site for the new settlement"))}
       </div>
-      {port&&!point&&<RealmPicker port={port} view={view} value={sponsor} choose={setSponsor} pickPoint={pickExact}/>}
-      <FoundingOnboarding hasPoint={hasPoint} />
+      {map.failed&&!sponsor&&<Button class="rv-picker-retry" onClick={map.retry}>{L("Повторить","Retry")}</Button>}
+      {port&&!point&&<RealmPicker port={port} view={view} value={sponsor} choose={chooseRealm} back={sponsor?returnToGlobe:undefined} pickPoint={pickExact}/>}
+      {(!port||sponsor)&&<FoundingOnboarding hasPoint={hasPoint} />}
       {point && (
         <section class="found" aria-labelledby={SEMANTIC_IDS.foundCityTitle}>
           <div class="found-sheet">
@@ -179,7 +212,7 @@ export function FoundCity({ view }: { view: View }) {
               <div class="found-rule" aria-hidden="true" />
               <div class="found-land" aria-live="polite">
                 {port&&<div class="rv-charter">
-                  <RealmPicker port={port} view={view} value={sponsor} choose={setSponsor} pickPoint={pickExact}/>
+                  <RealmPicker port={port} view={view} value={sponsor} choose={chooseRealm} back={returnToGlobe} pickPoint={pickExact}/>
                   {choice&&<p>{L("Хартия","Charter")}: {L(...choice.name)} · {money(STARTING_FUND_MINOR)}. {L("Припасы отдельно. Самоуправление сохраняется; условия взносов задаются договорами.","Supplies are separate. Local government is retained; treaties set any future contributions.")}</p>}
                   {choice&&!pre.value&&!pre.failed&&<p>{L("Проверяем участок…","Checking the site…")}</p>}
                   {pre.failed&&<p>{unavailable()} <Button onClick={pre.reload}>{L("Повторить","Retry")}</Button></p>}
