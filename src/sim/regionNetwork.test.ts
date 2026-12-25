@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeFrame } from "../world/frame";
-import type { MapRoad, MapSettlement, Point } from "../world/regionalTiles";
+import {mappedRegionalLevel,type MapRoad,type MapSettlement,type Point} from "../world/regionalTiles";
 import { startNeighborEconomy } from "./neighborEconomy";
 import type { Neighbor, RegionOrigin } from "./region";
 import { buildRegionLinks, selectPlaces } from "./regionNetwork";
@@ -45,6 +45,21 @@ describe("regional topography", () => {
     const max = buildRegionLinks(origin, neighbors.map((s) => ({ ...s, population: 400 })), ways, () => false);
     expect(max[0].level).toBe("stone");
     expect(max[0].sections[2].points).toHaveLength(3);
+  });
+
+  it("retains inherited mapped road classes even for tiny newly founded communities",()=>{
+    expect(mappedRegionalLevel({class:"primary",surface:"paved"})).toBe("stone");
+    expect(mappedRegionalLevel({class:"minor"})).toBe("dirt");
+    expect(mappedRegionalLevel({class:"track",surface:"unpaved"})).toBe("path");
+    const neighbors=[site("community.a",[1000,0],24),site("community.b",[2600,0],32)];
+    for(const level of ["path","dirt","stone"] as const){
+      const roads=[{...way([500,0],[3000,0]),level}];
+      const links=buildRegionLinks(origin,neighbors,roads,()=>true);
+      expect(links).toHaveLength(1);
+      expect(links[0].level).toBe(level);
+    }
+    const mixed=[{...way([1000,0],[1200,0]),level:"path" as const},{...way([1200,0],[2600,0]),level:"stone" as const}];
+    expect(buildRegionLinks(origin,neighbors,mixed,()=>true)[0].level).toBe("stone");
   });
 
   it("never invents a short interior gap between otherwise disconnected real roads", () => {

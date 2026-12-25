@@ -43,6 +43,17 @@ describe("a real regional road junction",()=>{
   expect(localTradeRoute(region,{roads:load,buildings:{}},{a:{regionId:"a",market:0},c:{regionId:"c",market:0}})("a","c",r)).toBe(r);
   expect(localTradeRoute(region,{roads:{...g,edges:{}},buildings:{}},{a:{regionId:"a",market:0},c:{regionId:"c",market:0}})("a","c",r)).toBeUndefined();
  });
+ it("does not allow an unbuilt pin or a single endpoint at unrelated geometric crossings to join separate networks",()=>{
+  const aa=town("aa",-400,100),bb=town("bb",400,100),cc=town("cc",100,-400),dd=town("dd",100,400);
+  const rr:Region={origin:[37,56],neighbors:[aa,bb,cc,dd],links:[{from:"aa",to:"bb",level:"path",sections:[{bridge:false,points:[p(-400,100),p(400,100)]}]},{from:"cc",to:"dd",level:"path",sections:[{bridge:false,points:[p(100,-400),p(100,400)]}]}]};
+  const g=lay([[0,0],[0,100]]);
+  const unfinished=lay([[100,100],[180,180]],g,4);
+  const nav=navigationRoads({roads:unfinished,region:rr});
+  // No borrowed foreign road from the perpendicular, unconnected second component.
+  expect(Object.values(nav.edges).some(e=>e.id>=unfinished.nextId&&Math.abs(nav.nodes[e.a].x-100)<.01&&Math.abs(nav.nodes[e.b].x-100)<.01&&Math.abs(nav.nodes[e.a].y-nav.nodes[e.b].y)>20)).toBe(false);
+  expect(neighborReach(rr,unfinished)("aa").has("cc")).toBe(false);
+  expect(neighborReach(rr,lay([[100,100],[180,180]]))("aa").has("cc")).toBe(false);
+ });
  it("allows residents to traverse the surveyed ground route between two owned road ends and start paid construction at its reachable dry midpoint",()=>{
   const base=lay([[0,0],[100,0]]);
   const other=lay([[100,450],[0,450]],base);

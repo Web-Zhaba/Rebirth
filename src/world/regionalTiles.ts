@@ -20,6 +20,7 @@ export interface MapRoad {
   from: Point;
   to: Point;
   bridge: boolean;
+  level?:import("../roadStandards").RegionalRoadLevel; // observed inherited road class, translated to game tier
   // Bridge deck vertices are not ground-level junctions.
   bridgeInteriorFrom?: true;
   bridgeInteriorTo?: true;
@@ -254,6 +255,14 @@ export function surveyedTilePieces(a:Point,b:Point,size:number,accept:(dx:number
     }
   return out;
 }
+// Real mapped routes keep their inherited hierarchy even when every independent village
+// starts with a small population. Stone is the game's durable class, not an OSM material claim.
+export function mappedRegionalLevel(p:Record<string,unknown>):import("../roadStandards").RegionalRoadLevel{
+ const cls=String(p.class),surface=String(p.surface);
+ if(["path","track"].includes(cls)||["unpaved","gravel","dirt","ground","earth","sand","grass","fine_gravel"].includes(surface))return "path";
+ if(["motorway","trunk","primary","secondary"].includes(cls)||["paved","asphalt","concrete","paving_stones","sett","cobblestone"].includes(surface))return "stone";
+ return "dirt";
+}
 export function mappedTransportUsable(p:Record<string,unknown>):boolean{
   return ROAD_CLASSES.has(String(p.class))&&p.brunnel!=="tunnel"&&p.tunnel!=="yes"&&
     p.subclass!=="ferry"&&p.subclass!=="construction"&&p.subclass!=="proposed"&&p.subclass!=="platform"&&
@@ -270,13 +279,13 @@ function roads(tile:Tile,hydros:ReadonlyMap<string,Hydro>,z=ROAD_ZOOM):MapRoad[]
   for (let i = 0; i < layer.length; i++) {
     const f = layer.feature(i);
     if(f.type!==2||!mappedTransportUsable(f.properties))continue;
-    const bridge = f.properties.brunnel === "bridge";
+    const bridge = f.properties.brunnel === "bridge",level=mappedRegionalLevel(f.properties);
     for(const [lineIndex,line] of geometry(layer,i,SCALE).entries()){
       if (bridge && (!line.every((p) => core(p, SCALE)) || !riverBridge(line, hydro, unit, ["motorway","trunk","primary","secondary"].includes(String(f.properties.class))?MAPPED_BRIDGE_MAX_M:180))) continue;
       for(let j=1;j<line.length;j++){
         if(bridge){
           // The full tagged river deck was validated above; preserve its private interior nodes.
-          out.push({from:toGeo(z,tile,SCALE,line[j-1]),to:toGeo(z,tile,SCALE,line[j]),bridge:true,bridgeId:`${z}:${tile.x}:${tile.y}:${i}:${lineIndex}`,
+          out.push({from:toGeo(z,tile,SCALE,line[j-1]),to:toGeo(z,tile,SCALE,line[j]),bridge:true,level,bridgeId:`${z}:${tile.x}:${tile.y}:${i}:${lineIndex}`,
             ...(j>1&&{bridgeInteriorFrom:true as const}),...(j<line.length-1&&{bridgeInteriorTo:true as const})});
           continue;
         }
@@ -285,7 +294,7 @@ function roads(tile:Tile,hydros:ReadonlyMap<string,Hydro>,z=ROAD_ZOOM):MapRoad[]
           return !!h&&drySegment(a,b,h);
         })){
           const t={...tile,x:tile.x+dx,y:tile.y+dy};
-          out.push({from:toGeo(z,t,SCALE,segment[0]),to:toGeo(z,t,SCALE,segment[1]),bridge:false});
+          out.push({from:toGeo(z,t,SCALE,segment[0]),to:toGeo(z,t,SCALE,segment[1]),bridge:false,level});
         }
       }
     }

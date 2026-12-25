@@ -4,6 +4,7 @@ export type RegionalPoint=[number,number];
 export const regionalDistance=(a:RegionalPoint,b:RegionalPoint)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 export const regionalVertexKey=(p:RegionalPoint)=>p.map(v=>Math.round(v*1000)).join(",");
 export const REGIONAL_JOIN_M=4;
+export const regionalSegmentKey=(a:RegionalPoint,b:RegionalPoint,level:RegionalLink["level"])=>[regionalVertexKey(a),regionalVertexKey(b)].sort().join("|")+":"+level;
 
 // The home pin is a surveyed point on the inherited road, not a second town or an automatic feeder.
 export function regionalTerminals(region:Pick<Region,"neighbors"|"homeTerminal"|"homeAccess"|"origin">):Neighbor[]{

@@ -252,7 +252,7 @@ export function attachRoadTool(view: View): void {
     const hit=regionCache.find(p.x,p.y,Math.min(tol,24));
     if(!hit)return null;
     const count=r.neighbors.filter(n=>hit.ids.includes(n.id)).length;
-    return {snap:{x:hit.x,y:hit.y,kind:"free" as const},guide:true,old:null,regional:L(" · Стык с дорогой: "+count+" поселений в сети", " · Road junction: "+count+" settlements on network")};
+    return {snap:{x:hit.x,y:hit.y,kind:"free" as const},guide:true,old:null,regional:L(" · Стык: "+ROAD_KINDS[hit.level].name+" · "+count+" поселений в сети", " · Road junction: "+ROAD_KINDS[hit.level].name+" · "+count+" settlements on network")};
   };
   const resolve = (g: NonNullable<typeof roads.value>, p: { x: number; y: number }, tol: number): { snap: Snap; guide: boolean; name?: string; regional?: string; old: OldRef | null } => {
     const k = drawT();

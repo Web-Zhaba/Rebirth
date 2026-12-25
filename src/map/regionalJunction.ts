@@ -1,6 +1,6 @@
 import type { Region } from "../sim/region";
 import type { Frame } from "../world/frame";
-import {projectRegionalLinks,regionalVertexKey} from "../sim/regionalGeometry";
+import {projectRegionalLinks,regionalVertexKey,regionalSegmentKey} from "../sim/regionalGeometry";
 import type {RegionalLink} from "../sim/region";
 
 type Pt = [number, number];
@@ -45,13 +45,14 @@ export function makeRegionalJunctions(region: Region, frame: Frame){
   const parts:Piece[]=pending.map(({a,b,from,level})=>({a,b,ids:components.get(rootOf(from))!,level}));
   const root=index(parts);
   return (x:number,y:number,tol:number):Junction|null=>{
-    let best=tol*tol, hit:Junction|null=null;
+    let best=tol*tol, bestKey="",hit:Junction|null=null;
     const visit=(box:Box)=>{
       if(x+tol<box.minX||x-tol>box.maxX||y+tol<box.minY||y-tol>box.maxY)return;
       for(const {a,b,ids,level} of box.parts??[]){
         const dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy)));
         const px=a[0]+t*dx,py=a[1]+t*dy,ds=(x-px)**2+(y-py)**2;
-        if(ds<=best){best=ds;hit={x:px,y:py,ids,level};}
+        const key=regionalSegmentKey(a,b,level);
+        if(ds<=best&&(!hit||ds<best-1e-8||key<bestKey)){best=ds;bestKey=key;hit={x:px,y:py,ids,level};}
       }
       for(const k of box.kids??[])visit(k);
     };

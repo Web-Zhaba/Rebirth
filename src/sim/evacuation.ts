@@ -1,3 +1,4 @@
+import {navigationRoads} from "./navigationRoads";
 import { ADULT_MIN, ageOf, burningStructures, isFinishedHouse, lotFront } from "./people";
 import { roadNet } from "./roadNetCache";
 import type { Building, SimState } from "./types";
@@ -58,7 +59,7 @@ function escapePath(s: SimState, b: Building, unsafe: ReadonlySet<number>): XY[]
     return end;
   }
 
-  const road = snapToRoad(roadNet(s.roads), x, y);
+  const road = snapToRoad(roadNet(navigationRoads(s)), x, y);
   if (road && road.off <= 12) {
     const { edge, at, off, t } = road;
     const join = off < 0.1 ? door : trace(door, (at[0] - x) / off, (at[1] - y) / off, off, false);

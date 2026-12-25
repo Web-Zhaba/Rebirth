@@ -221,7 +221,7 @@ function WorkTab({ city, view }: { city: City; view: View }) {
   const eco = economy.value;
   const z = zones.value;
   const lv = state.value?.levers;
-  const { cut, queue, remaining } = roadQueue(roads.value);
+  const { cut, queue, remaining } = roadQueue(roads.value,state.value?.region);
   const hours = workHours(lv);
   let fieldArea = 0;
   for (const f of z?.fields ?? []) fieldArea += f.area;

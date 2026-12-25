@@ -48,7 +48,7 @@ async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], p
     const add=new Map<string,[Point,Point]>();
     for(const [a,b] of l.pendingGround){
       const key=legKey(a,b);
-      if(reserved(a,b,l.level)){denied.add(key);return false;}
+      if(reserved(a,b,"path")){denied.add(key);return false;}
       if(!checked.has(key))add.set(key,[a,b]);
       if(add.size+checked.size>MAX_APPROACHES)return false;
     }
@@ -91,18 +91,23 @@ async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], p
       if(!sameAccess(candidate)||candidate.pendingDecks?.some(p=>!deckProof.get(deckKey(p))))continue;
       const {pendingGround,pendingDecks:_decks,...link}=candidate;
       if(!pendingGround){accept(candidate,link);continue;}
-      let valid=true;
-      for(const [a,b] of pendingGround){
-        const leg=legKey(a,b),key=leg+":"+link.level;
-        if(!proof.has(key)){
-          if(signal.aborted)return plain;
-          if(!checked.has(leg)&&checked.size>=MAX_APPROACHES){valid=false;break;}
-          checked.set(leg,[a,b]);
-          proof.set(key,!reserved(a,b,link.level) && strict(a,b,link.level).kind==="land" && await buildableApproach(a,b,link.level,sample,signal));
+      const levels:RegionalLink["level"][]=link.level==="stone"?["stone","dirt","path"]:link.level==="dirt"?["dirt","path"]:["path"];
+      let certified=false;
+      for(const level of levels){
+        let valid=true;
+        for(const [a,b] of pendingGround){
+          const leg=legKey(a,b),key=leg+":"+level;
+          if(!proof.has(key)){
+            if(signal.aborted)return plain;
+            if(!checked.has(leg)&&checked.size>=MAX_APPROACHES){valid=false;break;}
+            checked.set(leg,[a,b]);
+            proof.set(key,!reserved(a,b,level) && strict(a,b,level).kind==="land" && await buildableApproach(a,b,level,sample,signal));
+          }
+          if(!proof.get(key))valid=false;
         }
-        if(!proof.get(key)){denied.add(leg);valid=false;}
+        if(valid){accept(candidate,{...link,level});certified=true;break;}
       }
-      if(valid)accept(candidate,link);
+      if(!certified)for(const [a,b] of pendingGround)denied.add(legKey(a,b));
     }
   }
   await certify(eligible);
@@ -117,7 +122,7 @@ async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], p
     const extra = new Map<string,[Point,Point]>();
     for(const l of alt)for(const [a,b] of l.pendingGround??[]){
       const key=legKey(a,b);
-      if(!checked.has(key)&&checked.size+extra.size<MAX_APPROACHES&&!reserved(a,b,l.level)&&strict(a,b,l.level).kind!=="land")
+      if(!checked.has(key)&&checked.size+extra.size<MAX_APPROACHES&&!reserved(a,b,"path")&&strict(a,b,l.level).kind!=="land")
         extra.set(key,[a,b]);
     }
     if(extra.size){

@@ -1,3 +1,4 @@
+import {navigationRoads} from "../../sim/navigationRoads";
 import { computed, effect, signal, type ReadonlySignal } from "@preact/signals";
 import type { Feature, FeatureCollection } from "geojson";
 import { reachSegments } from "../../sim/coverage";
@@ -5,7 +6,7 @@ import { BUILDINGS } from "../../sim/buildings";
 import { fireDepotRadius } from "../../sim/fireDepotRadius";
 import { lotFront } from "../../sim/people";
 import { isService, SERVICES } from "../../sim/services";
-import { buildings, frame, roads } from "../../simClient";
+import { buildings, frame, roads,state } from "../../simClient";
 import { PALETTE } from "../../ui/palette";
 import { relationRadius } from "../../map/coveragePreviewModel";
 import { manualOverlay, overlay, placeReach, tool } from "../../map/tools";
@@ -60,7 +61,7 @@ export function attachServiceReach(): void {
     const features: Feature[] = [];
     const g = target && f ? roads.value : null;
     if (target && g && f) {
-      for (const [a, b] of reachSegments(g, target.x, target.y, target.range)) {
+      for (const [a, b] of reachSegments(navigationRoads({roads:g,region:state.value?.region}), target.x, target.y, target.range)) {
         features.push({
           type: "Feature",
           properties: { color: target.color },

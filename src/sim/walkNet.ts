@@ -1,4 +1,4 @@
-import type { RoadGraph } from "./types";
+import type { RoadGraph,RoadKind } from "./types";
 
 // Walking over the town's finished roads: the net of built edges, snapping a point to it, the walking-distance trees
 // (Dijkstra from a seed within a limit) and the walks between spots. WALK_SPEED is metres per game minute; a commute
@@ -14,6 +14,7 @@ export interface NetEdge {
   a: number;
   b: number;
   length: number;
+  kind?:RoadKind;
   ax: number;
   ay: number;
   bx: number;
@@ -49,6 +50,7 @@ export function buildNet(g: RoadGraph): Net {
       a: e.a,
       b: e.b,
       length: e.length,
+      kind:e.kind,
       ax: a.x,
       ay: a.y,
       bx: b.x,

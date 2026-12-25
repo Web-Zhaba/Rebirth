@@ -426,7 +426,7 @@ export function currentWarnings() {
   const eco = economy.value;
   const snap = state.value;
   if (!p || !st || !eco || !snap) return [];
-  const { queue } = roadQueue(roads.value);
+  const { queue } = roadQueue(roads.value,state.value?.region);
   const b = buildings.value;
   const building = b ? Object.values(b).filter((x) => x.state === "building").length : 0;
   const out = warnings({ food: st.food, eco, builders: p.builders, queue, logs: st.logs, building, needs: p.needs });

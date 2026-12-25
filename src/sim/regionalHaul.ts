@@ -3,7 +3,8 @@ import type { Neighbor, RegionalLink } from "./region";
 import { MinHeap, type Net, type Tree } from "./walkNet";
 import {mappedRegionalBridgeKind,regionalBridgeKind} from "../roadStandards";
 import type {RoadKind,RoadNode} from "./types";
-import {projectRegionalLinks,regionalTerminals,regionalVertexKey,REGIONAL_JOIN_M} from "./regionalGeometry";
+import {ROAD_KINDS} from "./roads";
+import {projectRegionalLinks,regionalTerminals,regionalVertexKey,regionalSegmentKey,REGIONAL_JOIN_M} from "./regionalGeometry";
 
 type XY = [number, number];
 type Line = { a: XY; b: XY; u: number; v: number; len: number; factor: number; level:RegionalLink["level"] };
@@ -74,27 +75,39 @@ export function regionalNetwork(links:RegionalLink[],neighbors:Neighbor[],frame:
   const local=(id:number,p:XY)=>{
     let n=localNodes.get(id);if(n===undefined){n=append(p);localNodes.set(id,n);}return n;
   };
-  for(const e of net.edges)connect(local(e.a,[e.ax,e.ay]),local(e.b,[e.bx,e.by]),e.length,1,{localId:e.id});
+  const localArms=new Map<number,{ground:boolean;bridges:number;halfWidth:number}>();
+  for(const e of net.edges){
+    connect(local(e.a,[e.ax,e.ay]),local(e.b,[e.bx,e.by]),e.length,1,{localId:e.id});
+    const bridge=e.kind==="bridge"||e.kind==="footbridge"||e.kind==="stonebridge";
+    for(const id of [e.a,e.b]){const n=localArms.get(id)??{ground:false,bridges:0,halfWidth:0};n.ground||=!bridge;n.bridges+=Number(bridge);n.halfWidth=Math.max(n.halfWidth,ROAD_KINDS[e.kind??"dirt"].width/2);localArms.set(id,n);}
+  }
   const finishedLocal=new Set(localNodes.keys());
   for(const n of planned)local(n.id,[n.x,n.y]);
   const accesses=new Map<Line,Access[]>(),joinedLocal=new Set<number>();
   if(lines.length&&localNodes.size){
     const index=box(lines);
     for(const [id,n] of localNodes){
-      const [x,y]=positions[n];
+      const arms=localArms.get(id);if(arms&&!arms.ground&&arms.bridges>1)continue;
+      const [x,y]=positions[n],best:{row?:Access;key?:string}={};
       const visit=(v:Box)=>{
         if(x+join<v.x||x-join>v.X||y+join<v.y||y-join>v.Y)return;
         for(const l of v.lines??[]){
           const dx=l.b[0]-l.a[0],dy=l.b[1]-l.a[1];
           const t=Math.max(0,Math.min(1,((x-l.a[0])*dx+(y-l.a[1])*dy)/(l.len*l.len)));
           const off=Math.hypot(x-l.a[0]-t*dx,y-l.a[1]-t*dy);
-          if(off<=(finishedLocal.has(id)?join:.05)){
-            const rows=accesses.get(l)??[];rows.push({node:id,off,at:t*l.len,line:l});accesses.set(l,rows);joinedLocal.add(id);
+          // Keep the older small overlap allowance only where both physical road surfaces touch.
+          // An unfinished pin must lie at the exact snap, and cannot join two independent ways.
+          const allowed=finishedLocal.has(id)?Math.min(join,(arms?.halfWidth??0)+ROAD_KINDS[l.level].width/2):.05;
+          if(off>allowed+1e-6)continue;
+          const key=regionalSegmentKey(l.a,l.b,l.level);
+          if(!best.row||off<best.row.off-1e-6||Math.abs(off-best.row.off)<=1e-6&&key<best.key!){
+            best.row={node:id,off,at:t*l.len,line:l};best.key=key;
           }
         }
         v.children?.forEach(visit);
       };
       visit(index);
+      if(best.row){const a=best.row,rows=accesses.get(a.line)??[];rows.push(a);accesses.set(a.line,rows);joinedLocal.add(id);}
     }
   }
   for(const l of lines){

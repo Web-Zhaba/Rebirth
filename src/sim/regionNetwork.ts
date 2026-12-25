@@ -68,6 +68,8 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
   const points: Point[] = [];
   const coords = new Map<string, number>();
   const bridges = new Set<string>();
+  const grades=new Map<string,RegionalLink["level"]>();
+  const rank={path:0,dirt:1,stone:2};
   const edgeKey = (a: number, b: number) => a < b ? `${a}:${b}` : `${b}:${a}`;
   const parent: number[] = [];
   const ground: [number, number][] = [];
@@ -86,8 +88,10 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
     while (i !== parent[i]) { parent[i] = parent[parent[i]]; i = parent[i]; }
     return i;
   };
-  const edge = (a: number, b: number): void => {
+  const edge = (a: number, b: number,level?:RegionalLink["level"]): void => {
     if (a === b) return;
+    const key=edgeKey(a,b),old=grades.get(key);
+    if(level&&(!old||rank[level]>rank[old]))grades.set(key,level);
     const aa = net.adj.get(a) ?? [];
     if (aa.some(([id]) => id === b)) return;
     const distance = between(points[a], points[b]);
@@ -106,7 +110,7 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
       if(w.bridgeInteriorFrom)privateBridgeNodes.add(a);
       if(w.bridgeInteriorTo)privateBridgeNodes.add(b);
     } else if (!(net.adj.get(a) ?? []).some(([id]) => id === b)) ground.push([a, b]);
-    edge(a, b);
+    edge(a,b,w.level);
   }
   const grid = new Map<string, Set<number>>();
   const cell = (p: Point) => `${Math.floor(p[0] / GRID)}:${Math.floor(p[1] / GRID)}`;
@@ -149,8 +153,9 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
     const to=pin??node(on.foot,undefined,on.i);
     const index=row.findIndex(c=>c.t>on.t);
     const before=row[index-1].id,after=row[index].id;
+    const level=grades.get(edgeKey(before,after));
     detach(before,after);
-    edge(before,to);edge(to,after);
+    edge(before,to,level);edge(to,after,level);
     row.splice(index,0,{t:on.t,id:to});
     cuts.set(on.i,row);
     return to;
@@ -217,7 +222,14 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
         if(target.d>EXACT_M){
           pendingGround.push([target.at,points[target.node]]);append(target.at,points[target.node]);
         }
-        for(let i=1;i<path.length;i++)append(points[path[i-1]],points[path[i]],bridges.has(edgeKey(path[i-1],path[i])));
+        const lengths={path:0,dirt:0,stone:0};
+        for(let i=1;i<path.length;i++){
+          const a=path[i-1],b=path[i],key=edgeKey(a,b),grade=grades.get(key);
+          if(grade)lengths[grade]+=between(points[a],points[b]);
+          append(points[a],points[b],bridges.has(key));
+        }
+        const measured=lengths.path+lengths.dirt+lengths.stone;
+        const level=measured>0?(lengths.stone>=measured/2?"stone":lengths.stone+lengths.dirt>=measured/2?"dirt":"path"):regionalLevel(target.n.population,closest.n.population);
         if(closest.d>EXACT_M){
           pendingGround.push([points[closest.node],closest.at]);append(points[closest.node],closest.at);
         }
@@ -234,7 +246,7 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
           return [normalLon(lng), lat];
         };
         out.push({
-          from: target.n.id, to: closest.n.id, level: regionalLevel(target.n.population, closest.n.population),
+          from: target.n.id, to: closest.n.id, level,
           // OSM vertices and bridge banks are authoritative. Only generated roads are rounded.
           sections: runs.map(({ bridge, xy }) => ({ bridge, points: xy.map(geo) })),
           ...(pendingGround.length && {pendingGround}),

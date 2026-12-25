@@ -1,5 +1,5 @@
 import { plural } from "./InspectorParts";
-import { roads } from "../simClient";
+import { roads,state } from "../simClient";
 import { Icon } from "./Icon";
 import { LayerBar } from "./LayerBar";
 import { roadQueue } from "./topbarModel";
@@ -10,7 +10,7 @@ import {ResourceStocks,useResourceSummary} from "./ResourceStats";
 
 // What stays on the left under the bar: the layers and the notice about roads cut off from the camp.
 export function LeftPanel() {
-  const { cut } = roadQueue(roads.value);
+  const { cut } = roadQueue(roads.value,state.value?.region);
   const port=resourcePort.value;
   const resources=useResourceSummary(port);
   return (

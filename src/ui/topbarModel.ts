@@ -1,3 +1,5 @@
+import {navigationRoads} from "../sim/navigationRoads";
+import type {Region} from "../sim/region";
 import { cutOffEdges, needsWork, workLeft } from "../sim/roads";
 import { massText } from "../sim/units";
 import type { EconomyStats, HarvestStats, NeedsStats, RoadGraph } from "../sim/types";
@@ -70,8 +72,8 @@ export function warnings(args: { food: number; eco: EconomyStats; builders: numb
 }
 
 // Unfinished, reachable road edges: how many and the labor (person-hours) left on them.
-export function roadQueue(g: RoadGraph | null | undefined): { cut: Set<number>; queue: number; remaining: number } {
-  const cut = g ? cutOffEdges(g) : new Set<number>();
+export function roadQueue(g: RoadGraph | null | undefined, region?:Region): { cut: Set<number>; queue: number; remaining: number } {
+  const cut = g ? cutOffEdges(navigationRoads({roads:g,region})) : new Set<number>();
   let queue = 0;
   let remaining = 0;
   if (g) {

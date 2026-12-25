@@ -67,13 +67,13 @@ export interface ServiceCoveragePreview {
 // Potential coverage from a candidate service door, using the same road-distance primitives as live coverage.
 // Workers are intentionally ignored: this previews where the service can reach once it is staffed.
 export function previewServiceCoverage(
-  s: Pick<SimState, "buildings" | "roads" | "coverage"> & { houseResidents: Record<number, number> },
+  s: Pick<SimState, "buildings" | "roads" | "coverage" | "region"> & { houseResidents: Record<number, number> },
   id: ServiceId,
   x: number,
   y: number,
 ): ServiceCoveragePreview {
   const zero = { houses: 0, residents: 0, newHouses: 0, newResidents: 0 };
-  const index = servicePreviewIndex(s.roads, s.buildings, s.houseResidents);
+  const index = servicePreviewIndex(navigationRoads(s), s.buildings, s.houseResidents);
   const { net } = index;
   if (net.edges.length === 0) return zero;
   const range = SERVICES[id].reach;
