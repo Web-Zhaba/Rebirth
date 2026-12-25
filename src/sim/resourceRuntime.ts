@@ -186,18 +186,15 @@ export function createResourceGame(request:FoundRequest,now:number,survey:Worker
   const runtime:ResourceRuntime={city,world,home:{...home,stock:displayStock(p,home),stores:{},inventory:undefined,region},player:p,region,details:{}};
   return parseSaveV5(packResourceGame(runtime),resourceSavePolicy)?{ok:true,runtime}:{ok:false,reason:"invalid-founding-state"};
 }
-function summaryFromFood(r:ResourceRuntime,foodQ:number):ResourceSummary{
+function summaryFromFood(r:ResourceRuntime,foodQ:number):Pick<ResourceSummary,"foodDays"|"treasuryMinor">{
   const needs=foodPerDay(r.home.residents,r.home.gameMinutes,r.home.levers,r.home.weather)*1000;
   return {foodDays:needs?foodQ/needs:null,treasuryMinor:r.world.money.balances[tradeAccount(r.player.settlementId)]??0};
 }
-/** Collapsed top bar: only the two displayed values. Do not construct global
- * markers, geographic access distances, full stock list or household views. */
+/** Native resource HUD: exact communal item totals, no world markers, routes or full batch/household projection. */
 export function resourceTownSummary(r:ResourceRuntime):ResourceSummary{
-  const ledger=r.player.ledger,prefix=r.player.settlementId+"/store/";let food=0;
-  for(const p of storePoints(r.home.buildings)){
-    const owner=prefix+p.id;for(const b of ledger.owners[owner]??[])if(ITEM_REGISTRY[b.itemId].category==="food")food+=freeQ(ledger,owner,b);
-  }
-  return summaryFromFood(r,food);
+  const ledger=r.player.ledger,prefix=r.player.settlementId+"/store/",owners=storePoints(r.home.buildings).map(p=>prefix+p.id);let food=0;
+  for(const owner of owners)for(const b of ledger.owners[owner]??[])if(ITEM_REGISTRY[b.itemId].category==="food")food+=freeQ(ledger,owner,b);
+  return {...summaryFromFood(r,food),era:r.home.progress.era,stock:createItemLedger(ledger,ITEM_REGISTRY).stockTotals(owners)};
 }
 export function resourceTownRead(r:ResourceRuntime):TownRead {
   const a=siteAccess(r.player,r.home),owners=a.stores.map(s=>s.owner),ledger=r.player.ledger;

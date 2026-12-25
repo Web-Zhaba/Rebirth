@@ -65,7 +65,7 @@ describe("Resource V5 actual town + canonical domain",()=>{
    expect(Object.hasOwn(save.sim.body,"stock")).toBe(false);expect(Object.hasOwn(save.sim.body,"stores")).toBe(false);
    expect(resourceTownRead(v).stock.rows.find(b=>b.itemId==="food.grain")?.q).toBe(2400000);
    const read=resourceTownRead(v),summary=resourceTownSummary(v);
-   expect(summary).toEqual({foodDays:read.foodDays,treasuryMinor:read.treasuryMinor});expect(Object.keys(summary).sort()).toEqual(["foodDays","treasuryMinor"]);
+   expect(summary).toEqual({foodDays:read.foodDays,treasuryMinor:read.treasuryMinor,era:read.era,stock:read.stock});expect(Object.keys(summary).sort()).toEqual(["era","foodDays","stock","treasuryMinor"]);
    const serialized=JSON.parse(JSON.stringify(save));
    expect(parseSaveV5(serialized,resourceSavePolicy)).not.toBeNull();
    const restored=restoreResourceGame(serialized,now+1000)!;
