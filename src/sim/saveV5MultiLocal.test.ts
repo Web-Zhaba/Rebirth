@@ -97,13 +97,13 @@ describe("multi-local physical save ownership",()=>{
    const opts={enabled:true,locks,platform:"crazygames",storage:remote,readLegacyRaw:async()=>storage.readLegacyRaw(),policy};
    try{
      await withResourceSessionV5(opts,async session=>{expect((await session.load()).kind).toBe("legacy");await session.start(saved,true);});
-     const bytes=keys.get("rebirth.town.v5");
+     const bytes=keys.get("rebirth.town.independent.v5");
      await withResourceSessionV5(opts,async session=>{
        const loaded=await session.load();expect(loaded.kind).toBe("loaded");if(loaded.kind!=="loaded")throw Error("load rejected");
        expect(loaded.save).toEqual(saved);expect(readBagV2(d(loaded.save).inventory,0xffffffff).worn?.tool?.serviceRemaining).toBe(75);
        expect(loaded.save.world.shipments.trip.cargo[0].q+d(loaded.save).ledger.owners[peerOwner][0].q).toBe(200);
        const forged=structuredClone(loaded.save);d(forged).ledger.owners[TEST_OWNER]=[{itemId:"food.grain",q:1}];
-       await expect(session.put(forged)).rejects.toThrow("Invalid V5 candidate");expect(keys.get("rebirth.town.v5")).toBe(bytes);
+       await expect(session.put(forged)).rejects.toThrow("Invalid V5 candidate");expect(keys.get("rebirth.town.independent.v5")).toBe(bytes);
      });
      expect(keys.get("rebirth.town")).toBe("previous-V4-exact");
    }finally{port1.close();port2.close();}

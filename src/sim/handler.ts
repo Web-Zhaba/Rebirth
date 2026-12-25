@@ -274,9 +274,9 @@ export class Handler {
     if(!c){this.post({t:"resourceResult",id,ok:false,reason:"V5 unavailable"});return;}
     this.busy=true;
     try{
-      if(request?.kind==="found"){
+      if(request?.kind==="found"||request?.kind==="continueArchive"){
         if(this.save||!this.allowFound){this.post({t:"resourceResult",id,ok:true,data:{ok:false,reason:"already-founded"}});return;}
-        const r=await c.found(request,city=>this.weatherFor(city,0));
+        const r=request.kind==="found"?await c.found(request,city=>this.weatherFor(city,0)):await c.continueArchive(request);
         if(r.view){this.setSave(r.view);this.allowFound=false;this.postLoaded(r.view,false);this.postLife();this.publishResourceRevision();this.surveyRegion();}
         this.post({t:"resourceResult",id,ok:true,data:r.reply});return;
       }

@@ -7,7 +7,7 @@ import {CANON_VERSION} from "./worldTypes";
 const now=1800000000000,lngLat=[6.7,51.15] as const;
 describe("surveyed V5 independent regional communities",()=>{
  it("registers up to 3 genuine independent economies, no duplicate funding, round-trips and rejects forged anchors",()=>{
-  const created=createResourceGame({name:"QA",factionId:"faction.masonry",clientNonce:"qa.region",canonVersion:CANON_VERSION,lngLat},now,{lngLat,dry:true,buildable:true});
+  const created=createResourceGame({name:"QA",cultureId:"culture.masonry",clientNonce:"qa.region",canonVersion:CANON_VERSION,lngLat},now,{lngLat,dry:true,buildable:true});
   if(!created.ok)throw Error(created.reason);
   const a=created.runtime,candidates=regionalCommunityNodes(a.world),ids=candidates.map(n=>n.id),staged=stageRegionalCommunities(a.world,ids);
   expect(ids.length).toBeGreaterThanOrEqual(3);

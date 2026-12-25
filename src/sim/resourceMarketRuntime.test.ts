@@ -53,6 +53,15 @@ const snap=(r:ResourceMarketRuntime)=>JSON.parse(JSON.stringify(r));
 const step=(r:ResourceMarketRuntime,n:number)=>advanceMarketTick({...r,home:{...r.home,gameMinutes:r.home.gameMinutes+n}},n);
 const order=(r:ResourceMarketRuntime,o=buy())=>{const accepted=quoteResourceOrder(r,o);if(!accepted.ok)throw Error(accepted.reason);const x=dispatchResourceOrder(r,o,accepted);if(!x.ok)throw Error(x.reason);return x;};
 describe("runtime markets against actual local markets and Canadian archive",()=>{
+ it("neutral towns use the same physical Canadian local feeder and pay the seller directly",()=>{
+  const base=fixture.world,balances={...base.money.balances};for(const f of Object.values(base.factions)){balances[tradeAccount(f.capitalId)]+=balances[f.treasuryAccountId];delete balances[f.treasuryAccountId];}
+  const world={...base,factions:{},territory:{},settlements:Object.fromEntries(Object.entries(base.settlements).map(([id,n])=>[id,{...n,ownerId:null}])),money:{...base.money,balances},market:{...base.market,relations:{},treaties:{},disputes:{},lastOffer:{}}};
+  const r={...fixture,world},start=total(r,"food.grain");expect(resourceMarketRead(r,peer).partners.some(n=>n.id===peer)).toBe(true);
+  const x=order(r),j=x.runtime.world.shipments[x.id];expect(j.feeAccount).toBe(tradeAccount(peer));expect(j.route.kind).toBe("road");expect(j.route.metres).toBeGreaterThan(5000);
+  const loaded=snap(step(x.runtime,10)),finished=step(loaded,j.duration-10);
+  expect(finished.world.shipments).toEqual({});expect(total(finished,"food.grain")).toBe(start);expect(moneySupply(finished.world.money)).toBe(moneySupply(world.money));
+  expect(finished.world.money.balances[tradeAccount(peer)]).toBe(world.money.balances[tradeAccount(peer)]+j.quoteMinor);
+ });
  it("rejects every changed waybill term and absent acceptance with no physical or financial mutation",()=>{
   const r=fixture,before=JSON.stringify(r),accepted=quoteResourceOrder(r,buy());if(!accepted.ok)throw Error(accepted.reason);
   for(const field of ["quoteMinor","goodsMinor","feeMinor","duration","metres"] as const){

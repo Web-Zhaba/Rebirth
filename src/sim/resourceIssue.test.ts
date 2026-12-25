@@ -4,16 +4,16 @@ import {foundingPreview} from "./worldSeed";
 import {factionForNumber} from "./worldCanon";
 import {CANON_VERSION} from "./worldTypes";
 import {resourceSupplyRead,requisitionTownIssue} from "./resourceIssue";
-import {tradeAccount,moneySupply} from "./marketDomain";
+import {tradeAccount,moneySupply,householdAccount} from "./marketDomain";
 import {BUILDINGS} from "./buildings";
 import {govStep} from "./government";
 import type {Building,SimState} from "./types";
 import {validResourceEconomy} from "./resourceValidation";
 const point=[31.2456,-20.41190784910674] as const;
-const faction=Array.from({length:19},(_,i)=>factionForNumber(i+1)!).find(id=>foundingPreview(initialResourceWorld(),id,point).allowed)!;
+const culture="culture.hills";
 it("institutional issue: staffed office, exact balanced cost, daily quota and replay-safe save data",()=>{
- const created=createResourceGame({canonVersion:CANON_VERSION,lngLat:point,name:"Scope fixture",factionId:faction,clientNonce:"supply.test"},1800000000000,{lngLat:point,dry:true,buildable:true});
- if(!created.ok)throw Error(created.reason);const {home,player,world}=created.runtime,owner=player.settlementId,payer=tradeAccount(owner),treasury=world.factions[faction].treasuryAccountId;
+ const created=createResourceGame({canonVersion:CANON_VERSION,lngLat:point,name:"Scope fixture",cultureId:culture,clientNonce:"supply.test"},1800000000000,{lngLat:point,dry:true,buildable:true});
+ if(!created.ok)throw Error(created.reason);const {home,player,world}=created.runtime,owner=player.settlementId,payer=tradeAccount(owner),treasury=householdAccount(owner);
  const id=resourceSupplyRead(player,home,world)[0].itemId;
  expect(requisitionTownIssue(player,home,world,id,1,1)).toMatchObject({ok:false});
  // Unit test only: a staffed office isolates the command from the pacing run.

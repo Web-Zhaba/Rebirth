@@ -1,8 +1,5 @@
-import {Diplomacy} from "./ResourceInspectors";
 import {ResourceSupply} from "./ResourceSupply";
-import {RealmPicker} from "./RealmPicker";
 import {resourcePort} from "./resourcePort";
-import {useState} from "preact/hooks";
 import { NeighborBarter } from "./NeighborBarter";
 import { techOf } from "../sim/tech";
 import { signal } from "@preact/signals";
@@ -311,13 +308,13 @@ function Neighbors({ city, view }: { city: City; view: View }) {
         <p class="people-note">{L("Подходящих мест для поселений поблизости нет.", "No suitable settlement sites nearby.")}</p>
       ) : (
         <>
-          <NeighborBarter region={region}/>
+          {!resourcePort.value&&<NeighborBarter region={region}/>}
           {region.neighbors.map((n) => (
             <div class="orders-row" key={n.id}>
               <div>
                 <strong>{L(...n.name)}</strong>
                 {n.scene && <div class="people-note">{L(`Построек: ${Object.keys(n.scene.buildings).length} · технологий: ${n.scene.techs.length}`, `Buildings: ${Object.keys(n.scene.buildings).length} · technologies: ${n.scene.techs.length}`)}{n.scene.activeTech && ` · ${L("Изучают", "Researching")}: ${techOf(n.scene.activeTech)?.name ?? n.scene.activeTech}`}</div>}
-                <div class="people-note">{n.form === "monarchy" ? L("Монархия", "Monarchy") : L("Республика", "Republic")}{L(` · жителей: ${n.population}`, ` · population: ${n.population}`)}</div>
+                <div class="people-note">{resourcePort.value?L("Независимое поселение","Independent settlement"):n.form === "monarchy" ? L("Монархия", "Monarchy") : L("Республика", "Republic")}{L(` · жителей: ${n.population}`, ` · population: ${n.population}`)}</div>
               </div>
               <Button aria-label={L(`На карте: ${n.name[0]}`, `On the map: ${n.name[1]}`)} onClick={() => flyToTownLocation(view, n.lng, n.lat)}>{L("На карте", "On the map")}</Button>
             </div>
@@ -390,7 +387,6 @@ function EventsTab({ view }: { view: View }) {
 
 // Town panel (right slot): people, work and demand, services, events, places; «Приказы» opens the town hall.
 export function TownPanel({ city, view }: { city: City; view: View }) {
-  const [realm,setRealm]=useState("");
   const port=resourcePort.value;
   if (rightPanel.value !== "town") return null;
   return (
@@ -417,7 +413,7 @@ export function TownPanel({ city, view }: { city: City; view: View }) {
         {tab.value === "work" && <WorkTab city={city} view={view} />}
         {tab.value === "services" && <ServicesTab />}
         {tab.value === "events" && <EventsTab view={view} />}
-        {tab.value === "places" && <>{port?<><RealmPicker port={port} view={view} value={realm} choose={setRealm} post/>{port.market&&Object.values(state.value?.buildings??{}).some(b=>b.state==="active"&&BUILDINGS[b.template]?.trades)&&<Button onClick={openMarket}>{L("Открыть рынок","Open the market")}</Button>}<Diplomacy port={port}/><ResourceSupply port={port}/></>:<Neighbors city={city} view={view} />}<PlacesTab /></>}
+        {tab.value === "places" && <>{port?<><Neighbors city={city} view={view}/>{port.market&&Object.values(state.value?.buildings??{}).some(b=>b.state==="active"&&BUILDINGS[b.template]?.trades)&&<Button onClick={openMarket}>{L("Открыть рынок","Open the market")}</Button>}<ResourceSupply port={port}/></>:<Neighbors city={city} view={view} />}<PlacesTab /></>}
       </div>
     </aside>
   );

@@ -11,7 +11,7 @@ import {advanceBuildings} from "./growth";
 import type {Building} from "./types";
 const now=1800000000000,lngLat=[6.7,51.15] as const;
 function fixture(){
-  const start=createResourceGame({name:"Rebuild QA",lngLat,factionId:"faction.masonry",canonVersion:CANON_VERSION,clientNonce:"qa:rebuild"},
+  const start=createResourceGame({name:"Rebuild QA",lngLat,cultureId:"culture.masonry",canonVersion:CANON_VERSION,clientNonce:"qa:rebuild"},
     now,{lngLat,dry:true,buildable:true});if(!start.ok)throw Error(start.reason);
   const r=start.runtime,barn:Building={id:1,template:"barn",zone:"placed",lot:{cx:40,cy:17,angle:0,w:2,d:2},side:1,
     footprint:[[34,3],[46,3],[46,16],[34,16]],height:7,state:"active",labor:160,done:160,created:0,paid:true,level:1,streak:0,

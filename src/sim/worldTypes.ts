@@ -10,7 +10,7 @@ export type FactionId = string;
 export type CultureId = string;
 export type AccountId = string;
 export type LngLat = readonly [number, number];
-export interface FoundRequest { name: string; lngLat: LngLat; factionId: FactionId; canonVersion: typeof CANON_VERSION; clientNonce: string; site?: Site }
+export interface FoundRequest { name: string; lngLat: LngLat; factionId?: FactionId; cultureId?: CultureId; canonVersion: typeof CANON_VERSION; clientNonce: string; site?: Site }
 export interface FactionState { id: FactionId; canonId: string; leaderId: string; capitalId: SettlementId; treasuryAccountId: AccountId; institutions: readonly string[]; doctrine: Record<string, number> }
 export type Faction = FactionState;
 interface SettlementBase { id: SettlementId; ownerId: FactionId|null; cultureId: CultureId; lngLat: LngLat; eraId: EraId; population: number }

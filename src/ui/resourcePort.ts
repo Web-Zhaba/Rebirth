@@ -14,7 +14,7 @@ export interface ResourcePort {
  diplomacy?():Promise<DiplomacyRead>;offer?(proposal:TreatyOffer):Promise<Reply>;decide?(id:string,accept:boolean):Promise<Reply>;
  bag?(residentId:number):Promise<BagRead|null>;gear?(op:GearOp):Promise<Reply>;
  workplace?(id:number):Promise<WorkRead|null>;setWork?(id:number,recipeId:string,quality?:QualityId,mode?:string):Promise<Reply>;
- technology?():Promise<TechRead>;research?(id:string):Promise<Reply>;legacyArchive?:()=>Promise<void>
+ technology?():Promise<TechRead>;research?(id:string):Promise<Reply>;legacyArchive?:()=>Promise<void>;continueArchive?():Promise<Reply>
 }
 export const resourcePort=signal<ResourcePort|null>(null);
 export function installResourcePort(port:ResourcePort|null){resourcePort.value=port}

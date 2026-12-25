@@ -107,8 +107,8 @@ describe("sparse resource draft COW",()=>{
   expect(discardBagV2(dest,1)).toBe(true);expect(has(state,1)).toBe(true);
  });
  it("real V5 save/reload and real gear commands preserve earlier checkpoint; JSON carries no fork metadata",()=>{
-   const p=[6.7,51.15] as const,world=initialResourceWorld(),faction=CANON_FACTIONS.find(x=>foundingPreview(world,x.id,p).allowed)!.id;
-   const now=1800000000000,founded=createResourceGame({name:"QA",lngLat:p,factionId:faction,canonVersion:CANON_VERSION,clientNonce:"draft"},now,{lngLat:p,dry:true,buildable:true});
+   const p=[6.7,51.15] as const,world=initialResourceWorld(),culture="culture.masonry";
+   const now=1800000000000,founded=createResourceGame({name:"QA",lngLat:p,cultureId:culture,canonVersion:CANON_VERSION,clientNonce:"draft"},now,{lngLat:p,dry:true,buildable:true});
    if(!founded.ok)throw Error(founded.reason);const runtime=founded.runtime,person=Number(Object.keys(runtime.home.residents)[0]),checkpoint=packResourceGame(runtime),bytes=JSON.stringify(checkpoint);
    const v=forkResourceTown(runtime.player);const food=v.ledger.owners[v.settlementId+"/store/0"].find(b=>b.itemId==="food.grain")!;
    expect(applyGear(v,runtime.home,{kind:"issue",id:person,item:{...food,q:17}})).toBe(true);

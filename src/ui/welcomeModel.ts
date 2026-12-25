@@ -94,11 +94,11 @@ export interface WelcomeCopy {
 export function welcomeCopy(hasCity: boolean,realmCampaign=false): WelcomeCopy {
   return {
     title: hasCity ? L("Как устроена игра", "How the game works") : L("Добро пожаловать в Rebirth", "Welcome to Rebirth"),
-    lead: realmCampaign&&!hasCity?L("Выберите державу на глобусе, затем найдите место для своего поселения.","Choose a realm on the globe, then find a site for your settlement."):L(
+    lead: realmCampaign&&!hasCity?L("Выберите место на Земле и архитектурный стиль своего поселения.","Choose a site on Earth and an architectural style for your settlement."):L(
       "Цивилизация ушла. Координаты остались. Постройте поселение в любой точке Земли.",
       "Civilization is gone. The coordinates survived. Build a settlement anywhere on Earth.",
     ),
     footNote: L("Эту памятку всегда можно открыть снова через меню.", "You can reopen this guide anytime from the menu."),
-    actionLabel: hasCity ? L("Понятно", "Got it") : realmCampaign?L("К выбору державы","Choose a realm"):L("Выбрать место", "Choose a site"),
+    actionLabel: hasCity ? L("Понятно", "Got it") : realmCampaign?L("Выбрать место","Choose a site"):L("Выбрать место", "Choose a site"),
   };
 }

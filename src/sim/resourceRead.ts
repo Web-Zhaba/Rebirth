@@ -8,7 +8,7 @@ export type Bounds=readonly [number,number,number,number];
 export interface Realm {id:string;number:number;name:Pair;leader:Pair;region:Pair;symbol:Pair;policy:Pair;color:string;
  cultureId:string;capitalId:string;nodes:readonly {id:string;name:Pair;lngLat:LngLat;eraId:number;population:number}[];
  cultureName?:Pair;priorities?:readonly string[]}
-export type Preview={allowed:false;reason:string}|{allowed:true;sponsorId:string;cultureId:string;nearestKm:number|null;accessibility:"near"|"remote";styleName?:Pair};
+export type Preview={allowed:false;reason:string}|{allowed:true;sponsorId:string|null;cultureId:string;nearestKm:number|null;accessibility:"near"|"remote";styleName?:Pair};
 export type AtlasCell={cellId:string;center:LngLat;bounds:Bounds;ownerId:string|null;sphereId:string|null;contested:boolean;kind:string};
 export interface TownRead {world:WorldView;stock:StockView;treasuryMinor:number;foodDays:number|null;incoming:readonly Batch[];era:number;
  supply?:readonly {name:Pair;used:number;capacity:number;unit:Pair}[];household?:Pair;work?:Pair;stockDetails?:readonly (Batch&{location:Pair})[]}

@@ -1,7 +1,7 @@
 import { CANON_NODES, INDEPENDENT_NODES, INITIAL_RELATIONS } from "./worldCanon";
 import {refreshTerritory} from "./worldTerritory";
-import { applyFoundingGeography, canonIdentity, canonRoster, canonicalRegion, makeWorld, includeIndependentCommunities, validWorldIdentities, worldSummary, type WorkerSiteSurvey } from "./worldSeed";
-import { commitCharter, prepareMarketWorld, tradeAccount, type MarketWorld } from "./marketDomain";
+import { applyFoundingGeography, canonIdentity, canonRoster, canonicalRegion, makeWorld, makeIndependentWorld, includeIndependentCommunities, validWorldIdentities, worldSummary, type WorkerSiteSurvey } from "./worldSeed";
+import { commitCharter, prepareMarketWorld, tradeAccount, householdAccount, moneySupply, type MarketWorld } from "./marketDomain";
 import { equipInitialMarkets, initialAggregateEndowment } from "./worldEconomy";
 import { regionalCommunityNodes, stageRegionalCommunities } from "./regionalCommunities";
 import type { WorldSceneMarker } from "./region";
@@ -68,8 +68,8 @@ export interface ResourceRuntime {
   roadHouses?:RoadHouses[];
 }
 const roles=Object.fromEntries([...CANON_NODES,...INDEPENDENT_NODES].map(n=>[n.id,n.role]));
-export function initialResourceWorld():MarketWorld {
-  return equipInitialMarkets(prepareMarketWorld(includeIndependentCommunities(makeWorld()),INITIAL_RELATIONS),id=>roles[id]??"independent");
+export function initialResourceWorld(independent=true):MarketWorld {
+  return equipInitialMarkets(prepareMarketWorld(independent?makeIndependentWorld():includeIndependentCommunities(makeWorld()),independent?[]:INITIAL_RELATIONS),id=>roles[id]??"independent");
 }
 const zeroStock=():Stock=>({food:0,logs:0,planks:0,stone:0,dishes:0,furniture:0,clothes:0,tools:0});
 function body(s:SimState):TownBody {
@@ -151,6 +151,29 @@ export const resourceSavePolicy:SaveV5Policy={
   worldExtension:(w,s)=>validateMarketWorld(w as Record<string,unknown>)&&validWorldIdentities(w as unknown as MarketWorld)&&(!rec(s.details)||Object.values(s.details).every(d=>rec(d)&&d.gameMinutes===s.gameMinutes)),
   localExtension:validLocal,
 };
+/** Only neutral saves enter the release slot. Legacy validation above is needed to verify the untouched archive before conversion. */
+export const independentSavePolicy:SaveV5Policy={...resourceSavePolicy,roster:(f,n,s)=>f.length===0&&canonRoster(f,n,s),
+  worldExtension:(w,s)=>resourceSavePolicy.worldExtension!(w,s)&&rec(w.market)&&["relations","treaties","disputes","lastOffer"].every(k=>rec((w.market as Record<string,unknown>)[k])&&Object.keys((w.market as Record<string,Record<string,unknown>>)[k]).length===0)};
+
+/** Convert a detached old V5, keeping all physical town payloads and in-flight cargo. Each former treasury belongs to its capital's independent market; locked cargo fees follow that same account. Original save storage is never written here. */
+export function independentCopy(raw:unknown):ResourceGameSave|null {
+  const verified=parseSaveV5(raw,resourceSavePolicy) as ResourceGameSave|null;
+  if(!verified)return null;
+  const parsed=structuredClone(verified);
+  if(!Object.keys(parsed.world.factions).length)return parseSaveV5(parsed,independentSavePolicy) as ResourceGameSave|null;
+  const w=parsed.world,balances={...w.money.balances},accounts:Record<string,string>={};
+  for(const f of Object.values(w.factions)){
+    const from=f.treasuryAccountId,to=tradeAccount(f.capitalId),amount=balances[from];
+    if(!uint(amount)||!uint(balances[to])||!uint(balances[to]+amount))return null;
+    accounts[from]=to;balances[to]+=amount;delete balances[from];
+  }
+  const household=householdAccount(w.playerSettlementId);if(!Object.hasOwn(balances,household))balances[household]=0;
+  const money={...w.money,balances};if(moneySupply(money)!==moneySupply(w.money))return null;
+  const settlements=Object.fromEntries(Object.entries(w.settlements).map(([id,n])=>[id,{...n,ownerId:null}]));
+  const shipments=Object.fromEntries(Object.entries(w.shipments).map(([id,j])=>[id,{...j,feeAccount:accounts[j.feeAccount]??j.feeAccount}]));
+  const copy={...parsed,world:{...w,factions:{},territory:{},settlements,shipments,money,market:{...w.market,relations:{},treaties:{},disputes:{},lastOffer:{}}}};
+  return parseSaveV5(copy,independentSavePolicy) as ResourceGameSave|null;
+}
 function payload(t:SimState,v:ResourceTown):ResourceTownSave {
   return {...v,body:body(t)};
 }
@@ -168,17 +191,25 @@ export function packResourceGame(r:ResourceRuntime):ResourceGameSave {
 export function restoreResourceGame(raw:unknown,now:number):ResourceRuntime|null {
   const parsed=parseSaveV5(raw,resourceSavePolicy) as ResourceGameSave|null;
   if(!parsed||!isNum(now)||now<=0)return null;
-  parsed.world=refreshTerritory(parsed.world) as MarketWorld;
+  if(Object.keys(parsed.world.factions).length)parsed.world=refreshTerritory(parsed.world) as MarketWorld;
   const region=parsed.sim.regional?restoreCanonicalRegionGeometry(parsed.world,parsed.city,parsed.sim.regional):canonicalRegion(parsed.world,parsed.city);if(!region)return null;
   const p=live(parsed.sim,now,region),details:Record<string,DetailRuntime>={};
   for(const [ref,d] of Object.entries(parsed.sim.details??{}))details[ref]=live(d,now);
   return {city:parsed.city,home:p.town,player:p.resource,world:parsed.world,details,region,aggregateCorridors:parsed.sim.regional?.aggregateCorridors,officialMappedCorridors:parsed.sim.regional?.officialMappedCorridors,corridorCursor:parsed.sim.regional?.corridorCursor,lastCorridorDay:parsed.sim.regional?.lastCorridorDay,roadHouses:parsed.roadHouses};
 }
-export function createResourceGame(request:FoundRequest,now:number,survey:WorkerSiteSurvey|null,weather?:WeatherState):
-  {ok:true;runtime:ResourceRuntime}|{ok:false;reason:string} {
+type CreatedGame={ok:true;runtime:ResourceRuntime}|{ok:false;reason:string};
+export function createResourceGame(request:FoundRequest,now:number,survey:WorkerSiteSurvey|null,weather?:WeatherState):CreatedGame {
+  if(typeof request?.cultureId!=="string"||request.factionId!==undefined)return {ok:false,reason:"bad-request"};
+  return createGame(request,now,survey,weather,true);
+}
+// Historical realm fixture/replay only, not linked to the Worker founding command.
+export function createLegacyResourceGame(request:FoundRequest,now:number,survey:WorkerSiteSurvey|null,weather?:WeatherState):CreatedGame {
+  return createGame(request,now,survey,weather,false);
+}
+function createGame(request:FoundRequest,now:number,survey:WorkerSiteSurvey|null,weather:WeatherState|undefined,independent:boolean):CreatedGame {
   const city=parseCity({name:request?.name,lng:request?.lngLat?.[0],lat:request?.lngLat?.[1],foundedAt:now});
   if(!city)return {ok:false,reason:"bad-request"};
-  const initial=initialResourceWorld(),claimed=applyFoundingGeography(initial,{...request,name:city.name,site:undefined},survey);
+  const initial=initialResourceWorld(independent),claimed=applyFoundingGeography(initial,{...request,name:city.name,site:undefined},survey);
   if(!claimed.allowed)return {ok:false,reason:claimed.reason};
   const home:SimState={realTime:now,gameMinutes:0,roads:emptyRoads(),zones:emptyZones(),...emptyGrowth(seedOf(city.foundedAt)),...(weather&&{weather})};
   const world=commitCharter(initial,claimed.world);if(!world)return {ok:false,reason:"charter"};

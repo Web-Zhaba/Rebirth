@@ -4,7 +4,7 @@ import type {QualityId} from "./itemTypes";
 // Only the build-time private QA candidate may activate before a full RC.
 export const RESOURCE_V5_PRIVATE_QA = import.meta.env.VITE_PRIVATE_RESOURCE_QA === "1";
 export type ResourceRequest =
- | {kind:"preview";factionId:string;lngLat:LngLat}
+ | {kind:"preview";factionId?:string;cultureId?:string;lngLat:LngLat}
  | {kind:"found";request:FoundRequest;confirmed:boolean;now:number}
  | {kind:"town"}
  | {kind:"summary"}
@@ -25,5 +25,6 @@ export type ResourceRequest =
  | {kind:"setWork";id:number;recipeId:string;quality?:QualityId;mode?:string}
  | {kind:"technology"}
  | {kind:"research";id:string}
- | {kind:"legacyArchive"};
+ | {kind:"legacyArchive"}
+ | {kind:"continueArchive";now:number;confirmed:boolean};
 export type ResourceResult={t:"resourceResult";id:number;ok:true;data:unknown}|{t:"resourceResult";id:number;ok:false;reason:string};

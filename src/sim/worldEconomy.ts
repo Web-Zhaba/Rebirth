@@ -221,6 +221,7 @@ export function advanceWorldDay(ctx:MarketContext,o:DayOptions):MarketContext {
   }else if(h?.regularSurplusMinor)next={...next,world:collectContribution(next.world,id,h.regularSurplusMinor,h.regularDays??0)};
  }
  next={...next,world:{...next.world,market:{...next.world.market,turnover}}};
+ if(Object.keys(next.world.factions).length===0)return next;
  // The player's decision is a separate command. These worker-authored candidates do not embody consent.
  for(const d of [...o.diplomacy??[],...proposals].slice(0,8))next={...next,world:offerTreaty(next.world,d.terms,d)??next.world};
  for(const d of (o.disputes??[]).slice(0,4))next={...next,world:openDispute(next.world,d.town,d.claimant,d.support)??next.world};

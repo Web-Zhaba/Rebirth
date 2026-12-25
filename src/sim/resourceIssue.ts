@@ -22,7 +22,7 @@ export function requisitionIssue(a:ResourceAccess,id:string,q:number,era:EraId,o
 // Town/state procurement: institutional game service, not a workshop recipe.
 // The paid quota is tied to actual clerks and the current game day.
 import type {MarketWorld} from "./marketDomain";
-import {transfer,tradeAccount} from "./marketDomain";
+import {transfer,tradeAccount,householdAccount} from "./marketDomain";
 import type {SimState} from "./types";
 import type {ResourceTown} from "./resourceTown";
 import {siteAccess} from "./resourceLocal";
@@ -34,9 +34,10 @@ export type {SupplyChoice} from "./resourceRead";
 function institution(t:ResourceTown,s:SimState,w:MarketWorld){
   const node=w.settlements[t.settlementId],owner=node?.ownerId&&w.factions[node.ownerId],from=tradeAccount(t.settlementId);
   const day=dayOf(s.gameMinutes),count=Object.values(s.residents).reduce((n,r)=>{const b=r.job&&s.buildings[r.job];return n+Number(!!b&&b.state==="active"&&!!BUILDINGS[b.template]?.seat);},0);
-  const admitted=!!owner&&w.playerSettlementId===t.settlementId&&node?.mode==="localRef"&&!!s.gov&&count>0;
+  const independent=Object.keys(w.factions).length===0;
+  const admitted=(!!owner||independent&&Object.hasOwn(w.money.balances,householdAccount(t.settlementId)))&&w.playerSettlementId===t.settlementId&&node?.mode==="localRef"&&!!s.gov&&count>0;
   const quota=admitted?Math.max(0,Math.min(12,2*count)-(t.economy.issue?.day===day?t.economy.issue.used:0)):0;
-  const sequence=(w.market.sequences[from+"/service"]??0)+1,to=owner?owner.treasuryAccountId:null;
+  const sequence=(w.market.sequences[from+"/service"]??0)+1,to=owner?owner.treasuryAccountId:independent?householdAccount(t.settlementId):null;
   return {admitted,quota,day,from,to,sequence,budget:w.money.balances[from]??0};
 }
 export function resourceSupplyRead(t:ResourceTown,s:SimState,w:MarketWorld):readonly SupplyChoice[]{
@@ -44,7 +45,7 @@ export function resourceSupplyRead(t:ResourceTown,s:SimState,w:MarketWorld):read
   for(const d of Object.values(ITEM_REGISTRY)){
     if(!d.tags?.includes("issue")||d.era>s.progress.era)continue;
     let limit=Math.min(c.quota,Math.floor(c.budget/d.basePriceMinor));
-    const reason:Pair|undefined=!c.admitted?["Нужна работающая ратуша и членство в державе","An active staffed town hall and state membership are required"]:
+    const reason:Pair|undefined=!c.admitted?["Нужна работающая ратуша со служащим","An active staffed town hall is required"]:
       !c.quota?["Лимит снабжения на сегодня исчерпан","Daily supply quota exhausted"]:!limit?["Недостаточно талеров","Insufficient funds"]:undefined;
     while(limit>0&&!applyResourceEvent(a,[{kind:"credit",batch:batchOf(d.id,limit)}],true).ok)limit--;
     rows.push({itemId:d.id,available:limit>0,maxQty:limit,priceMinor:d.basePriceMinor,sequence:c.sequence,...(!limit&&{reason:reason??["Нет места на складе","No room in store"]})});

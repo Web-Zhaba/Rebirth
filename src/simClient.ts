@@ -13,7 +13,6 @@ import { RESOURCE_V5_ENABLED } from "./sim/saveNamespace";
 import { RESOURCE_V5_PRIVATE_QA, type ResourceRequest } from "./sim/resourceProtocol";
 import type { SaveV5 } from "./sim/worldTypes";
 import { installResourcePort, type ResourcePort } from "./ui/resourcePort";
-import { CANON_FACTIONS } from "./sim/worldCanon";
 import { ITEM_REGISTRY } from "./sim/goods";
 const resourceMode=RESOURCE_V5_ENABLED||RESOURCE_V5_PRIVATE_QA;
 const resourceRevision=signal(0),atlasRevision=signal(0);
@@ -28,8 +27,8 @@ function resourceCall<T>(request:ResourceRequest):Promise<T>{
 }
 function installV5Adapter(legacy=false){
   const adapter:ResourcePort={
-    roster:CANON_FACTIONS,registry:ITEM_REGISTRY,revision:resourceRevision,atlasRevision,
-    preview:(factionId,lngLat)=>resourceCall({kind:"preview",factionId,lngLat}),
+    roster:[],registry:ITEM_REGISTRY,revision:resourceRevision,atlasRevision,
+    preview:(cultureId,lngLat)=>resourceCall({kind:"preview",cultureId,lngLat}),
     found:async request=>{
       if(!loaded.peek()||loadFailure.peek()||city.peek()||foundPending.peek())return {ok:false,reason:"unavailable"};
       foundPending.value=true;
@@ -38,24 +37,22 @@ function installV5Adapter(legacy=false){
     },
     town:()=>resourceCall({kind:"town"}),
     summary:()=>resourceCall({kind:"summary"}),
-    territories:()=>resourceCall({kind:"territories"}),
-    atlas:(bounds,lod)=>resourceCall({kind:"atlas",bounds,lod}),
     market:partnerId=>resourceCall({kind:"market",partnerId}),
     quote:order=>resourceCall({kind:"quote",order}),
     dispatch:(order,expected)=>resourceCall({kind:"dispatch",order,expected}),
     recall:id=>resourceCall({kind:"recall",id}),
     supply:()=>resourceCall({kind:"supply"}),
     requisition:(itemId,q,sequence)=>resourceCall({kind:"requisition",itemId,q,sequence}),
-    diplomacy:()=>resourceCall({kind:"diplomacy"}),
-    offer:offer=>resourceCall({kind:"offer",offer}),
-    decide:(id,accept)=>resourceCall({kind:"decide",id,accept}),
     bag:id=>resourceCall({kind:"bag",id}),
     gear:op=>resourceCall({kind:"gear",op}),
     workplace:id=>resourceCall({kind:"workplace",id}),
     setWork:(id,recipeId,quality,mode)=>resourceCall({kind:"setWork",id,recipeId,quality,mode}),
     technology:()=>resourceCall({kind:"technology"}),
     research:id=>resourceCall({kind:"research",id}),
-    ...(legacy&&{legacyArchive:async()=>{
+    ...(legacy&&{continueArchive:async()=>{
+      if(!loaded.peek()||loadFailure.peek()||city.peek()||foundPending.peek())return {ok:false,reason:"unavailable"};
+      foundPending.value=true;try{return await resourceCall<import("./sim/resourceRead").Reply>({kind:"continueArchive",confirmed:true,now:Date.now()});}finally{foundPending.value=false;}
+    },legacyArchive:async()=>{
       const raw=await resourceCall<unknown>({kind:"legacyArchive"});
       if(raw===null||raw===undefined)throw Error("No earlier save");
       const data=typeof raw==="string"?raw:JSON.stringify(raw);

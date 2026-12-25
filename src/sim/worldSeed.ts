@@ -1,7 +1,7 @@
 import type { Site } from "./types";
 import { CANON_VERSION, WORLD_CURRENCY, type FoundRequest, type LngLat, type WorldSettlement, type WorldState, type WorldView } from "./worldTypes";
 import { CANON_FACTIONS, CANON_NODES, INDEPENDENT_NODES, factionCard, validCityPads, type CanonNode } from "./worldCanon";
-import { compareId, distanceKm, isLngLat } from "./canon/earth";
+import { compareId, distanceKm, isLngLat, isCanonLand } from "./canon/earth";
 import { influenceAt, recalculateAffectedCells } from "./worldTerritory";
 import type { Region, RegionOrigin } from "./region";
 import { MAX_REGIONAL_COMMUNITIES, regionalCommunityId, regionalCommunityNodes, validRegionalCommunity } from "./regionalCommunities";
@@ -13,16 +13,16 @@ export const canonIdentity=(kind:"faction"|"culture"|"leader",id:string)=>
   kind==="faction"?!!factionCard(id):kind==="culture"?cultures.has(id):leaders.has(id);
 export function canonRoster(fs:readonly string[],ns:readonly string[],seed:number){
   const f=new Set(fs),n=new Set(ns);
-  return seed===CANON_SEED&&f.size===fs.length&&n.size===ns.length&&f.size===CANON_FACTIONS.length&&CANON_FACTIONS.every(c=>f.has(c.id))&&
+  return seed===CANON_SEED&&f.size===fs.length&&n.size===ns.length&&(f.size===0||f.size===CANON_FACTIONS.length&&CANON_FACTIONS.every(c=>f.has(c.id)))&&
     CANON_NODES.every(c=>n.has(c.id))&&(INDEPENDENT_NODES.every(c=>n.has(c.id))||INDEPENDENT_NODES.every(c=>!n.has(c.id)))&&n.has(PLAYER_SETTLEMENT_ID)&&ns.filter(regionalCommunityId).length<=MAX_REGIONAL_COMMUNITIES&&ns.every(id=>id===PLAYER_SETTLEMENT_ID||nodesById.has(id)||regionalCommunityId(id));
 }
 // Run after structural SaveV5 validation: old owners and starting eras are deliberately NOT forced on live cities.
 export function validWorldIdentities(w:WorldState):boolean{
   return w.canonVersion===CANON_VERSION&&w.playerSettlementId===PLAYER_SETTLEMENT_ID&&
-    canonRoster(Object.keys(w.factions),Object.keys(w.settlements),w.seed)&&validCityPads(w)&&CANON_FACTIONS.every(f=>{
+    canonRoster(Object.keys(w.factions),Object.keys(w.settlements),w.seed)&&validCityPads(w)&&(Object.keys(w.factions).length===0?Object.keys(w.territory).length===0&&Object.values(w.settlements).every(n=>n.ownerId===null):CANON_FACTIONS.every(f=>{
       const s=w.factions[f.id];return !!s&&s.id===f.id&&s.canonId===f.id&&leaders.has(s.leaderId)&&s.leaderId.slice(0,-2)===f.leaderId.slice(0,-2)&&s.capitalId===f.capitalId&&s.treasuryAccountId===f.id+"/treasury";
-    })&&Object.entries(w.settlements).every(([id,n])=>{
-      if(id===PLAYER_SETTLEMENT_ID)return n.id===id&&n.mode==="localRef"&&cultures.has(n.cultureId)&&isLngLat(n.lngLat)&&!["water","restricted"].includes(influenceAt(n.lngLat).kind)&&Object.values(w.settlements).every(c=>c.id===id||distanceKm(c.lngLat,n.lngLat)>=3);
+    }))&&Object.entries(w.settlements).every(([id,n])=>{
+      if(id===PLAYER_SETTLEMENT_ID)return n.id===id&&n.mode==="localRef"&&cultures.has(n.cultureId)&&isLngLat(n.lngLat)&&(Object.keys(w.factions).length? !["water","restricted"].includes(influenceAt(n.lngLat).kind): isCanonLand(n.lngLat)&&Math.abs(n.lngLat[1])<85)&&Object.values(w.settlements).every(c=>c.id===id||distanceKm(c.lngLat,n.lngLat)>=3);
       if(regionalCommunityId(id))return id===n.id&&validRegionalCommunity(w,n);
       const c=nodesById.get(id);return !!c&&id===n.id&&c.cultureId===n.cultureId&&(c.role!=="independent"||c.lngLat.every((a,i)=>a===n.lngLat[i]));
     });
@@ -39,6 +39,11 @@ export function makeWorld(seed=CANON_SEED,canonVersion:typeof CANON_VERSION=CANO
   for(const n of CANON_NODES)w.settlements[n.id]=aggregate(n);
   recalculateAffectedCells(w,Object.keys(w.settlements));return w;
 }
+export function makeIndependentWorld():WorldState{
+  const w:WorldState={canonVersion:CANON_VERSION,seed:CANON_SEED,playerSettlementId:"",factions:{},settlements:{},territory:{},money:{currency:WORLD_CURRENCY,balances:{},escrow:{}},shipments:{},day:0};
+  for(const n of CANON_NODES)w.settlements[n.id]={...aggregate(n),ownerId:null};
+  return includeIndependentCommunities(w);
+}
 export function includeIndependentCommunities(w:WorldState):WorldState{
   const settlements={...w.settlements};
   for(const n of INDEPENDENT_NODES)if(!Object.hasOwn(settlements,n.id))settlements[n.id]=aggregate(n);
@@ -49,8 +54,8 @@ export function worldSummary(w:WorldState=makeWorld()):WorldView{
     markers:Object.values(w.settlements).sort(compareId).map(({id,ownerId,cultureId,eraId,population,lngLat})=>({id,ownerId,cultureId,eraId,population,lngLat:[...lngLat]}))};
 }
 export interface WorkerSiteSurvey {lngLat:LngLat;dry:boolean;buildable?:boolean}
-export type FoundDenial="bad-request"|"unknown-canon"|"already-founded"|"unknown-faction"|"invalid-coordinate"|"water"|"restricted"|"occupied"|"foreign-control"|"foreign-sphere"|"disputed"|"unverified-site";
-export type FoundResult={allowed:false;reason:FoundDenial}|{allowed:true;settlementId:string;sponsorId:string;cultureId:string;nearestKm:number|null;accessibility:"near"|"remote"};
+export type FoundDenial="bad-request"|"unknown-canon"|"already-founded"|"unknown-faction"|"unknown-culture"|"invalid-coordinate"|"water"|"restricted"|"occupied"|"foreign-control"|"foreign-sphere"|"disputed"|"unverified-site";
+export type FoundResult={allowed:false;reason:FoundDenial}|{allowed:true;settlementId:string;sponsorId:string|null;cultureId:string;nearestKm:number|null;accessibility:"near"|"remote"};
 const no=(reason:FoundDenial):FoundResult=>({allowed:false,reason});
 const validSite=(s:unknown):s is Site=>{
   if(!s||typeof s!=="object")return false;
@@ -60,6 +65,15 @@ const nearest=(w:WorldState,p:LngLat)=>Object.values(w.settlements).map(n=>({n,k
 export function foundingPreview(w:WorldState,factionId:string,lngLat:LngLat):FoundResult{
   if(w.canonVersion!==CANON_VERSION||w.seed!==CANON_SEED)return no("unknown-canon");
   if(w.playerSettlementId||Object.hasOwn(w.settlements,PLAYER_SETTLEMENT_ID))return no("already-founded");
+  if(Object.keys(w.factions).length===0){
+    if(!cultures.has(factionId))return no("unknown-culture");
+    if(!isLngLat(lngLat))return no("invalid-coordinate");
+    if(!isCanonLand(lngLat))return no("water");
+    if(Math.abs(lngLat[1])>=85)return no("restricted");
+    const nearestKm=nearest(w,lngLat)[0]?.km??null;
+    if(nearestKm!==null&&nearestKm<3)return no("occupied");
+    return {allowed:true,settlementId:PLAYER_SETTLEMENT_ID,sponsorId:null,cultureId:factionId,nearestKm,accessibility:nearestKm!==null&&nearestKm<=65?"near":"remote"};
+  }
   const f=factionCard(factionId);if(!f||!Object.hasOwn(w.factions,f.id))return no("unknown-faction");
   if(!isLngLat(lngLat))return no("invalid-coordinate");
   const c=influenceAt(lngLat,w);
@@ -82,7 +96,7 @@ export function validateFoundRequest(w:WorldState,request:FoundRequest,survey:Wo
     /[\u0000-\u001f\u007f]/u.test(request.name)||typeof request.clientNonce!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(request.clientNonce)||
     (request.site!==undefined&&!validSite(request.site)))return no("bad-request");
   if(request.canonVersion!==CANON_VERSION)return no("unknown-canon");
-  return validateFound(w,request.factionId,request.lngLat,survey);
+  return validateFound(w,(Object.keys(w.factions).length?request.factionId:request.cultureId)??"",request.lngLat,survey);
 }
 // Pure staging: persist geography, D's funding and the local G state as one successful transaction only.
 export function applyFoundingGeography(w:WorldState,r:FoundRequest,survey:WorkerSiteSurvey|null|undefined){
@@ -91,7 +105,7 @@ export function applyFoundingGeography(w:WorldState,r:FoundRequest,survey:Worker
   const {settlementId:id,cultureId,sponsorId}=check;
   const player:WorldSettlement={id,cultureId,ownerId:sponsorId,lngLat:[...r.lngLat],eraId:1,population:0,mode:"localRef",localRef:id,revision:0};
   const world:WorldState={...w,playerSettlementId:id,settlements:{...w.settlements,[id]:player},territory:{...w.territory}};
-  recalculateAffectedCells(world,[id]);return {...check,world};
+  if(sponsorId)recalculateAffectedCells(world,[id]);return {...check,world};
 }
 
 // A small fixed roster (76 canonical records) is resolved against saved positions,

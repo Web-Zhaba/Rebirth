@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {advanceResourceTo,createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceSavePolicy,resourceTownRead,resourceTownSummary,resourceGameView} from "./resourceRuntime";
+import {advanceResourceTo,createLegacyResourceGame as createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceSavePolicy,resourceTownRead,resourceTownSummary,resourceGameView} from "./resourceRuntime";
 import {parseSaveV5} from "./saveV5";
 import {cellIdAt,influenceAt} from "./worldTerritory";
 import {factionForNumber} from "./worldCanon";
@@ -12,7 +12,7 @@ import {snapshotDelta} from "./delta";
 import type {FoundRequest} from "./worldTypes";
 const now=1800000000000;
 const point=[6.7,51.15] as const;
-const faction=Array.from({length:19},(_,i)=>factionForNumber(i+1)!).find(id=>foundingPreview(initialResourceWorld(),id,point).allowed)!;
+const faction=Array.from({length:19},(_,i)=>factionForNumber(i+1)!).find(id=>foundingPreview(initialResourceWorld(false),id,point).allowed)!;
 const request:FoundRequest={canonVersion:CANON_VERSION,name:"QA charter",lngLat:point,factionId:faction,clientNonce:"qa.founding"};
 const dry={lngLat:point,dry:true,buildable:true};
 describe("Resource V5 actual town + canonical domain",()=>{
@@ -60,7 +60,7 @@ describe("Resource V5 actual town + canonical domain",()=>{
    const malformed=structuredClone(raw);malformed.sim.body.incoming[0].arrive=-1;expect(parseSaveV5(malformed,resourceSavePolicy)).toBeNull();
  });
  it("validates the name and worker coordinate evidence before the sponsor purse changes",()=>{
-   const base=initialResourceWorld();
+   const base=initialResourceWorld(false);
    assertAllowed();
    expect(createResourceGame({...request,name:"x".repeat(41)},now,dry)).toEqual({ok:false,reason:"bad-request"});
    expect(createResourceGame(request,now,null)).toEqual({ok:false,reason:"unverified-site"});
@@ -68,7 +68,7 @@ describe("Resource V5 actual town + canonical domain",()=>{
    expect(base.money.balances[base.factions[faction].treasuryAccountId]).toBe(10000);
  });
  it("transfers one grant, contains one physical authority and round trips raw V5 without V4 goods",()=>{
-   const base=initialResourceWorld(),founded=createResourceGame(request,now,dry);
+   const base=initialResourceWorld(false),founded=createResourceGame(request,now,dry);
    if(!founded.ok)throw Error(founded.reason);
    const v=founded.runtime,id=v.world.playerSettlementId,save=packResourceGame(v);
    expect(Object.keys(v.world.factions)).toHaveLength(19);
@@ -108,4 +108,4 @@ describe("Resource V5 actual town + canonical domain",()=>{
    expect(parseSaveV5(packResourceGame(after),resourceSavePolicy)).not.toBeNull();
  });
 });
-function assertAllowed(){expect(faction).toBeTruthy();expect(foundingPreview(initialResourceWorld(),faction,point).allowed).toBe(true);}
+function assertAllowed(){expect(faction).toBeTruthy();expect(foundingPreview(initialResourceWorld(false),faction,point).allowed).toBe(true);}

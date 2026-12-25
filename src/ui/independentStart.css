@@ -1,0 +1,14 @@
+/* The original founding sheet remains the site/name form. Coordinates and archive actions are secondary. */
+.independent-start{position:absolute;z-index:5;right:16px;bottom:40px;max-width:min(300px,calc(100vw - 24px));padding:10px 12px;pointer-events:auto;font:inherit;}
+.independent-start summary{cursor:pointer;}
+.independent-start .rv-controls{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;}
+.independent-start .rv-controls input{width:100%;min-width:0;}
+.independent-start .rv-controls button{grid-column:1/-1;}
+.independent-archive{font-size:.875em;margin-top:8px;}
+.independent-archive p{margin:0 0 7px;line-height:1.35;}
+.independent-archive button{margin:3px 4px 0 0;}
+.independent-style{display:grid;gap:4px;}
+.independent-style select{font:inherit;width:100%;max-width:100%;background:var(--paper-raised);color:var(--ink);border:1px solid var(--ink);padding:5px 7px;}
+.independent-palette{display:flex;gap:5px;align-items:center;font-size:.85em;}
+.independent-palette span{width:13px;height:13px;border:1px solid currentColor;flex:none;}
+@media(max-width:600px){.independent-start{top:205px;bottom:auto;right:12px;left:auto;max-width:min(280px,calc(100vw - 16px));}}

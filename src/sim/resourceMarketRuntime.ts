@@ -186,7 +186,7 @@ export function advanceMarketTick(r:ResourceMarketRuntime,elapsedWholeMinutes:nu
  // G calls this exactly once after each 10-minute step, which is aligned with midnight. The day's new jobs start AFTER movement of the elapsed interval.
  for(let d=next.world.market.lastDay+1;d<=day;d++){
   const p=prepare(next,d*1440-360);
-  const negotiations=d%30===0?proposalCandidates(next,p).filter(x=>x.offer.kind==="accession").slice(0,1).map(x=>({terms:x.offer,...x.benefit})):[];
+  const negotiations=Object.keys(next.world.factions).length&&d%30===0?proposalCandidates(next,p).filter(x=>x.offer.kind==="accession").slice(0,1).map(x=>({terms:x.offer,...x.benefit})):[];
   const options:DayOptions={day:d,season:p.season,hubs:p.hubs,updateCells:recalculateAffectedCells,diplomacy:negotiations};
   next=apply(next,advanceWorldDay(p.ctx,options));
  }return next;

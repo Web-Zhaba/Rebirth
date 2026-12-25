@@ -11,8 +11,7 @@ import {tradeAccount,moneySupply} from "./marketDomain";
 import type {FromWorker} from "./protocol";
 const now=1800000000000;
 const point=[6.7,51.15] as const;
-const faction=Array.from({length:19},(_,i)=>factionForNumber(i+1)!).find(id=>foundingPreview(initialResourceWorld(),id,point).allowed)!;
-const request:FoundRequest={canonVersion:CANON_VERSION,name:"QA worker",lngLat:point,factionId:faction,clientNonce:"qa.worker"};
+const request:FoundRequest={canonVersion:CANON_VERSION,name:"QA worker",lngLat:point,cultureId:"culture.masonry",clientNonce:"qa.worker"};
 const locked={request:async(_name:string,_options:unknown,run:(lock:unknown)=>Promise<unknown>)=>run({})} as unknown as Pick<LockManager,"request">;
 describe("V5 Handler authority and recovery",()=>{
  it("uses only the new slot, rejects duplicate grant and preserves old export, then reloads and explicitly resets",async()=>{

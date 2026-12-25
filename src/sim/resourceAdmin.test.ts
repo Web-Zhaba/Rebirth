@@ -11,7 +11,7 @@ import type {Cmd} from "./protocol";
 const now=1800000000000;
 function game(){
   const p=[6.7,51.15] as const;
-  const r=createResourceGame({canonVersion:CANON_VERSION,name:"QA",factionId:"faction.masonry",lngLat:p,clientNonce:"qa.build"},now,{lngLat:p,dry:true,buildable:true});
+  const r=createResourceGame({canonVersion:CANON_VERSION,name:"QA",cultureId:"culture.masonry",lngLat:p,clientNonce:"qa.build"},now,{lngLat:p,dry:true,buildable:true});
   if(!r.ok)throw Error(r.reason);
   const x=r.runtime;x.home.gameMinutes=180;x.player.gameMinutes=180;
   for(let i=-16;i<=16;i++)for(let j=-12;j<=12;j++)x.home.zones.terrain[i+":"+j]={land:"meadow",slope:1};

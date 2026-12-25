@@ -12,10 +12,8 @@ import {isFlagDesign} from "./heraldry";
 import {surveyFoundSite,surveyCanonicalRegion,canonicalCorridorCandidates,surveyAggregateCorridor,validAggregateCorridor,type CertifiedAggregateCorridor} from "./canonRegionSurvey";
 import {VERIFIED_MAPPED_AGGREGATE_PROOFS,availableMappedAggregateProof,type ApprovedMappedAggregateCorridor} from "./aggregateMappedProof";
 import {foundingPreview} from "./worldSeed";
-import {territoryGeometry} from "./territoryGeometry";
-import {cellsInBounds} from "./worldTerritory";
-import {createResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,resourceGameView,rebaseResourceView,syncLocalWorld,resourceTownRead,resourceTownSummary,advanceResourceTo,advanceResourceStep,acceptResourceSurvey,type ResourceRuntime} from "./resourceRuntime";
-import {resourceMarketRead,quoteResourceOrder,dispatchResourceOrder,recallResourceOrder,resourceDiplomacyRead,offerResourceTreaty,decideResourceTreaty,type ResourceMarketRuntime} from "./resourceMarketRuntime";
+import {createResourceGame,initialResourceWorld,independentCopy,packResourceGame,restoreResourceGame,resourceGameView,rebaseResourceView,syncLocalWorld,resourceTownRead,resourceTownSummary,advanceResourceTo,advanceResourceStep,acceptResourceSurvey,type ResourceRuntime} from "./resourceRuntime";
+import {resourceMarketRead,quoteResourceOrder,dispatchResourceOrder,recallResourceOrder,type ResourceMarketRuntime} from "./resourceMarketRuntime";
 import type {Region} from "./region";
 import type {Pace} from "./clock";
 import {resettleShelterJobs} from "./people";
@@ -48,9 +46,8 @@ export class ResourceController {
   }
   revisions(){return {revision:this.revision,atlasRevision:this.atlasRevision};}
   consumeCheckpoint():boolean {const due=this.checkpoint;this.checkpoint=false;return due;}
-  private initial(){return this.virgin??=initialResourceWorld();}
+  private initial(){return this.virgin??=initialResourceWorld(true);}
   private update(next:ResourceRuntime,changed=true){
-    if(this.game?.world.territory!==next.world.territory)this.atlasRevision++;
     if(changed)this.revision++;
     this.game=next;return resourceGameView(next);
   }
@@ -63,14 +60,15 @@ export class ResourceController {
     if(loaded.kind==="missing"||loaded.kind==="legacy"){this.legacy=loaded.kind==="legacy";return {kind:loaded.kind,legacy:this.legacy};}
     if(loaded.kind!=="loaded")return {kind:loaded.kind,raw:loaded.raw};
     const r=restoreResourceGame(loaded.save,now);
-    if(!r)return {kind:"invalid",raw:loaded.save};
+    if(!r||Object.keys(r.world.factions).length)return {kind:"invalid",raw:loaded.save};
     return {kind:"loaded",view:this.update(r)};
   }
   async found(req:Extract<ResourceRequest,{kind:"found"}>,weather:(city:City)=>Promise<WeatherState>):Promise<{reply:Reply;view?:SaveV4}>{
     if(this.game||req.confirmed!==true)return {reply:failed("already-founded")};
     const city=parseCity({name:req.request?.name,lng:req.request?.lngLat?.[0],lat:req.request?.lngLat?.[1],foundedAt:req.now});
     if(!city)return {reply:failed("bad-request")};
-    const p=foundingPreview(this.initial(),req.request.factionId,[city.lng,city.lat]);
+    if(typeof req.request.cultureId!=="string"||req.request.factionId!==undefined)return {reply:failed("bad-request")};
+    const p=foundingPreview(this.initial(),req.request.cultureId,[city.lng,city.lat]);
     if(!p.allowed)return {reply:failed(p.reason)};
     // Independently verify the exact location; never trust a site's frontend projection.
     const survey=await this.surveySite([city.lng,city.lat]);
@@ -80,6 +78,23 @@ export class ResourceController {
     try{await this.session.start(packResourceGame(created.runtime),req.confirmed);}
     catch{return {reply:failed("save-failed")};}
     return {reply:{ok:true},view:this.update(created.runtime)};
+  }
+  async continueArchive(req:Extract<ResourceRequest,{kind:"continueArchive"}>):Promise<{reply:Reply;view?:SaveV4}>{
+    if(this.game||req.confirmed!==true||!this.legacy)return {reply:failed("access")};
+    try{
+      let raw=await this.session.exportLegacy();
+      if(typeof raw==="string"){
+        const encoded=raw;try{raw=JSON.parse(encoded);}catch{
+          try{const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+            raw=JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+          }catch{return {reply:failed("archive-incompatible")};}
+        }
+      }
+      const copy=independentCopy(raw),r=copy&&restoreResourceGame(copy,req.now);
+      if(!copy||!r)return {reply:failed("archive-incompatible")};
+      await this.session.start(copy,true);
+      return {reply:{ok:true},view:this.update(r)};
+    }catch{return {reply:failed("save-failed")};}
   }
   async reset(confirmed:boolean){await this.session.reset(confirmed);this.game=null;this.virgin=null;}
   geometry(view:SaveV4, free=false):SaveV4 {
@@ -180,9 +195,8 @@ export class ResourceController {
   }
   async request(req:ResourceRequest,view:SaveV4|null):Promise<{data:unknown;view?:SaveV4}>{
     if(!rec(req)||typeof req.kind!=="string")throw Error("Invalid resource request");
-    if(req.kind==="preview")return {data:foundingPreview(this.game?.world??this.initial(),req.factionId,req.lngLat)};
-    if(req.kind==="territories")return {data:territoryGeometry(this.game?.world??this.initial())};
-    if(req.kind==="atlas")return {data:cellsInBounds(req.bounds,req.lod,this.game?.world??this.initial())};
+    if(req.kind==="preview")return {data:foundingPreview(this.game?.world??this.initial(),req.cultureId??"",req.lngLat)};
+    if(["territories","atlas","diplomacy","offer","decide"].includes(req.kind))return {data:failed("unsupported-resource-command")};
     if(req.kind==="legacyArchive")return {data:await this.session.exportLegacy()};
     if(!this.game||!view)return {data:failed("no-settlement")};
     const r=this.rebase(view);
@@ -190,7 +204,6 @@ export class ResourceController {
     if(req.kind==="summary")return {data:resourceTownSummary(r)};
     if(req.kind==="market")return {data:resourceMarketRead(r,req.partnerId)};
     if(req.kind==="quote")return {data:quoteResourceOrder(r,req.order)};
-    if(req.kind==="diplomacy")return {data:resourceDiplomacyRead(r)};
     if(req.kind==="supply")return {data:resourceSupplyRead(r.player,r.home,r.world)};
     if(req.kind==="requisition"){
       const staged=requisitionTownIssue(r.player,r.home,r.world,req.itemId,req.q,req.sequence);
@@ -212,8 +225,6 @@ export class ResourceController {
     let market:ReturnType<typeof dispatchResourceOrder>|undefined;
     if(req.kind==="dispatch")market=dispatchResourceOrder(r,req.order,req.expected);
     else if(req.kind==="recall")market=recallResourceOrder(r,req.id);
-    else if(req.kind==="offer")market=offerResourceTreaty(r,req.offer);
-    else if(req.kind==="decide")market=decideResourceTreaty(r,req.id,req.accept);
     if(market){
       if(!market.ok)return {data:market};
       const next={...r,...market.runtime} satisfies ResourceRuntime;

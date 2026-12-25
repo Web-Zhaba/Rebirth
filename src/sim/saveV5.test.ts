@@ -43,11 +43,12 @@ describe("private portal v5 slot",()=>{
  it("saves/loads/clears over the actual message port and retains the old exact bytes",async()=>{
    const {keys,s}=store();const {port1,port2}=new MessageChannel();serveSaveStorage(port1,s);const remote=remoteSaveStorage<SaveV5>(port2);
    try{const save=coreFixtureV5();await remote.put(save);expect(await remote.get()).toEqual(save);
-     const encoded=keys.get("rebirth.town.v5")!;expect(encoded.length).toBeGreaterThan(1);expect(s.readLegacyRaw()).toBe("preserved-before-v5");
+     const encoded=keys.get("rebirth.town.independent.v5")!;expect(encoded.length).toBeGreaterThan(1);expect(s.readLegacyRaw()).toBe("preserved-before-v5");
+     keys.set("rebirth.town.v5","archived-realm-exact");expect(s.readLegacyRaw()).toBe("archived-realm-exact");
      keys.set("rebirth.town","x".repeat(1024*1024-700));
      const large=structuredClone(save);large.city.name=Array.from(crypto.getRandomValues(new Uint8Array(10000))).join(",");
-     await expect(remote.put(large)).rejects.toThrow(/limit/);expect(keys.get("rebirth.town.v5")).toBe(encoded);expect(keys.get("rebirth.town")?.length).toBe(1024*1024-700);
-     await remote.clear();expect(await remote.get()).toBeNull();expect(keys.has("rebirth.town")).toBe(true);
+     await expect(remote.put(large)).rejects.toThrow(/limit/);expect(keys.get("rebirth.town.independent.v5")).toBe(encoded);expect(keys.get("rebirth.town")?.length).toBe(1024*1024-700);
+     await remote.clear();expect(await remote.get()).toBeNull();expect(keys.has("rebirth.town")).toBe(true);expect(keys.get("rebirth.town.v5")).toBe("archived-realm-exact");
    }finally{port1.close();port2.close();}
  });
  it("blocks writes before recovery/confirmation and rejects stale session references",async()=>{

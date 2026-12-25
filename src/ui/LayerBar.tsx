@@ -1,5 +1,3 @@
-import {bordersShown,setBordersShown} from "./PoliticalSurface";
-import {resourcePort} from "./resourcePort";
 import { useState } from "preact/hooks";
 import { OVERLAY_COLORS, OVERLAYS, overlay, setManualOverlay, TRAFFIC_STOPS, type Overlay } from "../map/tools";
 import { placeLabelsOn, togglePlaceLabels } from "../view/placeNames";
@@ -118,13 +116,11 @@ export function LayerBar() {
           <Legend id={cur} />
           <span class="layer-caption">{L("Поверх карты", "On top of the map")}</span>
           <div class="layer-group" role="toolbar" aria-label={L("Пометки на карте", "Map marks")} aria-orientation="horizontal">
-            {resourcePort.value&&<IconButton icon="flag" label={L("Границы держав","Realm borders")} aria-pressed={bordersShown.value} onClick={()=>setBordersShown(!bordersShown.value)}/>}
             <IconButton icon="placeNames" label={L("Старые названия", "Old names")} aria-pressed={placeLabelsOn.value} onClick={togglePlaceLabels} />
             <IconButton icon="dig" label={L("Старый город", "Old town")} aria-pressed={ruinsShown.value} onClick={toggleRuins} />
             <IconButton icon="weatherRain" label={L("Погода на карте", "Weather on the map")} aria-pressed={weatherMapOn.value} onClick={toggleWeatherMap} />
             <IconButton icon="clouds" label={L("Облака", "Clouds")} aria-pressed={cloudsOn.value} onClick={toggleClouds} />
           </div>
-          {resourcePort.value&&bordersShown.value&&<div class="legend">{L("Цвет: сфера влияния · штриховка: спорная земля · пунктир: местное управление","Color: sphere of influence · hatching: disputed land · dashed: local administration")}</div>}
         </div>
       )}
     </>

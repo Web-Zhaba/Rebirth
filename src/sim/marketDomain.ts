@@ -69,8 +69,14 @@ export function prepareMarketWorld(w:WorldState,relations:readonly {a:string;b:s
 // Call only with C's successful, staged geography. If this fails, publish NEITHER stage.
 export function commitCharter(before:MarketWorld,geography:WorldState):MarketWorld|null {
  const id=geography.playerSettlementId,n=own(geography.settlements,id);
- if(before.market.funded||before.playerSettlementId||own(before.settlements,id)||!n?.ownerId||n.mode!=="localRef"||geography.money!==before.money)return null;
- const acct=own(before.factions,n.ownerId)?.treasuryAccountId,target=tradeAccount(id);
+ if(before.market.funded||before.playerSettlementId||own(before.settlements,id)||!n||n.mode!=="localRef"||geography.money!==before.money)return null;
+ const target=tradeAccount(id);
+ // A neutral campaign has no sponsor. Its initial purse is a single explicit endowment.
+ if(n.ownerId===null&&Object.keys(before.factions).length===0){
+   if(!cleanId(id)||own(before.money.balances,target)!==undefined||!uint(before.market.supply+STARTING_FUND_MINOR))return null;
+   return {...geography,shipments:before.shipments,money:{...before.money,balances:{...before.money.balances,[target]:STARTING_FUND_MINOR,[householdAccount(id)]:0}},market:{...before.market,funded:id,supply:before.market.supply+STARTING_FUND_MINOR}};
+ }
+ const acct=n.ownerId?own(before.factions,n.ownerId)?.treasuryAccountId:undefined;
  if(!acct||!cleanId(id)||own(before.money.balances,target)!==undefined)return null;
  const reserve=own(before.money.balances,acct);
  if(!uint(reserve)||reserve<STARTING_FUND_MINOR)return null;

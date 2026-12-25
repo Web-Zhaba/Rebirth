@@ -31,7 +31,10 @@ export const idbStorage:Storage={...slot<SaveV4>(oldDb),keepOld:async(raw,versio
 export function idbStorageV5(swiss=false):SaveStorage<SaveV5> {return slot(saveNamespaceV5("",swiss).db);}
 // Never create an empty old DB for an archive lookup. Abort on first creation even on browsers lacking databases().
 export async function readLegacyIdbV5(swiss=false):Promise<unknown>{
-  const name=saveNamespaceV5("",swiss).legacyDb;
+  const ns=saveNamespaceV5("",swiss);
+  return (await readExisting(ns.deferredDb))??readExisting(ns.legacyDb);
+}
+async function readExisting(name:string):Promise<unknown>{
   if(indexedDB.databases&&!(await indexedDB.databases()).some(db=>db.name===name))return undefined;
   return new Promise((resolve,reject)=>{
     const req=indexedDB.open(name);let absent=false;

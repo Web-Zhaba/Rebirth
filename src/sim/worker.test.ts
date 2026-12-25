@@ -85,7 +85,7 @@ it("V5 refuses a competing tab before reading either save namespace", async () =
   const worker = await workerWithLock(false, true);
   worker.send(load);
   await vi.advanceTimersByTimeAsync(0);
-  expect(worker.request).toHaveBeenCalledWith("rebirth-res-v5-save", { ifAvailable: true }, expect.any(Function));
+  expect(worker.request).toHaveBeenCalledWith("rebirth-independent-v5-save", { ifAvailable: true }, expect.any(Function));
   expect(worker.postMessage).toHaveBeenCalledWith({ t: "loadFailed", reason: "locked" });
   worker.send(found);
   worker.send({ t: "flush" });
@@ -102,7 +102,7 @@ it("V5 keeps its own lock, exposes legacy bytes read-only and refuses V4 foundin
   const worker = await workerWithLock(true, true), legacy = "synthetic earlier save";
   worker.send({ ...load, t: "load", legacy });
   await vi.advanceTimersByTimeAsync(0);
-  expect(worker.request).toHaveBeenCalledWith("rebirth-res-v5-save", { ifAvailable: true }, expect.any(Function));
+  expect(worker.request).toHaveBeenCalledWith("rebirth-independent-v5-save", { ifAvailable: true }, expect.any(Function));
   expect(worker.postMessage).toHaveBeenCalledWith({ t: "resourceLegacy", present: true });
   expect(worker.postMessage).toHaveBeenCalledWith({ t: "loaded", save: null, migrated: false });
   worker.send({ t: "resource", id: 1, request: { kind: "legacyArchive" } });

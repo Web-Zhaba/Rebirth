@@ -5,11 +5,12 @@ export interface SaveStorage<S> { get():Promise<unknown>; put(save:S):Promise<vo
 // Integration G opts in only when all game state can be round-tripped. A never activates the v5 entrypoint.
 export const RESOURCE_V5_ENABLED = true;
 export function saveNamespaceV5(platform:string,swiss=false) {
-  const db=swiss?"rebirth-swiss-pilot-res-v5":"rebirth-res-v5";
+  const deferredDb=swiss?"rebirth-swiss-pilot-res-v5":"rebirth-res-v5";
+  const db=swiss?"rebirth-swiss-pilot-independent-v5":"rebirth-independent-v5";
   // A shared backend needs a shared lock. Only CrazyGames writes to its independent SDK store.
-  return {db, store:"save", key:"current", portalKey:"rebirth.town.v5", legacyDb:swiss?"rebirth-swiss-pilot-v1":"rebirth",
+  return {db, store:"save", key:"current", portalKey:"rebirth.town.independent.v5", deferredDb,deferredPortalKey:"rebirth.town.v5", legacyDb:swiss?"rebirth-swiss-pilot-v1":"rebirth",
     legacyPortalKey:"rebirth.town",legacyLocalKey:swiss?"rebirth-swiss-pilot-v1.legacy":"rebirth.save",
-    lock:platform==="crazygames"?"rebirth-res-v5-save:crazygames":db+"-save"} as const;
+    lock:platform==="crazygames"?"rebirth-independent-v5-save:crazygames":db+"-save"} as const;
 }
 export interface ResourceSession {
   load():Promise<V5Load>; start(candidate:SaveV5,confirmedNewGame:boolean):Promise<void>;

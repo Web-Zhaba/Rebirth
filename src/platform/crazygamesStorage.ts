@@ -11,9 +11,10 @@ export function crazyGamesStorage(data: CrazyData): Storage {
   return compressedStorage(data,KEY);
 }
 export function crazyGamesStorageV5(data:CrazyData):SaveStorage<SaveV5> & {readLegacyRaw():string|null} {
-  return {...compressedStorage<SaveV5>(data,saveNamespaceV5("crazygames").portalKey,KEY),readLegacyRaw:()=>data.getItem(KEY)};
+  const ns=saveNamespaceV5("crazygames");
+  return {...compressedStorage<SaveV5>(data,ns.portalKey,[KEY,ns.deferredPortalKey]),readLegacyRaw:()=>data.getItem(ns.deferredPortalKey)??data.getItem(KEY)};
 }
-function compressedStorage<S>(data:CrazyData,key:string,retained?:string):SaveStorage<S> {
+function compressedStorage<S>(data:CrazyData,key:string,retained:readonly string[]=[]):SaveStorage<S> {
   return {
     async get() {
       const encoded = data.getItem(key);
@@ -34,9 +35,8 @@ function compressedStorage<S>(data:CrazyData,key:string,retained?:string):SaveSt
         binary += String.fromCharCode(...bytes.subarray(start, start + 8192));
       }
       const encoded = btoa(binary);
-      const old=retained ? data.getItem(retained) : null;
       const envelope:Record<string,string>={[key]:""};
-      if(retained && old!==null)envelope[retained]=old;
+      for(const savedKey of retained){const old=data.getItem(savedKey);if(old!==null)envelope[savedKey]=old;}
       if (encoded.length + JSON.stringify(envelope).length > DATA_LIMIT) {
         throw new Error("Town save exceeds the CrazyGames Data limit");
       }
