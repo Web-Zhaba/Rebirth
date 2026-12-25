@@ -39,7 +39,7 @@ const deckKey=(line:readonly Point[])=>[line.map(p=>p.join(",")).join(";"),[...l
 // Refine only the actual new spur(s) on a selected route, never its entire mapped geometry.
 // No fine tiles, a lake, a river or an occupied lot => that provisional join is not a road.
 async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], plain:RegionalLink[], map:HydroSurvey, sample:Sample,
-  reserved:Reserved, signal:AbortSignal, retry?:RetryMapped, publish?:(links:RegionalLink[])=>void):Promise<RegionalLink[]> {
+  reserved:Reserved, signal:AbortSignal, retry?:RetryMapped, publish?:(links:RegionalLink[])=>void,detour=false):Promise<RegionalLink[]> {
   if(candidates===plain || !map.refineCrossing)return plain;
   const denied=new Set<string>();
   const checked=new Map<string,[Point,Point]>();
@@ -62,7 +62,8 @@ async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], p
     try { strict=await map.refineCrossing([...checked.values()]); } catch { return plain; }
   } else strict=()=>({kind:"blocked"});
   const out:RegionalLink[]=[],proof=new Map<string,boolean>(),gateAccess=new Map<string,Point>();
-  const deckProof=new Map<string,boolean>();
+  const deckProof=new Map<string,boolean>(),gatePaths=new Map<string,Point[]>();
+  let detourAttempts=0;
   async function checkDecks(routes:MappedCandidate[]){
     const pending=new Map<string,Point[]>();
     for(const r of routes)for(const d of r.pendingDecks??[]){
@@ -73,6 +74,31 @@ async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], p
     [...pending.keys()].forEach((k,i)=>deckProof.set(k,values[i]===true));
   }
   const frame=makeFrame(origin.lat,origin.lng);
+  const close=(a:Point,b:Point)=>Math.hypot(a[0]-b[0],a[1]-b[1])<.01;
+  // Only the independently surveyed terminal spur may acquire a curved dry
+  // approach. All mapped road vertices and inherited bridge geometry remain exact.
+  function withGatePaths(link:RegionalLink,pending:NonNullable<MappedCandidate["pendingGround"]>){
+    const paths=pending.flatMap(([a,b])=>{
+      const path=gatePaths.get(legKey(a,b)+":"+link.level);
+      return path?[{a,b,path:close(path[0],a)?path:[...path].reverse()}]:[];
+    });
+    if(!paths.length)return link;
+    const used=new Set<typeof paths[number]>();
+    const sections=link.sections.map(s=>{
+      if(s.bridge)return s;
+      const points:Point[]=[s.points[0]];
+      for(let i=1;i<s.points.length;i++){
+        const a=frame.toLocal(...s.points[i-1]),b=frame.toLocal(...s.points[i]);
+        const found=paths.find(p=>close(a,p.a)&&close(b,p.b));
+        if(found){used.add(found);points.push(...found.path.slice(1,-1).map(p=>{
+          const [lng,lat]=frame.toLngLat(...p);return [((lng+540)%360)-180,lat] as Point;
+        }));}
+        points.push(s.points[i]);
+      }
+      return {...s,points};
+    });
+    return used.size===paths.length&&sections.every(s=>s.points.length<=1024)?{...link,sections}:undefined;
+  }
   // A retry must not turn a successfully surveyed gate into a new junction between unrelated
   // mapped components. The same actual OSM entrance is positive evidence of continuity.
   const entrance=(l:MappedCandidate,from:boolean)=>mappedEntrance(frame,l,from);
@@ -102,10 +128,25 @@ async function certifyMapped(origin:RegionOrigin,candidates:MappedCandidate[], p
             if(!checked.has(leg)&&checked.size>=MAX_APPROACHES){valid=false;break;}
             checked.set(leg,[a,b]);
             proof.set(key,!reserved(a,b,level) && strict(a,b,level).kind==="land" && await buildableApproach(a,b,level,sample,signal));
+            // A real OSM approach may be interrupted by a fine-mapped pond or
+            // stream, while a short, completely dry detour reaches the very same
+            // surveyed entrance. Try at most two such bounded local alternatives;
+            // inherited long decks still require their own positive fine proof.
+            const length=Math.hypot(a[0]-b[0],a[1]-b[1]);
+            if(!proof.get(key)&&detour&&map.crossing&&map.refineCrossing&&length>=4&&length<=1200&&detourAttempts<2&&!signal.aborted){
+              detourAttempts++;
+              const runs=await planTerrainRoad(a,b,level,sample,map.crossing,map.refineCrossing,reserved,signal);
+              if(runs?.length===1&&!runs[0].bridge){
+                const path=runs[0].points,metres=path.slice(1).reduce((sum,p,i)=>sum+Math.hypot(p[0]-path[i][0],p[1]-path[i][1]),0);
+                if(close(path[0],a)&&close(path.at(-1)!,b)&&metres<=length*1.8+100){
+                  gatePaths.set(key,path);proof.set(key,true);
+                }
+              }
+            }
           }
           if(!proof.get(key))valid=false;
         }
-        if(valid){accept(candidate,{...link,level});certified=true;break;}
+        if(valid){const road=withGatePaths({...link,level},pendingGround);if(road){accept(candidate,road);certified=true;break;}}
       }
       if(!certified)for(const [a,b] of pendingGround)denied.add(legKey(a,b));
     }
@@ -179,7 +220,7 @@ export async function fillRegionalGaps(origin:RegionOrigin, neighbors:readonly N
       // Do not lose an already complete mapped run just because a different
       // provisional approach was still awaiting terrain before its turn.
       if(plain.every(p=>links.some(l=>l.from===p.from&&l.to===p.to)))safe=keepRegionalLinks(saved,links);
-    }:undefined);
+    }:undefined,retainCompleted);
     safe=saved.length?keepRegionalLinks(saved,certified):certified;
     if(!generate||cancel.signal.aborted)return safe;
     return fillWithinBudget(origin,neighbors,safe,map,sample,reserved,cancel.signal,retainCompleted?links=>{safe=links;}:undefined);

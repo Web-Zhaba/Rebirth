@@ -46,6 +46,30 @@ describe("only new attachments to the real road need a fine survey",()=>{
   expect(refine).toHaveBeenCalledOnce();expect(out).toHaveLength(1);
   expect(out[0]).not.toHaveProperty("source","generated");expect(out[0].sections[0].points.some(p=>f.toLocal(...p)[1]>120)).toBe(true);
  });
+ it("V5 routes a bounded completely dry curved entrance around a fine-only wet obstruction without altering the observed way",async()=>{
+  const ns=[gate("community.regional.01",8000),gate("community.regional.02",16000)];
+  const known=buildRegionLinks(origin,ns,[road(9000,16000)],dry);
+  expect(known[0].pendingGround).toHaveLength(1);
+  // A finite narrow pond. The straight approach crosses it, but a real
+  // positively surveyed dry curve can go around it to the same mapped gate.
+  const strict:Crossing=(a,b)=>{
+    if(Math.min(a[0],b[0])<8500&&Math.max(a[0],b[0])>8500){
+      const t=(8500-a[0])/(b[0]-a[0]),y=a[1]+(b[1]-a[1])*t;
+      if(Math.abs(y)<80)return {kind:"blocked"};
+    }
+    return {kind:"land"};
+  };
+  const out=await fillRegionalGaps(origin,ns,known,{dry,crossing:land,refineCrossing:async()=>strict},flat,free,false,undefined,[],10000,true);
+  expect(out).toHaveLength(1);
+  expect(out[0].sections.every(s=>!s.bridge)).toBe(true);
+  expect(out[0]).not.toHaveProperty("pendingGround");
+  const points=out[0].sections[0].points.map(p=>f.toLocal(...p));
+  expect(points.some(p=>Math.abs(p[1])>80)).toBe(true);
+  expect(points.some(p=>Math.abs(p[0]-9000)<.01&&Math.abs(p[1])<.01)).toBe(true);
+  expect(points[0][0]).toBeCloseTo(16000,4);expect(points.at(-1)![0]).toBeCloseTo(8000,4);
+  expect(points.slice(1).every((p,i)=>strict(points[i],p,"path").kind==="land")).toBe(true);
+  expect(await fillRegionalGaps(origin,ns,known,{dry,crossing:land,refineCrossing:async()=>()=>({kind:"blocked"})},flat,free,false,undefined,[],10000,true)).toEqual([]);
+ });
  it("does not bypass surveying a 16 cm gate mismatch via the mapped tile-seam snap",async()=>{
   const known=buildRegionLinks(origin,neighbors,[road(8000.16,16000)],dry);
   expect(known[0].pendingGround).toHaveLength(1);
