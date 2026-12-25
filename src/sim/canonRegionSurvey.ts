@@ -5,6 +5,7 @@ import { landAt } from "../world/landcover";
 import { terrainAt } from "../world/terrain";
 import { surveyMapRegion } from "../world/regionalTiles";
 import { surveyMappedCandidates } from "./regionNetwork";
+import { neighborReach } from "./tradeRoutes";
 import { fillRegionalGaps } from "./regionTerrainLinks";
 import { blockedPlayerCorridor, playerLandMask,playerBuildPolicy } from "./neighborCollision";
 import type { Region, RegionOrigin,Neighbor,RegionalLink } from "./region";
@@ -69,11 +70,20 @@ export async function surveyCanonicalRegion(w:WorldState,origin:RegionOrigin,hom
   const saved=priorGeometry?.links??[];
   result.links=saved;
   if(priorGeometry?.homeAccess)result.homeAccess=priorGeometry.homeAccess;
-  if(priorGeometry?.networkVersion===2 && saved.length&&!verified.length){result.networkVersion=2;return result;}
+  // "Complete tile survey" does not mean "all communities connected".
+  // A prior partial forest must be extended on reload/weekly retry, rather
+  // than freezing its first successful edge forever.
+  const independent=region.neighbors.filter(n=>n.id.startsWith("community.")&&w.settlements[n.id]?.ownerId===null);
+  const reach=priorGeometry&&independent.length?neighborReach(priorGeometry)(independent[0].id):undefined;
+  const connected=independent.length<2||independent.every(n=>reach?.has(n.id));
+  if(priorGeometry?.networkVersion===2 && saved.length&&!verified.length&&connected){result.networkVersion=2;return result;}
   try{
     const map=await surveyMapRegion(origin);
     // Mapped home endpoint is a geographic pin, not a fictional second settlement or a market.
-    const accesses=homeTerminal?map.ways.filter(v=>!v.bridge).flatMap(v=>[v.from,v.to]).map(p=>({p,d:distanceKm(result.origin!,p)})).filter(x=>x.d<=.35).sort((a,b)=>a.d-b.d||a.p[0]-b.p[0]||a.p[1]-b.p[1]):[];
+    const homeFrame=makeFrame(origin.lat,origin.lng);
+    const accesses=homeTerminal?map.ways.filter(v=>!v.bridge).flatMap(v=>[v.from,v.to]).flatMap(p=>{
+      const d=Math.hypot(...homeFrame.toLocal(...p));return d<=360?[{p,d:distanceKm(result.origin!,p)}]:[];
+    }).filter(x=>x.d<=.35).sort((a,b)=>a.d-b.d||a.p[0]-b.p[0]||a.p[1]-b.p[1]):[];
     const access=result.homeAccess??accesses[0]?.p;
     if(access&&homeTerminal)result.homeAccess=[...access];
     const pivot:Neighbor|undefined=homeTerminal&&access?{id:homeTerminal,name:["",""],lng:access[0],lat:access[1],population:player!.population,form:"republic"}:undefined;

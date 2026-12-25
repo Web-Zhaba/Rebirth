@@ -47,6 +47,14 @@ describe("regional signboards and near-camera roads",()=>{
    expect(p.nearbyRoads(50000,50000,150)).toHaveLength(0);
  });
 });
+it("keeps a long certified V5 inherited river deck visible in its middle, not as a new short-span construction",()=>{
+ const a=town("a",["A","A"],[0,0]),b=town("b",["B","B"],[1800,0]),l=line(a,b,[[0,0],[400,0]]);
+ l.sections.push({bridge:true,points:[pos(400,0),pos(1400,0)]},{bridge:false,points:[pos(1400,0),pos(1800,0)]});
+ const region={neighbors:[a,b],links:[l],worldScenes:[]};
+ const deck=planRoadside(region,f).nearbyRoads(900,0,100).filter(r=>r.bridge);
+ expect(deck).toHaveLength(1);expect(deck[0].kind).toBe("stonebridge");
+ expect(planRoadside({...region,worldScenes:undefined},f).nearbyRoads(900,0,100).filter(r=>r.bridge)).toEqual([]);
+});
 it("clips short owned road sections without hiding the two regional ends or a crossing",()=>{
   expect(uncoveredRoad([0,0],[64,0],[[[16,0],[24,0]],[[32,0],[24,0]],[[48,-6],[48,6]]])).toEqual([[[0,0],[16,0]],[[32,0],[64,0]]]);
   expect(uncoveredRoad([0,0],[64,0],[[[-2,.1],[80,.2]]])).toEqual([]);

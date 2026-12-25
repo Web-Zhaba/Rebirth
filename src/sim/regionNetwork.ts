@@ -169,7 +169,9 @@ export function buildRegionLinks(origin: RegionOrigin, neighbors: readonly Neigh
   const groups=new Map<number,Terminal[]>();
   for(const n of neighbors){
     const at=frame.toLocal(n.lng,n.lat),accesses=new Map<number,Projection>();
-    for(const on of nearby(at,ROAD_GATE_M)){
+    // Independent founded communities can lie in a field, rather than at an OSM label.
+    // The precise longer gate spur is still separately certified for dry ground and grade.
+    for(const on of nearby(at,n.id.startsWith("community.")?1200:ROAD_GATE_M)){
       const component=root(on.a);
       if(accesses.has(component)||on.d>EXACT_M&&!dry(at,on.foot))continue;
       accesses.set(component,on);

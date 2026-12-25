@@ -54,6 +54,15 @@ describe("regional topography", () => {
     expect(buildRegionLinks(origin, neighbors, roads, () => false)).toEqual([]);
   });
 
+  it("extends a surveyed independent gate farther than the old map-label radius without pretending the spur is mapped",()=>{
+    const a=site("community.regional.01",[1000,700]),b=site("community.regional.02",[3000,0]);
+    const links=buildRegionLinks(origin,[a,b],[way([1000,0],[3000,0])],()=>true);
+    expect(links).toHaveLength(1);
+    expect(links[0].pendingGround).toHaveLength(1);
+    expect(links[0].pendingGround![0].every(p=>Number.isFinite(p[0]+p[1]))).toBe(true);
+    expect(buildRegionLinks(origin,[a,b],[way([1000,0],[3000,0])],()=>false)).toEqual([]);
+  });
+
   it("round-trips valid regional links without dropping shops from the older shape", () => {
     const a = site("a", [1000, 0]);
     const b = site("b", [2000, 0]);

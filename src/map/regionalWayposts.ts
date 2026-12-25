@@ -1,4 +1,5 @@
 import { BASE_SPAN } from "../sim/roads";
+import { mappedRegionalBridgeKind,MAPPED_BRIDGE_MAX_M } from "../roadStandards";
 import type { Region } from "../sim/region";
 import { distToSegment } from "../world/landcover";
 import type { Frame } from "../world/frame";
@@ -22,7 +23,11 @@ export function planRoadside(region: Region, frame: Frame) {
     const has=unique.get(key);
     if(has){ if(rank[kind]>rank[has.kind])has.kind=kind; return; }
     const p={key,line,kind,bridge};unique.set(key,p);
-    for(const pt of line){const k=cell(pt); let set=tiles.get(k); if(!set)tiles.set(k,set=new Set()); set.add(p);}
+    const insert=(pt:Pt)=>{const k=cell(pt);let set=tiles.get(k);if(!set)tiles.set(k,set=new Set());set.add(p);};
+    insert(line[0]);for(let i=1;i<line.length;i++){
+      const a=line[i-1],b=line[i],n=Math.max(1,Math.ceil(dist(a,b)/64));
+      for(let j=1;j<=n;j++)insert(j===n?b:[a[0]+(b[0]-a[0])*j/n,a[1]+(b[1]-a[1])*j/n]);
+    }
   }
   const towns = new Map(region.neighbors.map(n => [n.id, n]));
   const vertices = new Map<string, Vertex>();
@@ -63,11 +68,17 @@ export function planRoadside(region: Region, frame: Frame) {
     if (!forward && !(dist(start,t)<=4 && dist(end,f)<=4)) continue;
     node(start).town=node(end).town=true;
     // Keep an entire verified river span as one model; never add a ramp at an interior vertex.
-    if ("source" in link && link.source==="generated") for(const s of link.sections) if(s.bridge){
+    const generated=link.source==="generated";
+    // V5 worker geometry stores only certified complete regional runs; unlike
+    // old legacy map hints, a positively observed existing river deck may be
+    // rendered as a whole. Never use a mapped deck as new build permission.
+    if(generated||region.worldScenes)for(let i=0;i<link.sections.length;i++){
+      const s=link.sections[i];if(!s.bridge)continue;
       const ps=s.points.map(p=>frame.toLocal(...p));
-      const len=ps.slice(1).reduce((sum,p,i)=>sum+dist(p,ps[i]),0);
-      const kind=link.level==="path"?"footbridge":link.level==="stone"?"stonebridge":"bridge";
-      if(len>=4-1e-6 && len<=(BASE_SPAN[kind]??0)+20.10+1e-6)addRoad(kind,ps,true);
+      while(link.sections[i+1]?.bridge)ps.push(...link.sections[++i].points.slice(1).map(p=>frame.toLocal(...p)));
+      const len=ps.slice(1).reduce((sum,p,j)=>sum+dist(p,ps[j]),0);
+      const kind=generated?(link.level==="path"?"footbridge":link.level==="stone"?"stonebridge":"bridge"):mappedRegionalBridgeKind(link.level,len);
+      if(len>=4-1e-6&&len<=(generated?(BASE_SPAN[kind]??0)+20.10:MAPPED_BRIDGE_MAX_M)+1e-6)addRoad(kind,ps,true);
     }
     const length=along.at(-1)!;
     for(let i=1;i<points.length;i++){
@@ -152,7 +163,7 @@ export function planRoadside(region: Region, frame: Frame) {
 
   return {posts:out, nearbyRoads(x:number,y:number,r:number) {
     const selected=new Set<RoadPiece>();
-    // A verified span is <=180m and any ground piece <=64m; a tile containing an endpoint is sufficient.
+    // Every verified span, including long inherited river decks, is indexed along its full length.
     const extra=r+180;
     for(let i=Math.floor((x-extra)/100);i<=Math.floor((x+extra)/100);i++)
       for(let j=Math.floor((y-extra)/100);j<=Math.floor((y+extra)/100);j++)

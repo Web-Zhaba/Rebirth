@@ -2,6 +2,7 @@ import type { VectorTile, VectorTileLayer } from "@mapbox/vector-tile";
 import { makeFrame } from "./frame";
 import { regionalSurveyCrossings } from "./regionalSurveyCrossings";
 import { isBridgeableRiver } from "./regionalCrossing";
+import { MAPPED_BRIDGE_MAX_M } from "../roadStandards";
 export type { CrossProbe } from "./regionalCrossing";
 import { lngLatToTile, metersPerPixel, locate, tileToLngLat } from "./mercator";
 import { landAt, pointInRings } from "./landcover";
@@ -166,7 +167,7 @@ export function drySegment(a: Point, b: Point, hydro: Hydro): boolean {
 
 // An OSM bridge is necessary but not sufficient. The full crossing has to end on both dry banks,
 // cross a river in its interior, and not touch a lake/ocean/reservoir. Unknown patches stay disconnected.
-export function riverBridge(line: Line, hydro: Hydro, metresPerUnit: number): boolean {
+export function riverBridge(line: Line, hydro: Hydro, metresPerUnit: number, maxLength=180): boolean {
   const start = line[0], end = line.at(-1)!;
   let length = 0, river = false;
   if (line.length < 2 || hydro.areas.some((p) => pointInRings(...start, p.flat) || pointInRings(...end, p.flat))) return false;
@@ -192,7 +193,7 @@ export function riverBridge(line: Line, hydro: Hydro, metresPerUnit: number): bo
       if (hit && !hit.parallel && (i > 1 || hit.along > 0) && (i < line.length - 1 || hit.along < 1)) river = true;
     }
   }
-  return river && length <= 180 && length >= 4;
+  return river && length <= maxLength && length >= 4;
 }
 
 function geometry(layer: VectorTileLayer, i: number, extent: number): Line[] {
@@ -271,7 +272,7 @@ function roads(tile:Tile,hydros:ReadonlyMap<string,Hydro>,z=ROAD_ZOOM):MapRoad[]
     if(f.type!==2||!mappedTransportUsable(f.properties))continue;
     const bridge = f.properties.brunnel === "bridge";
     for(const [lineIndex,line] of geometry(layer,i,SCALE).entries()){
-      if (bridge && (!line.every((p) => core(p, SCALE)) || !riverBridge(line, hydro, unit))) continue;
+      if (bridge && (!line.every((p) => core(p, SCALE)) || !riverBridge(line, hydro, unit, ["motorway","trunk","primary","secondary"].includes(String(f.properties.class))?MAPPED_BRIDGE_MAX_M:180))) continue;
       for(let j=1;j<line.length;j++){
         if(bridge){
           // The full tagged river deck was validated above; preserve its private interior nodes.

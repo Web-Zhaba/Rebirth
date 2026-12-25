@@ -15,6 +15,8 @@ import { type BiomeKey } from "../../world/biomeCatalog";
 import { signal } from "@preact/signals";
 import { aggregateTownLayout,AGGREGATE_MAX_RADIUS,type AggregateLayout } from "./aggregateTown";
 import { sceneMarkers } from "./worldScenes";
+import { neighborMapAt } from "../../world/neighborMap";
+import type { AggregateMap } from "./aggregateStreetPlan";
 import { lngLatToTile } from "../../engine/geo/mercator";
 import { DRAPE_MAX_ZOOM } from "../../engine/bake/drape";
 
@@ -43,15 +45,16 @@ export function attachNeighborTowns<P>(engine:Engine,town:TownMesh,projector:(fr
  const seat=new GroundSeat(engine);
  let current="",last="",mesh:TownMesh|undefined,next=0,tf:Frame|undefined,biome:BiomeKey|undefined;
  let layout:AggregateLayout|undefined,layoutKey="",quality="",sceneRef:Neighbor["scene"]|undefined;
+ let observed:AggregateMap|undefined,mapPending=false,mapVersion=0;
  type Job={key:string;items:ModelItem[];at:number;houses:P[];roads:P[];proj:ReturnType<typeof projector>};
  let job:Job|undefined;
- const debug={current:"",houses:0,roads:0,represented:0,requested:0,vertices:0,indices:0,meshMs:0,layoutMs:0,pending:false};
+ const debug={current:"",houses:0,roads:0,represented:0,requested:0,vertices:0,indices:0,meshMs:0,layoutMs:0,pending:false,mappedHomes:0,mappedRoadMetres:0,roadMetres:0};
  if(import.meta.env.DEV)Object.assign(window,{neighborTownStats:debug});
  const clear=()=>{
   if(current&&mesh){mesh.setBuildings(merge([]));mesh.setRoads(merge([]));}
   if(current)seat.cover([]);
-  remoteTownMask.value=null;current=last=layoutKey=quality="";layout=undefined;tf=undefined;biome=undefined;sceneRef=undefined;job=undefined;
-  Object.assign(debug,{current:"",houses:0,roads:0,represented:0,requested:0,vertices:0,indices:0,meshMs:0,layoutMs:0,pending:false});
+  remoteTownMask.value=null;current=last=layoutKey=quality="";layout=undefined;tf=undefined;biome=undefined;sceneRef=undefined;job=undefined;observed=undefined;mapPending=false;mapVersion=0;
+  Object.assign(debug,{current:"",houses:0,roads:0,represented:0,requested:0,vertices:0,indices:0,meshMs:0,layoutMs:0,pending:false,mappedHomes:0,mappedRoadMetres:0,roadMetres:0});
  };
  const ground=(x:number,y:number)=>{const [lng,lat]=tf!.toLngLat(x,y);return engine.groundAt(lat,lng)??0;};
  const land=(x:number,y:number)=>{
@@ -99,6 +102,12 @@ export function attachNeighborTowns<P>(engine:Engine,town:TownMesh,projector:(fr
     // or GPU mesh allocation for the other 75 towns.
     seat.cover([-1,0,1].flatMap(x=>[-1,0,1].map(y=>{const [lng,lat]=tf!.toLngLat(x*AGGREGATE_MAX_RADIUS,y*AGGREGATE_MAX_RADIUS);return [lat,lng] as [number,number]})));
     void biomeAtLocation(n.lng,n.lat).then(b=>{if(current===key)biome=b?.key;}).catch(()=>{});
+    mapPending=true;
+    // If remote observations stall, do not hide the town indefinitely.
+    // A later actual map response supersedes this bounded offline fallback.
+    setTimeout(()=>{if(current===key)mapPending=false;},5000);
+    const radius=Math.min(AGGREGATE_MAX_RADIUS,Math.max(340,Math.sqrt(n.population/4)*48));
+    void neighborMapAt(n.lat,n.lng,n.population,radius).then(map=>{if(current===key){observed=map;mapPending=false;mapVersion++;}}).catch(()=>{if(current===key){mapPending=false;mapVersion++;}});
    }
   }
   let items:ModelItem[],geom:string;
@@ -112,7 +121,7 @@ export function attachNeighborTowns<P>(engine:Engine,town:TownMesh,projector:(fr
    }
    items=layout.items;
   }else{
-   if(!biome||!seat.settled())return;
+   if(!biome||mapPending||!seat.settled())return;
    // Rebuild only when the water mask under the district actually becomes
    // finer, never on every streamed tile or simulation heartbeat.
    const levels=[-1,0,1].flatMap(x=>[-1,0,1].map(y=>{
@@ -120,13 +129,13 @@ export function attachNeighborTowns<P>(engine:Engine,town:TownMesh,projector:(fr
     return engine.terrain.drape.best(DRAPE_MAX_ZOOM,Math.floor(p.x),Math.floor(p.y))?.z??0;
    }));
    if(levels[4]<13)return;
-   const nextQuality=levels.join(","),id=[n.id,n.population,n.marker!.eraId,n.marker!.cultureId,biome].join(":");
+   const nextQuality=levels.join(","),id=[n.id,n.population,n.marker!.eraId,n.marker!.cultureId,biome,mapVersion].join(":");
    // Do not thrash with eviction of far pages. Finer decisive centre data
    // or a changed population/culture is enough to reconstruct once.
    const improved=quality!==nextQuality&&levels.reduce((a,b)=>a+b,0)>quality.split(",").reduce((a,b)=>a+Number(b),0);
    if(!layout||layoutKey!==id||improved){
     const t=performance.now(),elev=engine.groundAt(n.lat,n.lng)??0;
-    layout=aggregateTownLayout(n.marker!,{biomeKey:biome,elevationM:elev,localEarth:true,available:["raw.logs","raw.stone",...(n.marker!.eraId>=3?["mat.brick"]:[])]},land);
+    layout=aggregateTownLayout(n.marker!,{biomeKey:biome,elevationM:elev,localEarth:true,available:["raw.logs","raw.stone",...(n.marker!.eraId>=3?["mat.brick"]:[])]},land,observed);
     debug.layoutMs=performance.now()-t;layoutKey=id;quality=nextQuality;
    }
    items=layout.items;
@@ -142,7 +151,7 @@ export function attachNeighborTowns<P>(engine:Engine,town:TownMesh,projector:(fr
   if(coverOf(items).some(([x,y])=>{const [lng,lat]=tf!.toLngLat(x,y);return engine.groundAt(lat,lng)===null;}))return;
   const cameraX=bx*180,cameraY=by*180;
   const lod=items.map(i=>i.styleId&&(far||Math.hypot(i.ring[0][0]-cameraX,i.ring[0][1]-cameraY)>245)?{...i,lod:"far" as const}:i);
-  Object.assign(debug,{houses:layout.homes,roads:layout.roadSegments,represented:layout.residentsRepresented,meshMs:0,pending:true});
+  Object.assign(debug,{houses:layout.homes,roads:layout.roadSegments,represented:layout.residentsRepresented,meshMs:0,pending:true,mappedHomes:layout.mappedHomes??0,mappedRoadMetres:layout.mappedRoadMetres??0,roadMetres:layout.roadMetres??0});
   job={key:geom,items:lod,at:0,houses:[],roads:[],proj:projector(tf!)};
   finishJob();
  });

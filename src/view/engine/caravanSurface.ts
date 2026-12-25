@@ -1,6 +1,6 @@
 import type {Frame} from "../../world/frame";
 import {makeFrame} from "../../world/frame";
-import {regionalBridgeKind,type BridgeKind} from "../../roadStandards";
+import {regionalBridgeKind,mappedRegionalBridgeKind,MAPPED_BRIDGE_MAX_M,type BridgeKind} from "../../roadStandards";
 import type {Region} from "../../sim/region";
 import type {RoadGraph} from "../../sim/types";
 import {ROAD_LIFT} from "../../map/groundSeat";
@@ -55,7 +55,18 @@ export class CaravanSurface {
     const links=region.links;
     if(h===undefined&&links){
       let spans=this.networks.get(links);
-      if(!spans){spans=[];for(const l of links)for(const s of l.sections)if(s.bridge&&s.points.length>1)spans.push(deck(s.points.map(q=>f.toLocal(...q)),l.source==="generated"?regionalBridgeKind(l.level):null));this.networks.set(links,spans);}
+      if(!spans){
+       spans=[];
+       for(const l of links)for(let i=0;i<l.sections.length;i++){
+         const s=l.sections[i];if(!s.bridge||s.points.length<2)continue;
+         const line=s.points.map(q=>f.toLocal(...q));
+         while(l.sections[i+1]?.bridge)line.push(...l.sections[++i].points.slice(1).map(q=>f.toLocal(...q)));
+         const span=deck(line,l.source==="generated"?regionalBridgeKind(l.level):null);
+         if(l.source!=="generated"&&region.worldScenes&&span.len>=4-1e-6&&span.len<=MAPPED_BRIDGE_MAX_M+1e-6)span.kind=mappedRegionalBridgeKind(l.level,span.len);
+         spans.push(span);
+       }
+       this.networks.set(links,spans);
+      }
       find(spans);
     }
     if(h!==undefined)return h;

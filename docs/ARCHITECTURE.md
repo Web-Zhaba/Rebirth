@@ -109,9 +109,12 @@ of town buildings, discoveries and simulation state.
 - `sim/neighborDistrict` re-surveys the next road project as the frontier grows. It does not rebuild a
   town already in a save. Larger V5 settlements retain their authoritative aggregate population, stock,
   assets and trade. A global compact scene-marker projection lets the camera draw their visible built
-  environment anywhere on Earth. `view/engine/aggregateTown` derives occupied housing and connected,
-  culturally styled streets from the population and displayed dry terrain; it does not create local
-  residents, owner ledgers, tradable road edges or buildings in the simulation. The nearest rendered town
+  environment anywhere on Earth. `view/engine/aggregateTown` uses bounded OpenFreeMap/OSM z14 building
+  envelopes and connected dry street vertices via `world/neighborMap`, retaining their geography where available.
+  Where observations are sparse, `aggregateStreetPlan` grows non-grid connected street branches from irregular
+  sites and checks the displayed dry terrain and grade. Cultural models, occupied housing and approaches are
+  a deterministic visual aggregate; no local residents, owner ledgers, tradable road edges or buildings are
+  created in the simulation by this camera-only projection. The nearest rendered town
   owns one mesh and vegetation clearing mask; zooming away cancels mesh generation and releases both.
   Local worker scenes always take precedence. Existing saves preserve actual population; the new canon
   starts state capitals at 3,000/5,200 and their smaller settlements at 1,000–1,800.
@@ -123,8 +126,12 @@ of town buildings, discoveries and simulation state.
   fixed independent boroughs; failed promotion keeps their aggregate authority intact.
 - `sim/regionNetwork` looks for complete paths in the measured network, including bounded detailed
   corridors when coarse tiles miss a connection. Different street ends, bridge decks and settlement
-  labels do not imply junctions. `sim/regionTerrainLinks` certifies new terminal spurs and falls back
-  to an independently surveyed alignment only where terrain and water permit. Saved links remain authoritative.
+  labels do not imply junctions. `sim/regionTerrainLinks` certifies new terminal spurs (up to 1.2 km
+  for independent founded communities, not map-label or player gates) and falls back to an independently
+  surveyed alignment only where terrain and water permit. Existing positively surveyed major river decks can
+  be longer than a newly generated bridge; V5 shows their whole geometry and transports use the rendered
+  deck, never an inferred lake/ocean crossing. A partial saved regional network is retried until the
+  nearby independent communities connect if real routes exist. Saved verified links remain authoritative.
 
 ## Buildings
 

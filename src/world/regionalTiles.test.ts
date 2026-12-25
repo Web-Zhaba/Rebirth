@@ -18,6 +18,8 @@ describe("region road hydrology", () => {
     expect(riverBridge([[-10, 0], [1, 0]], river, 1)).toBe(false);
     expect(riverBridge([[1, 0], [10, 0]], river, 1)).toBe(false);
     expect(riverBridge(link, river, 10)).toBe(false);
+    expect(riverBridge(link, river, 10,1200)).toBe(true);
+    expect(riverBridge(link,{areas:[area("lake")],rivers:[]},10,1200)).toBe(false);
     expect(riverBridge(link, { areas: [], rivers: [] }, 1)).toBe(false);
   });
 
