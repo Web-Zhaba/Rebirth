@@ -89,7 +89,15 @@ try{
    // Normal road tool with automatic houses; center is the founding camp marker.
    const zoomOut=by('Отдалить','Zoom out');for(let i=0;i<(test.touch?3:2);i++){await zoomOut.click();await p.waitForTimeout(600)}
    const tutorial=p.getByText(test.lang==='ru'?'Пропустить обучение':'Skip guide',{exact:true});if(await tutorial.count())await tutorial.first().click();
-   await focusMap();await p.keyboard.press('F1');await p.keyboard.press('q');await p.waitForTimeout(500);
+   await focusMap();
+   if(test.touch){
+     // The left HUD covers the map centre. Pan the actual camp into the clear column before drawing a connected road.
+     await p.keyboard.press('Escape');const cdp=await c.newCDPSession(p),x=b.x+b.width*.68,y=b.y+b.height*.57;
+     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+     for(let i=1;i<=12;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+i*b.width*.30/12,y}]});await p.waitForTimeout(40)}
+     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();await p.waitForTimeout(1000);await shot('camp-panned');
+   }
+   await p.keyboard.press('F1');await p.keyboard.press('q');await p.waitForTimeout(500);
    const auto=p.getByRole('radio').filter({hasText:test.lang==='ru'?'С домами':'With houses'});if(await auto.count()){await auto.click();r.autoHousing=await auto.getAttribute('aria-checked')==='true';}
    const x=b.x+b.width*(test.touch?.80:.50),y=b.y+b.height*.51,length=test.touch?90:235;
    for(const [dx,dy] of (test.touch?[[0,90],[0,-90],[-45,70],[-45,-70]]:[[length,0],[0,length*.7],[-length,0],[0,-length*.7]])){
@@ -100,7 +108,7 @@ try{
    r.roadOrder=snap((await read()).save);if(!r.roadOrder.roads.length)r.roadErrors=await p.locator('.road-msg').allTextContents();check('placed actual road through UI',r.roadOrder.roads.length>0);
    if(r.roadOrder.roads.length){
      await focusMap();await p.keyboard.press('3');
-     await wait(async()=>Object.values((await read()).save.sim.body.roads.edges).some(e=>e.done>=e.labor),35000);
+     if(!await wait(async()=>Object.values((await read()).save.sim.body.roads.edges).some(e=>e.done>=e.labor),35000))throw Error('The placed road remains unfinished; check that it connects to the camp.');
      await pause.click();await p.waitForTimeout(1000);
      if(!Object.values((await read()).save.sim.body.buildings).some(x=>x.template?.startsWith('izba'))){
        await focusMap();await p.keyboard.press('F2');await p.keyboard.press('q');await p.waitForTimeout(700);
