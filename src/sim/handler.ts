@@ -487,7 +487,7 @@ export class Handler {
 
   // The whole town goes to the main thread; the snapshots after it carry what differs from it.
   private postLoaded(save: SaveV4, migrated: boolean): void {
-    const snap = toSnapshot(save.sim);
+    const snap = toSnapshot(save.sim, this.resourceController?.researchContext());
     this.posted = { snap, text: {} };
     this.post({ t: "loaded", save: toClientSave(save, snap), migrated });
     // The survey now includes barren but traversable terrain, absent from old saves.
@@ -545,7 +545,7 @@ export class Handler {
   private postSnapshot(): void {
     if (!this.save || !this.posted) return; // nothing to differ from before "loaded"
     const { zones, chronicle } = this.save.sim;
-    const msg: Extract<FromWorker, { t: "snapshot" }> = { t: "snapshot", sim: snapshotDelta(this.posted, toSnapshot(this.save.sim)) };
+    const msg: Extract<FromWorker, { t: "snapshot" }> = { t: "snapshot", sim: snapshotDelta(this.posted, toSnapshot(this.save.sim, this.resourceController?.researchContext())) };
     if (zones.rev !== this.postedRev) {
       this.postedRev = zones.rev;
       msg.zones = zones;

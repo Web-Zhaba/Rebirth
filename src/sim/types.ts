@@ -426,6 +426,7 @@ export interface ProgressState {
 
 // The research as the main thread shows it.
 export interface ResearchView {
+  campaign?: { streakDays: number; multiplier: number }; // V5 only, never persisted
   active: { techId: string; share: number; etaMinutes: number } | null; // share 0..1 of the work, eta in game minutes at the current speed
   queue: string[];
   speeds: Record<DomainId, number>; // research speed per domain, 1..2

@@ -187,3 +187,15 @@ describe("eras", () => {
     expect(nextEra(s)).toBe(s);
   });
 });
+
+it("projects actual V5 work and school speed for late research and ignores legacy time cuts", () => {
+  const s = town();
+  const campaign = {streakDays: 2, multiplier: 1.05};
+  const calc = (id:string, done:number) => researchView({...s,progress:{...s.progress,
+    insights:["carpenter-corner"],research:{active:{techId:id,done},queue:[]}}}, campaign);
+  const v=calc("engineering",15);
+  expect(v.active?.share).toBeCloseTo(.5);
+  expect(v.active?.etaMinutes).toBeCloseTo(15 / v.speeds.learn * 1440);
+  expect(v.speeds.learn).toBeCloseTo(researchView(s).speeds.learn*1.05);
+  expect(calc("carpentry",1.5).active?.share).toBeCloseTo(.5);
+});

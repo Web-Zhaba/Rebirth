@@ -1,3 +1,4 @@
+import { entryGate, nextGate, eraNames, campaignNames } from "./resourceEraText";
 import { ITEM_REGISTRY } from "./goods";
 import { ERA_IDS,type EraId } from "./epochDefs";
 import type { QualityId } from "./itemTypes";
@@ -56,21 +57,6 @@ export function resourceWorkRead(t:ResourceTown,s:SimState,id:number):WorkRead|n
   return {id,current:station?.recipe??null,machine:machine===undefined?["Машина не установлена","No installed machine"]:[`Ресурс машины: ${machine}`,`Machine service: ${machine}`],
     energy:[`Мощность в этом часу: ${flow}`,`Power this hour: ${flow}`],...(isPowered&&(!machine||station.mode==="electric"&&!flow||station.mode==="mechanical"&&supply("raw.coal")<1)?{fallback:["Без снабжения используется ручной труд","Unpowered work falls back to hand labor"] as Pair}:{}),choices};
 }
-const eraNames:Pair[]=[["Поселение","Settlement"],["Деревня","Village"],["Город","Town"],["Индустриализация","Industrialisation"],["Электрификация","Electrification"]];
-const gates:Pair[]=[
-  ["100 жителей, 12 технологий эпохи I","100 residents, 12 first-era technologies"],
-  ["Городское ремесло, действующие рынок и управление, доставка","Town craft, staffed market and administration, a delivery"],
-  ["Инженерия, выпуск мануфактуры и доставка","Engineering, manufacturing output and a delivery"],
-  ["Электрификация, механизированное производство, генерация и работники у исправных машин","Electrification, mechanized output, generation and workers at serviced machines"],
-];
-const entryGate=(era:number):Pair=>[
-  gates[era-2][0]+"; \u2265 95% сытых, "+(era<=3?7:10)+" дней подряд",
-  gates[era-2][1]+"; \u2265 95% fed, "+(era<=3?7:10)+" consecutive days"
-];
-function nextGate(era:number,days:number):Pair{
- const [ru,en]=entryGate(era+1),suffix=" · "+days+"/"+(era<3?7:10);
- return [ru+suffix,en+suffix];
-}
 const names:Record<string,Pair>={
 carpentry:["Плотницкое дело","Carpentry"],
 storage:["Хранение запасов","Storing supplies"],
@@ -99,7 +85,7 @@ traderoutes:["Торговые пути","Trade routes"],
 districts:["Районное управление","District offices"],
 fireBrigade:["Пожарное дело","Fire brigades"],
 letters:["Грамота","Literacy"],
-townCraft:["Городское ремесло","Town craft"],engineering:["Инженерия","Engineering"],electrification:["Электрификация","Electrification"]};
+...campaignNames};
 export function resourceTechRead(t:ResourceTown,s:SimState):TechRead {
   const p=s.progress;return {current:p.era,eras:ERA_IDS.map(id=>({id,name:eraNames[id-1],...(id>1?{entryGate:entryGate(id)}:{}),...(id===p.era&&id<5?{gate:nextGate(id,t.economy.eraStreak.days)}:{}),knowledge:RESOURCE_KNOWLEDGE.filter(k=>k.era===id).map(k=>{
     const active=p.research.active?.techId===k.id,queued=p.research.queue.includes(k.id),known=p.techs.includes(k.id),canStart=!!startResourceResearch(s,k.id);

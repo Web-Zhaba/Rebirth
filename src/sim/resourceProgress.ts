@@ -1,16 +1,19 @@
 import { L } from "../i18n";
+import { eraNames } from "./resourceEraText";
+import type { DomainId } from "./domains";
 import type { EraId } from "./epochDefs";
 import { TECHS, ERA_TWO } from "./tech";
 import type { ProgressState } from "./types";
-export const RESOURCE_ERAS=Object.freeze([L("Поселение","Settlement"),L("Деревня","Village"),L("Город","Town"),L("Индустриализация","Industrialisation"),L("Электрификация","Electrification")]);
-interface Knowledge {id:string;era:EraId;requires:readonly string[];hours:number}
+export const RESOURCE_ERAS=Object.freeze(eraNames.map(name=>L(...name)));
+export interface Knowledge {domain:DomainId;id:string;era:EraId;requires:readonly string[];hours:number}
 export const RESOURCE_KNOWLEDGE:readonly Knowledge[]=Object.freeze([
-  ...TECHS.map(t=>({id:t.id,era:t.era,requires:t.requires,hours:t.days*8})),
-  {id:"townCraft",era:2,requires:["guildwork","governance","trade"],hours:160},
-  {id:"engineering",era:3,requires:["townCraft","stonework","letters"],hours:240},
-  {id:"electrification",era:4,requires:["engineering","districts"],hours:300}
+  ...TECHS.map(t=>({id:t.id,era:t.era,domain:t.domain,requires:t.requires,hours:t.days*8})),
+  {id:"townCraft",domain:"craft",era:2,requires:["guildwork","governance","trade"],hours:160},
+  {id:"engineering",domain:"learn",era:3,requires:["townCraft","stonework","letters"],hours:240},
+  {id:"electrification",domain:"learn",era:4,requires:["engineering","districts"],hours:300}
 ]);
 const byId=new Map(RESOURCE_KNOWLEDGE.map(t=>[t.id,t]));
+export const resourceKnowledgeById:ReadonlyMap<string, Knowledge>=byId;
 export function researchResource(p:ProgressState,id:string,hours:number):ProgressState{
   const def=byId.get(id);
   if(!def||def.era>p.era||p.techs.includes(id)||def.requires.some(k=>!p.techs.includes(k))||!Number.isFinite(hours)||hours<0)return p;

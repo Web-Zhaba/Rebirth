@@ -1,27 +1,29 @@
 import type { SimState } from "./types";
 import { BUILDINGS } from "./buildings";
-import { RESOURCE_KNOWLEDGE, researchResource,stepResourceEra } from "./resourceProgress";
-import { TECH_BY_ID } from "./tech";
+import { resourceKnowledgeById, researchResource,stepResourceEra } from "./resourceProgress";
 import { researchSpeed } from "./research";
 import { consumeService, type ResourceTown } from "./resourceTown";
 import { siteAccess } from "./resourceLocal";
 import { lotFront } from "./people";
 import { dayOf } from "./time";
 export function enqueueResourceResearch(s:SimState,id:string):SimState|null{
-  const k=RESOURCE_KNOWLEDGE.find(x=>x.id===id),p=s.progress;
+  const k=resourceKnowledgeById.get(id),p=s.progress;
   if(!k||k.era>p.era||k.requires.some(x=>!p.techs.includes(x))||p.techs.includes(id)||p.research.active?.techId===id||p.research.queue.includes(id)||p.research.queue.length>=3)return null;
   const research=p.research.active?{...p.research,queue:[...p.research.queue,id]}:{...p.research,active:{techId:id,done:0}};
   return {...s,progress:{...p,research}};
 }
+export const bookResearchMultiplier=(v:ResourceTown):number=>v.economy.activity.books?1.05:1;
 export function tickResourceKnowledge(v:ResourceTown,s:SimState,minutes:number){
   if(!(minutes>0)||!Number.isFinite(minutes))return s;let p=s.progress;
   if(!p.research.active){
-    const next=p.research.queue.find(k=>{const t=RESOURCE_KNOWLEDGE.find(t=>t.id===k);return t&&t.era<=p.era&&!p.techs.includes(k)&&t.requires.every(x=>p.techs.includes(x));});if(!next)return s;
+    const next=p.research.queue.find(k=>{const t=resourceKnowledgeById.get(k);return t&&t.era<=p.era&&!p.techs.includes(k)&&t.requires.every(x=>p.techs.includes(x));});if(!next)return s;
     p={...p,research:{active:{techId:next,done:0},queue:p.research.queue.filter(k=>k!==next)}};
   }
-  const id=p.research.active!.techId,t=TECH_BY_ID.get(id),domain=t?.domain??(id==="townCraft"?"craft":"learn");
+  const id=p.research.active!.techId,knowledge=resourceKnowledgeById.get(id);
+  if(!knowledge)return s;
+  const domain=knowledge.domain;
   // Existing work-day, literacy, museum and idea contributions; a supplied school helps but is never required.
-  const hours=minutes/1440*8*researchSpeed(s,domain)*(v.economy.activity.books?1.05:1);
+  const hours=minutes/1440*8*researchSpeed(s,domain)*bookResearchMultiplier(v);
   return {...s,progress:researchResource(p,id,hours)};
 }
 export function settleResourceCampaign(v:ResourceTown,s:SimState,fedShare:number){

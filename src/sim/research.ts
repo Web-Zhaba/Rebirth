@@ -1,3 +1,4 @@
+import { resourceKnowledgeById } from "./resourceProgress";
 import { addChronicle } from "./chronicle";
 import { DOMAIN_IDS, isDomain, type DomainId } from "./domains";
 import { countResidents } from "./people";
@@ -147,18 +148,20 @@ export function grantInsight(s: SimState, id: string): SimState {
 
 // ---------- the main thread's view ----------
 
-export function researchView(s: SimState): ResearchView {
+export function researchView(s: SimState, campaign?: ResearchView["campaign"]): ResearchView {
   const p = s.progress;
-  const speeds = Object.fromEntries(DOMAIN_IDS.map((d) => [d, researchSpeed(s, d)])) as Record<DomainId, number>;
+  const speeds = Object.fromEntries(DOMAIN_IDS.map((d) => [d, researchSpeed(s, d) * (campaign?.multiplier ?? 1)])) as Record<DomainId, number>;
   let active: ResearchView["active"] = null;
   const a = p.research.active;
-  const t = a && TECH_BY_ID.get(a.techId);
+  const legacy = a && TECH_BY_ID.get(a.techId);
+  const k = campaign && a ? resourceKnowledgeById.get(a.techId) : null;
+  const t = k ?? legacy;
   if (a && t) {
-    const need = workDays(p, t);
+    const need = k ? k.hours / 8 : workDays(p, legacy!);
     const left = Math.max(0, need - a.done);
     active = { techId: t.id, share: Math.min(1, a.done / need), etaMinutes: (left / speeds[t.domain]) * DAY_MIN };
   }
-  return { active, queue: p.research.queue, speeds, era: p.era, eraTwoMet: eraTwoMet(s) };
+  return { ...(campaign && {campaign}), active, queue: p.research.queue, speeds, era: p.era, eraTwoMet: eraTwoMet(s) };
 }
 
 // ---------- saves ----------

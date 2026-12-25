@@ -1,3 +1,4 @@
+import { bookResearchMultiplier } from "./resourceCampaign";
 import type {SaveV4,City} from "./types";
 import type {WeatherState} from "./weather";
 import type {ResourceSession} from "./saveNamespace";
@@ -40,6 +41,10 @@ export class ResourceController {
     private readonly surveySite:typeof surveyFoundSite=surveyFoundSite,
     private readonly surveyRegion:typeof surveyCanonicalRegion=surveyCanonicalRegion,
     private readonly surveyAggregate:typeof surveyAggregateCorridor=surveyAggregateCorridor) {}
+  researchContext(){
+    const t=this.game?.player;
+    return t ? { streakDays:t.economy.eraStreak.days, multiplier:bookResearchMultiplier(t) } : undefined;
+  }
   revisions(){return {revision:this.revision,atlasRevision:this.atlasRevision};}
   consumeCheckpoint():boolean {const due=this.checkpoint;this.checkpoint=false;return due;}
   private initial(){return this.virgin??=initialResourceWorld();}
