@@ -109,6 +109,7 @@ export const lifeTraffic = signal<Record<number, number>>({});
 export const lifeLights = signal<Light[]>([]);
 // Game speed of this session (0 = paused). It stays in effect when a town first loads or is founded.
 export const speed = signal<Speed>(1);
+let graphicsSuspended = false;
 // Game minutes, interpolated between snapshots and refreshed every 2 s for the life layer.
 export const gameClock = signal(0);
 // The clock at the moment of a pause, partway through the tick that `at` started: held while paused, so the time
@@ -116,7 +117,7 @@ export const gameClock = signal(0);
 let frozen: { at: number; clock: number } | null = null;
 const clockOf = (s: ClientState): number => {
   const fpOn = s.fpView?.active === true;
-  const effSpeed = fpOn ? 1 : speed.peek();
+  const effSpeed = graphicsSuspended ? 0 : fpOn ? 1 : speed.peek();
   return effSpeed === 0 && frozen?.at === s.gameMinutes
     ? frozen.clock
     : clockAt(s.gameMinutes, s.realTime, Date.now(), effSpeed, fpOn);
@@ -136,7 +137,7 @@ export const gameMinPerSec = (): number => {
   const s = state.peek();
   if (!s) return 0;
   const fpOn = s.fpView?.active === true;
-  const effSpeed = fpOn ? 1 : speed.peek();
+  const effSpeed = graphicsSuspended ? 0 : fpOn ? 1 : speed.peek();
   return effSpeed > 0 ? (BASE_TICK * 1000) / tickMs(s.gameMinutes, { speed: effSpeed, offline: false, firstPerson: fpOn, noNightBoost: fpOn }) : 0;
 };
 
@@ -358,7 +359,19 @@ export const reset = () => {
   send({ t: "reset", ...(resourceMode&&{confirmed:true}) });
 };
 
+// Only the new document may resume after the graphics device is gone. Keep
+// the existing worker/save owner alive to flush; never mount a second worker.
+export function suspendForGraphicsLoss(): void {
+  if (graphicsSuspended) return;
+  const s = state.peek();
+  if (s) frozen = { at: s.gameMinutes, clock: clockOf(s) };
+  graphicsSuspended = true;
+  speed.value = 0;
+  worker?.postMessage({ t: "graphicsLoss", now: Date.now() } satisfies ToWorker);
+}
+
 export function setSpeed(v: Speed): void {
+  if (graphicsSuspended) return;
   const fpOn = fpView.peek()?.active === true;
   if (fpOn && v !== 1) v = 1;
   const s = state.peek();

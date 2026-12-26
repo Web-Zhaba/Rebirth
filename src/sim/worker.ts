@@ -22,10 +22,16 @@ const storage: Storage = import.meta.env.VITE_PLATFORM === "crazygames" ? {
 let handler = new Handler(storage, post, worldSampler, worldElevation, worldBiome, worldWoodland, worldRegion, true);
 let ownsSave = false;
 let opening = false;
+let graphicsLoss: Extract<ToWorker, { t: "graphicsLoss" }> | undefined;
 
 self.onmessage = (e: MessageEvent<ToWorker>) => {
   const msg = e.data;
-  if (ownsSave || msg.t === "speed" || msg.t === "visibility") {
+  if (msg.t === "graphicsLoss") {
+    if (!graphicsLoss && Number.isFinite(msg.now)) {
+      graphicsLoss = msg;
+      void handler.handle(msg);
+    }
+  } else if (ownsSave || msg.t === "speed" || msg.t === "visibility") {
     void handler.handle(msg);
   } else if (msg.t === "load" && !opening) {
     opening = true;
@@ -43,6 +49,8 @@ async function openResourceSession(msg:Extract<ToWorker,{t:"load"}>):Promise<voi
       const blocked=async():Promise<never>=>{throw Error("V4 slot cannot be written in V5");};
       const controller=new ResourceController(session);
       handler=new Handler({get:blocked,put:blocked,clear:blocked},post,worldSampler,worldElevation,worldBiome,worldWoodland,undefined,false,controller);
+      // A GPU can fail while acquiring the save lock, before this V5 handler exists.
+      if (graphicsLoss) await handler.handle(graphicsLoss);
       ownsSave=true;await handler.handle(msg);
       await new Promise<void>(()=>{});
     });

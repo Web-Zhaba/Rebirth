@@ -138,6 +138,7 @@ export class Handler {
   // jobs, homes and classes) and the levers (work hours, toloka); a change in any of them draws it anew.
   private lifeFrom: ({ day: number; fieldWorkSig: string } & Pick<SimState, "incoming" | "residents" | "levers" | "households">) | null = null;
   private speed: Speed = 1; // session setting
+  private graphicsLostAt: number | null = null; // no unseen simulation after the renderer is lost
   private pausedFraction = 0; // how much of the tick in progress had run when the game was paused
   private free = false; // admin: whatever is started finishes at once; session setting
   private firstPersonEnabled = false; // admin: experimental first-person access for this session
@@ -306,6 +307,13 @@ export class Handler {
   }
 
   async handle(msg: ToWorker): Promise<void> {
+    if (msg.t === "graphicsLoss") {
+      if (!finite(msg.now) || this.graphicsLostAt !== null) return;
+      this.graphicsLostAt = msg.now;
+      // Stop subsequent ticks before waiting for a busy load/command, then
+      // flush through the existing ordered, authoritative save path.
+      return this.handle({ t: "flush" });
+    }
     if(this.regionInputs && !this.busy){
       if(msg.t==="skipRegionSurvey"){this.skipSurvey?.();return;}
       if(msg.t==="flush"){if(this.save)await this.persist(this.save, true);return;}
@@ -382,7 +390,7 @@ export class Handler {
           if (this.save) await this.persist(this.save, true);
           return;
         case "speed":
-          if (!validSpeed(msg.speed) || !finite(msg.now)) return;
+          if (!validSpeed(msg.speed) || !finite(msg.now) || (this.graphicsLostAt !== null && msg.now >= this.graphicsLostAt)) return;
           if (this.save?.sim.fp?.active && msg.speed !== 1) return;
           this.tickNow(msg.now); // up to now at the old speed; a pause then owes nothing, an unpause starts from now
           this.changeSpeed(msg.speed, msg.now);
@@ -873,6 +881,7 @@ export class Handler {
   }
 
   private pace(now: number): Pace {
+    if (this.graphicsLostAt !== null && now >= this.graphicsLostAt) return { speed: 0, offline: false };
     if (this.save?.sim.fp?.active) {
       return { speed: 1, offline: this.hiddenAt !== null && now - this.hiddenAt > HIDDEN_SLOW_MS, firstPerson: true, noNightBoost: true };
     }
@@ -896,6 +905,7 @@ export class Handler {
 
   // Called by the worker timer every 250 ms.
   tick(now: number): void {
+    if (this.graphicsLostAt !== null && now >= this.graphicsLostAt) return;
     if (this.regionInputs && !this.busy) {
       if(this.replayFrom===this.regionInputs.length && this.replayFrom>0)this.regionInputs.push({t:"clock",now});
       else queueSurveyClock(this.regionInputs,now);
@@ -906,7 +916,7 @@ export class Handler {
   }
 
   private tickNow(now: number): void {
-    if (!this.save || this.busy) return;
+    if (!this.save || this.busy || (this.graphicsLostAt !== null && now >= this.graphicsLostAt)) return;
     const pace = this.pace(now);
     // a device that slept owes nothing: the wall time of the gap is dropped
     const cur = now - this.save.sim.realTime > MAX_GAP_MS ? { ...this.save.sim, realTime: now } : this.save.sim;

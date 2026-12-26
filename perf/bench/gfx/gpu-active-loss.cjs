@@ -1,0 +1,19 @@
+const {chromium}=require('playwright-core'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const out=path.resolve(process.argv[2]),mode=process.argv[3]||'red',fixture=JSON.parse(fs.readFileSync(process.env.QA_FIXTURE,'utf8'));
+(async()=>{const {createServer}=await import('vite');const s=await createServer({server:{host:'127.0.0.1',port:0,strictPort:false},logLevel:'error'});await s.listen();let b;try{
+ const base='http://127.0.0.1:'+s.httpServer.address().port;
+ b=await chromium.launch({executablePath:process.env.QA_CHROMIUM,headless:true,args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader','--disable-vulkan-surface','--mute-audio']});
+ const c=await b.newContext({viewport:{width:512,height:288}}); const p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(String(e)));
+ await c.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());await c.route(base+'/qa-blank',r=>r.fulfill({contentType:'text/html',body:'<title>QA only</title>'}));
+ await p.addInitScript(()=>{for(const [k,v] of Object.entries({'rebirth.lang':'en','rebirth.shadows':'off','rebirth.antialias':'1','rebirth.renderScale':'0.75','rebirth.forest3d':'0'}))localStorage.setItem(k,v);});
+ await p.goto(base+'/qa-blank');await p.evaluate(async fixture=>{const db=await new Promise((ok,no)=>{const r=indexedDB.open('rebirth-independent-v5',1);r.onupgradeneeded=()=>r.result.createObjectStore('save');r.onsuccess=()=>ok(r.result);r.onerror=no;});await new Promise((ok,no)=>{const t=db.transaction('save','readwrite');t.objectStore('save').put(fixture,'current');t.oncomplete=ok;t.onerror=no;});db.close();},fixture);
+ await p.goto(base+'/');await p.waitForFunction(()=>window.__engine?.engine&&simClient?.loaded.value&&simClient.city.value?.name==='Five Eras - Independent Settlement',null,{timeout:90000});
+ await p.evaluate(()=>simClient.setSpeed(4));let start=await p.evaluate(()=>simClient.state.value.gameMinutes);
+ await p.waitForFunction(start=>simClient.state.value.gameMinutes>start,start,{timeout:30000});
+ const state=()=>p.evaluate(()=>({minute:simClient.state.value.gameMinutes,speed:simClient.speed.value,clock:simClient.gameNow(),frames:window.__lossFrames??0}));
+ await p.evaluate(()=>{window.__lossFrames=0;__engine.engine.onFrame(()=>++window.__lossFrames);});
+ const pre=await state();await p.evaluate(()=>__engine.engine.device.destroy());const dialog=p.getByRole('dialog',{name:'Graphics device lost'});await dialog.waitFor({timeout:30000});await p.waitForTimeout(600);const at=await state();await p.waitForTimeout(2500);const later=await state();
+ await p.screenshot({path:out+'.png'});const rows={mode,fixture:fixture.city.name,pre,at,later,errors};fs.writeFileSync(out+'.json',JSON.stringify(rows,null,2));console.log(JSON.stringify(rows));
+ if(mode==='red'){assert.ok(later.minute>at.minute,'active sim did not reproduce running behind dialog');assert.equal(later.speed,4);}else{assert.equal(at.speed,0);assert.equal(later.speed,0);assert.equal(later.minute,at.minute);assert.ok(Math.abs(later.clock-at.clock)<1e-6);await p.evaluate(()=>simClient.setSpeed(4));await p.waitForTimeout(1200);assert.equal((await state()).minute,at.minute);assert.equal((await state()).speed,0);await Promise.all([p.waitForEvent('framenavigated'),dialog.getByRole('button',{name:'Reload game'}).click()]);await p.waitForFunction(()=>window.__engine?.engine&&simClient?.loaded.value&&simClient.city.value?.name==='Five Eras - Independent Settlement',null,{timeout:90000});assert.equal(await p.locator('.engine-recovery').count(),0);assert.ok((await state()).minute>=at.minute);}
+ assert.deepEqual(errors,[]);
+}finally{await b?.close();await s.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

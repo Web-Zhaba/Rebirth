@@ -39,6 +39,7 @@ uiRoot.setAttribute("aria-label", LANDMARK_LABELS.interface);
 const hasHash = import.meta.env.DEV && location.hash.length > 1;
 // The portal's own pauses (its ads and overlays) stop the clock and the sound, then give back the speed the player had.
 let speedBeforePause: Speed | null = null;
+let graphicsUnavailable = false;
 const blockGameKey = (event: KeyboardEvent) => {
   if (event.key === "Tab") return;
   event.preventDefault();
@@ -53,6 +54,7 @@ platform.listen({
     if (muteAudio) soundPaused.value = true;
   },
   resume() {
+    if (graphicsUnavailable) return; // the loss screen is terminal until a document reload
     if (speedBeforePause !== null) {
       setSpeed(speedBeforePause);
       speedBeforePause = null;
@@ -89,7 +91,14 @@ const engineMount = await tryMountEngineView({
   life: { trips: lifeTrips, rests: displayedRests, gameMinutes: gameClock, gameMinPerSec, frame, roads, onWalker: followResidentById },
   ...(import.meta.env.DEV && { fp: { frame, buildings, roads } }),
 });
-if (engineMount) start(engineMount.view);
+if (engineMount) {
+  start(engineMount.view);
+  void engineMount.engine.device.lost.then(() => {
+    graphicsUnavailable = true;
+    simClient.suspendForGraphicsLoss();
+    soundPaused.value = true;
+  });
+}
 // Without the engine the page explains why; the portal still has to drop its loader to show that.
 else platform.ready();
 

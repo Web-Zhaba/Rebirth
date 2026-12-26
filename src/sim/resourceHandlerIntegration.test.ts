@@ -61,6 +61,38 @@ describe("V5 Handler authority and recovery",()=>{
    });
    expect(legacy.sim.opaque).toBe("bytes");expect(v4Writes).toBe(0);
  });
+ it("stops and checkpoints the V5 clock on graphics loss, even if a late platform resume arrives",async()=>{
+   let raw:SaveV5|null=null;
+   const storage={get:async()=>raw,put:async(s:SaveV5)=>{raw=structuredClone(s);},clear:async()=>{raw=null;}};
+   const blocked=async():Promise<never>=>{throw Error("Unexpected V4 storage");};
+   const run=(body:(h:Handler)=>Promise<void>)=>withResourceSessionV5({enabled:true,locks:locked,platform:"standalone",storage,readLegacyRaw:async()=>null,policy:resourceSavePolicy},async session=>{
+     const c=new ResourceController(session,async p=>({lngLat:p,dry:true,buildable:true}),async(w,origin)=>canonicalRegion(w,origin),async()=>undefined);
+     await body(new Handler({get:blocked,put:blocked,clear:blocked},()=>{},undefined,undefined,undefined,undefined,undefined,false,c));
+   });
+   await run(async h=>{
+     await h.handle({t:"load",legacy:null,now});
+     await h.handle({t:"resource",id:1,request:{kind:"found",request,now,confirmed:true}});await h.idle();
+     await h.handle({t:"speed",speed:4,now});h.tick(now+5000);
+     await h.handle({t:"graphicsLoss",now:now+5001});const saved=await storage.get();expect(saved!.sim.gameMinutes).toBeGreaterThan(0);
+     h.tick(now+20000);await h.handle({t:"speed",speed:4,now:now+21000});h.tick(now+30000);
+     await h.handle({t:"flush"});await h.handle({t:"graphicsLoss",now:now+30001});
+     expect(await storage.get()).toEqual(saved);expect(parseSaveV5(saved,resourceSavePolicy)).not.toBeNull();
+   });
+   const prior=await storage.get();
+   await run(async h=>{
+     await h.handle({t:"load",legacy:null,now:now+40000});await h.idle();
+     await h.handle({t:"speed",speed:4,now:now+40000});h.tick(now+50000);await h.handle({t:"flush"});
+     expect((await storage.get())!.sim.gameMinutes).toBeGreaterThan(prior!.sim.gameMinutes);
+   });
+   const beforeEarlyLoss=await storage.get();
+   await run(async h=>{
+     // Device failure can arrive while a new handler still has no loaded save.
+     await h.handle({t:"graphicsLoss",now:now+60000});
+     await h.handle({t:"load",legacy:null,now:now+60001});await h.idle();
+     h.tick(now+80000);await h.handle({t:"speed",speed:4,now:now+80001});await h.handle({t:"flush"});
+     expect((await storage.get())!.sim.gameMinutes).toBe(beforeEarlyLoss!.sim.gameMinutes);
+   });
+ });
  it("retries incomplete regional roads on the wall clock while paused, and preserves a completed survey",async()=>{
    let raw:SaveV5|null=null,calls=0,clock=now;
    const date=vi.spyOn(Date,"now").mockImplementation(()=>clock);
