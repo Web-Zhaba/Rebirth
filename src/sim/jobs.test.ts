@@ -283,3 +283,12 @@ describe("save", () => {
     expect(junk.buildings[2].staff).toBeUndefined();
   });
 });
+
+describe("conservative spatial commute pruning",()=>{
+  it("keeps a visually distant but cheaper legacy-road workplace reachable",()=>{
+    const original=people(town([building(1,"izba",100),...Array.from({length:28},(_,i)=>building(i+2,"smithy",3700+i*100))]),1);
+    const long=roadAlong(6600),short={...long,edges:Object.fromEntries(Object.entries(long.edges).map(([id,e])=>[id,{...e,length:e.length/10}]))};
+    const normal=rebalanceJobs({...original,roads:long});expect(normal.residents[1].job).toBeNull();
+    const cheap=rebalanceJobs({...original,roads:short});expect(cheap.residents[1].job).toBe(2);expect(cheap.residents[1].commute).toBeLessThan(45);
+  });
+});
