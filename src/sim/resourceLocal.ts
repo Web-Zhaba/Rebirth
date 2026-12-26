@@ -3,7 +3,7 @@ import { discardBagV2,hasBagV2,inheritBagV2,readBagV2 } from "./inventoryV2";
 import { ITEM_REGISTRY, needsAt, NEED_PER_PERSON } from "./goods";
 import { BUILDINGS, type Materials } from "./buildings";
 import { batchOf,creditAvailable,projectedStoreStock,townAccess,takeAvailable,applyResourceEvent } from "./resourceEvents";
-import { clotheDay,freeQ,serveFood,spoilFoodDay,toolWork } from "./resourceNeeds";
+import { crewToolWork,clotheDay,freeQ,serveFood,spoilFoodDay,toolWork } from "./resourceNeeds";
 import { heatBuildings,setupWork,workResourceTown, type ResourceTown } from "./resourceTown";
 import { RECIPE_BY_ID } from "./resourceRecipes";
 import { storePoints,type StorePoint } from "./storage";
@@ -40,8 +40,12 @@ export function residentToolHours(v:ResourceTown,s:SimState,b:Building,roster:re
   const access=siteAccess(v,s,lotFront(b)),owners=access.stores.map(s=>s.owner),purpose=b.zone==="craft"?"workshop":"field";
   // Carry sub-centihours between workers/ticks without a per-resident record.
   const k="tools/"+b.id;let carry=v.economy.serviceCarry[k]??0,h=0,missing=false;
-  for(const id of roster){carry+=effectiveHours*100/roster.length;const n=Math.floor(carry+1e-10);carry=Math.max(0,carry-n);
-    const w=toolWork(v.ledger,owners,v.inventory,id,purpose,n);h+=w.effectiveHours;missing||=w.uncovered>0;}
+  const consume=(work:(id:number,n:number)=>ReturnType<typeof toolWork>)=>{
+    for(const id of roster){carry+=effectiveHours*100/roster.length;const n=Math.floor(carry+1e-10);carry=Math.max(0,carry-n);
+      const w=work(id,n);h+=w.effectiveHours;missing||=w.uncovered>0;}
+  };
+  if(roster.length>1)crewToolWork(v.ledger,owners,v.inventory,purpose,consume);
+  else consume((id,n)=>toolWork(v.ledger,owners,v.inventory,id,purpose,n));
   v.economy.serviceCarry[k]=carry;return {hours:h,missing};
 }
 // Called after weather, administrative efficiency, first-person exclusions and the real crew split were computed.
