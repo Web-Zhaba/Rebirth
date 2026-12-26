@@ -146,9 +146,9 @@ export class Terrain {
     frameLayers: number,
     private readonly overlay: OverlayRaster,
   ) {
-    const channels=drapeChannels(new Worker(new URL("../bake/drapeWorker.ts", import.meta.url), {type:"module"}));
+    const channels=drapeChannels(()=>new Worker(new URL("../bake/drapeWorker.ts", import.meta.url), {type:"module"}));
     this.drapeStream=new TileStream("drape",()=>channels[0],
-      (key,r)=>({key,rgba:r.rgba,cover:r.cover,blocks:r.blocks,shore:r.shore}),6);
+      (key,r)=>({key,rgba:r.rgba,cover:r.cover,blocks:r.blocks,shore:r.shore}),6,true);
     const overview = loadOverview();
     void this.stream.prefill(OVERVIEW_ZOOM, overview.then((pack) => pack?.heights ?? []));
     void this.drapeStream.prefill(OVERVIEW_ZOOM, overview.then((pack) => pack?.drapes ?? []));

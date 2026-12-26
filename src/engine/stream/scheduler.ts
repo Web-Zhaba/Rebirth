@@ -133,6 +133,22 @@ export class RequestScheduler {
     }
   }
 
+  // A worker generation died, rather than a specific upstream tile failing.
+  // Its supervisor retries worker creation with backoff. Do not mark the tile
+  // missing or consume the finite per-tile network retry budget.
+  interrupted(id: number): number | undefined {
+    return this.finish(id);
+  }
+
+  cancelRunning(): void {
+    this.wanted.clear();
+    for (const id of this.running.keys()) {
+      this.finish(id);
+      this.cancelled++;
+      this.io.cancel(id);
+    }
+  }
+
   // The request finished with data. Returns its key, or undefined if it was cancelled meanwhile.
   succeeded(id: number): number | undefined {
     const r = this.finish(id);
