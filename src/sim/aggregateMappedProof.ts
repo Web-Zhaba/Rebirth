@@ -1,3 +1,4 @@
+import {isSealedCheckpointTree} from "./saveGeometry";
 
 import type { LngLat, WorldState } from "./worldTypes";
 import type { RegionalLink } from "./region";
@@ -179,8 +180,21 @@ function sameProof(a:unknown,b:unknown):boolean {
   for(const name of names)if(!Object.hasOwn(right,name)||!sameProof(left[name],right[name]))return false;
   return true;
 }
+const validatedProofs=new WeakMap<object,number>();
 export function verifiedMappedAggregateProof(w:WorldState,value:unknown):value is ApprovedMappedAggregateCorridor{
-  return validMappedAggregateProof(w,value)&&VERIFIED_MAPPED_AGGREGATE_PROOFS.some(p=>p.id===value.id&&sameProof(p,value));
+  const immutable=isSealedCheckpointTree(value);
+  // Cached geometry is applicable only to the same canonical coordinates.
+  // An old-pad migration, removed endpoint or moved anchor must be rechecked.
+  if(immutable&&object(value)&&typeof value.a==="string"&&typeof value.b==="string"){
+    const legacy=usesLegacyCityPads(w),bit=legacy?1:2,pads=legacy?legacyFixed:fixed,p=pads.get(value.a),q=pads.get(value.b);
+    if(p&&q&&((validatedProofs.get(value)??0)&bit)){
+      const a=w.settlements[value.a],b=w.settlements[value.b];
+      return !!a&&!!b&&exact(a.lngLat,p)&&exact(b.lngLat,q);
+    }
+  }
+  const ok=validMappedAggregateProof(w,value)&&VERIFIED_MAPPED_AGGREGATE_PROOFS.some(p=>p.id===value.id&&sameProof(p,value));
+  if(ok&&immutable)validatedProofs.set(value,(validatedProofs.get(value)??0)|(usesLegacyCityPads(w)?1:2));
+  return ok;
 }
 export function availableMappedAggregateProof(w:WorldState,value:unknown):value is ApprovedMappedAggregateCorridor{
   return verifiedMappedAggregateProof(w,value)&&w.settlements[value.a].mode==="aggregate"&&w.settlements[value.b].mode==="aggregate";

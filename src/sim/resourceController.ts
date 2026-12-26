@@ -1,7 +1,8 @@
+import {sealCheckpointGeometry} from "./saveGeometry";
 import { bookResearchMultiplier } from "./resourceCampaign";
 import type {SaveV4,City} from "./types";
 import type {WeatherState} from "./weather";
-import type {ResourceSession} from "./saveNamespace";
+import {V5_CAPTURE_CHECKPOINTS,type ResourceSession} from "./saveNamespace";
 import type {ResourceRequest} from "./resourceProtocol";
 import type {Cmd} from "./protocol";
 import type {CmdOutcome} from "./commands";
@@ -108,7 +109,8 @@ export class ResourceController {
   // The domain has constructed a plain V5 record. Imported saves still use start/load
   // and external callers still take ResourceSession.put's defensive clone path.
   private checkpointSave(save:ReturnType<typeof packResourceGame>):Promise<void>{
-    return this.session.putLive?.(save)??this.session.put(save);
+    if(V5_CAPTURE_CHECKPOINTS&&this.session.putLive){sealCheckpointGeometry(save);return this.session.putLive(save);}
+    return this.session.put(save);
   }
   async persist(view:SaveV4):Promise<void>{
     // Passive geometry enrichments and periodic checkpoints use the same V5
