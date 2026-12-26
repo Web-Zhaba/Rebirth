@@ -1,21 +1,23 @@
-import { REGION_PAGES } from "../../world/relief/regional";
+import { coversTile, REGION_PAGES, REGION_Z } from "../../world/relief/regional";
 import { BIOMES } from "../../world/biomeCatalog";
 import { biomeAt, type BiomeMap } from "../../world/biomeMap";
 import { GRASS_COVER_MASK, coverIdOf } from "../../world/forestMix";
-import { DEM_SIZE, samplePage } from "../bake/terrarium";
+import { DRAPE_MAX_ZOOM } from "../bake/drape";
+import { BLOCKS, DEM_SIZE, samplePage } from "../bake/terrarium";
 import type { CameraView } from "../camera/camera";
 import { frustumPlanes, sphereInView } from "../camera/frustum";
 import type { Drawable, Engine } from "../engine";
 import { ecefToGeodetic, type Vec3 } from "../geo/ellipsoid";
-import { lngLatToTile, tileWidthMeters } from "../geo/mercator";
+import { lngLatToTile, tileKey, tileWidthMeters } from "../geo/mercator";
 import { createShader } from "../gpu/wgsl";
-import type { Page as HeightPage } from "../terrain/heightPages";
+import { DEM_MAX_ZOOM, type Page as HeightPage } from "../terrain/heightPages";
 import { EXAGGERATION, type Terrain } from "../terrain/terrain";
 import type { Forest } from "./forest";
 import { SCATTER_ZOOM, tileFrame, type TileFrame } from "./forestTiles";
 import meadowWgsl from "./meadow.wgsl?raw";
 
 const PATCH_ZOOM = 20;
+const HEIGHT_BLOCK_ZOOM = Math.log2(BLOCKS);
 const MAX_PATCHES = 1024;
 const NEAR_BUDGET = 24_576;
 const MAX_CANDIDATES = 65_536;
@@ -123,16 +125,28 @@ interface PatchGeometry {
 // A rolling window of z20 patches. Collisions replace only one entry, and no cached
 // geometry holds onto an evicted terrain page or its CPU height samples.
 export class MeadowPatchCache {
-  private readonly slots = new Array<PatchGeometry | undefined>(64 * 64);
+  private side = 64;
+  private slots = new Array<PatchGeometry | undefined>(this.side ** 2);
 
-  get(x: number, y: number, h: Pick<HeightPage, "key" | "x" | "y" | "z" | "cpu">, terrain: Pick<Terrain, "groundVersion" | "ranges">): PatchGeometry | null {
-    const index = (y & 63) * 64 + (x & 63);
+  // The maximum valid near radius at the Mercator edge covers ~150 fine tiles.
+  // Avoid evicting this frame's geometry merely because its window exceeds 64.
+  prepare(span: number): void {
+    const side = Math.max(64, Math.ceil((2 * span + 1) / 64) * 64);
+    if (side === this.side) return;
+    this.side = side;
+    this.slots = new Array<PatchGeometry | undefined>(side ** 2);
+  }
+
+  get(x: number, y: number, h: Pick<HeightPage, "key" | "x" | "y" | "z" | "cpu">, terrain: Pick<Terrain, "groundVersion" | "ranges">,
+    coldBounds?: (h: Pick<HeightPage, "key" | "x" | "y" | "z" | "cpu">, x: number, y: number) => ReturnType<Terrain["ranges"]["range"]>,
+  ): PatchGeometry | null {
+    const index = (y % this.side) * this.side + (x % this.side);
     const old = this.slots[index];
     const hit = old?.x === x && old.y === y;
     const version = terrain.groundVersion;
     // Neighbour uploads patch the DEM border in place. A CPU copy can also be dropped independently.
     if (hit && old.version === version && old.page === h.key && old.hasCpu === !!h.cpu) return old;
-    const bounds = h.cpu ? patchBounds(h.cpu, h, x, y) : terrain.ranges.range(PATCH_ZOOM, x, y);
+    const bounds = h.cpu ? patchBounds(h.cpu, h, x, y) : (coldBounds ? coldBounds(h, x, y) : terrain.ranges.range(PATCH_ZOOM, x, y));
     if (!bounds) return null;
     const tile = hit ? old.tile : tileFrame(x, y, PATCH_ZOOM);
     const mid = (bounds.min + bounds.max) * 0.5;
@@ -301,6 +315,30 @@ export class Meadow implements Drawable {
     const at = lngLatToTile(eye.lng, eye.lat, z);
     const reachInTiles = far / (0.98 * tileWidthMeters(z, eye.lat));
     const span = Math.ceil(reachInTiles);
+    this.nearGeometry.prepare(span);
+    // Residency can change between frames but not during this synchronous traversal.
+    // All fine patches in one finest DEM ancestor (including the measured Swiss
+    // pilot only inside its exact region) follow the same best() search path.
+    // The finer drape pages must use their own z16 ancestor. Cache misses as well.
+    const heightPages = new Map<number, ReturnType<Terrain["pages"]["best"]>>();
+    const drapePages = new Map<number, ReturnType<Terrain["drape"]["best"]>>();
+    const coldRanges = new Map<number, ReturnType<Terrain["ranges"]["range"]>>();
+    const lookup = <T>(z: number, x: number, y: number, cache: Map<number, T>, read: (z: number, x: number, y: number) => T): T => {
+      const shift = PATCH_ZOOM - z;
+      const key = tileKey(z, x >> shift, y >> shift);
+      const cached = cache.get(key);
+      if (cached !== undefined) return cached;
+      const page = read(PATCH_ZOOM, x, y);
+      cache.set(key, page);
+      return page;
+    };
+    // A cold CPU page's 16x16 min/max block covers exactly one z(page.z+4)
+    // tile. Every leaf in that block would read the same bounds; preserve the
+    // original exact z20 query on the first leaf so terrain's policy is unchanged.
+    const bestHeight = terrain.pages.best.bind(terrain.pages);
+    const bestDrape = terrain.drape.best.bind(terrain.drape);
+    const coldBounds = (h: Pick<HeightPage, "z">, x: number, y: number) =>
+      lookup(Math.min(PATCH_ZOOM, h.z + HEIGHT_BLOCK_ZOOM), x, y, coldRanges, terrain.ranges.range);
     const planes = frustumPlanes(view);
     const patches: Patch[] = [];
     const centre: Vec3 = [0, 0, 0];
@@ -310,11 +348,12 @@ export class Meadow implements Drawable {
         const dx = Math.max(0, Math.abs(tx + 0.5 - at.x) - 0.5);
         if (dx * dx + dy * dy > reachInTiles * reachInTiles) continue;
         const x = (tx + n) % n;
-        const h = terrain.pages.best(z, x, y);
+        const hz = REGION_PAGES && coversTile(z, x, y) ? REGION_Z : DEM_MAX_ZOOM;
+        const h = lookup(hz, x, y, heightPages, bestHeight);
         if (!h || h.z < 10) continue;
-        const c = terrain.drape.best(z, x, y);
+        const c = lookup(DRAPE_MAX_ZOOM, x, y, drapePages, bestDrape);
         if (!c || c.z < 14) continue;
-        const geometry = this.nearGeometry.get(x, y, h, terrain);
+        const geometry = this.nearGeometry.get(x, y, h, terrain, coldBounds);
         if (!geometry) continue;
         const { tile, mid, radius } = geometry;
         for (let i = 0; i < 3; i++) centre[i] = tile.centre[i] - view.eye[i] + tile.up[i] * mid;
