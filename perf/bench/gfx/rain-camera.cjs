@@ -48,7 +48,7 @@ fs.mkdirSync(out,{recursive:true});
       const pose=window.pose, radius=.00022;
       const heap=()=>performance.memory?.usedJSHeapSize??null;
       const inspect=()=>({drawBuffer:[e.canvas.width,e.canvas.height],msaa:e.target.sampleCount,gpuSamples:e.timer?.sampled??null,gpuSkipped:e.timer?.skippedBusy??null,terrain:{...e.terrain.stats},cloud:weather.info(),count:weather.precip.look?.count??0,heap:heap()});
-      weather.override.precip=wet?2.505:0; view.jumpTo(pose); 
+      weather.override.precip=wet?2.505:0; view.jumpTo(pose);
       const at=t=>({center:[pose.center[0]+radius*Math.sin(t),pose.center[1]+radius*.31*(1-Math.cos(t))],heading:pose.heading+7*Math.sin(t),distance:pose.distance,pitch:pose.pitch});
       await new Promise(r=>setTimeout(r,1500)); // allow the weather and any earlier GPU samples to settle
       const begin=inspect(),samples=[],gpu=[];let start=null;
