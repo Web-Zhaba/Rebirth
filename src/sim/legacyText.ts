@@ -101,11 +101,22 @@ export const LEGACY_TERMS: [RegExp, string, boolean?][] = [
 
 const capitalized = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
+// Pure migration: unchanged event/history strings are validated at every V5 checkpoint.
+// Cache by the complete text (not by a mutable object or revision), bounded in both
+// entry count and retained string size. Reordered or edited text is never trusted.
+const migrationCache = new Map<string,string>();
+const MIGRATION_CACHE_LIMIT=4096;
 // Old words -> universal ones in one stored text.
 export function migrateText(text: string): string {
+  const cacheable=text.length<=512;
+  if(cacheable){const cached=migrationCache.get(text);if(cached!==undefined)return cached;}
   let out = text;
   for (const [re, to, exact] of LEGACY_TERMS) {
     out = out.replace(re, (m) => (!exact && m.charAt(0) !== m.charAt(0).toLowerCase() ? capitalized(to) : to));
+  }
+  if(cacheable){
+    if(migrationCache.size>=MIGRATION_CACHE_LIMIT)migrationCache.delete(migrationCache.keys().next().value!);
+    migrationCache.set(text,out);
   }
   return out;
 }

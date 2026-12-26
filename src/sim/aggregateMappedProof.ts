@@ -162,10 +162,25 @@ function freeze<T>(value:T):T{
 // This separately licensed data record passed original OSM topology, two-zoom hydrology,
 // dry terminal/bank measurements, NBI and LiDAR source audit. Shape validation is NOT survey certification.
 export const VERIFIED_MAPPED_AGGREGATE_PROOFS:readonly ApprovedMappedAggregateCorridor[]=freeze([lakes as unknown as ApprovedMappedAggregateCorridor]);
-const canonical=(v:unknown):string=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?`[${v.map(canonical).join(",")}]`:
- `{${Object.keys(v as Record<string,unknown>).sort().map(k=>JSON.stringify(k)+":"+canonical((v as Record<string,unknown>)[k])).join(",")}}`;
+// Compare with the immutable licensed record directly. Sorting and serializing its
+// thousands of coordinates and source-edge objects for every checkpoint is wasteful.
+// Shape and world/anchor checks still run first; property order is immaterial.
+function sameProof(a:unknown,b:unknown):boolean {
+  if(a===b)return true;
+  if(a===null||b===null||typeof a!=="object"||typeof b!=="object")return false;
+  if(Array.isArray(a)||Array.isArray(b)){
+    if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return false;
+    for(let i=0;i<a.length;i++)if(!sameProof(a[i],b[i]))return false;
+    return true;
+  }
+  const left=a as Record<string,unknown>,right=b as Record<string,unknown>;
+  const names=Object.keys(left);
+  if(names.length!==Object.keys(right).length)return false;
+  for(const name of names)if(!Object.hasOwn(right,name)||!sameProof(left[name],right[name]))return false;
+  return true;
+}
 export function verifiedMappedAggregateProof(w:WorldState,value:unknown):value is ApprovedMappedAggregateCorridor{
-  return validMappedAggregateProof(w,value)&&VERIFIED_MAPPED_AGGREGATE_PROOFS.some(p=>p.id===value.id&&(p===value||canonical(p)===canonical(value)));
+  return validMappedAggregateProof(w,value)&&VERIFIED_MAPPED_AGGREGATE_PROOFS.some(p=>p.id===value.id&&sameProof(p,value));
 }
 export function availableMappedAggregateProof(w:WorldState,value:unknown):value is ApprovedMappedAggregateCorridor{
   return verifiedMappedAggregateProof(w,value)&&w.settlements[value.a].mode==="aggregate"&&w.settlements[value.b].mode==="aggregate";
