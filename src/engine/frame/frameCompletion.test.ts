@@ -13,3 +13,9 @@ it("includes labels, markers and camera notification work regardless of subscrib
   off(); f.finish(160, 144, 27);
   expect(samples).toEqual([{ now: 88, interval: 16, cpu: 12, postDrawCpu: 10, skippedForGpu: 2 }, { now: 117, interval: 29, cpu: 3, postDrawCpu: 3, skippedForGpu: 0 }]);
 });
+
+it("retires both game work and timing callbacks when a device is lost", () => {
+  const f = new FrameCompletion(() => 5), calls: number[] = [];
+  f.onAfterDraw(() => calls.push(1)); f.onFrame(() => calls.push(2));
+  f.clear(); f.finish(0, 5, 0); expect(calls).toEqual([]);
+});

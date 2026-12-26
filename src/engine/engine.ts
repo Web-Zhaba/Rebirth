@@ -177,7 +177,7 @@ export class Engine {
     this.stop();
     this.resizeObserver.disconnect();
     this.beforeFrameListeners.clear();
-    this.frameListeners.clear();
+    this.completion.clear();
     this.gpuListeners.clear();
     if (this.timer) this.timer.onSample = null;
     this.gpu.context.unconfigure();

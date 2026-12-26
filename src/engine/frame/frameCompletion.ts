@@ -12,6 +12,7 @@ export class FrameCompletion {
   private work = new Set<() => void>();
   private observers = new Set<(s: FrameSample) => void>();
   constructor(private readonly clock: () => number = () => performance.now()) {}
+  clear(): void { this.work.clear(); this.observers.clear(); this.skipped = 0; }
   onAfterDraw(f: () => void): () => void {
     this.work.add(f);
     return () => this.work.delete(f);
