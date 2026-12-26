@@ -54,7 +54,9 @@ export class ShadowMap {
     this.sampler = device.createSampler({ label: "shadow", compare: "less-equal", magFilter: "linear", minFilter: "linear" });
     const dummy = device.createTexture({ label: "shadow dummy", size: [1, 1, 1], format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING });
     this.dummyView = dummy.createView({ dimension: "2d-array" });
-    this.view = this.resize(SHADOW_SETUP.high.size, SHADOW_SETUP.high.cascades);
+    // The user's stored quality is applied by mount before the first frame.
+    // Allocate maps on demand, so opening the game with Off never pays for a high atlas.
+    this.view = this.dummyView;
   }
 
   get size(): number {
@@ -84,8 +86,13 @@ export class ShadowMap {
   fit(view: CameraView, sun: Vec3): void {
     this.count = 0;
     this.reach = 0;
+    this.far = 0;
     if (this.quality === "off") {
       this.fade = 0;
+      if (this.texture) {
+        this.resetAtlas();
+        this.view = this.dummyView;
+      }
       return;
     }
     const setup = SHADOW_SETUP[this.quality];
@@ -180,17 +187,25 @@ export class ShadowMap {
   }
 
   private resize(size: number, count: number): GPUTextureView {
-    this.texture?.destroy();
+    this.resetAtlas();
     this.texture = this.device.createTexture({ label: "shadow maps", size: [size, size, count], format: "depth32float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     this.layers = Array.from({ length: count }, (_, i) => this.texture!.createView({ dimension: "2d", baseArrayLayer: i, arrayLayerCount: 1 }));
+    return this.texture.createView({ dimension: "2d-array" });
+  }
+
+  private resetAtlas(): void {
+    this.texture?.destroy();
+    this.texture = null;
+    this.layers = [];
+    // Rebuild frame group 0, including when switching to the dummy binding.
     this.generation++;
+    this.current = 0;
     for (const c of this.cascades) {
       c.frame = null;
       c.sun = null;
       c.radius = 0;
       c.cache.reset();
     }
-    return this.texture.createView({ dimension: "2d-array" });
   }
 }
 
