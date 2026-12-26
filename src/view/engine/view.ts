@@ -60,7 +60,7 @@ export function createEngineView(
       m.holder.style.transform = markerTransform(p[0], p[1], m.anchor);
     }
   };
-  engine.onFrame(() => markers.forEach(place));
+  engine.onAfterDraw(() => markers.forEach(place));
 
   // Overlays (road preview, lots, radii...) go to the engine's overlay raster; how each looks is in overlayStyles.ts.
   const overlays = new Map<OverlayId, Overlay>();

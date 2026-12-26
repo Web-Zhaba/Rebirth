@@ -30,16 +30,16 @@ export function attachStatsHud(engine: Engine, container: HTMLElement, forest: F
   let at = 0;
   let scatter = 0;
   if (forest.timer) forest.timer.onSample = (ms) => (scatter = scatter * 0.9 + ms * 0.1);
-  engine.onFrame(({ now, cpu: c, interval }) => {
+  engine.onFrame(({ now, cpu: c, postDrawCpu, interval, skippedForGpu }) => {
     cpu = cpu * 0.95 + c * 0.05;
     if (now - at < EVERY_MS) return;
     at = now;
     const t = engine.terrain.stats;
     const fs = forest.stats;
     const fc = forest.culling;
-    const gpu = engine.timer ? `${engine.timer.last.toFixed(2)} ms` : "n/a";
+    const gpu = engine.timer?.sampled ? `${engine.timer.last.toFixed(2)} ms (overlay ${engine.timer.lastExtra.toFixed(2)})` : "n/a";
     hud.textContent = [
-      `frame ${interval.toFixed(1)} ms  cpu ${cpu.toFixed(2)} ms  gpu ${gpu}`,
+      `frame ${interval.toFixed(1)} ms  cpu ${cpu.toFixed(2)} ms (post ${postDrawCpu.toFixed(2)})  gpu ${gpu}  skipped RAF ${skippedForGpu}`,
       `terrain ${t.nodes} nodes  pages ${t.pages}/${t.pageLayers}  drape ${t.drapePages}`,
       fs.jobs
         ? `forest ${k(fc.drawn)} drawn of ${k(fs.candidates)} candidates (${fs.jobs} tiles)${fc.over ? `, ${k(fc.over)} over capacity` : ""}\n  culled: frustum ${k(fc.frustum)}, occluded ${k(fc.occluded)}${forest.occlusion ? "" : " (test off)"}\n  scatter ${forest.timer ? scatter.toFixed(2) + " ms" : "n/a"}  reach ${Number.isFinite(fs.reach) ? Math.round(fs.reach) + " m" : "all"}`

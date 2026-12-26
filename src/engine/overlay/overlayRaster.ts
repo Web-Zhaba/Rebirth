@@ -141,7 +141,7 @@ export class OverlayRaster {
   }
 
   // Re-rasterise the levels that need it for this camera. `mpp` is metres per CSS px at the target.
-  update(s: CameraState, mpp: number): void {
+  update(s: CameraState, mpp: number, extraWrites?: () => GPURenderPassTimestampWrites | undefined): void {
     const cx = mercX(s.lng);
     const cy = mercY(s.lat);
     const sec = 1 / Math.cos((s.lat * Math.PI) / 180);
@@ -152,7 +152,7 @@ export class OverlayRaster {
       this.shown = shown;
       this.dirty = true;
     }
-    let encoder: GPUCommandEncoder | null = null;
+    let dirtyMask = 0;
     for (let i = 0; i < OVERLAY_LEVELS; i++) {
       const sq = levelSquare(cx, cy, LEVEL_SIDES[i] * s.distance * sec);
       const lv = this.levels[i];
@@ -163,11 +163,26 @@ export class OverlayRaster {
       if (!this.dirty && lv.valid === any && lv.x0 === sq.x0 && lv.y0 === sq.y0 && lv.side === sq.side && !scaleChanged) continue;
       if (lv.valid !== any || lv.x0 !== sq.x0 || lv.y0 !== sq.y0 || lv.side !== sq.side) this.uvVersion++;
       Object.assign(lv, sq, { texPerPx, valid: any });
-      encoder ??= this.device.createCommandEncoder({ label: "overlay" });
-      this.render(encoder, i, lv);
+      dirtyMask |= 1 << i;
     }
     this.dirty = false;
-    if (encoder) this.device.queue.submit([encoder.finish()]);
+    if (!dirtyMask) return;
+    const encoder = this.device.createCommandEncoder({ label: "overlay" });
+    const times = extraWrites?.();
+    const first = dirtyMask & -dirtyMask;
+    for (let i = 0; i < OVERLAY_LEVELS; i++) {
+      const bit = 1 << i;
+      if (!(dirtyMask & bit)) continue;
+      dirtyMask ^= bit;
+      const atStart = bit === first, atEnd = !dirtyMask;
+      const stamp = times && (atStart || atEnd) ? {
+        querySet: times.querySet,
+        ...(atStart && { beginningOfPassWriteIndex: times.beginningOfPassWriteIndex }),
+        ...(atEnd && { endOfPassWriteIndex: times.endOfPassWriteIndex }),
+      } : undefined;
+      this.render(encoder, i, this.levels[i], stamp);
+    }
+    this.device.queue.submit([encoder.finish()]);
   }
 
   // A tile's corner and size inside a level, in level uv (f64 math, stored f32 by the caller).
@@ -180,8 +195,8 @@ export class OverlayRaster {
     out[at + 3] = lv.valid ? 1 : 0;
   }
 
-  private render(encoder: GPUCommandEncoder, i: number, lv: LevelSquare): void {
-    const pass = encoder.beginRenderPass({ label: `overlay level ${i}`, colorAttachments: [{ view: this.views[i], clearValue: [0, 0, 0, 0], loadOp: "clear", storeOp: "store" }] });
+  private render(encoder: GPUCommandEncoder, i: number, lv: LevelSquare, timestampWrites?: GPURenderPassTimestampWrites): void {
+    const pass = encoder.beginRenderPass({ label: `overlay level ${i}`, timestampWrites, colorAttachments: [{ view: this.views[i], clearValue: [0, 0, 0, 0], loadOp: "clear", storeOp: "store" }] });
     if (lv.valid && this.anchor) {
       const [ax, ay] = this.anchor;
       // uv = p / side + (anchor - corner) / side, in f64 here so the offset keeps its precision.

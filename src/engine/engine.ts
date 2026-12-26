@@ -7,6 +7,7 @@ import { HiZ } from "./frame/hiz";
 import { enuAt, geodeticToEcef, sub, type Geodetic, type Vec3 } from "./geo/ellipsoid";
 import { DEPTH_FORMAT, fitCanvas, initGpu, SAMPLE_COUNT, type Gpu, type RenderTarget } from "./gpu/device";
 import { GpuTimer } from "./gpu/timer";
+import { FrameCompletion } from "./frame/frameCompletion";
 import { OverlayRaster } from "./overlay/overlayRaster";
 import { ShadowMap } from "./shadow/shadowMap";
 import { Sky } from "./sky/sky";
@@ -39,11 +40,8 @@ export interface Drawable {
   wantsHiZ?(): boolean; // its compute tests against the occluders' depth pyramid this frame (asked after update)
 }
 
-export interface FrameSample {
-  now: number;
-  cpu: number; // ms spent building and submitting this frame
-  interval: number; // ms since the previous frame
-}
+export type { FrameSample } from "./frame/frameCompletion";
+import type { FrameSample } from "./frame/frameCompletion";
 
 export interface Light {
   sun: Vec3; // unit ECEF direction towards the sun
@@ -84,7 +82,7 @@ export class Engine {
   highlight: Highlight | null = null; // a class of ground tinted for a tool (frame/frameUniforms.ts HIGHLIGHT)
   meadowWind = 0; // normalized visual wind strength
   private readonly sky: Sky;
-  private readonly frameListeners = new Set<(s: FrameSample) => void>();
+  private readonly completion = new FrameCompletion();
   private readonly beforeFrameListeners = new Set<(now: number) => void>();
   private readonly gpuListeners = new Set<(ms: number) => void>();
   private color: GPUTexture | null = null;
@@ -115,7 +113,7 @@ export class Engine {
     this.terrain = new Terrain(device, this.target, this.frameU.layout, device.limits.maxTextureArrayLayers, this.overlay);
     this.sky = new Sky(device, this.target, this.frameU.layout);
     this.hiz = new HiZ(device, this.target.sampleCount);
-    this.timer = gpu.timestamps ? new GpuTimer(device) : null;
+    this.timer = gpu.timestamps ? new GpuTimer(device, true) : null;
     if (this.timer) this.timer.onSample = (ms) => this.gpuListeners.forEach((f) => f(ms));
     this.width = Math.max(1, canvas.clientWidth);
     this.height = Math.max(1, canvas.clientHeight);
@@ -162,8 +160,12 @@ export class Engine {
   }
 
   onFrame(cb: (s: FrameSample) => void): () => void {
-    this.frameListeners.add(cb);
-    return () => this.frameListeners.delete(cb);
+    return this.completion.onFrame(cb);
+  }
+
+  // User-facing camera events, markers and label placement finish before timing observers run.
+  onAfterDraw(cb: () => void): () => void {
+    return this.completion.onAfterDraw(cb);
   }
 
   // Called at the start of every frame with the timestamp, before the camera state is read (input smoothing, flights).
@@ -176,6 +178,8 @@ export class Engine {
     this.gpuListeners.add(cb);
     return () => this.gpuListeners.delete(cb);
   }
+
+  private readonly extraWrites = () => this.timer?.extraPassWrites();
 
   groundAt = (lat: number, lng: number): number | null => this.terrain.groundAt(lat, lng);
   groundZoomAt = (lat: number, lng: number): number => this.terrain.groundZoomAt(lat, lng);
@@ -225,7 +229,7 @@ export class Engine {
   private frame(now: number): void {
     // The animation loop already scheduled the next tick. Read the latest input there, without
     // blocking the main thread or running simulation-linked callbacks for an undrawn frame.
-    if (this.framesInFlight >= MAX_FRAMES_IN_FLIGHT) return;
+    if (this.framesInFlight >= MAX_FRAMES_IN_FLIGHT) { this.completion.skipBusyFrame(); return; }
     const t0 = performance.now();
     for (const f of [...this.beforeFrameListeners]) f(now);
     const { device, context } = this.gpu;
@@ -255,7 +259,8 @@ export class Engine {
     clampState(s);
     const view = buildView(s, this.width, this.height, this.groundAt);
     this.view = view;
-    this.overlay.update(s, this.metersPerPixel());
+    const times = this.timer?.passWrites();
+    this.overlay.update(s, this.metersPerPixel(), times && this.extraWrites);
     const light = this.light(s);
     this.sky.write(view.eye, light.sky);
     this.shadow.fit(view, light.sun);
@@ -273,7 +278,6 @@ export class Engine {
 
     const encoder = device.createCommandEncoder({ label: "frame" });
     // The timer spans the shadow passes (when they run), the occluders and the main pass.
-    const times = this.timer?.passWrites();
     const begin = times && { querySet: times.querySet, beginningOfPassWriteIndex: times.beginningOfPassWriteIndex };
     // The sun's shadow cascades first, those whose inputs changed: every receiver below
     // samples them. The forest casts the instances its scatter made last frame (scene/forest.ts drawShadow).
@@ -327,7 +331,6 @@ export class Engine {
 
     const interval = this.prevNow ? now - this.prevNow : 0;
     this.prevNow = now;
-    const sample = { now, cpu: performance.now() - t0, interval };
-    for (const f of [...this.frameListeners]) f(sample);
+    this.completion.finish(t0, now, interval);
   }
 }
