@@ -67,6 +67,8 @@ export function remoteSaveStorage<S = SaveV4>(port: MessagePort): SaveStorage<S>
   return {
     get: () => request({ type: "get" }),
     put: async (save) => { await request({ type: "put", save }); },
+    // postMessage serializes at invocation, not when the other thread replies.
+    putCaptured: save => request({ type: "put", save }).then(()=>{}),
     clear: async () => { await request({ type: "clear" }); },
     keepOld: async (raw, version) => { await request({ type: "keepOld", raw, version }); },
   };
