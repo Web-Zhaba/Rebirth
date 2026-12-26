@@ -40,9 +40,10 @@ export function currentMarketPorts(c:MarketContext,hubs:Readonly<Record<string,H
   return [id,{...p,demand:k=>Math.max(0,...sums.filter(s=>s.ids.includes(k.itemId)).map(s=>s.shortage))}];
  }));
 }
-export function aggregatePorts(w:MarketContext["world"]):Record<string,Port>{
+export function aggregatePorts(w:MarketContext["world"],ids?:ReadonlySet<string>):Record<string,Port>{
  const ports:Record<string,Port>={};
- for(const n of Object.values(w.settlements)){if(n.mode!=="aggregate")continue;const asset=own(w.market.assets,n.id),store=marketStore(n.id);
+ const settlements=ids?[...ids].flatMap(id=>own(w.settlements,id)??[]):Object.values(w.settlements);
+ for(const n of settlements){if(n.mode!=="aggregate")continue;const asset=own(w.market.assets,n.id),store=marketStore(n.id);
   if(!asset)continue;
   const foodSpace=consumptionPlan(n).foodQ/1000*20;
   // A mixed depot, with separate physical capacities rather than one cap per item ID.
