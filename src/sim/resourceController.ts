@@ -1,7 +1,8 @@
+import {sealCheckpointGeometry} from "./saveGeometry";
 import { bookResearchMultiplier } from "./resourceCampaign";
 import type {SaveV4,City} from "./types";
 import type {WeatherState} from "./weather";
-import type {ResourceSession} from "./saveNamespace";
+import {V5_CAPTURE_CHECKPOINTS,type ResourceSession} from "./saveNamespace";
 import type {ResourceRequest} from "./resourceProtocol";
 import type {Cmd} from "./protocol";
 import type {CmdOutcome} from "./commands";
@@ -105,11 +106,17 @@ export class ResourceController {
     const home=resourceShelters(player,current.home,town,base.world.settlements[player.settlementId]);
     const next=syncLocalWorld({...base,home,player});return this.update(next);
   }
+  // The domain has constructed a plain V5 record. Imported saves still use start/load
+  // and external callers still take ResourceSession.put's defensive clone path.
+  private checkpointSave(save:ReturnType<typeof packResourceGame>):Promise<void>{
+    if(V5_CAPTURE_CHECKPOINTS&&this.session.putLive){sealCheckpointGeometry(save);return this.session.putLive(save);}
+    return this.session.put(save);
+  }
   async persist(view:SaveV4):Promise<void>{
     // Passive geometry enrichments and periodic checkpoints use the same V5
     // slot; pack a candidate synchronously before the ordered storage write.
     const candidate=syncLocalWorld(this.rebase(view));this.game=candidate;
-    await this.session.put(packResourceGame(candidate));
+    await this.checkpointSave(packResourceGame(candidate));
   }
   advance(view:SaveV4,now:number,pace:Pace,free=false):SaveV4{
     const base=this.rebase(view),next=advanceResourceTo(base,now,pace,free);
@@ -146,13 +153,13 @@ export class ResourceController {
     // Keep official-only geometry out of Region and the 3D/foot-route renderer.
     const candidate={...base,corridorCursor:r.next,lastCorridorDay:r.day,aggregateCorridors:accepted?[...old,proof!]:old,
       ...(registered&&{officialMappedCorridors:[...previous,official!]})};
-    await this.session.put(packResourceGame(candidate));return this.update(candidate,accepted||registered);
+    await this.checkpointSave(packResourceGame(candidate));return this.update(candidate,accepted||registered);
   }
   async acceptSurvey(view:SaveV4,result:Region):Promise<SaveV4>{
     const base=this.rebase(view),candidate=acceptResourceSurvey(base,result);
     const changed=candidate.world!==base.world||JSON.stringify(candidate.region?.links)!==JSON.stringify(base.region?.links)||
       JSON.stringify(candidate.region?.homeAccess)!==JSON.stringify(base.region?.homeAccess);
-    await this.session.put(packResourceGame(candidate));return this.update(candidate,changed);
+    await this.checkpointSave(packResourceGame(candidate));return this.update(candidate,changed);
   }
   private stage(base:ResourceRuntime,cmd:Cmd|ResourceDirectCommand,fpEnabled=false,free=false):{ok:true;runtime:ResourceRuntime;result:Extract<CmdOutcome,{ok:true}>}|{ok:false;reason:string}{
     let advanced=base;
@@ -185,12 +192,12 @@ export class ResourceController {
       const city=parseCity({...base.city,name:cmd.name,...(cmd.flag!==undefined&&{flag:cmd.flag})});
       if(!city)return failed("bad-request");
       const next={...base,city};
-      try{await this.session.put(packResourceGame(next));}catch{return failed("save-failed");}
+      try{await this.checkpointSave(packResourceGame(next));}catch{return failed("save-failed");}
       return {ok:true,view:this.update(next),result:{ok:true,sim:next.home}};
     }
     const staged=this.stage(base,cmd,fpEnabled,free);
     if(!staged.ok)return staged;
-    try{await this.session.put(packResourceGame(staged.runtime));}catch{return failed("save-failed");}
+    try{await this.checkpointSave(packResourceGame(staged.runtime));}catch{return failed("save-failed");}
     return {ok:true,view:this.update(staged.runtime),result:staged.result};
   }
   async request(req:ResourceRequest,view:SaveV4|null):Promise<{data:unknown;view?:SaveV4}>{
@@ -210,7 +217,7 @@ export class ResourceController {
       if(!staged.ok)return {data:staged};
       const next={...r,player:staged.resource,world:staged.world,home:{...r.home,stock:displayStock(staged.resource,r.home)}};
       // Publish neither stock nor funds if the validated candidate fails durable storage.
-      try{await this.session.put(packResourceGame(next));}catch{return {data:failed("save-failed")};}
+      try{await this.checkpointSave(packResourceGame(next));}catch{return {data:failed("save-failed")};}
       return {data:{ok:true},view:this.update(next)};
     }
     if(req.kind==="bag")return {data:resourceBagRead(r.player,r.home,req.id)};
@@ -219,7 +226,7 @@ export class ResourceController {
     const direct:ResourceDirectCommand|undefined=req.kind==="gear"?{type:"resourceGear",op:req.op}:req.kind==="setWork"?{type:"resourceWork",id:req.id,recipeId:req.recipeId,quality:req.quality,mode:req.mode}:req.kind==="research"?{type:"resourceResearch",id:req.id}:undefined;
     if(direct){
       const staged=this.stage(r,direct);if(!staged.ok)return {data:staged};
-      try{await this.session.put(packResourceGame(staged.runtime));}catch{return {data:failed("save-failed")};}
+      try{await this.checkpointSave(packResourceGame(staged.runtime));}catch{return {data:failed("save-failed")};}
       return {data:{ok:true},view:this.update(staged.runtime)};
     }
     let market:ReturnType<typeof dispatchResourceOrder>|undefined;
@@ -228,7 +235,7 @@ export class ResourceController {
     if(market){
       if(!market.ok)return {data:market};
       const next={...r,...market.runtime} satisfies ResourceRuntime;
-      try{await this.session.put(packResourceGame(next));}catch{return {data:failed("save-failed")};}
+      try{await this.checkpointSave(packResourceGame(next));}catch{return {data:failed("save-failed")};}
       return {data:{ok:true},view:this.update(next)};
     }
     return {data:failed("unsupported-resource-command")};

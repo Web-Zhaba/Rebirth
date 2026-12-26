@@ -103,14 +103,20 @@ function aggregateEdges(r:ResourceMarketRuntime):TradeEdge[]{
  return edges;
 }
 function prepare(input:ResourceMarketRuntime,minute=input.home.gameMinutes,planning=true):Prepared {
- const w=input.world,pid=playerId(input),region=regionFor(input),ports=aggregatePorts(w),locals:Record<string,LocalMarket>={},staff=new Map<string,number[]>(),edges:TradeEdge[]=[];
+ const w=input.world,pid=playerId(input),region=regionFor(input);
+ // During freight movement only current shipment endpoints can consume/deposit
+ // cargo or change a convoy's open/recall status. Route geometry still includes
+ // every certified intermediate link. The daily solver and all order/quote paths
+ // retain all ports, demands and suppliers. No market is skipped at midnight.
+ const moving=planning?undefined:new Set(Object.values(w.shipments).flatMap(j=>[j.from,j.to]));
+ const ports=aggregatePorts(w,moving),locals:Record<string,LocalMarket>={},staff=new Map<string,number[]>(),edges:TradeEdge[]=[];
  const remote=aggregateEdges(input),remoteRoute=networkTradeRoute(remote);
  const idSet=new Set(region?.neighbors.map(n=>n.id)),manned=new Map<string,Set<number>>();
  const regional=planning&&region?regionalAdjacency(w,region):[];
  for(const [i,l] of regional.entries())if(idSet.has(l.from)&&idSet.has(l.to))edges.push({id:"region."+i,a:l.from,b:l.to,metres:l.distanceKm*1000,open:true});
  const playerRoutes=planning&&region?landTradeRoutes({...input.home,region}):new Map<string,LandTradeRoute[]>();
  // Every local port exists even if closed, so a convoy may return or wait for real warehouse capacity.
- for(const n of Object.values(w.settlements)){
+ for(const n of moving?[...moving].flatMap(id=>own(w.settlements,id)??[]):Object.values(w.settlements)){
   if(n.mode!=="localRef")continue;
   const d=materialized(input,n.id);if(!d)continue;
   const marketStaff=staffed(d.town);manned.set(n.id,new Set(marketStaff.map(([id])=>id)));

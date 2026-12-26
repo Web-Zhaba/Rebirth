@@ -47,16 +47,25 @@ function toolRate(id:string,p:ToolPurpose){
   const target=d.tags?.[0];const generation=id.endsWith(".precise")?1.45:d.era>=4?1.30:d.era>=2?1.15:1;
   return (p===target?1:.8)*generation;
 }
-function drawPool(state:ItemLedgerState,owners:readonly string[],slot:SlotId,amount:number,score:(id:string)=>number){
+type PoolOption={owner:string;b:Batch;rate:number;rank:number};
+type PoolRead={rows:Batch[]|undefined;options:PoolOption[]};
+function drawPool(state:ItemLedgerState,owners:readonly string[],slot:SlotId,amount:number,score:(id:string)=>number,cache?:Map<string,PoolRead>){
   if(!amount||!owners.length)return {taken:0,weighted:0};
   let left=amount,weighted=0;
   // A well-kept older public tool may beat an almost spent expensive successor. Quality changes life, not its work rate.
-  const options:{owner:string;b:Batch;rate:number;rank:number}[]=[];
-  for(const owner of owners.length===1?owners:new Set(owners))for(const b of state.owners[owner]??[]){
-    const d=ITEM_REGISTRY[b.itemId];if(d?.slot!==slot)continue;
-    const rate=score(b.itemId);if(!(rate>0))continue;
-    const rank=slot==="tool"?rate-.5*d.basePriceMinor/Math.max(1,(b.serviceRemaining??0)/(100*b.q)):rate;
-    options.push({owner,b,rate,rank});
+  const options:PoolOption[]=[];
+  for(const owner of owners.length===1?owners:new Set(owners)){
+    const rows=state.owners[owner],prior=cache?.get(owner);
+    if(prior&&prior.rows===rows){for(const x of prior.options)options.push(x);continue;}
+    const found:PoolOption[]=cache?[]:options;
+    for(const b of rows??[]){
+      const d=ITEM_REGISTRY[b.itemId];if(d?.slot!==slot)continue;
+      const rate=score(b.itemId);if(!(rate>0))continue;
+      const rank=slot==="tool"?rate-.5*d.basePriceMinor/Math.max(1,(b.serviceRemaining??0)/(100*b.q)):rate;
+      found.push({owner,b,rate,rank});
+    }
+    cache?.set(owner,{rows,options:found});
+    if(cache)for(const x of found)options.push(x);
   }
   if(options.length>1)options.sort((a,b)=>b.rank-a.rank||a.b.itemId.localeCompare(b.b.itemId));
   for(const {owner,b,rate} of options){
@@ -67,10 +76,20 @@ function drawPool(state:ItemLedgerState,owners:readonly string[],slot:SlotId,amo
   return {taken:amount-left,weighted};
 }
 // Work is in centihours. Fractional work-tick -> centihour conversion belongs to the saved building clock.
-export function toolWork(state:ItemLedgerState,owners:readonly string[],inv:InventoryV2,id:number,purpose:ToolPurpose,centihours:number){
+function toolWorkInPool(state:ItemLedgerState,owners:readonly string[],inv:InventoryV2,id:number,purpose:ToolPurpose,centihours:number,cache?:Map<string,PoolRead>){
   if(!uint(centihours)||!centihours)return {effectiveHours:0,personal:0,communal:0,uncovered:0};
-  const a=drawSlot(inv,id,"tool",centihours,g=>toolRate(g.itemId,purpose)),b=drawPool(state,owners,"tool",centihours-a.taken,x=>toolRate(x,purpose));
+  const a=drawSlot(inv,id,"tool",centihours,g=>toolRate(g.itemId,purpose)),b=drawPool(state,owners,"tool",centihours-a.taken,x=>toolRate(x,purpose),cache);
   const uncovered=centihours-a.taken-b.taken;return {effectiveHours:(a.weighted+b.weighted+uncovered*.5)/100,personal:a.taken,communal:b.taken,uncovered};
+}
+export function toolWork(state:ItemLedgerState,owners:readonly string[],inv:InventoryV2,id:number,purpose:ToolPurpose,centihours:number){
+  return toolWorkInPool(state,owners,inv,id,purpose,centihours);
+}
+// Within one synchronous work crew, consumePoolService replaces the affected row
+// array. Reuse scans of untouched stores only; changed wear/rank is rebuilt
+// before the next worker. Do not retain this scope across commands or ticks.
+export function crewToolWork(state:ItemLedgerState,owners:readonly string[],inv:InventoryV2,purpose:ToolPurpose,visit:(work:(id:number,centihours:number)=>ReturnType<typeof toolWork>)=>void){
+  const ordered=[...new Set(owners)],cache=new Map<string,PoolRead>();
+  visit((id,centihours)=>toolWorkInPool(state,ordered,inv,id,purpose,centihours,cache));
 }
 // One garment-day per person. Cold protection slows warmth loss; it cannot provide heating.
 export function clotheDay(state:ItemLedgerState,owners:readonly string[],inv:InventoryV2,id:number,cold:boolean){

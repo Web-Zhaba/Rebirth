@@ -2,7 +2,7 @@ import {describe,it,expect} from "vitest";
 import {consumePoolService,createItemLedger,emptyItemLedger,validBatch,takeBatch} from "./itemLedger";
 import {ITEM_REGISTRY,fullService} from "./goods";
 import type {Batch,ItemLedgerState} from "./itemTypes";
-import {clotheDay,toolWork,freeQ} from "./resourceNeeds";
+import {clotheDay,toolWork,freeQ,crewToolWork} from "./resourceNeeds";
 import {emptyInventoryV2} from "./inventoryV2";
 import {RECIPE_BY_ID,recipeForecast,runRecipe,type WorkContext} from "./resourceRecipes";
 const owner="settlement.test/store/0",outer="settlement.test/store/1",tool="gear.tool.field.simple",coat="gear.clothing.warm",MAX=Number.MAX_SAFE_INTEGER;
@@ -17,6 +17,20 @@ function reference(state:ItemLedgerState,owner:string,live:Batch,amount:number,u
   if(temp.owners[owner])state.owners[owner]=temp.owners[owner];else delete state.owners[owner];return n;
 }
 describe("active local V5 perf equivalence",()=>{
+ it("scoped crew scans match independent worker calls as tool wear and rank change",()=>{
+   for(let seed=1;seed<90;seed++){
+     const state=emptyItemLedger(),l=createItemLedger(state,ITEM_REGISTRY),inv=emptyInventoryV2();
+     l.putProduction(owner,gear(tool,1,100+seed,"used"));
+     l.putProduction(outer,gear(tool,2,2*fullService(tool)));
+     l.putProduction(owner,{itemId:"gear.tool.workshop.simple",q:1,state:"new",quality:"normal",serviceRemaining:fullService("gear.tool.workshop.simple")});
+     if(seed%2===0)l.reserve("hold",{owner:outer,itemId:tool,quality:"normal",state:"new"},1);
+     const expected=structuredClone(state),bag=structuredClone(inv),owners=[outer,owner,outer];
+     const draws=Array.from({length:50},(_,i)=>({id:i+1,n:1+(i*seed)%389}));
+     const reference=draws.map(x=>toolWork(expected,owners,bag,x.id,"field",x.n)),actual:ReturnType<typeof toolWork>[]=[];
+     crewToolWork(state,owners,inv,"field",work=>{for(const x of draws)actual.push(work(x.id,x.n));});
+     expect(actual).toEqual(reference);expect(state).toEqual(expected);expect(inv).toEqual(bag);
+   }
+ });
  it("matches the former atomic temporary-ledger path for seeded reservations, used/new pools and exhausted gear",()=>{
    let seed=5507;const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)>>>8);
    for(let i=0;i<600;i++){

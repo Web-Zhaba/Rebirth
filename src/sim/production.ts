@@ -32,7 +32,7 @@ import { neighborDay } from "./neighborEconomy";
 import { finishedMonuments, monumentMoodAt } from "./monuments";
 import { districtMood } from "./recognition";
 import { calendar, DAY_MIN, DAYS_PER_SEASON, dayOf, YEAR_DAYS, YEAR_MIN } from "./time";
-import { advanceFieldWork, dailyFieldWork, fieldWorkStats, fieldWorkYieldFactor, fieldWorkKindOf, fireDuty, isFieldWorkBuilding } from "./fieldWork";
+import { advanceFieldWork, dailyFieldWork, fieldWorkStats, fieldWorkScope, fieldWorkYieldFactor, fieldWorkKindOf, fireDuty, isFieldWorkBuilding } from "./fieldWork";
 import { applyFrost } from "./weather";
 import { buildFactor, EFFECTS, emptyOrchard, fieldWork, firewoodDaily, frostNight, moodShift, orchardDay, orchardQuality, spoilage, workFactor } from "./weatherEffects";
 import { harvestStats } from "./harvest";
@@ -299,6 +299,7 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
   const made = (id: number, n: number) => {
     if (n > 0) today[id] = (today[id] ?? 0) + n;
   };
+  const fieldGeometry=fieldWorkScope(s);
   const roster=new Map<number,number[]>();
   if(resources)for(const r of Object.values(s.residents)){if(r.job===null||s.fp?.active&&s.fp.residentId===r.id)continue;const a=roster.get(r.job);if(a)a.push(r.id);else roster.set(r.job,[r.id]);}
   let assign: ReadonlyMap<number, number> | null = null;
@@ -330,13 +331,13 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
     if(resources&&station&&station!=="hunt"&&station!=="grain"){
       const def=RECIPE_BY_ID.get(station)!;
       const season=recipe?.wildFood&&(s.weather.site?.lat??0)<0?(cal.season+2)%4:cal.season;
-      const landscape=isFieldWorkBuilding(b)?fieldWorkYieldFactor({...s,fieldPatches},b):1;
+      const landscape=isFieldWorkBuilding(b)?fieldWorkYieldFactor({...s,fieldPatches},b,fieldGeometry):1;
       const wild=recipe?.wildFood?forageFuel(s,b,BUILDINGS[b.template].reach??150):1;
       const ripe=recipe?.ripens?bears(b,s.gameMinutes):true;
       const out=actualWork(resources,s,b,station,h,season,landscape,wild*(recipe?.ripens?orchardQuality(s.prod.orchard):1),ripe);
       const product=def.outputs[0],madeUnits=(out?.cycles??0)*(product?product.q/ITEM_REGISTRY[product.itemId].quantaPerUnit:0);
       made(b.id,madeUnits);
-      if(isFieldWorkBuilding(b)&&(station==="catch"||station==="cut")){const adv=advanceFieldWork(s,b,madeUnits,h,fieldPatches,fieldWorkAcc??{});fieldPatches=adv.fieldPatches;fieldWorkAcc=adv.accMap;}
+      if(isFieldWorkBuilding(b)&&(station==="catch"||station==="cut")){const adv=advanceFieldWork(s,b,madeUnits,h,fieldPatches,fieldWorkAcc??{},fieldGeometry);fieldPatches=adv.fieldPatches;fieldWorkAcc=adv.accMap;}
       continue;
     }
     if(resources&&recipe&&!station)continue;
@@ -379,7 +380,7 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
         }
         const forest = p.forest ? (b.site?.forest ?? 0) : 1;
         const wildMul = p.wildFood ? forageFuel(s, b, BUILDINGS[b.template].reach ?? 150) : 1;
-        const fieldMul = isFieldWorkBuilding(b) ? fieldWorkYieldFactor({ ...s, fieldPatches }, b) : 1;
+        const fieldMul = isFieldWorkBuilding(b) ? fieldWorkYieldFactor({ ...s, fieldPatches }, b,fieldGeometry) : 1;
         const season = p.wildFood && (s.weather.site?.lat ?? 0) < 0 ? (cal.season + 2) % 4 : cal.season;
         let rate = p.perHour * (p.pace ? PACE : 1) * forest * fieldMul * wildMul * (p.season ? p.season[season] : 1);
         // fruit trees bear a year after they were planted, and the year decides how much
@@ -400,7 +401,7 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
           }
         }
         if (isFieldWorkBuilding(b)) {
-          const adv = advanceFieldWork(s, b, outMade, h, fieldPatches, fieldWorkAcc ?? {});
+          const adv = advanceFieldWork(s, b, outMade, h, fieldPatches, fieldWorkAcc ?? {},fieldGeometry);
           fieldPatches = adv.fieldPatches;
           fieldWorkAcc = adv.accMap;
         }

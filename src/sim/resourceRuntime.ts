@@ -1,3 +1,4 @@
+import {validatedCheckpointTree} from "./saveGeometry";
 import { CANON_NODES, INDEPENDENT_NODES, INITIAL_RELATIONS } from "./worldCanon";
 import {refreshTerritory} from "./worldTerritory";
 import { applyFoundingGeography, canonIdentity, canonRoster, canonicalRegion, makeWorld, makeIndependentWorld, includeIndependentCommunities, validWorldIdentities, worldSummary, type WorkerSiteSurvey } from "./worldSeed";
@@ -83,13 +84,17 @@ function live(s:ResourceTownSave,now:number,region?:Region):DetailRuntime {
   const v=resource(s),town:SimState={...s.body,realTime:now,gameMinutes:s.gameMinutes,stock:zeroStock(),stores:{},...(s.body.fp&&{fp:parseFirstPerson(s.body.fp,s.body.residents)}),...(region&&{region})};
   return {town:{...town,stock:displayStock(v,town)},resource:v};
 }
+// These parsers are invoked only for their validity here. The actual load
+// parser and every unsealed external tree still receive the complete check.
+const validCheckpointRoads=validatedCheckpointTree(v=>!!parseRoads(v));
+const validCheckpointZones=validatedCheckpointTree(v=>!!parseZones(v));
 function townBody(raw:unknown,minute:number):raw is TownBody {
   if(!rec(raw)||!isNum(raw.realTime)||raw.realTime<=0||!uint(raw.rng)||raw.rng>0xffffffff)return false;
   const keys="realTime roads zones wildland wildlife wildlifeTaken combatAnimals wildlifeLoot wildlifeHealth wildlifeDefense wildlifePlayerStrike hunting forageUntil chronicle finds articles buildings clearings fieldPatches nextBuildingId rng incoming attraction coverage landValue summary levers progress weather gov history fp prod".split(" ");
   if(!Object.keys(raw).every(k=>["residents","households","nextPersonId","nextHouseholdId","events",...keys].includes(k)))return false;
   if(!rec(raw.roads)||!rec(raw.zones)||!rec(raw.buildings)||!rec(raw.residents)||!rec(raw.households)||!rec(raw.prod)||!rec(raw.weather)||!rec(raw.levers)||!rec(raw.finds)||!rec(raw.attraction)||!rec(raw.coverage)||!rec(raw.landValue)||!validResourceProgress(raw.progress))return false;
   if(!["clearings","fieldPatches","chronicle","articles","incoming","history","events"].every(k=>Array.isArray(raw[k])))return false;
-  if(!parseRoads(raw.roads)||!parseZones(raw.zones))return false;
+  if(!validCheckpointRoads(raw.roads)||!validCheckpointZones(raw.zones))return false;
   const buildings=parseBuildings(raw.buildings,raw.nextBuildingId);if(!buildings)return false;
   const people=parsePeople(raw,buildings);if(!people||people.events.length!==(raw.events as unknown[]).length||!validFreshBodyExtras(raw,minute,buildings,people.residents))return false;
   for(const [id,b] of Object.entries(raw.buildings)){
