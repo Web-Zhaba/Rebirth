@@ -79,7 +79,7 @@ async function main(): Promise<void> {
     throw e;
   }
   const preview = new VillagerPreview(gpu.device, gpu.context, gpu.format);
-  fitCanvas(canvas);
+  fitCanvas(canvas, canvas.clientWidth, canvas.clientHeight, 1, gpu.device.limits.maxTextureDimension2D);
   preview.resize(canvas.width, canvas.height);
 
   let action: Action = "idle";
@@ -164,7 +164,7 @@ async function main(): Promise<void> {
   );
 
   const frame = (now: number): void => {
-    if (fitCanvas(canvas)) preview.resize(canvas.width, canvas.height);
+    if (fitCanvas(canvas, canvas.clientWidth, canvas.clientHeight, 1, gpu.device.limits.maxTextureDimension2D)) preview.resize(canvas.width, canvas.height);
     const aspect = canvas.width / canvas.height;
     const dist = (ROW_HALF / (Math.tan(FOVY / 2) * aspect)) * zoom; // the row fills the width at zoom 1
     const eye: Vec3 = [

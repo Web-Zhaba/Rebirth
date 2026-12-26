@@ -93,9 +93,19 @@ export class Engine {
   private framesInFlight = 0;
   private readonly frameFinished = () => { this.framesInFlight--; };
   private running = false;
+  private raf: number | null = null;
+  private readonly resizeObserver: ResizeObserver;
+  private lost = false;
 
   static async create(canvas: HTMLCanvasElement, samples: number = SAMPLE_COUNT): Promise<Engine> {
-    return new Engine(canvas, await initGpu(canvas), samples);
+    const gpu = await initGpu(canvas);
+    try {
+      return new Engine(canvas, gpu, samples);
+    } catch (e) {
+      gpu.context.unconfigure();
+      gpu.device.destroy();
+      throw e;
+    }
   }
 
   private constructor(
@@ -119,7 +129,7 @@ export class Engine {
     this.height = Math.max(1, canvas.clientHeight);
     // A resize is seen after the frame's layout, before it is painted: drawn again at once, the canvas never shows a
     // frame stretched to its new size.
-    new ResizeObserver((entries) => {
+    this.resizeObserver = new ResizeObserver((entries) => {
       const box = entries[entries.length - 1].contentRect;
       const w = Math.max(1, Math.round(box.width));
       const h = Math.max(1, Math.round(box.height));
@@ -128,7 +138,10 @@ export class Engine {
       this.height = h;
       this.resizeAt = performance.now();
       if (this.running) this.frame(this.resizeAt);
-    }).observe(canvas);
+    });
+    this.resizeObserver.observe(canvas);
+    // Do not continue encoding into an invalid device or enqueue new work from frame listeners.
+    void device.lost.then(() => this.shutdown());
   }
 
   get device(): GPUDevice {
@@ -140,18 +153,36 @@ export class Engine {
   }
 
   start(): void {
-    if (this.running) return;
+    if (this.running || this.lost) return;
     this.running = true;
     const loop = (now: number) => {
       if (!this.running) return;
-      requestAnimationFrame(loop);
+      this.raf = requestAnimationFrame(loop);
       this.frame(now);
     };
-    requestAnimationFrame(loop);
+    this.raf = requestAnimationFrame(loop);
   }
 
   stop(): void {
     this.running = false;
+    if (this.raf !== null) cancelAnimationFrame(this.raf);
+    this.raf = null;
+  }
+
+  // A lost engine cannot be restarted. The host offers a document reload instead of mounting
+  // a second renderer (and a second set of game input, sim and effect subscriptions).
+  shutdown(): void {
+    if (this.lost) return;
+    this.lost = true;
+    this.stop();
+    this.resizeObserver.disconnect();
+    this.beforeFrameListeners.clear();
+    this.frameListeners.clear();
+    this.gpuListeners.clear();
+    if (this.timer) this.timer.onSample = null;
+    this.gpu.context.unconfigure();
+    this.color?.destroy();
+    this.depth?.destroy();
   }
 
   // The camera jumped far: take the ground height under the new target at once instead of easing to it.
@@ -239,7 +270,7 @@ export class Engine {
     // new targets are made once. A single change (fullscreen, a rotated phone) shows sharp a settle later.
     const placeholder = this.depth !== null && (this.depth.width <= 1 || this.depth.height <= 1); // mounted before layout
     const settled = !this.depth || placeholder || now - this.resizeAt >= RESIZE_SETTLE_MS;
-    if ((settled && fitCanvas(canvas, this.width, this.height, renderScale.peek())) || !this.depth) {
+    if ((settled && fitCanvas(canvas, this.width, this.height, renderScale.peek(), device.limits.maxTextureDimension2D)) || !this.depth) {
       this.color?.destroy();
       this.depth?.destroy();
       const size = [canvas.width, canvas.height];

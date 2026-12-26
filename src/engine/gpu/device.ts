@@ -43,19 +43,29 @@ export async function initGpu(canvas: HTMLCanvasElement, wantLayers = 512): Prom
   });
   void device.lost.then((l) => console.error("[engine] device lost:", l.reason, l.message));
   const context = canvas.getContext("webgpu");
-  if (!context) throw new WebGpuUnavailable("Canvas has no webgpu context");
   const format = navigator.gpu.getPreferredCanvasFormat();
-  context.configure({ device, format, alphaMode: "opaque" });
+  try {
+    if (!context) throw new WebGpuUnavailable("Canvas has no webgpu context");
+    context.configure({ device, format, alphaMode: "opaque" });
+  } catch (e) {
+    context?.unconfigure();
+    device.destroy();
+    throw e;
+  }
   const i = adapter.info;
-  return { adapter, device, context, format, timestamps, info: [i.vendor, i.architecture, i.description].filter(Boolean).join(" ") };
+  return { adapter, device, context: context!, format, timestamps, info: [i.vendor, i.architecture, i.description].filter(Boolean).join(" ") };
 }
 
 // Size the drawing buffer from CSS dimensions, devicePixelRatio and render scale. Return true if it changed.
 // The engine supplies CSS dimensions from its ResizeObserver to avoid forcing layout every frame.
-export function fitCanvas(canvas: HTMLCanvasElement, cssWidth = canvas.clientWidth, cssHeight = canvas.clientHeight, scale = 1): boolean {
-  const pixelsPerCssPixel = (window.devicePixelRatio || 1) * scale;
-  const w = Math.max(1, Math.round(cssWidth * pixelsPerCssPixel));
-  const h = Math.max(1, Math.round(cssHeight * pixelsPerCssPixel));
+export function fitCanvas(canvas: HTMLCanvasElement, cssWidth = canvas.clientWidth, cssHeight = canvas.clientHeight, scale = 1, maxDimension = 8192): boolean {
+  const requestedScale = (window.devicePixelRatio || 1) * scale;
+  // Canvas, resolved colour, MSAA colour/depth and Hi-Z must fit the same actual device limit.
+  // Cap the common pixel density, not each dimension separately (which stretches the camera projection).
+  const limit = Math.max(1, Math.floor(maxDimension));
+  const pixelsPerCssPixel = Math.min(requestedScale, limit / Math.max(1, cssWidth, cssHeight));
+  const w = Math.min(limit, Math.max(1, Math.round(cssWidth * pixelsPerCssPixel)));
+  const h = Math.min(limit, Math.max(1, Math.round(cssHeight * pixelsPerCssPixel)));
   if (canvas.width === w && canvas.height === h) return false;
   canvas.width = w;
   canvas.height = h;
