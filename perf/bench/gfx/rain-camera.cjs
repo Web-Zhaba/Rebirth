@@ -62,11 +62,13 @@ fs.mkdirSync(out,{recursive:true});
     // interval is between actually submitted frames, not a reconstruction from CPU/GPU.
     const samples=data.samples.slice(1),quant=(a,q)=>a.length?[...a].sort((a,b)=>a-b)[Math.min(a.length-1,Math.ceil(a.length*q)-1)]:null;
     const qs=a=>[.5,.95,.99].map(q=>quant(a,q));
-    const row={label,rep:i,frames:samples.length,intervalOver694:samples.filter(v=>v[0]>1000/144).length,intervalOver1389:samples.filter(v=>v[0]>2000/144).length,skippedGpu:samples[0]?.[4]===null?null:samples.reduce((n,v)=>n+(v[4]??0),0),iv:qs(samples.map(v=>v[0])),cpu:qs(samples.map(v=>v[1])),gpu:qs(data.gpu),...data};
+    const row={label,rep:i,frames:samples.length,intervalOver694:samples.filter(v=>v[0]>1000/144).length,intervalOver1389:samples.filter(v=>v[0]>2000/144).length,skippedGpu:samples[0]?.[4]===null?null:samples.reduce((n,v)=>n+(v[4]??0),0),iv:qs(samples.map(v=>v[0])),cpu:qs(samples.map(v=>v[1])),gpuP50P95P99:qs(data.gpu),postDrawCpuP50P95P99:qs(samples.map(v=>v[3]).filter(v=>v!==null)),...data};
     result.rows.push(row);fs.writeFileSync(path.join(out,'rain-camera.json'),JSON.stringify(result,null,2));
     console.log(label,i,'frames',row.frames,'iv p50/p95/p99',row.iv,'particles',row.end.count);
     if(errors.length){fs.writeFileSync(path.join(out,'INVALID-RUN.txt'),errors.join('\n'));throw Error(errors[0]);}
-    if(!row.frames||(c.wet?!samples.every(s=>s[2]>0):!samples.every(s=>s[2]===0)))throw Error('Insufficient samples or wrong precipitation: '+label);
+    if(!row.frames||(c.wet?!samples.every(s=>s[2]>0):!samples.every(s=>s[2]===0))) {
+      const reason='Insufficient samples or wrong precipitation: '+label; fs.writeFileSync(path.join(out,'INVALID-RUN.txt'),reason); throw Error(reason);
+    }
     if(i===0){const url=await p.evaluate(()=>new Promise((resolve,reject)=>{const e=window.__engine.engine, timer=setTimeout(()=>{off();reject(Error('No frame for capture'));},30000), off=e.onFrame(()=>{off();clearTimeout(timer);resolve(e.canvas.toDataURL());});}));fs.writeFileSync(path.join(out,label+'.png'),Buffer.from(url.split(',')[1],'base64'));}
   }
   if(errors.length)throw Error(errors.slice(0,2).join('\n'));
