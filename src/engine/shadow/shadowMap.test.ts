@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildView, defaultCamera } from "../camera/camera";
 import { ShadowMap } from "./shadowMap";
+import { dot, sub, type Vec3 } from "../geo/ellipsoid";
+import { shadowFrame, type ShadowFrame } from "./shadowMath";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -46,6 +48,49 @@ describe("shadow pass scheduling", () => {
     expect(upload).toContain(1);
     expect([...upload, ...step(0.8, 9)].sort()).toEqual(all);
     expect(step(0.8, 9)).toEqual([]);
+  });
+
+  it("reuses geometrically covered outer maps during fast orbit, with the original caster depth and PCF guard", () => {
+    const { maps } = setup();
+    const state = { ...defaultCamera(), lat: 0, lng: 0, distance: 15, pitch: 80 };
+    const sun: Vec3 = [Math.cos(.75), Math.sin(.75), 0];
+    const layers = (maps as unknown as { cascades: { frame: ShadowFrame; radius: number; centre: Vec3; start: number; end: number }[] }).cascades;
+    let total = 0, all = 0, extended = 0;
+    for (let i = 0; i < 120; i++) {
+      const view = buildView({ ...state, heading: 4 * i }, 1920, 1080, () => 0);
+      maps.fit(view, sun);
+      const due = maps.update(view, sun, [i]);
+      if (!i) { expect(due).toEqual([0, 1, 2, 3]); continue; }
+      total += due.length;
+      if (due.length === 4) all++;
+      expect(due).toContain(0);
+      for (let j = 1; j < maps.count; j++) {
+        if (due.includes(j)) continue;
+        const c = layers[j], f = c.frame;
+        const want = shadowFrame(sun, c.centre, c.radius, maps.size);
+        if (Math.hypot(...sub(want.origin, f.origin)) < .04 * f.radius) continue;
+        extended++;
+        expect(f.radius).toBe(want.radius);
+        // Independently enumerate all eight receiver corners. A reused map must still
+        // contain their full PCF/normal-bias footprint and the original 600m caster reach.
+        for (const d of [c.start, c.end]) for (const x of [-1, 1]) for (const y of [-1, 1]) {
+          const rel = [0, 1, 2].map(k => view.eye[k] - f.origin[k] + d * (view.forward[k] + x * view.right[k] * view.tanHalfY * view.aspect + y * view.up[k] * view.tanHalfY)) as Vec3;
+          expect(Math.abs(dot(rel, f.right))).toBeLessThanOrEqual(f.radius - 6 * f.texel + 1e-6);
+          expect(Math.abs(dot(rel, f.up))).toBeLessThanOrEqual(f.radius - 6 * f.texel + 1e-6);
+          expect(dot(rel, f.fwd)).toBeGreaterThanOrEqual(-f.depth / 2 + 600 + 3 * f.texel - 1e-6);
+          expect(dot(rel, f.fwd)).toBeLessThanOrEqual(f.depth / 2 - 3 * f.texel + 1e-6);
+        }
+      }
+    }
+    // On the old 4% spherical threshold this exact trajectory drew 476 passes,
+    // all four on every measured frame. Retain the rapid-turn improvement.
+    expect(total).toBeLessThanOrEqual(320);
+    expect(all).toBeLessThanOrEqual(2);
+    expect(extended).toBeGreaterThan(100);
+    const stopped = buildView({ ...state, heading: 4 * 119 }, 1920, 1080, () => 0);
+    maps.fit(stopped, sun);
+    expect(maps.update(stopped, sun, [119]).length).toBeLessThan(4);
+    expect(maps.update(stopped, sun, [119])).toEqual([]);
   });
 
   it("refreshes all layers after a jump, sun change or quality switch", () => {

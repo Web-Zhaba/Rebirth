@@ -1,4 +1,5 @@
 import { cross, dot, normalize, type Vec3 } from "../geo/ellipsoid";
+import type { CameraView } from "../camera/camera";
 import type { Mat4 } from "../camera/projection";
 
 // The sun's shadow as cascades: orthographic maps around slices of the view's depth, the
@@ -129,6 +130,29 @@ export function shadowMatrix(f: ShadowFrame, eye: Vec3, out: Mat4 = new Float64A
 export function shadowCovers(f: ShadowFrame, center: Vec3, radius: number): boolean {
   const d: Vec3 = [center[0] - f.origin[0], center[1] - f.origin[1], center[2] - f.origin[2]];
   return Math.abs(dot(d, f.right)) <= f.radius + radius && Math.abs(dot(d, f.up)) <= f.radius + radius && Math.abs(dot(d, f.fwd)) <= f.depth / 2 + radius;
+}
+
+// A retained light-space box may cover the turned slice even when its centre
+// moved by more than the old spherical 4% threshold. Use the actual eight
+// frustum corners (their axis extrema occur at one of the two depth endpoints),
+// keeping the PCF/normal-bias guard and the original caster depth reach.
+export function retainedSliceCovered(f: ShadowFrame, view: CameraView, start: number, end: number): boolean {
+  const delta: Vec3 = [view.eye[0] - f.origin[0], view.eye[1] - f.origin[1], view.eye[2] - f.origin[2]];
+  const extent = (axis: Vec3) => {
+    const o = dot(delta, axis);
+    const along = dot(view.forward, axis);
+    const spread = view.tanHalfY * (Math.abs(dot(view.right, axis)) * view.aspect + Math.abs(dot(view.up, axis)));
+    return [Math.min(o + start * (along - spread), o + end * (along - spread)),
+      Math.max(o + start * (along + spread), o + end * (along + spread))];
+  };
+  // Six texels reserve both the shader's PCF edge and the normal/sun bias.
+  const limit = f.radius - 6 * f.texel;
+  for (const axis of [f.right, f.up]) {
+    const [lo, hi] = extent(axis);
+    if (lo < -limit || hi > limit) return false;
+  }
+  const [lo, hi] = extent(f.fwd);
+  return lo - CASTER_REACH >= -f.depth / 2 + 3 * f.texel && hi <= f.depth / 2 - 3 * f.texel;
 }
 
 // What a cascade was last rendered from: the frame, the sun, the casters' versions and the view the casters were

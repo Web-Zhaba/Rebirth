@@ -1,7 +1,7 @@
 import type { ShadowQuality } from "../../map/graphicsSettings";
 import type { CameraView } from "../camera/camera";
 import { dot, normalize, type Vec3 } from "../geo/ellipsoid";
-import { cascadeSplits, MAX_CASCADES, ShadowCache, shadowCovers, shadowFade, shadowFrame, shadowMatrix, shadowStart, sliceSphere, steadyRadius, sunTolerance, type ShadowFrame } from "./shadowMath";
+import { cascadeSplits, MAX_CASCADES, ShadowCache, retainedSliceCovered, shadowCovers, shadowFade, shadowFrame, shadowMatrix, shadowStart, sliceSphere, steadyRadius, sunTolerance, type ShadowFrame } from "./shadowMath";
 
 // The sun's cascaded shadow maps: a depth texture array, a layer per slice of the view
 // (shadow/shadowMath.ts), rendered from the sun by the casters' own depth-only pipelines (SHADOW_DEPTH) and sampled by
@@ -27,6 +27,7 @@ interface Cascade {
   radius: number; // the steady radius (shadowMath.ts steadyRadius)
   centre: Vec3; // this frame's: the sphere around its slice (absolute ECEF)
   start: number; // view depth (m) the cascade starts serving from
+  end: number; // end of the current view slice
   readonly cache: ShadowCache;
 }
 
@@ -44,7 +45,7 @@ export class ShadowMap {
   current = 0; // the cascade the shadow pass is drawing
   private texture: GPUTexture | null = null;
   private layers: GPUTextureView[] = [];
-  private readonly cascades: Cascade[] = Array.from({ length: MAX_CASCADES }, () => ({ frame: null, sun: null, radius: 0, centre: [0, 0, 0], start: 0, cache: new ShadowCache() }));
+  private readonly cascades: Cascade[] = Array.from({ length: MAX_CASCADES }, () => ({ frame: null, sun: null, radius: 0, centre: [0, 0, 0], start: 0, end: 0, cache: new ShadowCache() }));
   private tick = 0;
   private lastView: number[] | null = null;
   private wasMoving = false;
@@ -123,6 +124,7 @@ export class ShadowMap {
       c.radius = steadyRadius(s.radius, c.radius);
       c.centre = [e[0] + f[0] * s.depth, e[1] + f[1] * s.depth, e[2] + f[2] * s.depth];
       c.start = splits[i];
+      c.end = splits[i + 1];
       reach = Math.max(reach, Math.hypot(c.centre[0] - t[0], c.centre[1] - t[1], c.centre[2] - t[2]) + c.radius);
     }
     this.count = setup.cascades;
@@ -159,13 +161,21 @@ export class ShadowMap {
       const s = c.sun && angle(c.sun, sun) <= tolerance ? c.sun : sun;
       const f = shadowFrame(s, c.centre, c.radius, size);
       const inputs = [...f.origin, ...s, f.radius, size, ...viewKey, ...casters];
-      // Keep drift well within the 15% cross-fade band. The first stationary frame
+      // Keep drift within the 15% cross-fade band. For fast motion the old 4%
+      // spherical centre test alone discarded almost every outer map, even with
+      // all of its current slice still covered. The first stationary frame
       // catches up all pending layers, including the previous frame's forest scatter.
       // At rest keep the original stagger for terrain uploads and the advancing sun.
       const skipSlot = moving ? i !== 0 && i !== extra : !stopped && i >= 2 && this.tick % 2 !== i % 2;
-      const defer = skipSlot && c.frame && c.sun &&
-        c.frame.radius === f.radius && dot(c.sun, s) > 0.99999 &&
-        Math.hypot(f.origin[0] - c.frame.origin[0], f.origin[1] - c.frame.origin[1], f.origin[2] - c.frame.origin[2]) < f.radius * 0.04;
+      const drift: Vec3 | null = c.frame && [f.origin[0] - c.frame.origin[0], f.origin[1] - c.frame.origin[1], f.origin[2] - c.frame.origin[2]];
+      const defer = skipSlot && c.frame && c.sun && drift &&
+        c.frame.radius === f.radius && c.sun === s && (
+          Math.hypot(...drift) < f.radius * 0.04 ||
+          // New allowance only when the old map really covers the slice, not
+          // when a coarse layer would mask uncovered pixels. Large jumps remain urgent.
+          (moving && Math.max(Math.abs(dot(drift, f.right)), Math.abs(dot(drift, f.up)), Math.abs(dot(drift, f.fwd))) < f.radius * 0.12 &&
+            retainedSliceCovered(c.frame, view, c.start, c.end))
+        );
       if (!c.frame || (!defer && !c.cache.matches(inputs))) {
         c.frame = f;
         c.sun = s;
