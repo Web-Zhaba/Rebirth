@@ -256,6 +256,7 @@ html.fp-mode :is(.rv-preview, .rv-stockbook) { display: none; }
 .rv-sources button span:last-child { white-space: nowrap; }
 .rv-sources button:hover span:last-child { text-decoration: underline; text-underline-offset: 3px; }
 .rv-sources small { display: block; color: var(--ink-2); font-size: var(--fs-sm); }
+.rv-sources > small { padding-bottom: 6px; }
 .rv-stock-row:focus-visible, .rv-sources button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 @media (pointer: coarse) {
   .rv-ledger button, .rv-preview-list button, .rv-sheet-title button, .rv-sections button { min-width: 44px; }

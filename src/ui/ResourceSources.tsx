@@ -11,6 +11,7 @@ import { selectedBuilding, selectedClearing } from "../view/selection";
 import type { View } from "../view/view";
 import { Icon } from "./Icon";
 import { openPanel } from "./panels";
+import { openTownPlaces } from "./TownPanel";
 import { itemSources, producerSite } from "./resourceSourceModel";
 import { qty, sku, tr } from "./resourceText";
 
@@ -18,14 +19,13 @@ type Source = ReturnType<typeof itemSources>[number];
 
 function sourceHints(source: Source, registry: ItemRegistry) {
   const hints: string[] = [];
+  if (source.issue) hints.push(L("Снабжение через ратушу со служащим", "Requires a staffed town hall"));
   if (isFarm(source.template)) hints.push(L("Нужно поле рядом с фермой", "Requires a nearby field"));
-  if (source.orders.some(r => r.outputs.some(o => o.byproduct))) {
-    hints.push(L("Можно выбрать долю волокна", "Choose the fibre share"));
-  }
   for (const recipe of source.orders) {
     if (recipe.inputs.length) {
-      hints.push(recipe.inputs.map(i => i.ids.map(id => sku(registry, id)).join(" / ") + " " +
-        qty(registry, i.ids[0], i.q)).join(" + "));
+      const needs = recipe.inputs.map(i => i.ids.map(id => sku(registry, id)).join(" / ") + " " +
+        qty(registry, i.ids[0], i.q)).join(" + ");
+      hints.push((source.orders.length > 1 && recipe !== source.orders[0] ? L("Или ", "Or ") : L("Нужно · ", "Requires · ")) + needs);
     } else if (recipe.id === "hunt") {
       hints.push(L("Вместе с мясом охотники приносят шкуры", "Hunters bring back hides with meat"));
     }
@@ -41,7 +41,8 @@ export function ResourceSources({ item, era, registry, view, close }: {
   const sources = itemSources(item, era);
   return <section class="rv-sources">
     <strong>{L("Где получить", "Where to get it")}</strong>
-    {!sources.length && <p>{L("Местного производства нет. Проверьте предложения на рынке.", "No local production. Check market offers.")}</p>}
+    {item === "raw.fibre" && <small>{L("В разделе «Урожай» выберите смешанный сбор или только волокно.", "Under Harvest, choose Mixed or Fibre.")}</small>}
+    {!sources.length && <p>{L("В этой эпохе местного производства нет.", "No local production in this era.")}</p>}
     {sources.map(source => {
       const b = producerSite(source.template, sites);
       const placement = toolOfTemplate(source.template);
@@ -49,9 +50,11 @@ export function ResourceSources({ item, era, registry, view, close }: {
       const research = source.orders.map(r => r.unlock);
       const needed = research.every(id => id && !town?.progress.techs.includes(id)) && research[0];
       const tech = needed && (TECHS.find(t => t.id === needed)?.name ?? (campaignNames[needed] && tr(campaignNames[needed])));
-      const action = b ? L("Показать", "Show") : lock ? L("Исследования", "Research") : L("Построить", "Build");
+      const supplies = b?.state === "active" && source.issue;
+      const action = supplies ? L("Снабжение", "Supplies") : b ? L("Показать", "Show") : lock ? L("Исследования", "Research") : L("Построить", "Build");
       const go = () => {
-        if (b) {
+        if (supplies) openTownPlaces();
+        else if (b) {
           tool.value = null;
           selectedClearing.value = null;
           selectedBuilding.value = b.id;

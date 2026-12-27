@@ -52,6 +52,7 @@ details.rv-book>summary,.rv-book h3,.rv-order legend { font-family:var(--font-di
 .rv-book input,.rv-book select { font:var(--fs-md)/var(--lh-body) var(--font-body);border-radius:0 }
 .rv-recipe { border-top:1px dotted var(--rule-dotted);padding-block:var(--sp-2) }
 .rv-recipe>b { font-family:var(--font-display) }
+.inspector > details.rv-book, .rv-harvest { flex:none;overflow:visible }
 .rv-harvest { padding-block:var(--sp-2);border-top:1px solid var(--rule-soft) }
 .rv-harvest strong { font-family:var(--font-display);font-weight:750 }
 .rv-harvest [role=group] { display:flex;margin-block:var(--sp-2);border:1px solid var(--frame-deep) }
