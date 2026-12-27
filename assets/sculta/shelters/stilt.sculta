@@ -1,0 +1,77 @@
+# Tropical bamboo stilt lean-to shelter (culture.mekong: wall=#a07447, roof=#a98a4a, accent=#3f7b73)
+def m_wall(x) = x | mat("wall", color=(0.6275, 0.4549, 0.2784), roughness=0.92) | flat()
+def m_roof(x) = x | mat("roof", color=(0.6627, 0.5412, 0.2902), roughness=0.95) | flat()
+def m_roof_d(x) = x | mat("roof_d", color=(0.5000, 0.4050, 0.2150), roughness=0.96) | flat()
+def m_accent(x) = x | mat("accent", color=(0.2471, 0.4824, 0.4510), roughness=0.84) | flat()
+def m_bamboo(x) = x | mat("bamboo", color=(0.7400, 0.6200, 0.3700), roughness=0.88) | flat()
+def m_dark(x) = x | mat("dark_wood", color=(0.3500, 0.2500, 0.1550), roughness=0.92) | flat()
+def beam4(p0, p1, r) = sweep(regpoly2d(4, r), [p0, p1])
+
+W = 1.50
+L = 1.98
+FLOOR = 0.48
+FRONT = 2.10
+BACK = 1.38
+
+# Sturdy corner & mid stilts seated on ground z=0 with teal lashing bands
+stilt_fl = cyl(0.075, FRONT + 0.04, segs=6, at=(-W + 0.14, -L + 0.14, (FRONT + 0.04) / 2)) | m_dark()
+stilt_fr = cyl(0.075, FRONT + 0.04, segs=6, at=(W - 0.14, -L + 0.14, (FRONT + 0.04) / 2)) | m_dark()
+stilt_bl = cyl(0.075, BACK + 0.04, segs=6, at=(-W + 0.14, L - 0.14, (BACK + 0.04) / 2)) | m_dark()
+stilt_br = cyl(0.075, BACK + 0.04, segs=6, at=(W - 0.14, L - 0.14, (BACK + 0.04) / 2)) | m_dark()
+stilt_ml = cyl(0.065, FLOOR + 0.02, segs=6, at=(-W + 0.14, 0, (FLOOR + 0.02) / 2)) | m_dark()
+stilt_mr = cyl(0.065, FLOOR + 0.02, segs=6, at=(W - 0.14, 0, (FLOOR + 0.02) / 2)) | m_dark()
+
+# Diagonal under-deck cross bracing for authentic stilt carpentry
+brace_l = beam4((-W + 0.14, -L + 0.16, 0.06), (-W + 0.14, 0, FLOOR - 0.06), 0.042) | m_accent()
+brace_r = beam4((W - 0.14, -L + 0.16, 0.06), (W - 0.14, 0, FLOOR - 0.06), 0.042) | m_accent()
+brace_f = beam4((-W + 0.16, -L + 0.14, 0.06), (0, -L + 0.14, FLOOR - 0.06), 0.042) | m_accent()
+brace_b = beam4((W - 0.16, L - 0.14, 0.06), (0, L - 0.14, FLOOR - 0.06), 0.042) | m_accent()
+
+# Raised bamboo platform deck & teal lashed edge joists
+joist_f = box(W * 2.02, 0.12, 0.11, at=(0, -L + 0.14, FLOOR - 0.07)) | m_accent()
+joist_b = box(W * 2.02, 0.12, 0.11, at=(0, L - 0.14, FLOOR - 0.07)) | m_accent()
+deck = box(W * 2.02, L * 2.02, 0.09, at=(0, 0, FLOOR - 0.01)) | m_bamboo()
+floor_mat = box(1.38, 1.56, 0.05, at=(0.24, 0.42, FLOOR + 0.05)) | m_accent()
+
+# Notched timber entry ladder grounded cleanly at z=0 leading onto veranda
+lad_l = beam4((-0.82, -L - 0.34, 0.0), (-0.82, -L + 0.04, FLOOR + 0.02), 0.045) | align_z0(0) | m_dark()
+lad_r = beam4((-0.26, -L - 0.34, 0.0), (-0.26, -L + 0.04, FLOOR + 0.02), 0.045) | align_z0(0) | m_dark()
+rung_1 = box(0.60, 0.12, 0.05, at=(-0.54, -L - 0.21, 0.17)) | m_bamboo()
+rung_2 = box(0.60, 0.12, 0.05, at=(-0.54, -L - 0.08, 0.34)) | m_bamboo()
+
+# Woven reed back screen + vertical bamboo ribs + partial side wind screens
+back_wall = box(W * 1.84, 0.09, BACK - FLOOR, at=(0, L - 0.14, FLOOR + (BACK - FLOOR) / 2)) | m_wall()
+rib_b1 = box(0.06, 0.13, BACK - FLOOR, at=(-0.72, L - 0.14, FLOOR + (BACK - FLOOR) / 2)) | m_dark()
+rib_b2 = box(0.06, 0.13, BACK - FLOOR, at=(0.0, L - 0.14, FLOOR + (BACK - FLOOR) / 2)) | m_dark()
+rib_b3 = box(0.06, 0.13, BACK - FLOOR, at=(0.72, L - 0.14, FLOOR + (BACK - FLOOR) / 2)) | m_dark()
+side_l = box(0.08, L * 1.05, 0.72, at=(-W + 0.14, L - 1.12, FLOOR + 0.36)) | m_wall()
+side_r = box(0.08, L * 1.05, 0.72, at=(W - 0.14, L - 1.12, FLOOR + 0.36)) | m_wall()
+
+# Teal lashing collars near top of front/back posts
+lash_fl = box(0.19, 0.19, 0.10, at=(-W + 0.14, -L + 0.14, FRONT - 0.08)) | m_accent()
+lash_fr = box(0.19, 0.19, 0.10, at=(W - 0.14, -L + 0.14, FRONT - 0.08)) | m_accent()
+lash_bl = box(0.19, 0.19, 0.10, at=(-W + 0.14, L - 0.14, BACK - 0.06)) | m_accent()
+lash_br = box(0.19, 0.19, 0.10, at=(W - 0.14, L - 0.14, BACK - 0.06)) | m_accent()
+
+# Bamboo top beams and sloped rafters
+beam_f = cyl(0.068, W * 2.26, segs=6, axis="x", at=(0, -L + 0.14, FRONT - 0.05)) | m_bamboo()
+beam_b = cyl(0.062, W * 2.18, segs=6, axis="x", at=(0, L - 0.14, BACK - 0.04)) | m_bamboo()
+rafter_l = beam4((-W + 0.14, -L - 0.18, FRONT + 0.03), (-W + 0.14, L + 0.18, BACK - 0.01), 0.05) | m_bamboo()
+rafter_c = beam4((0, -L - 0.18, FRONT + 0.03), (0, L + 0.18, BACK - 0.01), 0.05) | m_bamboo()
+rafter_r = beam4((W - 0.14, -L - 0.18, FRONT + 0.03), (W - 0.14, L + 0.18, BACK - 0.01), 0.05) | m_bamboo()
+
+# Broad stepped palm-thatch overhanging awning (2 lush tiers)
+_th_under = [(-L - 0.30, FRONT - 0.01), (L + 0.30, BACK - 0.08), (L + 0.30, BACK + 0.05), (-L - 0.30, FRONT + 0.12)]
+roof_under = extrude2d(_th_under, -W - 0.28, W + 0.28, plane="yz") | m_roof_d()
+_th_top = [(-L - 0.24, FRONT + 0.08), (0.06, 1.72), (0.06, 1.84), (-L - 0.24, FRONT + 0.19)]
+roof_front = extrude2d(_th_top, -W - 0.26, W + 0.26, plane="yz") | m_roof()
+_th_back = [(-0.10, 1.76), (L + 0.24, BACK + 0.02), (L + 0.24, BACK + 0.12), (-0.10, 1.86)]
+roof_back = extrude2d(_th_back, -W - 0.26, W + 0.26, plane="yz") | m_roof()
+
+assert grounded(stilt_fl, z=0)
+assert grounded(stilt_fr, z=0)
+assert grounded(stilt_bl, z=0)
+assert grounded(stilt_br, z=0)
+assert grounded(lad_l, z=0)
+assert grounded(lad_r, z=0)
+assert connected()

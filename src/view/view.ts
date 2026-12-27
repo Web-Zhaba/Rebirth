@@ -4,6 +4,7 @@
 // No zoom levels: the camera is a target, an eye distance, heading and pitch; scale questions are answered in metres
 // per CSS pixel at the camera target.
 
+import type { FlightOptions } from "../engine/camera/cameraControl";
 import type { FeatureCollection } from "geojson";
 import type { SettlementLevels } from "./settlement";
 import type { Trip } from "../map/life";
@@ -134,7 +135,7 @@ export interface View {
   camera(): Camera;
   metersPerPixel(): number; // at the camera target
   jumpTo(goal: CameraGoal): void;
-  flyTo(goal: CameraGoal): void; // a jump when the player prefers reduced motion
+  flyTo(goal: CameraGoal, opts?: FlightOptions): void; // a jump when the player prefers reduced motion
   fitBounds(bounds: [west: number, south: number, east: number, north: number], opts: { padding: number; minMpp: number }): void;
 
   // Drawing tools own the drag and the double click while they work; the player's own camera input is switched off.

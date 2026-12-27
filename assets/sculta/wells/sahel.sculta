@@ -1,0 +1,61 @@
+# Sahel adobe pier well (culture.niger, r = 0.85 m)
+def wall_m(m)   = m | mat("wall", color=(0.757, 0.467, 0.294), roughness=0.94) | flat()
+def wall_dk(m)  = m | mat("wall_dk", color=(0.616, 0.353, 0.204), roughness=0.95) | flat()
+def roof_m(m)   = m | mat("roof", color=(0.620, 0.337, 0.208), roughness=0.94) | flat()
+def accent_m(m) = m | mat("accent", color=(0.227, 0.149, 0.106), roughness=0.88) | flat()
+def water_m(m)  = m | mat("water", color=(0.247, 0.416, 0.510), roughness=0.18) | flat()
+def iron_m(m)   = m | mat("iron", color=(0.227, 0.227, 0.235), metallic=0.65, roughness=0.45) | flat()
+def rope_m(m)   = m | mat("rope", color=(0.722, 0.639, 0.463), roughness=0.95) | flat()
+
+r = 0.85
+p_off = 0.82
+
+# Broad packed-earth plinth pad seated at z = 0
+earth_pad = wall_dk(cyl(1.16, 0.10, segs=10) | align_z0(0))
+
+# Tapered battered adobe curb
+curb = wall_m(pipe(r + 0.04, r - 0.22, 0.76, segs=8) | align_z0(0.10))
+curb_base = wall_dk(pipe(r + 0.10, r - 0.20, 0.22, segs=8) | align_z0(0.10))
+curb_floor = wall_dk(cyl(r - 0.20, 0.48, segs=8) | align_z0(0.10))
+water = water_m(cyl(r - 0.21, 0.04, segs=8) | align_z0(0.56))
+
+# Four thick battered mud-brick corner piers rising past flat roof into conical adobe pinnacles
+piers = wall_m([
+    loft([
+        (0.08, [(-0.22, -0.22), (0.22, -0.22), (0.22, 0.22), (-0.22, 0.22)]),
+        (2.14, [(-0.15, -0.15), (0.15, -0.15), (0.15, 0.15), (-0.15, 0.15)])
+    ]) | move(sx * p_off, sy * p_off, 0)
+    for sx in [-1, 1] for sy in [-1, 1]
+])
+pinnacles = wall_dk([
+    cone(0.18, 0.03, 0.86, segs=6) | align_z0(2.10) | move(sx * p_off, sy * p_off, 0)
+    for sx in [-1, 1] for sy in [-1, 1]
+])
+
+# Solid flat adobe roof slab + clean hollow parapet lip spanning all four corner piers
+roof_frame = wall_m(extrude2d(rect2d(1.88, 1.88), 1.81, 2.08, holes=[rect2d(1.44, 1.44)]))
+roof_deck = roof_m(box(1.66, 1.66, 0.16) | align_z0(1.86))
+
+# Signature projecting dark timber toron beams
+torons = accent_m(
+    [cyl(0.046, 2.30, segs=5, axis=x) | move(0, sy * 0.44, 1.84) for sy in [-1, 0, 1]]
+    + [cyl(0.038, 0.64, segs=5, axis=y) | move(sx * p_off, sy * 0.82, 1.56) for sx in [-1, 1] for sy in [-1, 1]]
+    + [cyl(0.038, 0.64, segs=5, axis=x) | move(sx * 0.82, sy * p_off, 1.24) for sx in [-1, 1] for sy in [-1, 1]]
+)
+
+# Mid windlass posts connecting to piers + roller, rope, crank & clay water-jar bucket
+wind_posts = accent_m([box(0.10, 0.12, 1.18, at=(sx * p_off, 0, 1.38)) for sx in [-1, 1]])
+windlass = accent_m(cyl(0.058, 1.68, segs=6, axis=x) | move(0, 0, 1.54))
+axle = iron_m(cyl(0.024, 2.02, segs=4, axis=x) | move(0.09, 0, 1.54))
+rope_coil = rope_m(cyl(0.080, 0.22, segs=6, axis=x) | move(0, 0, 1.54))
+crank_arm = iron_m(box(0.030, 0.044, 0.22, at=(1.09, 0, 1.64)))
+crank_grip = accent_m(cyl(0.024, 0.14, segs=4, axis=x) | move(1.16, 0, 1.74))
+
+rope_drop = rope_m(cyl(0.017, 0.30, segs=4) | move(0, 0, 1.35))
+bail_top = iron_m(box(0.22, 0.022, 0.022, at=(0, 0, 1.22)))
+bail_arms = iron_m([box(0.022, 0.022, 0.16, at=(sx * 0.10, 0, 1.14)) for sx in [-1, 1]])
+jar_low = roof_m(cone(0.085, 0.135, 0.14, segs=6) | align_z0(0.94))
+jar_top = roof_m(cone(0.135, 0.095, 0.11, segs=6) | align_z0(1.06))
+
+assert grounded(earth_pad, z=0)
+assert connected()

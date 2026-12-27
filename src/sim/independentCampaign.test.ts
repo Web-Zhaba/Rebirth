@@ -2,6 +2,7 @@ import {describe,it,expect} from "vitest";
 import {createResourceGame,createLegacyResourceGame,initialResourceWorld,packResourceGame,restoreResourceGame,independentCopy,independentSavePolicy,advanceResourceStep,acceptResourceSurvey} from "./resourceRuntime";
 import {foundingPreview,canonicalRegion} from "./worldSeed";
 import {regionalCommunityNodes} from "./regionalCommunities";
+import {isCanonLand} from "./canon/earth";
 import {CANON_VERSION} from "./worldTypes";
 import {CULTURE_IDS} from "./cultureCatalog";
 import {moneySupply,tradeAccount,householdAccount} from "./marketDomain";
@@ -74,6 +75,27 @@ describe("independent campaign release",()=>{
    const loaded=await session.load();expect(loaded.kind).toBe("loaded");if(loaded.kind!=="loaded")throw Error("reload");expect(loaded.save.world.settlements[id]).toBeDefined();
    await expect(session.put(base)).rejects.toThrow("Stale V5 settlement roster");await session.reset(true);expect((await session.load()).kind).toBe("missing");await session.start(base,true);
   });
+ });
+ it("allows dry riverbanks masked by the coarse 5.5 km atlas while still rejecting real water and open ocean",async()=>{
+  const cherepovets=[37.9,59.13] as const;
+  expect(isCanonLand(cherepovets)).toBe(false);
+  const virgin=initialResourceWorld();
+  expect(foundingPreview(virgin,"culture.veche",cherepovets)).toMatchObject({allowed:true,cultureId:"culture.veche"});
+  const created=createResourceGame({...request,name:"Череповец",cultureId:"culture.veche",lngLat:cherepovets},now,{lngLat:cherepovets,dry:true,buildable:true});
+  if(!created.ok)throw Error(created.reason);
+  const saved=copy(packResourceGame(created.runtime));
+  expect(parseSaveV5(saved,independentSavePolicy)).not.toBeNull();
+  expect(restoreResourceGame(saved,now)?.world).toEqual(created.runtime.world);
+  let surveyCalls=0;
+  const session={load:async()=>({kind:"missing" as const}),start:async()=>{},put:async()=>{},reset:async()=>{},exportLegacy:async()=>null,exportCurrent:async()=>null};
+  const ctrl=new ResourceController(session,async p=>{surveyCalls++;return p[0]===37.9?{lngLat:p,dry:true,buildable:true}:{lngLat:p,dry:false,buildable:true};});
+  expect((await ctrl.request({kind:"preview",cultureId:"culture.veche",lngLat:[0,0]},null)).data).toEqual({allowed:false,reason:"water"});
+  expect(surveyCalls).toBe(0);
+  expect((await ctrl.request({kind:"preview",cultureId:"culture.veche",lngLat:cherepovets},null)).data).toMatchObject({allowed:true});
+  expect((await ctrl.request({kind:"preview",cultureId:"culture.veche",lngLat:[38.25,58.5]},null)).data).toEqual({allowed:false,reason:"water"});
+  const steepCtrl=new ResourceController(session,async p=>({lngLat:p,dry:true,buildable:false}));
+  expect((await steepCtrl.request({kind:"preview",cultureId:"culture.veche",lngLat:cherepovets},null)).data).toEqual({allowed:false,reason:"restricted"});
+  expect((await steepCtrl.found({kind:"found",request:{...request,name:"Череповец",cultureId:"culture.veche",lngLat:cherepovets},confirmed:true,now},async()=>({} as never))).reply).toEqual({ok:false,reason:"restricted"});
  });
  it("refuses an incompatible archive without replacing it or starting a settlement",async()=>{
   const old={version:5,opaque:"unknown-era-save"};let writes=0;

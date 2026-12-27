@@ -1,0 +1,68 @@
+# Default stone well (r = 0.80 m, lot 4x4, Z-up, 1.0 = 1 m)
+def stone(m)    = m | mat("stone", color=(0.604, 0.580, 0.541), roughness=0.90) | flat()
+def stone_dk(m) = m | mat("stone_dark", color=(0.494, 0.471, 0.431), roughness=0.92) | flat()
+def stone_lt(m) = m | mat("stone_light", color=(0.710, 0.686, 0.635), roughness=0.86) | flat()
+def wood(m)     = m | mat("wood", color=(0.549, 0.478, 0.376), roughness=0.82) | flat()
+def wood_dk(m)  = m | mat("wood_dark", color=(0.408, 0.337, 0.251), roughness=0.85) | flat()
+def shingle(m)  = m | mat("shingle", color=(0.478, 0.353, 0.267), roughness=0.88) | flat()
+def shin_dk(m)  = m | mat("shingle_dk", color=(0.353, 0.255, 0.188), roughness=0.90) | flat()
+def water_m(m)  = m | mat("water", color=(0.247, 0.416, 0.510), roughness=0.18) | flat()
+def iron(m)     = m | mat("iron", color=(0.227, 0.227, 0.235), metallic=0.65, roughness=0.45) | flat()
+def rope(m)     = m | mat("rope", color=(0.722, 0.639, 0.463), roughness=0.95) | flat()
+
+r = 0.80
+p_off = 0.96
+
+# Broad stepped cobble apron seated on z = 0
+apron = stone_dk(cyl(1.12, 0.08, segs=12) | align_z0(0))
+
+# Base footing ring + recessed coursed stone curb + bevelled coping rim
+curb_base = stone_dk(pipe(r + 0.05, r - 0.18, 0.16, segs=8) | align_z0(0.08))
+curb = stone(pipe(r, r - 0.18, 0.50, segs=8) | align_z0(0.24))
+coping = stone_lt(pipe(r + 0.06, r - 0.20, 0.11, segs=8) | align_z0(0.73))
+
+# Solid dark floor + recessed water surface inside curb
+well_floor = stone_dk(cyl(r - 0.16, 0.50, segs=8) | align_z0(0.08))
+water = water_m(cyl(r - 0.17, 0.06, segs=8) | align_z0(0.56))
+
+# Twin chamfered timber posts seated on stone footing pads
+post_bases = stone_dk([box(0.24, 0.24, 0.20, at=(sx * p_off, 0, 0.18)) for sx in [-1, 1]])
+posts = wood([box(0.14, 0.14, 1.98, at=(sx * p_off, 0, 1.15)) for sx in [-1, 1]])
+
+# Horizontal tie beams along Y (gable eaves) and X (wall plates) — split to avoid boolean-union bloat
+beams_y = wood_dk([box(0.12, 1.38, 0.11, at=(sx * p_off, 0, 2.04)) for sx in [-1, 1]])
+beams_x = wood_dk([box(2.14, 0.10, 0.10, at=(0, sy * 0.58, 2.02)) for sy in [-1, 1]])
+
+# Exact-endpoint diagonal knee braces joining posts cleanly into cross-beams (zero rotation guess!)
+def brace_yz(px, sy) = extrude2d([
+    (0, 1.66), (sy * 0.07, 1.66), (sy * 0.48, 2.04), (sy * 0.36, 2.04)
+], px - 0.04, px + 0.04, plane="yz")
+braces = wood_dk([brace_yz(sx * p_off, sy) for sx in [-1, 1] for sy in [-1, 1]])
+
+# Windlass roller, rope coil, iron spindle, crank arm + grip
+windlass = wood(cyl(0.072, 1.72, segs=6, axis=x) | move(0, 0, 1.62))
+axle = iron(cyl(0.028, 2.12, segs=4, axis=x) | move(0.09, 0, 1.62))
+rope_coil = rope(cyl(0.094, 0.26, segs=6, axis=x) | move(0, 0, 1.62))
+crank_arm = iron(box(0.032, 0.05, 0.26, at=(1.14, 0, 1.73)))
+crank_grip = wood_dk(cyl(0.026, 0.16, segs=4, axis=x) | move(1.21, 0, 1.84))
+
+# Taut rope & staved iron-hooped bucket clearly visible hanging above coping rim
+rope_drop = rope(cyl(0.017, 0.34, segs=4) | move(0, 0, 1.41))
+bail_top = iron(box(0.24, 0.022, 0.022, at=(0, 0, 1.24)))
+bail_arms = iron([box(0.022, 0.022, 0.14, at=(sx * 0.11, 0, 1.18)) for sx in [-1, 1]])
+bucket = wood(cone(0.105, 0.132, 0.22, segs=6) | align_z0(0.95))
+bucket_hoop = iron(cyl(0.130, 0.032, segs=6) | align_z0(1.06))
+bucket_rim = iron(cyl(0.135, 0.026, segs=6) | align_z0(1.15))
+
+# Solid gable shingled roof with thick soffit, ridge cap & flush gable vergeboards
+roof = shingle(extrude2d([(-0.88, 0), (0.88, 0), (0, 0.74)], -1.26, 1.26, plane="yz") | move(0, 0, 2.06))
+roof_soffit = shin_dk(extrude2d([(-0.84, -0.05), (0.84, -0.05), (0, 0.62)], -1.22, 1.22, plane="yz") | move(0, 0, 2.06))
+ridge_cap = shin_dk(box(2.60, 0.15, 0.10, at=(0, 0, 2.80)))
+vergeboards = wood_dk([
+    extrude2d([(-0.92, -0.04), (0, 0.73), (0.92, -0.04), (0.92, 0.05), (0, 0.81), (-0.92, 0.05)], sx * 1.22 - 0.04, sx * 1.22 + 0.04, plane="yz")
+    | move(0, 0, 2.04)
+    for sx in [-1, 1]
+])
+
+assert grounded(apron, z=0)
+assert connected()

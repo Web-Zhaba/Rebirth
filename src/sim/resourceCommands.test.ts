@@ -49,7 +49,8 @@ describe("authoritative V5 command boundary",()=>{
   const s=sim(),t=foundResourceEconomy("s",s),id=Object.values(s.residents)[0].id;
   expect(stageResourceCommand(t,s,{type:"inventory",op:{kind:"issue",id,pocket:"food",quanta:200}})).toMatchObject({handled:true,ok:false});
   expect(stageResourceCommand(t,s,{type:"grantSupplies"})).toMatchObject({handled:true,ok:false});
-  expect(stageResourceCommand(t,s,{type:"admin",op:{k:"stock"}})).toMatchObject({handled:true,ok:false});
+  const granted=ok(t,s,{type:"admin",op:{k:"stock"}});
+  expect(granted.sim.stock.logs).toBe(s.stock.logs+1000);
   expect(stageResourceCommand(t,s,{type:"setRations",rations:"normal"})).toEqual({handled:false});
   const r=ok(t,s,{type:"inventory",op:{kind:"issue",id,pocket:"stone",quanta:1}});expect(q(r.resources,"raw.stone")).toBe(q(t,"raw.stone")-1);
  });

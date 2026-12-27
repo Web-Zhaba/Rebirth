@@ -1,0 +1,69 @@
+# Desert courtyard well (culture.nile, r = 0.85 m)
+def wall_m(m)   = m | mat("wall", color=(0.906, 0.831, 0.682), roughness=0.86) | flat()
+def wall_dk(m)  = m | mat("wall_dk", color=(0.804, 0.714, 0.549), roughness=0.88) | flat()
+def roof_m(m)   = m | mat("roof", color=(0.788, 0.659, 0.478), roughness=0.84) | flat()
+def accent_m(m) = m | mat("accent", color=(0.220, 0.514, 0.549), roughness=0.45) | flat()
+def gold_m(m)   = m | mat("gold", color=(0.776, 0.580, 0.251), metallic=0.55, roughness=0.38) | flat()
+def wood_m(m)   = m | mat("wood", color=(0.459, 0.353, 0.235), roughness=0.86) | flat()
+def water_m(m)  = m | mat("water", color=(0.247, 0.416, 0.510), roughness=0.18) | flat()
+def iron_m(m)   = m | mat("iron", color=(0.227, 0.227, 0.235), metallic=0.65, roughness=0.45) | flat()
+def rope_m(m)   = m | mat("rope", color=(0.722, 0.639, 0.463), roughness=0.95) | flat()
+
+r = 0.85
+p_off = 0.77
+
+# Stepped sandstone base pad seated at z = 0
+base_pad = wall_dk(box(2.04, 2.04, 0.10) | align_z0(0))
+
+# Limestone octagonal curb with recessed coping & turquoise tile band
+curb = wall_m(pipe(r + 0.04, r - 0.18, 0.68, segs=8) | align_z0(0.10))
+tile_band = accent_m(cyl(r + 0.06, 0.10, segs=8) | align_z0(0.56))
+coping = wall_dk(pipe(r + 0.07, r - 0.19, 0.10, segs=8) | align_z0(0.76))
+curb_floor = wall_dk(cyl(r - 0.16, 0.50, segs=8) | align_z0(0.10))
+water = water_m(cyl(r - 0.17, 0.04, segs=8) | align_z0(0.58))
+
+# Four square limestone corner piers
+piers = wall_m([
+    box(0.28, 0.28, 2.12, at=(sx * p_off, sy * p_off, 1.16))
+    for sx in [-1, 1] for sy in [-1, 1]
+])
+
+# Stepped/faceted arch haunches spanning each of the 4 bays
+arch_spandrel_xz = [(-0.76, 1.56), (-0.76, 2.16), (0.76, 2.16), (0.76, 1.56), (0.50, 1.84), (0.26, 2.02), (0, 2.08), (-0.26, 2.02), (-0.50, 1.84)]
+arches = accent_m(
+    [extrude2d(arch_spandrel_xz, -0.10, 0.10, plane="xz") | move(0, sy * p_off, 0) for sy in [-1, 1]]
+    + [extrude2d(arch_spandrel_xz, -0.10, 0.10, plane="yz") | move(sx * p_off, 0, 0) for sx in [-1, 1]]
+)
+
+# Continuous flat plastered cornice & stepped terrace deck
+lintel = wall_m(box(1.94, 1.94, 0.22) | align_z0(2.12))
+cornice = roof_m(box(2.08, 2.08, 0.12) | align_z0(2.34))
+dome_drum = wall_dk(cyl(0.68, 0.14, segs=12) | align_z0(2.44))
+
+# Windlass spanning between side piers + crank + rope + visible bucket
+wind_posts = wall_dk([box(0.12, 0.12, 1.24, at=(sx * p_off, 0, 1.48)) for sx in [-1, 1]])
+windlass = wood_m(cyl(0.062, 1.48, segs=6, axis=x) | move(0, 0, 1.56))
+axle = iron_m(cyl(0.026, 1.90, segs=4, axis=x) | move(0.09, 0, 1.56))
+rope_coil = rope_m(cyl(0.086, 0.22, segs=6, axis=x) | move(0, 0, 1.56))
+crank_arm = iron_m(box(0.030, 0.046, 0.22, at=(1.04, 0, 1.66)))
+crank_grip = wood_m(cyl(0.024, 0.14, segs=4, axis=x) | move(1.11, 0, 1.75))
+
+rope_drop = rope_m(cyl(0.017, 0.30, segs=4) | move(0, 0, 1.37))
+bail_top = iron_m(box(0.22, 0.022, 0.022, at=(0, 0, 1.22)))
+bail_arms = iron_m([box(0.022, 0.022, 0.13, at=(sx * 0.10, 0, 1.16)) for sx in [-1, 1]])
+bucket = wood_m(cone(0.10, 0.126, 0.21, segs=6) | align_z0(0.94))
+bucket_hoop = iron_m(cyl(0.125, 0.03, segs=6) | align_z0(1.06))
+
+# Turquoise glazed dome built as clean stacked loft + brass/gold finial
+dome = accent_m(loft([
+    (2.54, circle2d(0.62, segs=10)),
+    (2.74, circle2d(0.64, segs=10)),
+    (2.98, circle2d(0.50, segs=10)),
+    (3.18, circle2d(0.26, segs=10)),
+    (3.28, circle2d(0.07, segs=10))
+]))
+finial_base = gold_m(cyl(0.10, 0.10, segs=6) | align_z0(3.24))
+finial_tip = gold_m(cone(0.09, 0.0, 0.26, segs=6) | align_z0(3.32))
+
+assert grounded(base_pad, z=0)
+assert connected()

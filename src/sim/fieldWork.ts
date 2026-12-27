@@ -509,7 +509,13 @@ const hasFishing = makeIdentityCache((buildings: SimState["buildings"]) =>
 /** Signature of field patches and seasonal ice state used to decide when visual life trips/rests must rebuild. */
 export function fieldWorkSig(sim: Pick<SimState, "fieldPatches" | "buildings" | "weather">): string {
   let depleted = 0;
-  for (const p of sim.fieldPatches) if (p.phase === "depleted") depleted++;
+  let depletedIds = 0;
+  for (const p of sim.fieldPatches) {
+    if (p.phase === "depleted") {
+      depleted++;
+      depletedIds = (depletedIds * 31 + p.id) | 0;
+    }
+  }
   const ice = hasFishing(sim.buildings) && sim.weather.ice > SIGNS.iceAbove ? 1 : 0;
   const { fire, pendingStrike, fireResponse } = sim.weather;
   // Only reservations and assignments move workers. Intensity changes every tick.
@@ -518,5 +524,5 @@ export function fieldWorkSig(sim: Pick<SimState, "fieldPatches" | "buildings" | 
     incident = `fire:${fireResponse !== false}:${fire.buildingId},${fire.x},${fire.y}`;
     if (fire.neighbors) for (const p of fire.neighbors) incident += `:${p.buildingId},${p.x},${p.y}`;
   }
-  return `${sim.fieldPatches.length}:${depleted}:${ice}:${incident}`;
+  return `${sim.fieldPatches.length}:${depleted}:${depletedIds}:${ice}:${incident}`;
 }

@@ -1,0 +1,67 @@
+# Highland terrace stone well (culture.solstice, r = 0.85 m)
+def stone_m(m)  = m | mat("stone", color=(0.624, 0.596, 0.541), roughness=0.90) | flat()
+def stone_lt(m) = m | mat("stone_lt", color=(0.733, 0.698, 0.635), roughness=0.84) | flat()
+def wall_m(m)   = m | mat("wall", color=(0.796, 0.698, 0.576), roughness=0.88) | flat()
+def roof_m(m)   = m | mat("roof", color=(0.612, 0.294, 0.212), roughness=0.82) | flat()
+def roof_dk(m)  = m | mat("roof_dk", color=(0.427, 0.196, 0.141), roughness=0.88) | flat()
+def accent_m(m) = m | mat("accent", color=(0.776, 0.580, 0.251), roughness=0.58) | flat()
+def wood_m(m)   = m | mat("wood", color=(0.478, 0.357, 0.220), roughness=0.84) | flat()
+def water_m(m)  = m | mat("water", color=(0.247, 0.416, 0.510), roughness=0.18) | flat()
+def iron_m(m)   = m | mat("iron", color=(0.227, 0.227, 0.235), metallic=0.65, roughness=0.45) | flat()
+def rope_m(m)   = m | mat("rope", color=(0.722, 0.639, 0.463), roughness=0.95) | flat()
+
+p_off = 0.82
+
+# Broad two-tier stepped stone plinth grounded cleanly at z = 0 + front threshold step
+plinth_low = stone_m(box(2.38, 2.38, 0.28) | align_z0(0))
+front_step = stone_lt(box(0.92, 0.32, 0.14) | align_z0(0) | move(0, -1.26, 0))
+
+# Recessed second ashlar tier housing the square stone well basin (clean hollow extrusions)
+curb_walls = wall_m(extrude2d(rect2d(1.74, 1.74), 0.28, 0.84, holes=[rect2d(1.26, 1.26)]))
+curb_floor = stone_m(box(1.30, 1.30, 0.40) | align_z0(0.28))
+coping = accent_m(extrude2d(rect2d(1.88, 1.88), 0.84, 0.92, holes=[rect2d(1.24, 1.24)]))
+water = water_m(box(1.28, 1.28, 0.04) | align_z0(0.66))
+
+# Four battered Andean stone corner piers rising off the lower plinth with ochre capitals
+piers = stone_m([
+    loft([
+        (0.26, [(-0.18, -0.18), (0.18, -0.18), (0.18, 0.18), (-0.18, 0.18)]),
+        (2.08, [(-0.13, -0.13), (0.13, -0.13), (0.13, 0.13), (-0.13, 0.13)])
+    ]) | move(sx * p_off, sy * p_off, 0)
+    for sx in [-1, 1] for sy in [-1, 1]
+])
+capitals = accent_m([
+    box(0.32, 0.32, 0.10, at=(sx * p_off, sy * p_off, 2.02))
+    for sx in [-1, 1] for sy in [-1, 1]
+])
+
+# Continuous stone lintel ring & projecting ochre cornice beam
+lintel_ring = stone_lt(extrude2d(rect2d(1.92, 1.92), 2.04, 2.22, holes=[rect2d(1.44, 1.44)]))
+cornice = accent_m(box(2.14, 2.14, 0.14) | align_z0(2.20))
+
+# Timber windlass posts, roller, rope, crank & clearly visible bucket
+wind_posts = wood_m([box(0.12, 0.14, 1.24, at=(sx * p_off, 0, 1.50)) for sx in [-1, 1]])
+windlass = wood_m(cyl(0.062, 1.56, segs=6, axis=x) | move(0, 0, 1.62))
+axle = iron_m(cyl(0.026, 2.02, segs=4, axis=x) | move(0.06, 0, 1.62))
+rope_coil = rope_m(cyl(0.086, 0.24, segs=6, axis=x) | move(0, 0, 1.62))
+crank_arm = iron_m(box(0.032, 0.048, 0.24, at=(1.06, 0, 1.72)))
+crank_grip = wood_m(cyl(0.025, 0.15, segs=4, axis=x) | move(1.13, 0, 1.82))
+
+rope_drop = rope_m(cyl(0.017, 0.30, segs=4) | move(0, 0, 1.43))
+bail_top = iron_m(box(0.22, 0.022, 0.022, at=(0, 0, 1.28)))
+bail_arms = iron_m([box(0.022, 0.022, 0.13, at=(sx * 0.10, 0, 1.22)) for sx in [-1, 1]])
+bucket = wood_m(cone(0.10, 0.126, 0.21, segs=6) | align_z0(1.00))
+bucket_hoop = iron_m(cyl(0.125, 0.03, segs=6) | align_z0(1.12))
+
+# Thick fascia under crisp terracotta pyramid roof + stepped highland finial
+fascia = roof_dk(box(2.42, 2.42, 0.06) | align_z0(2.29))
+roof = roof_m(loft([
+    (2.34, [(-1.26, -1.26), (1.26, -1.26), (1.26, 1.26), (-1.26, 1.26)]),
+    (2.74, [(-0.62, -0.62), (0.62, -0.62), (0.62, 0.62), (-0.62, 0.62)]),
+    (3.04, [(-0.22, -0.22), (0.22, -0.22), (0.22, 0.22), (-0.22, 0.22)])
+]))
+finial_base = accent_m(box(0.42, 0.42, 0.16) | align_z0(3.00))
+finial_top = accent_m(box(0.22, 0.22, 0.18) | align_z0(3.15))
+
+assert grounded(plinth_low, z=0)
+assert connected()

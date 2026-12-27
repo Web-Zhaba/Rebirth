@@ -1,0 +1,85 @@
+# Default canvas A-frame tent (3.10 x 4.10 x 2.15 m, front door facing -Y, grounded z=0)
+def m_canvas(x) = x | mat("canvas", color=(0.7882, 0.6510, 0.4588), roughness=0.92) | flat()
+def m_shade(x) = x | mat("canvas_shade", color=(0.6745, 0.5137, 0.3333), roughness=0.92) | flat()
+def m_hide(x) = x | mat("hide", color=(0.5608, 0.4000, 0.2706), roughness=0.90) | flat()
+def m_pole(x) = x | mat("pole", color=(0.3882, 0.3137, 0.2275), roughness=0.88) | flat()
+def m_rope(x) = x | mat("rope", color=(0.7400, 0.6400, 0.4700), roughness=0.95) | flat()
+def m_woven(x) = x | mat("mat_woven", color=(0.6600, 0.5200, 0.3300), roughness=0.92) | flat()
+def m_dark(x) = x | mat("dark_in", color=(0.1700, 0.1200, 0.0850), roughness=0.98) | flat()
+def beam4(p0, p1, r) = sweep(regpoly2d(4, r), [p0, p1])
+
+W = 1.55
+L = 2.05
+H = 2.02
+
+# Grounded timber base rails and dark interior floor mat
+floor_mat = box(W * 1.94, L * 1.94, 0.06, at=(0, 0, 0.03)) | m_dark()
+base_skirt_l = box(0.12, L * 2.02, 0.11, at=(-W + 0.06, 0, 0.055)) | m_pole()
+base_skirt_r = box(0.12, L * 2.02, 0.11, at=(W - 0.06, 0, 0.055)) | m_pole()
+threshold_sill = box(W * 1.88, 0.14, 0.07, at=(0, -L + 0.05, 0.035)) | m_pole()
+
+# Woven sleeping mat and rolled hide blanket peeking inside the open doorway
+bedroll = box(1.18, 1.35, 0.07, at=(0.06, -L + 0.85, 0.085)) | m_woven()
+blanket_roll = cyl(0.095, 0.92, segs=6, axis="x", at=(0.06, -L + 1.30, 0.16)) | m_hide()
+
+# Hollow pitched canvas tent slopes meeting cleanly under ridgepole
+_sl_l = [(-W - 0.05, 0.04), (-0.01, H + 0.03), (-0.01, H - 0.09), (-W + 0.08, 0.04)]
+slope_l = extrude2d(_sl_l, -L - 0.04, L + 0.04, plane="xz") | m_shade()
+_sl_r = [(W + 0.05, 0.04), (0.01, H + 0.03), (0.01, H - 0.09), (W - 0.08, 0.04)]
+slope_r = extrude2d(_sl_r, -L - 0.04, L + 0.04, plane="xz") | m_canvas()
+
+# Side wooden mid-purlins / stitched leather tabs for guy ropes
+tab_fl = box(0.10, 0.18, 0.10, at=(-W + 0.34, -L + 0.34, 0.56)) | m_hide()
+tab_fr = box(0.10, 0.18, 0.10, at=(W - 0.34, -L + 0.34, 0.56)) | m_hide()
+tab_bl = box(0.10, 0.18, 0.10, at=(-W + 0.34, L - 0.34, 0.56)) | m_hide()
+tab_br = box(0.10, 0.18, 0.10, at=(W - 0.34, L - 0.34, 0.56)) | m_hide()
+
+# Rear hide gable wall closing the back solidly
+_back = [(-W + 0.03, 0.0), (W - 0.03, 0.0), (0, H - 0.01)]
+back_wall = extrude2d(_back, L - 0.07, L + 0.02, plane="xz") | m_hide()
+_back_trim = [(-0.08, 0.0), (0.08, 0.0), (0.08, H - 0.04), (-0.08, H - 0.04)]
+back_seam = extrude2d(_back_trim, L + 0.01, L + 0.05, plane="xz") | m_pole()
+
+# Front parted doorway flaps folded back asymmetrically around open dark entry
+_fl_l = [(-W + 0.03, 0.0), (-0.64, 0.0), (-0.42, 0.85), (-0.02, H - 0.02)]
+front_flap_l = extrude2d(_fl_l, -L - 0.04, -L + 0.05, plane="xz") | m_canvas()
+_fl_r = [(0.56, 0.0), (W - 0.03, 0.0), (0.02, H - 0.02), (0.38, 0.82)]
+front_flap_r = extrude2d(_fl_r, -L - 0.04, -L + 0.05, plane="xz") | m_shade()
+
+# Rolled canvas tie-backs curled neatly along doorway edges
+tie_flap_l = cyl(0.085, 1.05, segs=6, at=(-0.72, -L - 0.05, 0.52), rot=(0, 26, 0)) | m_hide()
+tie_flap_r = cyl(0.085, 1.02, segs=6, at=(0.66, -L - 0.05, 0.50), rot=(0, -25, 0)) | m_hide()
+tie_band_l = box(0.20, 0.16, 0.09, at=(-0.72, -L - 0.05, 0.56)) | m_rope()
+tie_band_r = box(0.20, 0.16, 0.09, at=(0.66, -L - 0.05, 0.54)) | m_rope()
+
+# Proud timber ridgepole + crossed front A-poles framing open doorway + rear A-poles
+ridge_pole = cyl(0.068, L * 2.0 + 0.42, segs=6, axis="y", at=(0, 0, H + 0.01)) | m_pole()
+front_a_l = beam4((-W + 0.08, -L - 0.09, 0.0), (0.20, -L - 0.09, H + 0.24), 0.056) | align_z0(0) | m_pole()
+front_a_r = beam4((W - 0.08, -L - 0.09, 0.0), (-0.20, -L - 0.09, H + 0.24), 0.056) | align_z0(0) | m_pole()
+back_a_l = beam4((-W + 0.08, L + 0.09, 0.0), (0.20, L + 0.09, H + 0.24), 0.056) | align_z0(0) | m_pole()
+back_a_r = beam4((W - 0.08, L + 0.09, 0.0), (-0.20, L + 0.09, H + 0.24), 0.056) | align_z0(0) | m_pole()
+front_lash = box(0.18, 0.16, 0.15, at=(0, -L - 0.09, H + 0.01)) | m_rope()
+back_lash = box(0.18, 0.16, 0.15, at=(0, L + 0.09, H + 0.01)) | m_rope()
+
+# Small canvas ridge saddle cap protecting the seam
+ridge_cap = box(0.24, L * 2.0 + 0.06, 0.07, at=(0, 0, H + 0.07)) | m_hide()
+
+# Grounded angled corner stakes + taut guy ropes from tabs to stakes
+stake_fl = beam4((-W - 0.22, -L + 0.34, 0.0), (-W - 0.32, -L + 0.34, 0.30), 0.044) | align_z0(0) | m_pole()
+stake_fr = beam4((W + 0.22, -L + 0.34, 0.0), (W + 0.32, -L + 0.34, 0.30), 0.044) | align_z0(0) | m_pole()
+stake_bl = beam4((-W - 0.22, L - 0.34, 0.0), (-W - 0.32, L - 0.34, 0.30), 0.044) | align_z0(0) | m_pole()
+stake_br = beam4((W + 0.22, L - 0.34, 0.0), (W + 0.32, L - 0.34, 0.30), 0.044) | align_z0(0) | m_pole()
+
+rope_fl = beam4((-W + 0.34, -L + 0.34, 0.56), (-W - 0.29, -L + 0.34, 0.24), 0.025) | m_rope()
+rope_fr = beam4((W - 0.34, -L + 0.34, 0.56), (W + 0.29, -L + 0.34, 0.24), 0.025) | m_rope()
+rope_bl = beam4((-W + 0.34, L - 0.34, 0.56), (-W - 0.29, L - 0.34, 0.24), 0.025) | m_rope()
+rope_br = beam4((W - 0.34, L - 0.34, 0.56), (W + 0.29, L - 0.34, 0.24), 0.025) | m_rope()
+
+assert grounded(floor_mat, z=0)
+assert grounded(base_skirt_l, z=0)
+assert grounded(base_skirt_r, z=0)
+assert grounded(stake_fl, z=0)
+assert grounded(stake_fr, z=0)
+assert grounded(stake_bl, z=0)
+assert grounded(stake_br, z=0)
+assert connected()

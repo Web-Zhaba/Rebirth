@@ -50,6 +50,25 @@ See the module table in `docs/ARCHITECTURE.md` for the full map. The short versi
 - Tech upgrades are variants of existing tools, not new build-bar buttons.
 - Split a large file along its seams when a change touches it; keep functions pure so the tests stay cheap.
 
+## 3D models
+
+- **Static, fixed-footprint & reusable 3D assets** (props, wells, lanterns, furniture, monuments, modular ornaments) are
+  authored offline with [Sculta](https://github.com/wrong-nebula/sculta) (`npx -y sculta-3d` or `sculta-mcp` — native
+  `sculta` / `sculta-3d` converts Z-up → glTF Y-up in metres and preserves `baseColorFactor`/`COLOR_0`/`NORMAL`):
+  1. Model in `Sculta-Pipe` with explicit `assert grounded(part, z=0)` and `connected(...)` checks, using `| flat()`
+     where crisp low-poly shading is desired.
+  2. Run `sculta eval --strict --critique --out <asset>.glb --render <preview>.png` (and `sculta lint` for assemblies)
+     to confirm watertight geometry, zero floating shells, and clean visuals before committing.
+  3. Load `.glb` output through `parseGlbModel()` (`src/map/glbModel.ts`, default `yUpToZUp: true`, linear → sRGB).
+  4. **Never** add `sculta-3d` to runtime dependencies or bundle `sculta.wasm` into `dist/` — it is `GPL-3.0-or-later`
+     and strictly an offline authoring/verification tool. Only install official releases (`wrong-nebula/sculta` GitHub
+     Releases or npm `sculta-3d`).
+- **Dynamic real-world OSM buildings** (arbitrary `L`/`U`/`T`/trapezoid/polygon footprints, `facade` shader patterns
+  for windows/logs/masonry/doors, `near`/`far` LODs with matched `maxZ`, `smoke`, `workSpots`) stay in pure TypeScript
+  builders (`src/map/culturalForm.ts`, `src/map/culturalRoofs.ts`, `src/buildings/<id>/model.ts`).
+- Every new or changed procedural or imported `Model` must pass `auditModelConnectivity()` (`src/map/meshAudit.ts`) —
+  no floating posts, roofs, finials, or open-bottom overhangs.
+
 ## Git
 
 - Branches: `feature/*` → `dev` → `main`; never push day-to-day work to `main` (`docs/DEVELOPMENT.md`).

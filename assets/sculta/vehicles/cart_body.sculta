@@ -1,0 +1,44 @@
+# Lean four-wheeled wooden supply/settler cart body (Z-up, +Y forward shafts, front axle grounded z=0)
+# Final cartModel lifts by +0.26 m so front axle sits at z=0.30, rear axle at z=0.38, bed top at z=0.54.
+flat()
+
+def m_wood(m) = m | mat("wood", color=(0.4275, 0.3098, 0.1647), roughness=0.84) | flat()
+def m_dark(m) = m | mat("dark_wood", color=(0.3078, 0.2231, 0.1186), roughness=0.88) | flat()
+def m_rail(m) = m | mat("rail_wood", color=(0.4787, 0.3470, 0.1845), roughness=0.80) | flat()
+def m_bed(m) = m | mat("bed_wood", color=(0.5044, 0.3656, 0.1944), roughness=0.82) | flat()
+def m_bed_alt(m) = m | mat("bed_alt", color=(0.4445, 0.3222, 0.1713), roughness=0.84) | flat()
+def m_iron(m) = m | mat("iron", color=(0.2275, 0.2275, 0.2353), metallic=0.8, roughness=0.52) | flat()
+
+front_axle = box(1.20, 0.08, 0.08, at=(0, 0.58, 0.04)) | m_dark()
+front_bolster = box(0.92, 0.15, 0.09, at=(0, 0.58, 0.125)) | m_dark()
+rear_axle = box(1.20, 0.085, 0.08, at=(0, -0.56, 0.12)) | m_dark()
+
+# Underframe chassis sill joining axles to bed
+underframe = box(0.72, 1.66, 0.065, at=(0, -0.01, 0.1825)) | m_dark()
+
+# 3 alternating plank floor boards (final z=0.47..0.54 -> local z=0.21..0.28)
+bed_sides = [box(0.312, 1.74, 0.07, at=(x, -0.01, 0.245)) for x in [-0.324, 0.324]] | m_bed()
+bed_mid = box(0.320, 1.74, 0.07, at=(0.0, -0.01, 0.245)) | m_bed_alt()
+
+headboard = box(0.96, 0.06, 0.36, at=(0, 0.83, 0.46)) | m_wood()
+headboard_cap = box(0.98, 0.068, 0.045, at=(0, 0.83, 0.635)) | m_dark()
+
+tailgate = box(0.96, 0.06, 0.28, at=(0, -0.85, 0.42)) | m_wood()
+hinges = [box(0.045, 0.022, 0.24, at=(x, -0.869, 0.40)) for x in [-0.34, 0.34]] | m_iron()
+
+sides_lo = [box(0.05, 1.66, 0.18, at=(x, -0.01, 0.37)) for x in [-0.455, 0.455]] | m_wood()
+sides_hi = [box(0.052, 1.70, 0.08, at=(x, -0.01, 0.605)) for x in [-0.455, 0.455]] | m_rail()
+stakes_l = [box(0.068, 0.062, 0.45, at=(-0.462, y, 0.455)) for y in [-0.79, 0.0, 0.78]] | m_dark()
+stakes_r = [box(0.068, 0.062, 0.45, at=(0.462, y, 0.455)) for y in [-0.79, 0.0, 0.78]] | m_dark()
+
+# Curved timber shafts (2 bezier segs -> super lean & strictly inside |x| in [0.22, 0.31]!)
+_shaft_prof = rect2d(0.052, 0.054)
+shaft_l = sweep(_shaft_prof, bezier([(-0.275, 0.80, 0.24), (-0.270, 1.06, 0.36), (-0.260, 1.28, 0.56), (-0.255, 1.48, 0.68)], segs=2)) | m_rail()
+shaft_r = sweep(_shaft_prof, bezier([(0.275, 0.80, 0.24), (0.270, 1.06, 0.36), (0.260, 1.28, 0.56), (0.255, 1.48, 0.68)], segs=2)) | m_rail()
+
+yoke = box(0.60, 0.06, 0.06, at=(0, 1.48, 0.68)) | m_dark()
+yoke_caps = [box(0.075, 0.072, 0.072, at=(x, 1.48, 0.68)) for x in [-0.255, 0.255]] | m_iron()
+bench = box(0.86, 0.14, 0.036, at=(0, 0.72, 0.52)) | m_bed()
+
+assert grounded(front_axle, z=0, tol=0.005)
+assert connected()

@@ -1,0 +1,38 @@
+# Founding flagpole tapered wooden mast, brass collars, cleat, and masthead finial orb.
+# Local z=0 maps to game z=0.50: shaft top z=8.90 (9.40 = FLAGPOLE_HEIGHT), finial tip z=9.38 (9.88 game m).
+def m_wood(x)    = x | flat() | mat("wood",    color=(0.560, 0.486, 0.376), roughness=0.76)
+def m_wood_d(x)  = x | flat() | mat("wood_d",  color=(0.455, 0.392, 0.302), roughness=0.82)
+def m_brass(x)   = x | flat() | mat("brass",   color=(0.788, 0.561, 0.133), metallic=0.74, roughness=0.36)
+def m_brass_d(x) = x | flat() | mat("brass_d", color=(0.600, 0.420, 0.094), metallic=0.74, roughness=0.44)
+def m_brass_h(x) = x | flat() | mat("brass_h", color=(0.875, 0.651, 0.204), metallic=0.78, roughness=0.30)
+
+ferrule = revolve([(0.0, 0.0), (0.140, 0.0), (0.132, 0.18), (0.118, 0.24), (0.0, 0.24)], segs=8) | m_brass()
+shaft_lo = cone(0.106, 0.090, 4.24, segs=8) | align_z0(0.20) | m_wood_d()
+
+splice_lo = cyl(0.106, 0.036, segs=8) | align_z0(4.36) | m_brass_d()
+splice_hi = cyl(0.112, 0.075, segs=8) | align_z0(4.39) | m_brass()
+splice_cap = cyl(0.104, 0.036, segs=8) | align_z0(4.46) | m_brass_d()
+
+shaft_hi = cone(0.089, 0.073, 4.46, segs=8) | align_z0(4.44) | m_wood()
+
+cleat_band = cyl(0.112, 0.06, segs=8) | align_z0(1.12) | m_brass_d()
+cleat_stem = box(0.09, 0.04, 0.045) | move(0.125, 0, 1.15) | m_brass()
+cleat_horn = box(0.035, 0.042, 0.22) | move(0.165, 0, 1.15) | m_brass_h()
+
+hoist_lo = cyl(0.100, 0.085, segs=8) | align_z0(6.21) | m_brass()
+hoist_hi = cyl(0.104, 0.105, segs=8) | align_z0(8.66) | m_brass()
+
+truck = cyl(0.126, 0.065, segs=8) | align_z0(8.84) | m_brass_d()
+finial = revolve([
+  (0.0, 8.89),
+  (0.085, 8.89),
+  (0.070, 8.95),
+  (0.155, 9.04),
+  (0.188, 9.15),
+  (0.145, 9.26),
+  (0.055, 9.33),
+  (0.0, 9.38),
+], segs=8) | m_brass_h()
+
+assert grounded(ferrule, z=0)
+assert connected()

@@ -54,7 +54,10 @@ function townHall(c: Ctx): void {
   const eaves = clamp(c.height * 0.62, 4.6, 6.2);
   const rise = clamp(Math.min(h.hw, h.hl) * 2 * 0.22, 1.2, 2.6);
   if(c.opts.culture){
-    body(h,{eaves,roof:"hip",rise,overhang:.5,wall:base,roofC:roofBase,pat:PATTERN.hall,doorPat:PATTERN.hall+DOOR,plinth:true});
+    const arch=c.opts.culture.token.arch;
+    // Skip duplicate cultural porch/portal where publicCourt attaches its own portico directly to the facade.
+    const ownDoor=arch!=="russian"&&arch!=="nordic"&&arch!=="timberframe";
+    body(h,{eaves,roof:"hip",rise,overhang:.5,wall:base,roofC:roofBase,pat:PATTERN.hall,doorPat:ownDoor?PATTERN.hall+DOOR:PATTERN.hall,plinth:true});
     publicCourt(c,H,Y.D,c.opts.culture);
   }else{
   body(h, { eaves, roof: "hip", rise, overhang: 0.6, wall: base, roofC: roofBase, pat: PATTERN.hall, doorPat: PATTERN.hall, plinth: true });
@@ -78,9 +81,13 @@ function townHall(c: Ctx): void {
   // the tower: plain walls (no window pattern), a ledge, a belfry on four posts with a bell, a spire
   const front = -1, back = 3, mid = (front + back) / 2;
   const tz = eaves + rise + 1.6, bz = tz + 2.1; // the shaft clears the ridge a little, the belfry is high enough to stand in
-  slabIn(c, H, -tw, tw, front, back, 0, tz, wall, wall);
+  slabIn(c, H, -tw, tw, front, back, 0, tz + 0.05, wall, wall);
   slabIn(c, H, -tw - 0.06, tw + 0.06, front - 0.06, back + 0.06, 0, 0.4, shade(stone, 1.1), shade(stone, 1.2), PATTERN.masonry);
+  const ledgeRing = ccw([H.at(-tw - 0.15, front - 0.15), H.at(tw + 0.15, front - 0.15), H.at(tw + 0.15, back + 0.15), H.at(-tw - 0.15, back + 0.15)]);
   slabIn(c, H, -tw - 0.15, tw + 0.15, front - 0.15, back + 0.15, tz, tz + 0.15, trim, shade(trim, 1.05));
+  const ledgeDown: [number, number, number] = [0, 0, -1];
+  c.mesh.flat(up(ledgeRing[0], tz), up(ledgeRing[1], tz), up(ledgeRing[2], tz), shade(trim, 0.55), undefined, ledgeDown);
+  c.mesh.flat(up(ledgeRing[0], tz), up(ledgeRing[2], tz), up(ledgeRing[3], tz), shade(trim, 0.55), undefined, ledgeDown);
   for (const s of [-1, 1])
     for (const d of [front + 0.3, back - 0.3]) slabIn(c, H, s * (tw - 0.2) - 0.12, s * (tw - 0.2) + 0.12, d - 0.12, d + 0.12, tz + 0.15, bz, wood, wood);
   // a low parapet between the posts: thinner than they are and ending inside them, so no faces coincide
@@ -88,12 +95,18 @@ function townHall(c: Ctx): void {
   slabIn(c, H, -ps, ps, pf - 0.08, pf + 0.08, tz + 0.15, tz + 1.0, wall, trim);
   slabIn(c, H, -ps, ps, pb - 0.08, pb + 0.08, tz + 0.15, tz + 1.0, wall, trim);
   for (const s of [-1, 1]) slabIn(c, H, s * ps - 0.08, s * ps + 0.08, pf, pb, tz + 0.15, tz + 1.0, wall, trim);
+  // longitudinal tie-beams connect the posts so the bell crossbar never floats in midair
+  for (const s of [-1, 1]) slabIn(c, H, s * ps - 0.1, s * ps + 0.1, pf, pb, bz - 0.3, bz - 0.12, wood, wood);
   // the bell hangs on a rope from a beam across the belfry under the spire
   slabIn(c, H, -ps, ps, mid - 0.1, mid + 0.1, bz - 0.3, bz - 0.12, wood, wood);
   const bell = H.at(0, mid);
   cylinder(c.mesh, up(bell, bz - 0.3), up(bell, bz - 0.55), 0.04, shade(wood, 0.7), shade(wood, 0.7), 4);
   revolve(c.mesh, bell[0], bell[1], bz - 1.35, [[0.4, 0], [0.3, 0.32], [0.2, 0.64], [0.1, 0.76], [0, 0.8]], rgb(TOWN_COLORS.bell[0]), 10);
-  pyramid(c.mesh, ccw([H.at(-tw - 0.3, front - 0.3), H.at(tw + 0.3, front - 0.3), H.at(tw + 0.3, back + 0.3), H.at(-tw - 0.3, back + 0.3)]), bz, 2, roofC);
+  const spireRing = ccw([H.at(-tw - 0.3, front - 0.3), H.at(tw + 0.3, front - 0.3), H.at(tw + 0.3, back + 0.3), H.at(-tw - 0.3, back + 0.3)]);
+  pyramid(c.mesh, spireRing, bz, 2, roofC);
+  const soffit = shade(roofC, 0.48), down: [number, number, number] = [0, 0, -1];
+  c.mesh.flat(up(spireRing[0], bz), up(spireRing[1], bz), up(spireRing[2], bz), soffit, undefined, down);
+  c.mesh.flat(up(spireRing[0], bz), up(spireRing[2], bz), up(spireRing[3], bz), soffit, undefined, down);
   // one clock on the street face, above the door: a rim, a face, two hands
   const cz = (2.6 + tz) / 2 + 0.4, cr = 1.2, face = shade(trim, 1.1), rim = shade(stone, 0.85), dark = shade(wood, 0.4);
   const clock = (s: number, d: number, ds: number, dd: number) => {

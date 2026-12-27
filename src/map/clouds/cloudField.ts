@@ -3,7 +3,7 @@ import { WGS84_A, WGS84_B, type Vec3 } from "../../engine/geo/ellipsoid";
 export const LOW_CLOUD_M = 2100;
 export const HIGH_CLOUD_M = 7600;
 export const CLOUD_TILE_M = 8192;
-export const CLOUD_SHADOW_STRENGTH = 0.62;
+export const CLOUD_SHADOW_STRENGTH = 0.25;
 
 // Common phase period for kilometre detail, continental octaves and 2-cell vortex lattice.
 export const CLOUD_WRAP_TILES = 256;

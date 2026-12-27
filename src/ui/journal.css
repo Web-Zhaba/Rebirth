@@ -481,23 +481,118 @@
 }
 
 /* ---- «Настройки» ---- */
+.settings[open] {
+  display: flex;
+  flex-direction: column;
+}
+
 .settings {
-  max-width: min(420px, calc(100vw - 32px));
+  width: min(560px, calc(100vw - 32px));
+  max-width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+}
+
+.settings-tabs {
+  flex: none;
+  margin-bottom: var(--sp-3);
+}
+
+.settings-tabs .tab {
+  flex: 1 1 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+}
+
+.settings-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-color: var(--ink) var(--paper-shade);
 }
 
 .settings-body {
   display: grid;
-  gap: var(--sp-3);
+  gap: var(--sp-4);
+}
+
+.settings-group {
+  display: grid;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-3);
+  background-image: var(--lenticel);
+  background-repeat: repeat-x;
+  background-position: left bottom;
+  background-size: 100% 2px;
+}
+
+.settings-group:last-child {
+  padding-bottom: 0;
+  background-image: none;
+}
+
+.settings-group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-family: var(--font-display);
+  font-size: var(--fs-sm);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.settings-badge {
+  padding: 1px 6px;
+  border: var(--bw-hair) solid var(--resin-deep);
+  color: var(--resin-deep);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 .settings-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 30px;
+}
+
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+}
+
+.settings-row input[type="checkbox"] {
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+
+.settings-slider {
+  display: grid;
+  grid-template-columns: minmax(140px, 190px) 1fr auto;
+  align-items: center;
   gap: var(--sp-2);
 }
 
+.settings-slider.is-disabled {
+  color: var(--pencil-faint);
+}
+
+.settings-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .settings-row input[type="range"] {
-  flex: 1;
+  width: 100%;
+  min-width: 80px;
   accent-color: var(--resin);
 }
 
@@ -505,15 +600,59 @@
   margin-left: auto;
 }
 
+.settings-channel {
+  display: grid;
+  gap: 2px;
+  padding: var(--sp-2) var(--sp-2);
+  background: var(--paper-raised);
+  border: var(--bw-hair) solid var(--rule-soft);
+}
+
+.settings-channel .settings-slider {
+  padding-left: 22px;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+}
+
 .settings-val {
-  min-width: 3ch;
+  min-width: 6.5ch;
   text-align: right;
   font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: var(--fs-sm);
 }
 
 .settings-note {
-  color: var(--frame-dim);
+  color: var(--pencil);
   font-size: var(--fs-xs);
+  font-weight: 400;
+}
+
+@media (max-width: 560px) {
+  .settings {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 24px);
+    padding: var(--sp-3);
+  }
+
+  .settings-slider {
+    grid-template-columns: 1fr auto;
+  }
+
+  .settings-slider input[type="range"] {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+
+  .settings-row {
+    flex-wrap: wrap;
+  }
 }
 
 /* Narrow screens: the slip and the sheet stack down the left side; the sheet keeps its action in view. */

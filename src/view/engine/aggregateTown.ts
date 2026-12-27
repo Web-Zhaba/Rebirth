@@ -3,25 +3,38 @@ import { ROAD_KINDS } from "../../sim/roads";
 import type { WorldSceneMarker } from "../../sim/region";
 import { aggregateHousing } from "../../buildings/neighborStrategy";
 import { cultureRole } from "../../buildings/cultureRole";
-import { resolveStyle, type StyleSite } from "../../sim/cultureCatalog";
+import { cultureSummary, geoCultureFor, resolveStyle, type StyleSite } from "../../sim/cultureCatalog";
+import { isEraId } from "../../sim/epochDefs";
 import type { XY } from "../../map/modelGeometry";
 import type { ModelItem } from "../../map/modelItems";
+import type { Light } from "../../map/life";
+import { DAY_MIN, START_MINUTE_OF_DAY } from "../../sim/time";
 import type { RoadKind } from "../../sim/types";
 import { pointInPolygon,segmentsDistance } from "../../sim/zones";
 import { mappedTownStreets,organicTownStreets,UrbanStreetIndex,urbanRoadItems,townDistance as d,townHash as hash,townPoint as point,type AggregateMap,type UrbanStreet } from "./aggregateStreetPlan";
 
 export const AGGREGATE_MAX_HOMES=1600, AGGREGATE_MAX_RADIUS=1800;
 type Ground=(x:number,y:number)=>number|null; // null for unavailable or wet ground
+export interface AggregateSite {
+ id:string;kind:string;center:XY;door:XY;roadAt:XY;ring:XY[];isHome:boolean;lamp?:Light["kind"];itemIndex:number;
+}
 export interface AggregateLayout {
  items:ModelItem[];homes:number;residentsRepresented:number;roadSegments:number;radius:number;
  mappedHomes?:number;mappedRoadMetres?:number;roadMetres?:number;
+ streets?:readonly UrbanStreet[];sites?:readonly AggregateSite[];
+}
+export interface ActiveAggregateBuild {
+ site:AggregateSite;progress:number;
+}
+export interface AggregateConstructionView {
+ items:ModelItem[];active:ActiveAggregateBuild[];phaseKey:string;sitesKey:string;
 }
 /** The simulation retains one aggregate ledger and a real population. This is
  * its deterministic visible built environment, not a local roster or a trade
  * route. Existing OSM streets and building positions lead the plan; terrain
  * certified, irregular district growth fills missing streets/observations. */
 export function aggregateTownLayout(n:WorldSceneMarker,site:StyleSite,ground:Ground,map?:AggregateMap):AggregateLayout{
- const items:ModelItem[]=[],result:AggregateLayout={items,homes:0,residentsRepresented:0,roadSegments:0,radius:0,mappedHomes:0,mappedRoadMetres:0,roadMetres:0};
+ const items:ModelItem[]=[],sites:AggregateSite[]=[],result:AggregateLayout={items,homes:0,residentsRepresented:0,roadSegments:0,radius:0,mappedHomes:0,mappedRoadMetres:0,roadMetres:0};
  if(n.mode!=="aggregate"||!n.population)return result;
  const cached=new Map<number,number|null>();
  const sample=(p:XY):number|null=>{const k=Math.round(p[0]*100)*1000000+Math.round(p[1]*100);if(!cached.has(k))cached.set(k,ground(...p));return cached.get(k)!;};
@@ -63,10 +76,12 @@ export function aggregateTownLayout(n:WorldSceneMarker,site:StyleSite,ground:Gro
   const c=point(b.ring[0],b.ring[2],.5),r=d(c,b.ring[0]),k=cell(c[0])+":"+cell(c[1]);
   const bucket=occupied.get(k)??[];bucket.push({c,r});occupied.set(k,bucket);
  }
+ const cultureId=n.cultureId&&cultureSummary(n.cultureId)?n.cultureId:geoCultureFor([n.lng,n.lat]);
+ const eraId=isEraId(n.eraId)?n.eraId:1;
  function style(kind:string,variant:number){
   const key=kind+":"+variant;
   if(!styles.has(key)){
-   const role=cultureRole(kind),s=role&&resolveStyle({cultureId:n.cultureId,eraId:n.eraId,role,lngLat:[n.lng,n.lat],site:variant?{...site,available:site.available.filter(i=>i!=="mat.brick")}:site});
+   const role=cultureRole(kind),s=role&&resolveStyle({cultureId,eraId,role,lngLat:[n.lng,n.lat],site:variant?{...site,available:site.available.filter(i=>i!=="mat.brick")}:site});
    styles.set(key,s?s.id:undefined);
   }
   return styles.get(key);
@@ -87,13 +102,17 @@ export function aggregateTownLayout(n:WorldSceneMarker,site:StyleSite,ground:Gro
   const front:XY=[dx/l,dy/l],along=Math.abs(front[0]*ux+front[1]*uy),across=Math.abs(front[0]*vx+front[1]*vy);
   const reach=Math.min(w/2/Math.max(1e-8,along),deep/2/Math.max(1e-8,across)),door:XY=[c[0]+front[0]*reach,c[1]+front[1]*reach];
   for(let i=0;i<=Math.ceil(d(door,q)/4);i++)if(sample(point(door,q,i/Math.max(1,Math.ceil(d(door,q)/4))))===null)return;
-  const size=BUILDINGS[kind].size;
-  return {building:{id,kind,style:"town",styleId:style(kind,hash(id)%3===0?1:0),ring,height:size.height,progress:1,front,level:1} satisfies ModelItem,
-   access:{id:"a:"+id,kind:"path",style:"approach",ring:[door,q],height:0,progress:1} satisfies ModelItem};
+  const rule=BUILDINGS[kind],size=rule.size;
+  const lamp:Light["kind"]|undefined=rule.zone==="res"?"house":rule.evenings?"tavern":rule.jobs>0||rule.trades||rule.seat?"work":undefined;
+  return {building:{id,kind,style:"town",styleId:style(kind,hash(id)%3===0?1:0),ring,height:size.height,progress:1,front,level:1,...(lamp?{lamp}:{}) } satisfies ModelItem,
+   access:{id:"a:"+id,kind:"path",style:"approach",ring:[door,q],height:0,progress:1} satisfies ModelItem,
+   meta:{id,kind,center:c,door,roadAt:q,ring,lamp}};
  }
  function accept(built:NonNullable<ReturnType<typeof build>>,dwelling:string,mapped=false){
+  const itemIndex=items.length,isHome=built.building.kind===dwelling;
   items.push(built.building,built.access);occupy(built.building);
-  if(built.building.kind===dwelling){
+  sites.push({...built.meta,isHome,itemIndex});
+  if(isHome){
    result.homes++;result.residentsRepresented=Math.min(n.population,result.residentsRepresented+(dwelling===residence?occupancy:4));
    if(mapped)result.mappedHomes!++;
   }else{serviceCount++;nextService=result.homes+serviceEvery;}
@@ -143,5 +162,66 @@ export function aggregateTownLayout(n:WorldSceneMarker,site:StyleSite,ground:Gro
   }
  }
  items.push(...urbanRoadItems(streets));
+ result.streets=streets;
+ result.sites=sites;
  return result;
+}
+
+const WORK_START=7*60, WORK_END=19*60, WORK_HOURS_PER_DAY=(WORK_END-WORK_START)/60;
+// Cumulative work hours elapsed since day 0 (07:00-19:00 only; construction pauses overnight).
+export function aggregateWorkHours(gameMinutes:number):number{
+ const total=Math.max(0,gameMinutes+START_MINUTE_OF_DAY);
+ const days=Math.floor(total/DAY_MIN),mod=total-days*DAY_MIN;
+ const inDay=Math.max(0,Math.min(WORK_END,mod)-WORK_START)/60;
+ return days*WORK_HOURS_PER_DAY+inDay;
+}
+
+// Overlay live, work-hour-driven frontier house construction onto an aggregate layout without
+// re-sampling terrain or changing the static street geometry. Builders work 07:00-19:00 and
+// scaffolding climbs through 24 quantised steps until the house completes.
+export function aggregateConstructionState(layout:AggregateLayout,markerId:string,population:number,gameMinutes:number):AggregateConstructionView{
+ const sites=layout.sites;
+ if(!sites||sites.length<4)return {items:layout.items,active:[],phaseKey:"",sitesKey:""};
+ const desired=population>=2500?6:population>=800?4:population>=250?3:population>=80?2:1;
+ const slotCount=Math.min(desired,Math.max(1,Math.floor(sites.length*0.15)));
+ const homes=sites.filter(s=>s.isHome);
+ const candidates=(homes.length>=slotCount?homes:sites)
+  .slice()
+  .sort((a,b)=>Math.hypot(...b.center)-Math.hypot(...a.center)||a.id.localeCompare(b.id));
+ const poolSize=Math.max(slotCount,Math.min(candidates.length,Math.max(slotCount*4,Math.ceil(candidates.length*0.25))));
+ const frontier=candidates.slice(0,poolSize);
+ const workHours=aggregateWorkHours(gameMinutes);
+ const picked=new Set<string>();
+ const active:ActiveAggregateBuild[]=[];
+ const overrides=new Map<number,number>();
+ for(let k=0;k<slotCount;k++){
+  const cycleLen=24+(hash(markerId+":buildLen:"+k)%18); // 24..41 work hours (~2..3.4 game days)
+  const phase=hash(markerId+":buildPhase:"+k)%cycleLen;
+  const elapsed=workHours+phase;
+  const cycle=Math.floor(elapsed/cycleLen);
+  const frac=(elapsed-cycle*cycleLen)/cycleLen;
+  if(frac>=0.88)continue; // brief completed pause before breaking ground on the next frontier house
+  const start=hash(markerId+":buildSite:"+k+":"+cycle)%frontier.length;
+  let site:AggregateSite|undefined;
+  for(let step=0;step<frontier.length;step++){
+   const cand=frontier[(start+step)%frontier.length];
+   if(!picked.has(cand.id)){site=cand;break;}
+  }
+  if(!site)continue;
+  picked.add(site.id);
+  const rawProgress=0.06+(frac/0.88)*0.90;
+  const progress=Math.min(0.95,Math.max(0.05,Math.min(23,Math.max(0,Math.floor(rawProgress*24)))/24));
+  active.push({site,progress});
+  overrides.set(site.itemIndex,progress);
+ }
+ if(!overrides.size)return {items:layout.items,active:[],phaseKey:"idle",sitesKey:"idle"};
+ const items=layout.items.map((it,idx)=>{
+  const p=overrides.get(idx);
+  if(p===undefined)return it;
+  const {lamp:_noLamp,...rest}=it;
+  return {...rest,progress:p};
+ });
+ const phaseKey=active.map(a=>a.site.id+":"+Math.round(a.progress*24)).join(",");
+ const sitesKey=active.map(a=>a.site.id).join(",");
+ return {items,active,phaseKey,sitesKey};
 }

@@ -1,0 +1,58 @@
+# Sahelian mud-pier & pinnacle shade shelter (culture.niger: wall=#c1774b, roof=#9e5635, accent=#3a261b)
+def m_wall(x) = x | mat("wall", color=(0.7569, 0.4667, 0.2941), roughness=0.95) | flat()
+def m_roof(x) = x | mat("roof", color=(0.6196, 0.3373, 0.2078), roughness=0.94) | flat()
+def m_accent(x) = x | mat("accent", color=(0.2275, 0.1490, 0.1059), roughness=0.90) | flat()
+def m_clay_d(x) = x | mat("clay_dark", color=(0.5100, 0.3000, 0.1850), roughness=0.96) | flat()
+def m_mat(x) = x | mat("woven", color=(0.7200, 0.5600, 0.3600), roughness=0.94) | flat()
+def beam4(p0, p1, r) = sweep(regpoly2d(4, r), [p0, p1])
+
+W = 1.48
+L = 1.94
+ROOF_Z = 1.66
+PIN_TOP = 2.15
+
+# Compacted earthen floor plinth & woven ground mat inside shade
+earth_base = box(W * 2.02, L * 2.00, 0.12, at=(0, 0, 0.06)) | m_clay_d()
+shade_mat = box(1.62, 1.88, 0.04, at=(0, 0.16, 0.13)) | m_mat()
+water_jar = revolve([(0.0, 0.0), (0.14, 0.0), (0.20, 0.16), (0.14, 0.34), (0.09, 0.42), (0.12, 0.46), (0.0, 0.46)], segs=8, at=(-0.82, 0.88, 0.12)) | m_roof()
+
+# Four battered tapered adobe corner piers rising into classic Sahelian pinnacles
+pier_fl = loft([(0.0, [(-W - 0.04, -L - 0.04), (-W + 0.34, -L - 0.04), (-W + 0.34, -L + 0.34), (-W - 0.04, -L + 0.34)]), (ROOF_Z, [(-W, -L), (-W + 0.28, -L), (-W + 0.28, -L + 0.28), (-W, -L + 0.28)]), (PIN_TOP, [(-W + 0.08, -L + 0.08), (-W + 0.20, -L + 0.08), (-W + 0.20, -L + 0.20), (-W + 0.08, -L + 0.20)])]) | m_wall()
+pier_fr = loft([(0.0, [(W - 0.34, -L - 0.04), (W + 0.04, -L - 0.04), (W + 0.04, -L + 0.34), (W - 0.34, -L + 0.34)]), (ROOF_Z, [(W - 0.28, -L), (W, -L), (W, -L + 0.28), (W - 0.28, -L + 0.28)]), (PIN_TOP, [(W - 0.20, -L + 0.08), (W - 0.08, -L + 0.08), (W - 0.08, -L + 0.20), (W - 0.20, -L + 0.20)])]) | m_wall()
+pier_bl = loft([(0.0, [(-W - 0.04, L - 0.34), (-W + 0.34, L - 0.34), (-W + 0.34, L + 0.04), (-W - 0.04, L + 0.04)]), (ROOF_Z, [(-W, L - 0.28), (-W + 0.28, L - 0.28), (-W + 0.28, L), (-W, L)]), (PIN_TOP, [(-W + 0.08, L - 0.20), (-W + 0.20, L - 0.20), (-W + 0.20, L - 0.08), (-W + 0.08, L - 0.08)])]) | m_wall()
+pier_br = loft([(0.0, [(W - 0.34, L - 0.34), (W + 0.04, L - 0.34), (W + 0.04, L + 0.04), (W - 0.34, L + 0.04)]), (ROOF_Z, [(W - 0.28, L - 0.28), (W, L - 0.28), (W, L), (W - 0.28, L)]), (PIN_TOP, [(W - 0.20, L - 0.20), (W - 0.08, L - 0.20), (W - 0.08, L - 0.08), (W - 0.20, L - 0.08)])]) | m_wall()
+
+# Solid adobe wind-wall across the rear with vertical buttress pilaster
+back_wall = box(W * 1.84, 0.24, ROOF_Z + 0.04, at=(0, L - 0.14, (ROOF_Z + 0.04) / 2)) | m_wall()
+buttress_c = box(0.28, 0.30, ROOF_Z + 0.30, at=(0, L - 0.12, (ROOF_Z + 0.30) / 2)) | m_wall()
+
+# Front adobe lintel beam & side partial adobe parapet beams
+lintel_f = box(W * 1.84, 0.22, 0.24, at=(0, -L + 0.14, ROOF_Z - 0.06)) | m_wall()
+lintel_l = box(0.20, L * 1.86, 0.22, at=(-W + 0.14, 0, ROOF_Z - 0.08)) | m_wall()
+lintel_r = box(0.20, L * 1.86, 0.22, at=(W - 0.14, 0, ROOF_Z - 0.08)) | m_wall()
+
+# Low side adobe screen ribs framing an airy open shade pavilion
+wing_l = box(0.18, 1.32, 0.88, at=(-W + 0.14, L - 0.88, 0.44)) | m_wall()
+wing_r = box(0.18, 1.32, 0.88, at=(W - 0.14, L - 0.88, 0.44)) | m_wall()
+
+# Iconic projecting dark-timber torons protruding from roof beams & corner piers
+toron_f1 = cyl(0.045, 0.72, segs=5, axis="y", at=(-0.66, -L + 0.02, ROOF_Z - 0.06)) | m_accent()
+toron_f2 = cyl(0.045, 0.72, segs=5, axis="y", at=(0.0, -L + 0.02, ROOF_Z - 0.06)) | m_accent()
+toron_f3 = cyl(0.045, 0.72, segs=5, axis="y", at=(0.66, -L + 0.02, ROOF_Z - 0.06)) | m_accent()
+toron_l1 = cyl(0.045, W * 2.0 + 0.42, segs=5, axis="x", at=(0, -0.78, ROOF_Z - 0.12)) | m_accent()
+toron_l2 = cyl(0.045, W * 2.0 + 0.42, segs=5, axis="x", at=(0, 0.0, ROOF_Z - 0.12)) | m_accent()
+toron_l3 = cyl(0.045, W * 2.0 + 0.42, segs=5, axis="x", at=(0, 0.78, ROOF_Z - 0.12)) | m_accent()
+toron_fl_hi = cyl(0.036, 0.46, segs=5, axis="x", at=(-W - 0.06, -L + 0.14, 1.24)) | m_accent()
+toron_fr_hi = cyl(0.036, 0.46, segs=5, axis="x", at=(W + 0.06, -L + 0.14, 1.24)) | m_accent()
+
+# Terracotta shade-mat roof slab framed neatly inside the corner pinnacles
+roof_slab = box(W * 1.94, L * 1.94, 0.14, at=(0, 0, ROOF_Z + 0.01)) | m_roof()
+roof_cap = box(W * 1.84, L * 1.84, 0.08, at=(0, 0, ROOF_Z + 0.10)) | m_mat()
+
+assert grounded(earth_base, z=0)
+assert grounded(pier_fl, z=0)
+assert grounded(pier_fr, z=0)
+assert grounded(pier_bl, z=0)
+assert grounded(pier_br, z=0)
+assert grounded(back_wall, z=0)
+assert connected()

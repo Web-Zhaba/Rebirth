@@ -2,7 +2,7 @@ import { computed, effect, signal } from "@preact/signals";
 
 // Optional UI sounds, synthesized with the Web Audio API (no files). Off by default; the AudioContext is created lazily
 // on the first play, which always comes from a user gesture or a game event after one. Nothing here ever throws.
-export type SoundName = "click" | "place" | "finished" | "notify" | "error" | "pin" | "unpin" | "stamp" | "proclaim" | "page";
+export type SoundName = "click" | "place" | "finished" | "notify" | "error" | "pin" | "unpin" | "stamp" | "proclaim" | "page" | "flagDrop" | "rebuild";
 
 interface Note {
   f: number; // Hz
@@ -58,6 +58,19 @@ const NOTES: Record<SoundName, Note[]> = {
     { f: 1300, at: 0, len: 0.05, type: "triangle", gain: 0.18 },
     { f: 1700, at: 0.035, len: 0.06, type: "triangle", gain: 0.14 },
   ],
+  // founding flagpole planted into the earth: deep thud + crisp banner snap
+  flagDrop: [
+    { f: 92, at: 0, len: 0.14, type: "triangle", gain: 0.95 },
+    { f: 148, at: 0.015, len: 0.1, type: "sine", gain: 0.55 },
+    { f: 420, at: 0.09, len: 0.08, type: "triangle", gain: 0.25 },
+    { f: 640, at: 0.14, len: 0.12, type: "sine", gain: 0.2 },
+  ],
+  // starter buildings rapidly rebuilding into a new architectural style
+  rebuild: [
+    { f: 280, at: 0, len: 0.06, type: "triangle", gain: 0.45 },
+    { f: 392, at: 0.06, len: 0.07, type: "triangle", gain: 0.4 },
+    { f: 523, at: 0.12, len: 0.11, type: "triangle", gain: 0.35 },
+  ],
 };
 
 const KEY = "rebirth.sound";
@@ -83,6 +96,29 @@ export function loadSettings(): SoundSettings {
 const initial = loadSettings();
 export const soundEnabled = signal(initial.enabled);
 export const soundVolume = signal(initial.volume);
+// Per-channel UI volume (0..1), multiplied with the master soundVolume. Kept in its own key so rebirth.sound stays { enabled, volume }.
+const UI_VOL_KEY = "rebirth.uiSoundVolume";
+function readChannelVolume(key: string): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw !== null && raw !== "") {
+      const n = Number(raw);
+      if (Number.isFinite(n)) return clamp01(n);
+    }
+  } catch { /* no storage */ }
+  return 1;
+}
+export function createChannelVolume(key: string) {
+  const level = signal(readChannelVolume(key));
+  const set = (v: number) => {
+    level.value = clamp01(v);
+    try { localStorage.setItem(key, String(level.peek())); } catch { /* session only */ }
+  };
+  return { level, set };
+}
+const uiVol = createChannelVolume(UI_VOL_KEY);
+export const uiSoundVolume = uiVol.level;
+export const setUiSoundVolume = uiVol.set;
 // Silence asked by the portal (its ads and overlays, see src/platform); not saved, the settings stay as they are.
 export const soundPaused = signal(false);
 export const soundMutedByPlatform = signal(false);
@@ -131,7 +167,7 @@ export const resetSound = (): void => {
 };
 
 export function play(name: SoundName): void {
-  if (!soundEnabled.peek() || soundVolume.peek() <= 0 || soundMuted.peek()) return;
+  if (!soundEnabled.peek() || soundVolume.peek() <= 0 || uiSoundVolume.peek() <= 0 || soundMuted.peek()) return;
   // Game events keep coming in a background tab; a hidden game stays silent.
   if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
   try {
@@ -143,7 +179,7 @@ export function play(name: SoundName): void {
     }
     if (c.state === "suspended") void c.resume().catch(() => {});
     const t0 = c.currentTime;
-    const master = soundVolume.peek() * 0.25;
+    const master = soundVolume.peek() * uiSoundVolume.peek() * 0.25;
     for (const n of NOTES[name]) {
       const o = c.createOscillator();
       const g = c.createGain();

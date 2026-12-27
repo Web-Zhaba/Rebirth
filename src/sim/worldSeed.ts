@@ -1,7 +1,8 @@
+import { isFlagDesign } from "./heraldry";
 import type { Site } from "./types";
 import { CANON_VERSION, WORLD_CURRENCY, type FoundRequest, type LngLat, type WorldSettlement, type WorldState, type WorldView } from "./worldTypes";
 import { CANON_FACTIONS, CANON_NODES, INDEPENDENT_NODES, factionCard, validCityPads, type CanonNode } from "./worldCanon";
-import { compareId, distanceKm, isLngLat, isCanonLand } from "./canon/earth";
+import { compareId, distanceKm, isLngLat, isNearCanonLand } from "./canon/earth";
 import { influenceAt, recalculateAffectedCells } from "./worldTerritory";
 import type { Region, RegionOrigin } from "./region";
 import { MAX_REGIONAL_COMMUNITIES, regionalCommunityId, regionalCommunityNodes, validRegionalCommunity } from "./regionalCommunities";
@@ -22,7 +23,7 @@ export function validWorldIdentities(w:WorldState):boolean{
     canonRoster(Object.keys(w.factions),Object.keys(w.settlements),w.seed)&&validCityPads(w)&&(Object.keys(w.factions).length===0?Object.keys(w.territory).length===0&&Object.values(w.settlements).every(n=>n.ownerId===null):CANON_FACTIONS.every(f=>{
       const s=w.factions[f.id];return !!s&&s.id===f.id&&s.canonId===f.id&&leaders.has(s.leaderId)&&s.leaderId.slice(0,-2)===f.leaderId.slice(0,-2)&&s.capitalId===f.capitalId&&s.treasuryAccountId===f.id+"/treasury";
     }))&&Object.entries(w.settlements).every(([id,n])=>{
-      if(id===PLAYER_SETTLEMENT_ID)return n.id===id&&n.mode==="localRef"&&cultures.has(n.cultureId)&&isLngLat(n.lngLat)&&(Object.keys(w.factions).length? !["water","restricted"].includes(influenceAt(n.lngLat).kind): isCanonLand(n.lngLat)&&Math.abs(n.lngLat[1])<85)&&Object.values(w.settlements).every(c=>c.id===id||distanceKm(c.lngLat,n.lngLat)>=3);
+      if(id===PLAYER_SETTLEMENT_ID)return n.id===id&&n.mode==="localRef"&&cultures.has(n.cultureId)&&isLngLat(n.lngLat)&&(Object.keys(w.factions).length? !["water","restricted"].includes(influenceAt(n.lngLat).kind): isNearCanonLand(n.lngLat)&&Math.abs(n.lngLat[1])<85)&&Object.values(w.settlements).every(c=>c.id===id||distanceKm(c.lngLat,n.lngLat)>=3);
       if(regionalCommunityId(id))return id===n.id&&validRegionalCommunity(w,n);
       const c=nodesById.get(id);return !!c&&id===n.id&&c.cultureId===n.cultureId&&(c.role!=="independent"||c.lngLat.every((a,i)=>a===n.lngLat[i]));
     });
@@ -68,7 +69,7 @@ export function foundingPreview(w:WorldState,factionId:string,lngLat:LngLat):Fou
   if(Object.keys(w.factions).length===0){
     if(!cultures.has(factionId))return no("unknown-culture");
     if(!isLngLat(lngLat))return no("invalid-coordinate");
-    if(!isCanonLand(lngLat))return no("water");
+    if(!isNearCanonLand(lngLat))return no("water");
     if(Math.abs(lngLat[1])>=85)return no("restricted");
     const nearestKm=nearest(w,lngLat)[0]?.km??null;
     if(nearestKm!==null&&nearestKm<3)return no("occupied");
@@ -94,7 +95,9 @@ export function validateFound(w:WorldState,factionId:string,p:LngLat,survey:Work
 export function validateFoundRequest(w:WorldState,request:FoundRequest,survey:WorkerSiteSurvey|null|undefined):FoundResult{
   if(!request||typeof request!=="object"||typeof request.name!=="string"||!request.name.trim()||[...request.name].length>80||
     /[\u0000-\u001f\u007f]/u.test(request.name)||typeof request.clientNonce!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(request.clientNonce)||
-    (request.site!==undefined&&!validSite(request.site)))return no("bad-request");
+    (request.site!==undefined&&!validSite(request.site))||
+    (request.flag!==undefined&&!isFlagDesign(request.flag))||
+    (request.starter!==undefined&&typeof request.starter!=="boolean"))return no("bad-request");
   if(request.canonVersion!==CANON_VERSION)return no("unknown-canon");
   return validateFound(w,(Object.keys(w.factions).length?request.factionId:request.cultureId)??"",request.lngLat,survey);
 }
@@ -119,6 +122,6 @@ export function canonicalRegion(w:WorldState,o:Pick<RegionOrigin,"lng"|"lat">,ra
   }).sort((a,b)=>a.d-b.d||compareId(a.n,b.n)).slice(0,64);
   return {origin:[...p],neighbors:hits.map(({n})=>{
     const current=w.settlements[n.id];return {id:n.id,name:[...n.name],lng:current.lngLat[0],lat:current.lngLat[1],population:current.population,
-      form:current.ownerId==="faction.gardens"?"monarchy":"republic"};
+      form:current.ownerId==="faction.gardens"?"monarchy":"republic",cultureId:current.cultureId,eraId:current.eraId};
   })};
 }

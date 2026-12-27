@@ -1,6 +1,7 @@
 import {navigationRoads} from "../sim/navigationRoads";
 import type {Region} from "../sim/region";
 import { cutOffEdges, needsWork, workLeft } from "../sim/roads";
+import { YEAR_DAYS } from "../sim/time";
 import { massText } from "../sim/units";
 import type { EconomyStats, HarvestStats, NeedsStats, RoadGraph } from "../sim/types";
 import { decimal, L } from "../i18n";
@@ -13,6 +14,24 @@ export const amount = (v: number) => decimal((v >= 100 ? Math.round(v) : Math.ro
 export const pad = (n: number) => String(n).padStart(2, "0");
 
 export const LOW_FOOD_DAYS = 30;
+
+function ruYearWord(years: number): string {
+  const mod100 = years % 100;
+  const mod10 = years % 10;
+  if (mod10 === 1 && mod100 !== 11) return "год";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return "года";
+  return "лет";
+}
+
+// Formats food coverage using the game's real year length (YEAR_DAYS = 32): e.g. "12 дн.", "1 год", "11 лет 9 дн.".
+export function formatFoodDuration(days: number): string {
+  const total = Math.max(0, Math.floor(days));
+  if (total < YEAR_DAYS) return L(`${total} дн.`, `${total} d`);
+  const years = Math.floor(total / YEAR_DAYS);
+  const rest = total % YEAR_DAYS;
+  const yr = L(`${years} ${ruYearWord(years)}`, `${years} y`);
+  return rest === 0 ? yr : `${yr} ${L(`${rest} дн.`, `${rest} d`)}`;
+}
 
 export type DayPhase = "morning" | "day" | "evening" | "night";
 export const PHASE_LABEL: Record<DayPhase, string> = { morning: L("утро", "morning"), day: L("день", "day"), evening: L("вечер", "evening"), night: L("ночь", "night") };
@@ -56,7 +75,7 @@ export function warnings(args: { food: number; eco: EconomyStats; builders: numb
   const { food, eco, builders, queue, logs, building, weather, needs } = args;
   const out: Warning[] = [];
   if (eco.foodPerDay > 0 && food < eco.foodPerDay) out.push({ id: "famine", text: L("Голод: еда закончилась", "Famine: food has run out") });
-  else if (eco.foodPerDay > 0 && eco.foodDays < LOW_FOOD_DAYS) out.push({ id: "lowfood", text: L(`Еды на ${Math.floor(eco.foodDays)} дн.`, `Food for ${Math.floor(eco.foodDays)} d`) });
+  else if (eco.foodPerDay > 0 && eco.foodDays < LOW_FOOD_DAYS) out.push({ id: "lowfood", text: L(`Еды на ${formatFoodDuration(eco.foodDays)}`, `Food for ${formatFoodDuration(eco.foodDays)}`) });
   else if (eco.foodPerDay > 0 && eco.outlook < 1) out.push({ id: "outlook", text: L("Запасов на год не хватит", "Stores won’t last the year") });
   if (needs) {
     if (needs.starving > 0) out.push({ id: "starving", text: L(`Голодают: ${needs.starving}`, `Starving: ${needs.starving}`) });

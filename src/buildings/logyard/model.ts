@@ -1,6 +1,7 @@
 import { cylinder, PATTERN, rgb, ROOF_FAC, shade } from "../../map/modelGeometry";
 import { type Ctx, pick, splitLot, frameOf, slabIn, up, logStack, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalLogyard } from "./cultural";
 
 // The timber yard's 3D model (map/townKit.ts has the shared parts).
 
@@ -8,6 +9,10 @@ import { TOWN_COLORS } from "../../ui/palette";
 // to the street; in front, stacks of sawn planks airing on cross sticks, a pile of logs held by stakes, and a gallows hoist
 // with a log hanging from its chains.
 function timberYard(c: Ctx): void {
+  if (c.opts.culture) {
+    buildCulturalLogyard(c, c.opts.culture);
+    return;
+  }
   const { house, yard, street } = splitLot(c, 0.45);
   const S = frameOf(house, street), Y = frameOf(yard, street);
   const wood = pick(c, TOWN_COLORS.planks), iron = rgb(TOWN_COLORS.iron[0]);

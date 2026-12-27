@@ -30,7 +30,7 @@ const uniformForest = gpuProfiles.map((profile, id) => ({
 
 // The four corners use the same warped raster samples as the ground. Inside the tile the GPU
 // interpolates their probabilities, so adjacent jobs agree at every point on their shared edge.
-export function tileForest(map: BiomeMap | null, x: number, y: number) {
+export function tileForest(map: BiomeMap | null, x: number, y: number, z = SCATTER_ZOOM) {
   if (!map) return uniformForest[fallbackId];
   const corners = new Uint32Array(8);
   const kinds = new Set<number>();
@@ -38,7 +38,7 @@ export function tileForest(map: BiomeMap | null, x: number, y: number) {
   let firstId: number | undefined;
   let uniform = true;
   for (let k = 0; k < 4; k++) {
-    const { lng, lat } = tileToLngLat(SCATTER_ZOOM, x, y, k % 2, k >> 1);
+    const { lng, lat } = tileToLngLat(z, x, y, k % 2, k >> 1);
     const { ids, u, v } = biomeStencil(map, lng, lat);
     corners[k + 4] = Math.round(u * 65535) | (Math.round(v * 65535) << 16);
     for (let i = 0; i < 4; i++) {
@@ -56,11 +56,21 @@ export function tileForest(map: BiomeMap | null, x: number, y: number) {
   return uniform ? uniformForest[firstId!] : { density, openDensity, kinds: [...kinds], id: 0, corners };
 }
 
-// Allow for the largest share of a species in any region and random variation around the budget.
-export function forestSlotCaps(trees: number, details: number): number[] {
+// Near meshes need a separate indexed draw per kind. Undecorated LOD1 solid meshes
+// share the same slot pattern (mapped dynamically in Forest). Quads select their own
+// atlas layer, so all tree species share storage in near/mid/cluster/detail bands.
+export const CLUSTER_CAP = 65_536;
+
+export function forestSlotCaps(trees: number, details: number, solidCount = 0, clusterCap = 0): number[] {
   const capacity = (expected: number) => Math.max(4096, Math.ceil(expected * 1.1 / 4096) * 4096);
+  const nearBase = solidCount > 0 ? 12288 : 24576;
+  const solidCaps = Array.from({ length: solidCount }, () => 8192);
+  const extra = clusterCap > 0 ? [clusterCap] : [];
   return [
-    ...maxShare.flatMap((share) => [capacity(24576 * share), capacity(trees * share)]),
-    ...DETAIL_KINDS.flatMap(() => [12288, capacity(details)]),
+    ...maxShare.map((share) => capacity(nearBase * share)),
+    ...DETAIL_KINDS.map(() => (solidCount > 0 ? 8192 : 12288)),
+    ...solidCaps,
+    ...extra,
+    capacity(trees), capacity(trees), capacity(details),
   ];
 }

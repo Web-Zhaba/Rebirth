@@ -5,6 +5,26 @@ import { SNOW_TEMP_FAR, SNOW_TEMP_NEAR, TOWN_FAR_M, TOWN_NEAR_M, type FrontLook 
 
 // The town's weather as the engine draws it (view/engine/weather.ts): pure, so tests need no worker or GPU.
 
+// On founding the simulation may arrive seconds before the cloud worker's first
+// texture. Ease only that first upload, even if it missed the entire camera move.
+// Normal loads, quality switches and subsequent cube swaps retain their own timing.
+export function foundingCubeFade() {
+  let pending = false;
+  let readyAt: number | null = null;
+  return (now: number, ready: boolean, entrance: number) => {
+    if (entrance < 1) pending = true;
+    if (!ready) {
+      readyAt = null;
+      return 0;
+    }
+    if (!pending) return 1;
+    readyAt ??= now;
+    const opacity = Math.min(entrance, smoothstep(0, 900, now - readyAt));
+    if (opacity === 1) pending = false;
+    return opacity;
+  };
+}
+
 // DEV: parts of the town's weather forced for visual checks (window.engineWeather).
 export interface WeatherOverride {
   snowpack?: number; // m

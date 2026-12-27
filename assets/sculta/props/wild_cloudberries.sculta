@@ -1,0 +1,42 @@
+# Arctic bog cloudberry tussock (~0.40 m wide, ~0.41 m tall) with rounded golden amber drupelets.
+def m_moss(x)    = x | flat() | mat("moss",    color=(0.357, 0.435, 0.247), roughness=0.95)
+def m_leaf_d(x)  = x | flat() | mat("leaf_d",  color=(0.298, 0.420, 0.224), roughness=0.88)
+def m_leaf_a(x)  = x | flat() | mat("leaf_a",  color=(0.490, 0.498, 0.247), roughness=0.85)
+def m_stem(x)    = x | flat() | mat("stem",    color=(0.420, 0.400, 0.210), roughness=0.88)
+def m_berry_a(x) = x | flat() | mat("berry_a", color=(0.933, 0.675, 0.286), roughness=0.38)
+def m_berry_b(x) = x | flat() | mat("berry_b", color=(0.851, 0.545, 0.173), roughness=0.42)
+def leaf(i) = extrude2d([(-0.02, -0.03), (0.078, -0.074), (0.170, 0.0), (0.078, 0.074), (-0.02, 0.03)], 0.0, 0.018) | rot(0, -18, i * 72 + 10) | move(0.03 * cos(i * 2 * pi / 5), 0.03 * sin(i * 2 * pi / 5), 0.072)
+def stem(x, y, h) = cyl(0.011, h, segs=5) | align_z0(0.05) | move(x, y, 0)
+# Softened low-poly rounded cloudberry drupelet (6-seg plump profile instead of boxy 4-sided cup)
+def berry(x, y, h) = revolve([
+  (0.0, -0.040),
+  (0.036, -0.028),
+  (0.046, -0.002),
+  (0.038, 0.028),
+  (0.018, 0.044),
+  (0.0, 0.048),
+], segs=6) | move(x, y, 0.058 + h)
+
+mound = revolve([(0.0, 0.0), (0.158, 0.0), (0.168, 0.038), (0.120, 0.088), (0.0, 0.098)], segs=7) | m_moss()
+leaves_d = [leaf(0), leaf(2), leaf(4)] | m_leaf_d()
+leaves_a = [leaf(1), leaf(3)] | m_leaf_a()
+# Tucked cleanly inside mound & between leaves so no stem pokes outside a leaf edge
+stems = [
+  stem(0.0, 0.0, 0.30),
+  stem(0.068, 0.042, 0.22),
+  stem(-0.062, 0.055, 0.24),
+  stem(-0.055, -0.065, 0.19),
+  stem(0.060, -0.055, 0.21),
+] | m_stem()
+berries_a = [
+  berry(0.0, 0.0, 0.30),
+  berry(-0.062, 0.055, 0.24),
+  berry(0.060, -0.055, 0.21),
+] | m_berry_a()
+berries_b = [
+  berry(0.068, 0.042, 0.22),
+  berry(-0.055, -0.065, 0.19),
+] | m_berry_b()
+
+assert grounded(mound, z=0)
+assert connected()

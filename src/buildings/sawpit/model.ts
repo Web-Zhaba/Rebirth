@@ -1,11 +1,13 @@
 import { cylinder, pyramid, shade, square } from "../../map/modelGeometry";
 import { type Ctx, pick, beam, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalSawpit } from "./cultural";
 
 // The sawmill's 3D model (map/townKit.ts has the shared parts).
 
 // Saw pit: a log on a tall trestle frame for two sawyers, sawn planks and a heap of sawdust.
 function sawFrame(c: Ctx): void {
+  if (c.opts.culture) return buildCulturalSawpit(c, c.opts.culture);
   const L = c.hl, W = c.hw, H = 1.6;
   const wood = pick(c, TOWN_COLORS.planks);
   for (const u of [-L * 0.55, L * 0.55]) {

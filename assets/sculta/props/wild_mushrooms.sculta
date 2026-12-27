@@ -1,0 +1,26 @@
+# Forest mushroom tuft (hero bolete + two leaning companions on mossy pad), ~0.36 m wide, 0.35 m tall.
+def m_moss(x)  = x | flat() | mat("moss",  color=(0.310, 0.431, 0.224), roughness=0.95)
+def m_soil(x)  = x | flat() | mat("soil",  color=(0.376, 0.353, 0.302), roughness=0.94)
+def m_stipe(x) = x | flat() | mat("stipe", color=(0.890, 0.827, 0.678), roughness=0.80)
+def m_gill(x)  = x | flat() | mat("gill",  color=(0.745, 0.640, 0.470), roughness=0.88)
+def m_cap_a(x) = x | flat() | mat("cap_a", color=(0.761, 0.482, 0.271), roughness=0.68)
+def m_cap_b(x) = x | flat() | mat("cap_b", color=(0.663, 0.388, 0.216), roughness=0.72)
+def m_cap_c(x) = x | flat() | mat("cap_c", color=(0.820, 0.553, 0.329), roughness=0.66)
+
+pad = revolve([(0.0, 0.0), (0.155, 0.0), (0.165, 0.030), (0.122, 0.062), (0.0, 0.068)], segs=7) | m_moss()
+# Rounded moss-side stone resting cleanly on top of the flat pad shelf (no bevel clipping)
+pebble = revolve([(0.0, 0.0), (0.036, 0.0), (0.034, 0.018), (0.018, 0.030), (0.0, 0.034)], segs=6) | align_z0(0.056) | move(-0.072, -0.058, 0) | m_soil()
+
+# Hero tall bolete; underside gills tucked cleanly inside cap overhang (no protruding razor flange)
+s1 = revolve([(0.0, 0.0), (0.044, 0.0), (0.036, 0.09), (0.029, 0.23), (0.0, 0.24)], segs=6) | move(-0.01, 0.01, 0) | m_stipe()
+g1 = cone(0.092, 0.034, 0.024, segs=7) | align_z0(0.218) | move(-0.01, 0.01, 0) | m_gill()
+c1 = revolve([(0.0, 0.228), (0.124, 0.228), (0.118, 0.285), (0.070, 0.334), (0.0, 0.352)], segs=7) | move(-0.01, 0.01, 0) | m_cap_a()
+
+s2 = revolve([(0.0, 0.0), (0.029, 0.0), (0.024, 0.14), (0.0, 0.15)], segs=5) | rot(10, -14, 0) | align_z0(0.028) | move(0.095, -0.04, 0) | m_stipe()
+c2 = revolve([(0.0, 0.125), (0.082, 0.125), (0.075, 0.172), (0.038, 0.205), (0.0, 0.218)], segs=6) | rot(10, -14, 0) | move(0.095, -0.04, 0.036) | m_cap_b()
+
+s3 = revolve([(0.0, 0.0), (0.022, 0.0), (0.018, 0.09), (0.0, 0.095)], segs=5) | rot(-12, 10, 0) | align_z0(0.026) | move(-0.08, 0.07, 0) | m_stipe()
+c3 = revolve([(0.0, 0.078), (0.056, 0.078), (0.050, 0.114), (0.025, 0.138), (0.0, 0.146)], segs=6) | rot(-12, 10, 0) | move(-0.08, 0.07, 0.028) | m_cap_c()
+
+assert grounded(pad, z=0)
+assert connected()

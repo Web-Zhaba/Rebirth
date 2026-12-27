@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { View } from "../view/view";
 import { sampleSoundscape } from "../world/soundscape";
-import { attachNatureSound, setNatureSound } from "./natureSound";
+import { attachNatureSound, setNatureSound, setNatureSoundVolume } from "./natureSound";
 import { soundMutedByPlatform, soundPaused } from "./sound";
 
 const player = vi.hoisted(() => ({ update: vi.fn(), stop: vi.fn() }));
@@ -23,6 +23,7 @@ function setup() {
 
 afterEach(() => {
   setNatureSound(false);
+  setNatureSoundVolume(1);
   soundMutedByPlatform.value = soundPaused.value = false;
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -47,6 +48,11 @@ describe("nature sound controls", () => {
     soundPaused.value = true;
     expect(player.update.mock.lastCall?.[1]).toBe(0);
     soundPaused.value = false;
+    setNatureSoundVolume(0.2);
+    expect(player.update.mock.lastCall?.[1]).toBeCloseTo(0.5 * 0.2, 5);
+    setNatureSoundVolume(0);
+    expect(player.update.mock.lastCall?.[1]).toBe(0);
+    setNatureSoundVolume(1);
     Object.assign(document, { hidden: true });
     document.dispatchEvent(new Event("visibilitychange"));
     expect(player.update.mock.lastCall?.[1]).toBe(0);

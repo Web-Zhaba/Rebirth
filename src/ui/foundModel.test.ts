@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { canFoundOn, NAME_CHOICES, SETTLEMENT_NAMES, siteNotes, suggestNames } from "./foundModel";
+import { CULTURE_IDS } from "../sim/cultureCatalog";
+import { isFlagDesign } from "../sim/heraldry";
+import {
+  canFoundOn,
+  defaultCultureFor,
+  foundBlockReason,
+  NAME_CHOICES,
+  randomFlag,
+  SETTLEMENT_NAMES,
+  siteNotes,
+  stepCultureId,
+  suggestNames,
+} from "./foundModel";
 
 it("requires a name and a survey confirming dry land before founding", () => {
   expect(canFoundOn("Речной", null)).toBe(false);
@@ -32,5 +44,29 @@ describe("siteNotes", () => {
   });
   it("flags river, steep slope and forest", () => {
     expect(siteNotes({ forest: 0.7, water: 0, rock: 0 }, 12, true)).toHaveLength(3);
+  });
+});
+
+describe("founding defaults, style stepping and flag generator", () => {
+  it("picks valid architectural styles for any region and wraps cleanly when stepping", () => {
+    for (const [lat, lng] of [[59, 38], [55, 10], [30, 31], [15, 105], [-15, -70], [45, -80]]) {
+      expect(CULTURE_IDS).toContain(defaultCultureFor(lat, lng));
+    }
+    expect(stepCultureId(CULTURE_IDS[0], -1)).toBe(CULTURE_IDS[CULTURE_IDS.length - 1]);
+    expect(stepCultureId(CULTURE_IDS[CULTURE_IDS.length - 1], 1)).toBe(CULTURE_IDS[0]);
+  });
+
+  it("generates valid heraldry flags deterministically", () => {
+    for (const seed of [1, 7, 42, 999]) {
+      const flag = randomFlag(seed);
+      expect(isFlagDesign(flag)).toBe(true);
+      expect(flag).toEqual(randomFlag(seed));
+    }
+  });
+
+  it("explains every disabled state clearly", () => {
+    expect(foundBlockReason({ hasName: false, hasStyle: true, isWater: false, checkingSite: false, deniedMessage: null, failedCheck: false })).toBeTruthy();
+    expect(foundBlockReason({ hasName: true, hasStyle: true, isWater: false, checkingSite: false, deniedMessage: null, failedCheck: false })).toBe("");
+    expect(foundBlockReason({ hasName: true, hasStyle: true, isWater: true, checkingSite: false, deniedMessage: null, failedCheck: false })).toContain("вод");
   });
 });

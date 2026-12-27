@@ -2,12 +2,14 @@ import { cylinder, shade } from "../../map/modelGeometry";
 import { type Ctx, pick, inYard, yardAcross, beam, logStack, type TownModel } from "../../map/townKit";
 import { workshopHouse } from "../../map/townForms";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalCarpentry } from "./cultural";
 
 // The carpentry workshop's 3D model (map/townKit.ts has the shared parts).
 
 // Carpentry workshop: a plank workshop under a shingle roof; in the yard a sawhorse with a log on it, a tall stack of
 // planks and a pile of logs.
 function carpentry(c: Ctx): void {
+  if (c.opts.culture) return buildCulturalCarpentry(c, c.opts.culture);
   const { yard } = workshopHouse(c, { back: 0.58, stone: false, roof: TOWN_COLORS.shingle });
   // carpentry, laid out along the yard: a sawhorse with a log on it, a tall stack of planks and a pile of logs
   const wood = pick(c, TOWN_COLORS.planks), light = shade(pick(c, TOWN_COLORS.logs), 1.25);

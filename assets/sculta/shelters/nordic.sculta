@@ -1,0 +1,68 @@
+# Nordic framed geteld A-frame shelter (culture.north: wall=#9b4533, roof=#343b3e, accent=#e4d8be)
+def m_wall(x) = x | mat("wall", color=(0.6078, 0.2706, 0.2000), roughness=0.90) | flat()
+def m_roof(x) = x | mat("roof", color=(0.2039, 0.2314, 0.2431), roughness=0.92) | flat()
+def m_roof_l(x) = x | mat("roof_l", color=(0.2580, 0.2900, 0.3040), roughness=0.90) | flat()
+def m_accent(x) = x | mat("accent", color=(0.8941, 0.8471, 0.7451), roughness=0.84) | flat()
+def m_wood(x) = x | mat("wood", color=(0.3216, 0.2314, 0.1725), roughness=0.90) | flat()
+def m_dark(x) = x | mat("dark_in", color=(0.1500, 0.1150, 0.0900), roughness=0.98) | flat()
+def beam4(p0, p1, r) = sweep(regpoly2d(4, r), [p0, p1])
+
+W = 1.55
+L = 2.05
+H = 2.00
+
+# Grounded timber turf-skid sill beams & recessed dark wooden floor
+floor_slab = box(W * 1.90, L * 1.94, 0.08, at=(0, 0, 0.04)) | m_dark()
+sill_l = box(0.18, L * 2.06, 0.14, at=(-W + 0.09, 0, 0.07)) | m_wood()
+sill_r = box(0.18, L * 2.06, 0.14, at=(W - 0.09, 0, 0.07)) | m_wood()
+front_plank = box(1.30, 0.32, 0.08, at=(0, -L + 0.04, 0.04)) | m_wood()
+
+# Deep charcoal-slate steep roof slopes
+_sl_l = [(-W - 0.06, 0.08), (-0.01, H + 0.02), (-0.01, H - 0.12), (-W + 0.08, 0.08)]
+roof_l = extrude2d(_sl_l, -L - 0.04, L + 0.04, plane="xz") | m_roof()
+_sl_r = [(W + 0.06, 0.08), (0.01, H + 0.02), (0.01, H - 0.12), (W - 0.08, 0.08)]
+roof_r = extrude2d(_sl_r, -L - 0.04, L + 0.04, plane="xz") | m_roof_l()
+
+# Exposed pale-birch exterior structural A-frame ribs (3 bays: front, mid, rear)
+rib_fl = beam4((-W - 0.06, -L - 0.03, 0.0), (0.28, -L - 0.03, H + 0.32), 0.064) | align_z0(0) | m_accent()
+rib_fr = beam4((W + 0.06, -L - 0.03, 0.0), (-0.28, -L - 0.03, H + 0.32), 0.064) | align_z0(0) | m_accent()
+rib_ml = beam4((-W - 0.06, 0.0, 0.0), (0.0, 0.0, H + 0.08), 0.064) | align_z0(0) | m_accent()
+rib_mr = beam4((W + 0.06, 0.0, 0.0), (0.0, 0.0, H + 0.08), 0.064) | align_z0(0) | m_accent()
+rib_bl = beam4((-W - 0.06, L + 0.03, 0.0), (0.28, L + 0.03, H + 0.32), 0.064) | align_z0(0) | m_accent()
+rib_br = beam4((W + 0.06, L + 0.03, 0.0), (-0.28, L + 0.03, H + 0.32), 0.064) | align_z0(0) | m_accent()
+
+# Heavy notched dark ridgepole tying the three A-frame ribs together
+ridge_pole = cyl(0.082, L * 2.0 + 0.50, segs=6, axis="y", at=(0, 0, H + 0.05)) | m_wood()
+
+# Oxblood-red gable panels back + parted front entry curtains
+_back = [(-W + 0.08, 0.04), (W - 0.08, 0.04), (0, H - 0.02)]
+back_gable = extrude2d(_back, L - 0.08, L + 0.01, plane="xz") | m_wall()
+_fl_l = [(-W + 0.08, 0.04), (-0.52, 0.04), (-0.36, 0.90), (-0.02, H - 0.02)]
+front_l = extrude2d(_fl_l, -L + 0.01, -L + 0.10, plane="xz") | m_wall()
+_fl_r = [(0.52, 0.04), (W - 0.08, 0.04), (0.02, H - 0.02), (0.36, 0.90)]
+front_r = extrude2d(_fl_r, -L + 0.01, -L + 0.10, plane="xz") | m_wall()
+_d_sh = [(-0.54, 0.04), (0.54, 0.04), (0.36, 0.90), (0.0, H - 0.12), (-0.36, 0.90)]
+door_shadow = extrude2d(_d_sh, -L + 0.10, -L + 0.18, plane="xz") | m_dark()
+
+# Low pale-birch side eave trim boards & crossed timber tie-pegs
+eave_l = box(0.08, L * 2.08, 0.09, at=(-W * 0.54, 0, H * 0.52)) | m_accent()
+eave_r = box(0.08, L * 2.08, 0.09, at=(W * 0.54, 0, H * 0.52)) | m_accent()
+
+stake_fl = beam4((-W - 0.22, -L + 0.45, 0.0), (-W - 0.30, -L + 0.45, 0.28), 0.046) | align_z0(0) | m_wood()
+stake_fr = beam4((W + 0.22, -L + 0.45, 0.0), (W + 0.30, -L + 0.45, 0.28), 0.046) | align_z0(0) | m_wood()
+stake_bl = beam4((-W - 0.22, L - 0.45, 0.0), (-W - 0.30, L - 0.45, 0.28), 0.046) | align_z0(0) | m_wood()
+stake_br = beam4((W + 0.22, L - 0.45, 0.0), (W + 0.30, L - 0.45, 0.28), 0.046) | align_z0(0) | m_wood()
+
+rope_fl = beam4((-W + 0.38, -L + 0.45, 0.62), (-W - 0.28, -L + 0.45, 0.23), 0.026) | m_accent()
+rope_fr = beam4((W - 0.38, -L + 0.45, 0.62), (W + 0.28, -L + 0.45, 0.23), 0.026) | m_accent()
+rope_bl = beam4((-W + 0.38, L - 0.45, 0.62), (-W - 0.28, L - 0.45, 0.23), 0.026) | m_accent()
+rope_br = beam4((W - 0.38, L - 0.45, 0.62), (W + 0.28, L - 0.45, 0.23), 0.026) | m_accent()
+
+assert grounded(floor_slab, z=0)
+assert grounded(sill_l, z=0)
+assert grounded(sill_r, z=0)
+assert grounded(stake_fl, z=0)
+assert grounded(stake_fr, z=0)
+assert grounded(stake_bl, z=0)
+assert grounded(stake_br, z=0)
+assert connected()

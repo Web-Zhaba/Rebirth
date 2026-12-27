@@ -1,0 +1,24 @@
+# Carved stone & iron footing collar for roadside wayposts (0.57 m wide, 0.34 m tall).
+def m_stone_a(x) = x | flat() | mat("stone_a", color=(0.506, 0.498, 0.427), roughness=0.92)
+def m_stone_b(x) = x | flat() | mat("stone_b", color=(0.584, 0.565, 0.506), roughness=0.90)
+def m_stone_d(x) = x | flat() | mat("stone_d", color=(0.416, 0.408, 0.357), roughness=0.94)
+def m_moss(x)    = x | flat() | mat("moss",    color=(0.365, 0.447, 0.267), roughness=0.95)
+def m_timber(x)  = x | flat() | mat("timber",  color=(0.455, 0.318, 0.216), roughness=0.82)
+def m_iron(x)    = x | flat() | mat("iron",    color=(0.227, 0.208, 0.188), metallic=0.65, roughness=0.55)
+
+footing = revolve([(0.0, 0.0), (0.285, 0.0), (0.275, 0.105), (0.230, 0.175), (0.0, 0.175)], segs=8) | m_stone_a()
+
+wedge_0 = revolve([(0.0, 0.0), (0.115, 0.0), (0.125, 0.06), (0.09, 0.115), (0.0, 0.12)], segs=6) | move(0.20, 0.13, 0.0) | m_stone_b()
+wedge_1 = revolve([(0.0, 0.0), (0.105, 0.0), (0.112, 0.055), (0.08, 0.10), (0.0, 0.105)], segs=6) | move(-0.21, 0.11, 0.0) | m_stone_d()
+wedge_2 = revolve([(0.0, 0.0), (0.110, 0.0), (0.118, 0.058), (0.085, 0.108), (0.0, 0.112)], segs=6) | move(-0.14, -0.19, 0.0) | m_stone_b()
+wedge_3 = revolve([(0.0, 0.0), (0.098, 0.0), (0.105, 0.050), (0.075, 0.092), (0.0, 0.095)], segs=6) | move(0.18, -0.16, 0.0) | m_stone_d()
+
+moss_pad = box(0.11, 0.075, 0.035) | bevel(top_rim, 0.012) | rot(0, 0, 28) | move(0.155, 0.125, 0.145) | m_moss()
+
+# Octagonal tapered timber socket shoe wrapped cleanly by a wider octagonal iron collar band
+shoe = revolve([(0.0, 0.16), (0.168, 0.16), (0.158, 0.30), (0.138, 0.335), (0.0, 0.335)], segs=8) | m_timber()
+strap = cyl(0.172, 0.068, segs=8) | align_z0(0.215) | m_iron()
+rivets = [box(0.028, 0.028, 0.028) | move(0.165 * cos(i * pi / 2), 0.165 * sin(i * pi / 2), 0.249) for i in range(4)] | m_iron()
+
+assert grounded(footing, z=0)
+assert connected()

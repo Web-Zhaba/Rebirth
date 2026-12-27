@@ -1,0 +1,55 @@
+# Wild hazel / nut shrub tuft (~0.48 m wide, ~0.48 m tall) with rich chestnut acorns/hazelnuts.
+def m_twig(x)   = x | flat() | mat("twig",   color=(0.353, 0.251, 0.165), roughness=0.90)
+def m_leaf_d(x) = x | flat() | mat("leaf_d", color=(0.247, 0.376, 0.200), roughness=0.88)
+def m_leaf_a(x) = x | flat() | mat("leaf_a", color=(0.325, 0.459, 0.239), roughness=0.86)
+def m_leaf_h(x) = x | flat() | mat("leaf_h", color=(0.412, 0.545, 0.275), roughness=0.84)
+def m_cap(x)    = x | flat() | mat("cap",    color=(0.337, 0.224, 0.118), roughness=0.92)
+def m_nut(x)    = x | flat() | mat("nut",    color=(0.690, 0.427, 0.180), roughness=0.46)
+def lobe(x, y, z0, z1, r) = revolve([
+  (0.0, z0),
+  (r * 0.72, z0 + (z1 - z0) * 0.14),
+  (r, z0 + (z1 - z0) * 0.45),
+  (r * 0.86, z0 + (z1 - z0) * 0.76),
+  (r * 0.50, z0 + (z1 - z0) * 0.94),
+  (0.0, z1),
+], segs=7) | move(x, y, 0)
+# Rounded acorn/hazelnut body with snug domed dark cap resting on top
+def nut_body(x, y, z) = revolve([
+  (0.0, -0.042),
+  (0.024, -0.030),
+  (0.036, -0.006),
+  (0.034, 0.018),
+  (0.0, 0.030),
+], segs=6) | move(x, y, z)
+def nut_cap(x, y, z) = revolve([
+  (0.0, 0.004),
+  (0.041, 0.006),
+  (0.038, 0.024),
+  (0.018, 0.038),
+  (0.0, 0.044),
+], segs=6) | move(x, y, z)
+
+base_root = revolve([(0.0, 0.0), (0.095, 0.0), (0.075, 0.09), (0.0, 0.12)], segs=6) | m_twig()
+l0 = lobe(0.0, 0.0, 0.04, 0.36, 0.21) | m_leaf_d()
+l1 = lobe(0.08, 0.07, 0.13, 0.44, 0.145) | m_leaf_a()
+l2 = lobe(-0.09, 0.04, 0.12, 0.42, 0.14) | m_leaf_a()
+l3 = lobe(-0.01, -0.04, 0.20, 0.48, 0.125) | m_leaf_h()
+
+# Embed every nut firmly into the green shrub body so none graze a sliver edge
+nuts = [
+  nut_body(0.18, 0.09, 0.25),
+  nut_body(-0.18, 0.06, 0.26),
+  nut_body(0.05, -0.17, 0.24),
+  nut_body(0.125, 0.145, 0.34),
+  nut_body(-0.115, -0.115, 0.36),
+] | m_nut()
+caps = [
+  nut_cap(0.18, 0.09, 0.25),
+  nut_cap(-0.18, 0.06, 0.26),
+  nut_cap(0.05, -0.17, 0.24),
+  nut_cap(0.125, 0.145, 0.34),
+  nut_cap(-0.115, -0.115, 0.36),
+] | m_cap()
+
+assert grounded(base_root, z=0)
+assert connected()

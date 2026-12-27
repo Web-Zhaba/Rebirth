@@ -82,9 +82,9 @@ export function createEngineView(
     },
     metersPerPixel: () => distanceToMpp(engine.state.distance, fov(), heightPx()),
     jumpTo: (goal) => camera.jumpTo(target(goal)),
-    flyTo(goal) {
+    flyTo(goal, opts) {
       if (prefersReducedMotion()) camera.jumpTo(target(goal));
-      else camera.flyTo(target(goal));
+      else camera.flyTo(target(goal), opts);
     },
     fitBounds(bounds, { padding, minMpp }) {
       camera.fitBounds(bounds, { padding, minDistance: mppToDistance(minMpp, fov(), heightPx()), animate: !prefersReducedMotion() });

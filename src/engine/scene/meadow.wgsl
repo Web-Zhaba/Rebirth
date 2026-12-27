@@ -4,6 +4,7 @@
 #include "meadowPattern"
 #include "weather"
 #include "shadow"
+#include "hizCull"
 
 // One workgroup per ground patch. Only its surviving roots become card instances.
 struct Job {
@@ -20,6 +21,12 @@ struct Job {
   habitat: f32, // meadow density where the land cover is unmapped
   far: f32,
   stride: u32, // nested subset of the full density grid
+  bounds: vec4f, // xyz patch bounding sphere center (eye-relative), w radius
+};
+
+struct HiZParams {
+  occl: vec4f, // x near, y tanHalfX, z tanHalfY, w levels (0: off)
+  hizSize: vec4f, // xy level 0 size
 };
 
 struct DrawArgs {
@@ -38,6 +45,10 @@ struct DrawArgs {
 @group(1) @binding(6) var gameMask: texture_2d<f32>;
 @group(1) @binding(7) var tuft: texture_2d_array<f32>;
 @group(1) @binding(8) var tuftSampler: sampler;
+@group(1) @binding(9) var hiz: texture_2d<f32>;
+@group(1) @binding(10) var<uniform> hizParams: HiZParams;
+
+var<workgroup> wgKeep: u32;
 
 const DEM = 256.0;
 const SINK = 0.12;
@@ -152,6 +163,9 @@ fn scatterRoot(job: Job, cell: vec2u, up: vec3f, texelsPerMetre: vec2f, snowline
   if (clip.w + radius < frame.camF.w || any(abs(clip.xy) > edge)) {
     return;
   }
+  if (coarse && hizOccluded(hiz, frame.viewProj, hizParams.occl, hizParams.hizSize.xy, root + up * (height * 0.5), radius)) {
+    return;
+  }
   let index = atomicAdd(&drawArgs.instanceCount, 1u);
   // The sum of all job grids is bounded by the CPU to this capacity.
   if (index < ${MAX_CANDIDATES}u) {
@@ -171,6 +185,14 @@ fn scatterRoot(job: Job, cell: vec2u, up: vec3f, texelsPerMetre: vec2f, snowline
 @compute @workgroup_size(64)
 fn scatter(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
   let job = jobs[group.x];
+  if (lane == 0u) {
+    let occ = hizOccluded(hiz, frame.viewProj, hizParams.occl, hizParams.hizSize.xy, job.bounds.xyz, job.bounds.w);
+    wgKeep = select(1u, 0u, occ);
+  }
+  workgroupBarrier();
+  if (wgKeep == 0u) {
+    return;
+  }
   let up = normalize(cross(job.south, job.east));
   let texelsPerMetre = DEM * job.heightUv.z / vec2f(length(job.east), length(job.south));
   let snowline = groundSnowline(up);

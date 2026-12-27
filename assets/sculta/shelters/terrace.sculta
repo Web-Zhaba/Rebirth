@@ -1,0 +1,66 @@
+# Highland Andean stone-weighted terrace shelter (culture.solstice: wall=#cbb293, roof=#9c4b36, accent=#c69440)
+def m_wall(x) = x | mat("wall", color=(0.7961, 0.6980, 0.5765), roughness=0.92) | flat()
+def m_roof(x) = x | mat("roof", color=(0.6118, 0.2941, 0.2118), roughness=0.90) | flat()
+def m_roof_d(x) = x | mat("roof_d", color=(0.4850, 0.2320, 0.1660), roughness=0.92) | flat()
+def m_accent(x) = x | mat("accent", color=(0.7765, 0.5804, 0.2510), roughness=0.80) | flat()
+def m_stone(x) = x | mat("stone", color=(0.6157, 0.5843, 0.5255), roughness=0.94) | flat()
+def m_stone_l(x) = x | mat("stone_l", color=(0.6900, 0.6540, 0.5880), roughness=0.92) | flat()
+def m_stone_d(x) = x | mat("stone_d", color=(0.4700, 0.4450, 0.4000), roughness=0.96) | flat()
+def m_rope(x) = x | mat("rope", color=(0.7600, 0.6700, 0.4900), roughness=0.95) | flat()
+def beam4(p0, p1, r) = sweep(regpoly2d(4, r), [p0, p1])
+
+W = 1.50
+L = 1.98
+BASE = 0.28
+FRONT = 1.88
+BACK = 1.16
+
+# Two-stepped dry-stone terrace plinth grounded at z=0 with entry slab
+step_low = box(W * 2.16, L * 2.12, 0.14, at=(0, 0, 0.07)) | m_stone_d()
+step_top = box(W * 2.02, L * 1.98, 0.16, at=(0, 0, 0.20)) | m_stone()
+entry_slab = box(1.18, 0.34, 0.11, at=(0, -L - 0.12, 0.055)) | m_stone_l()
+
+# Heavy corner anchor boulders resting on the stone terrace weighting the corners down
+rock_fl = cyl(0.24, 0.30, segs=6, at=(-W + 0.10, -L + 0.10, BASE + 0.13)) | m_stone_l()
+rock_fr = cyl(0.24, 0.30, segs=6, at=(W - 0.10, -L + 0.10, BASE + 0.13)) | m_stone_l()
+rock_bl = cyl(0.24, 0.30, segs=6, at=(-W + 0.10, L - 0.10, BASE + 0.13)) | m_stone_l()
+rock_br = cyl(0.24, 0.30, segs=6, at=(W - 0.10, L - 0.10, BASE + 0.13)) | m_stone_l()
+
+# Low dry-stone interior windbreak bench & woven floor rug
+rug_in = box(1.66, 1.88, 0.05, at=(0, 0.16, BASE + 0.02)) | m_wall()
+stone_bench = box(1.52, 0.42, 0.26, at=(0, L - 0.56, BASE + 0.13)) | m_stone_l()
+
+# Stout ochre-gold timber corner posts + front & rear ridge beams (seated cleanly beneath roof cloth)
+post_fl = box(0.14, 0.14, FRONT - BASE - 0.02, at=(-W + 0.20, -L + 0.20, BASE + (FRONT - BASE - 0.02) / 2)) | m_accent()
+post_fr = box(0.14, 0.14, FRONT - BASE - 0.02, at=(W - 0.20, -L + 0.20, BASE + (FRONT - BASE - 0.02) / 2)) | m_accent()
+post_bl = box(0.14, 0.14, BACK - BASE - 0.02, at=(-W + 0.20, L - 0.20, BASE + (BACK - BASE - 0.02) / 2)) | m_accent()
+post_br = box(0.14, 0.14, BACK - BASE - 0.02, at=(W - 0.20, L - 0.20, BASE + (BACK - BASE - 0.02) / 2)) | m_accent()
+
+beam_f = box(W * 2.02, 0.12, 0.12, at=(0, -L + 0.20, FRONT - 0.06)) | m_accent()
+beam_b = box(W * 2.02, 0.12, 0.12, at=(0, L - 0.20, BACK - 0.06)) | m_accent()
+rafter_l = beam4((-W + 0.20, -L + 0.08, FRONT - 0.03), (-W + 0.20, L - 0.08, BACK - 0.05), 0.052) | m_accent()
+rafter_r = beam4((W - 0.20, -L + 0.08, FRONT - 0.03), (W - 0.20, L - 0.08, BACK - 0.05), 0.052) | m_accent()
+
+# Low woven sandstone back wall & tapered side wind flaps
+back_wall = box(W * 1.82, 0.12, BACK - BASE, at=(0, L - 0.20, BASE + (BACK - BASE) / 2)) | m_wall()
+_sf = [(-L + 0.22, BASE), (L - 0.18, BASE), (L - 0.18, BACK - 0.02), (-L + 0.22, FRONT - 0.36)]
+flap_l = extrude2d(_sf, -W + 0.14, -W + 0.24, plane="yz") | m_wall()
+_sr = [(0.15, BASE), (L - 0.18, BASE), (L - 0.18, BACK - 0.02), (0.15, 1.48)]
+flap_r = extrude2d(_sr, W - 0.24, W - 0.14, plane="yz") | m_wall()
+
+# Thick terracotta woven pitched canopy with golden-ochre front valance trim
+_rf = [(-L - 0.16, FRONT - 0.02), (L + 0.18, BACK - 0.06), (L + 0.18, BACK + 0.08), (-L - 0.16, FRONT + 0.12)]
+roof_cloth = extrude2d(_rf, -W - 0.14, W + 0.14, plane="yz") | m_roof()
+_rf_cap = [(-0.22, 1.54), (L + 0.18, BACK + 0.06), (L + 0.18, BACK + 0.12), (-0.22, 1.60)]
+roof_fold = extrude2d(_rf_cap, -W - 0.12, W + 0.12, plane="yz") | m_roof_d()
+valance_f = box(W * 2.18, 0.09, 0.22, at=(0, -L - 0.12, FRONT - 0.06)) | m_accent()
+
+# Corner lash ropes anchoring the overhanging canopy corners directly to the heavy stones!
+rope_fl = beam4((-W - 0.08, -L - 0.06, FRONT - 0.06), (-W + 0.10, -L + 0.10, BASE + 0.24), 0.024) | m_rope()
+rope_fr = beam4((W + 0.08, -L - 0.06, FRONT - 0.06), (W - 0.10, -L + 0.10, BASE + 0.24), 0.024) | m_rope()
+rope_bl = beam4((-W - 0.08, L + 0.06, BACK - 0.04), (-W + 0.10, L - 0.10, BASE + 0.24), 0.024) | m_rope()
+rope_br = beam4((W + 0.08, L + 0.06, BACK - 0.04), (W - 0.10, L - 0.10, BASE + 0.24), 0.024) | m_rope()
+
+assert grounded(step_low, z=0)
+assert grounded(entry_slab, z=0)
+assert connected()

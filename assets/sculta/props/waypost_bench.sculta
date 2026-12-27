@@ -1,0 +1,39 @@
+# Roadside travelers' split-timber bench on fieldstone pads (2.06 m x 0.50 m x 0.51 m).
+def m_stone_a(x) = x | flat() | mat("stone_a", color=(0.506, 0.498, 0.427), roughness=0.92)
+def m_stone_b(x) = x | flat() | mat("stone_b", color=(0.584, 0.565, 0.506), roughness=0.90)
+def m_wood_a(x)  = x | flat() | mat("wood_a",  color=(0.486, 0.345, 0.227), roughness=0.80)
+def m_wood_b(x)  = x | flat() | mat("wood_b",  color=(0.427, 0.298, 0.196), roughness=0.84)
+def m_wood_d(x)  = x | flat() | mat("wood_d",  color=(0.341, 0.231, 0.173), roughness=0.86)
+def m_end(x)     = x | flat() | mat("end",     color=(0.678, 0.525, 0.380), roughness=0.78)
+def m_iron(x)    = x | flat() | mat("iron",    color=(0.227, 0.208, 0.188), metallic=0.65, roughness=0.55)
+
+pad_l = box(0.32, 0.46, 0.085) | bevel(top_rim, 0.022) | align_z0(0.0) | move(-0.60, 0, 0) | m_stone_a()
+pad_r = box(0.32, 0.46, 0.085) | bevel(top_rim, 0.022) | align_z0(0.0) | move(0.60, 0, 0) | m_stone_b()
+
+leg_l = box(0.15, 0.34, 0.31) | bevel(vertical, 0.025) | align_z0(0.075) | move(-0.60, 0, 0) | m_wood_d()
+leg_r = box(0.15, 0.34, 0.31) | bevel(vertical, 0.025) | align_z0(0.075) | move(0.60, 0, 0) | m_wood_d()
+saddle_l = box(0.18, 0.44, 0.075) | bevel(bottom_rim, 0.018) | align_z0(0.345) | move(-0.60, 0, 0) | m_wood_b()
+saddle_r = box(0.18, 0.44, 0.075) | bevel(bottom_rim, 0.018) | align_z0(0.345) | move(0.60, 0, 0) | m_wood_b()
+
+stretcher = box(1.48, 0.10, 0.09) | bevel(vertical, 0.012) | align_z0(0.175) | m_wood_b()
+peg_l = box(0.035, 0.14, 0.045) | move(-0.68, 0, 0.22) | m_end()
+peg_r = box(0.035, 0.14, 0.045) | move(0.68, 0, 0.22) | m_end()
+
+brace_l = box(0.28, 0.075, 0.065) | rot(0, -38, 0) | move(-0.46, 0, 0.31) | m_wood_d()
+brace_r = box(0.28, 0.075, 0.065) | rot(0, 38, 0) | move(0.46, 0, 0.31) | m_wood_d()
+
+plank_f = box(1.98, 0.155, 0.088) | bevel(top_rim, 0.016) | align_z0(0.412) | move(0, -0.170, 0) | m_wood_a()
+plank_m = box(2.04, 0.155, 0.092) | bevel(top_rim, 0.016) | align_z0(0.412) | move(0, 0.0, 0) | m_wood_b()
+plank_b = box(1.96, 0.155, 0.088) | bevel(top_rim, 0.016) | align_z0(0.412) | move(0, 0.170, 0) | m_wood_a()
+
+caps = (
+  [box(0.025, 0.125, 0.065) | move(sx * 0.99, -0.170, 0.456) for sx in [-1, 1]]
+  + [box(0.025, 0.125, 0.068) | move(sx * 1.02, 0.0, 0.458) for sx in [-1, 1]]
+  + [box(0.025, 0.125, 0.065) | move(sx * 0.98, 0.170, 0.456) for sx in [-1, 1]]
+) | m_end()
+
+dowels = [box(0.032, 0.032, 0.018) | move(sx * 0.60, sy, 0.502) for sx in [-1, 1] for sy in [-0.17, 0.0, 0.17]] | m_iron()
+
+assert grounded(pad_l, z=0)
+assert grounded(pad_r, z=0)
+assert connected()

@@ -69,6 +69,32 @@ describe("quadtree selection", () => {
     expect(held.split.size).toBeGreaterThan(fresh.split.size);
   });
 
+  it("never exceeds maxNodes even on wide high-resolution views with unknown heights and casters", () => {
+    const unknown: HeightRanges = { range: () => null };
+    const poses: [Partial<CameraState>, number, number, number][] = [
+      [{ lat: 59.12, lng: 37.92, h: 150, distance: 150, pitch: 80, heading: 25 }, 2000, 1113, 1020],
+      [{ lat: 55.75, lng: 37.62, h: 120, distance: 300, pitch: 78, heading: 140 }, 2560, 1440, 1020],
+      [{ lat: 47.27, lng: 11.4, h: 800, distance: 500, pitch: 80, heading: 60 }, 3840, 2160, 1020],
+      [{ lat: 45.98, lng: 7.67, h: 2500, distance: 1200, pitch: 75, heading: 0 }, 2560, 1440, 250],
+    ];
+    for (const [s, w, h, cap] of poses) {
+      const view = buildView({ ...defaultCamera(), ...s }, w, h, () => s.h ?? 0);
+      const g = ecefToGeodetic(view.eye);
+      const sv: SelectView = { ...view, eyeLat: g.lat, eyeLng: g.lng, eyeAlt: g.h };
+      const tg = ecefToGeodetic(view.target);
+      const casters = { at: { eye: view.target, eyeLat: tg.lat, eyeLng: tg.lng, eyeAlt: tg.h }, radius: 4000 };
+      const sel = selectNodes(sv, new NodeCache(), unknown, new Set(), {
+        tau: DEFAULT_TAU,
+        maxZoom: MAX_ZOOM,
+        maxNodes: cap,
+        casters,
+        regionalFloor: cap === 250 ? (z) => z < 8 : undefined,
+      });
+      expect(sel.nodes.length).toBeLessThanOrEqual(cap);
+      expect(sel.nodes.length).toBeGreaterThan(0);
+    }
+  });
+
   it("measures screen-space error falling with distance", () => {
     const cache = new NodeCache();
     const t = tileAt(11.4, 47.27, 12);

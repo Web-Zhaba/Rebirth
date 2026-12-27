@@ -18,7 +18,7 @@ import { demStream, TileStream } from "../stream/demStream";
 import { OVERLAY_LEVELS, type OverlayRaster } from "../overlay/overlayRaster";
 import { DrapePages, type DrapePage } from "./drapePages";
 import { DEM_MAX_ZOOM, HeightPages, type Page } from "./heightPages";
-import { meshCover } from "./meshCover";
+import { meshCover, standIns } from "./meshCover";
 import { DrapePlan } from "./drapePlan";
 import { morphBand } from "./morph";
 import { buildIndices, buildNodeVertices, CAP_NORTH, capFlags, GRID, NODE_FLOATS, nodeOrigin, poleLocal } from "./nodeMesh";
@@ -48,7 +48,9 @@ function regionMayBeVisible(v: CameraView, reach: number): boolean {
   return visible || (reach>0 && Math.hypot(...regionCentre.map((a,i)=>a-v.target[i])) < r+reach);
 }
 const MAX_NODES = 4096; // chunk-table capacity per frame
-const SLOTS = 1024; // resident node vertex blocks
+const SLOTS = 2048; // resident node vertex blocks (~68 MiB < 128 MiB WebGPU storage limit)
+const MAX_STANDINS = 16; // local coarse ancestors pinned while a large batch of leaves uploads
+const SLOT_HEADROOM = 1 + MAX_STANDINS + 15; // room for root, stand-ins and eviction slack
 // An atlas colour as a linear WGSL vec3f literal, for the shader's compile-time constants.
 function linearVec3(hex: string): string {
   const ch = (i: number) => {
@@ -233,6 +235,7 @@ export class Terrain {
 
   // Water coverage 0..1 under a point from the drape pages, or null before any page covers it.
   waterAt = (lat: number, lng: number): number | null => this.drape.waterAt(lat, lng);
+  waterZoomAt = (lat: number, lng: number): number => this.drape.waterZoomAt(lat, lng);
 
   // Drawn height ranges in source metres over tiles, from the finest resident page: the quadtree's bounds, the forest's tiles.
   readonly ranges: HeightRanges = {
@@ -293,7 +296,7 @@ export class Terrain {
       regionalFloor: exactRegion ? (z:number,x:number,y:number) => z<REGION_MESH_Z && coversTile(z,x,y) : undefined,
       tau: this.tau,
       maxZoom: this.maxZoom,
-      maxNodes: Math.min(MAX_NODES, SLOTS) - 4,
+      maxNodes: Math.min(MAX_NODES, SLOTS) - SLOT_HEADROOM,
       casters: targetGeo ? { at: { eye: v.target, eyeLat: targetGeo.lat, eyeLng: targetGeo.lng, eyeAlt: targetGeo.h }, radius: this.casterReach } : undefined,
     };
     // A stationary view still pumps both streams. Only height changes affect selection.
@@ -366,27 +369,33 @@ export class Terrain {
     const eye = v.eye;
     // A fast pan may require more vertex uploads than one frame allows. Protect the current
     // selection's slots first; if a leaf is still pending, draw its ready ancestor atomically.
-    const root = this.cache.get(0,0,0);
-    if(this.slotFor(root,true)>=SLOTS) builds++;
-    let absent=0;
-    for(const n of this.selected) if(this.slotFor(n,false)<0) absent++;
-    if(absent>VERTEX_BUILDS_PER_FRAME) {
-      // Establish regional stand-ins before spending all upload slots on individual children.
-      for(const n of this.selected){
-        if(builds>=8)break;
-        if(!this.slots.has(n.key)){
-          const coarse=n.parent?.parent?.parent;
-          if(coarse && this.slotFor(coarse,true)>=SLOTS)builds++;
-        }
+    const root = this.cache.get(0, 0, 0);
+    if (this.slotFor(root, true) >= SLOTS) builds++;
+    let absent = 0;
+    for (const n of this.selected) if (this.slotFor(n, false) < 0) absent++;
+    if (absent > VERTEX_BUILDS_PER_FRAME - builds) {
+      // Establish local stand-ins for every unready subtree before spending upload slots on leaves,
+      // so meshCover never falls back to root (z0) and collapses visible terrain underground.
+      for (const coarse of standIns(this.selected, (n) => this.slots.has(n.key), MAX_STANDINS)) {
+        if (builds >= VERTEX_BUILDS_PER_FRAME) break;
+        if (this.slotFor(coarse, true) >= SLOTS) builds++;
       }
     }
-    let complete=true;
-    for(const n of this.selected) {
-      const slot=this.slotFor(n,builds<VERTEX_BUILDS_PER_FRAME);
-      if(slot>=SLOTS) builds++;
-      if(slot<0) complete=false;
+    let complete = true;
+    // Build missing leaves first so HB_REBUILD of already-resident slots cannot starve new leaves.
+    for (const n of this.selected) {
+      if (this.slots.has(n.key)) continue;
+      const slot = this.slotFor(n, builds < VERTEX_BUILDS_PER_FRAME);
+      if (slot >= SLOTS) builds++;
+      if (slot < 0) complete = false;
     }
-    const rows=complete ? this.selected : meshCover(this.selected, n=>this.slots.has(n.key));
+    if (builds < VERTEX_BUILDS_PER_FRAME) {
+      for (const n of this.selected) {
+        if (builds >= VERTEX_BUILDS_PER_FRAME) break;
+        if (this.slotFor(n, true) >= SLOTS) builds++;
+      }
+    }
+    const rows = complete ? this.selected : meshCover(this.selected, (n) => this.slots.has(n.key));
     if(!complete){
       this.transitionZoom.clear();
       for(let i=0;i<this.selected.length;i++)this.transitionZoom.set(this.selected[i].key,this.drapeZoom[i]);

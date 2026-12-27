@@ -6,6 +6,7 @@ import type { Engine } from "../../engine/engine";
 import { enuAt, geodeticToEcef } from "../../engine/geo/ellipsoid";
 import { streetLampOf, selectStreetLamps, type StreetLamp } from "./streetLamps";
 import { FOOT_VERTEX_FLOATS, TOWN_VERTEX_FLOATS, TownMesh, type TownMeshData } from "../../engine/scene/townMesh";
+import { buildChunkedMesh } from "../../engine/scene/townChunks";
 import { EXAGGERATION } from "../../engine/terrain/terrain";
 import { lightOpacity } from "../../map/life";
 import { buildAnimalModel } from "../../map/animalModels";
@@ -15,6 +16,7 @@ import { coverOf, demoModelItems, isFlatRoad, keyOf, lampOf, modelEmitters, quan
 import { ruinWallModel } from "../../map/ruinsGeometry";
 import { attachRoadside } from "./regionalWayposts";
 import { attachNeighborTowns } from "./neighborTowns";
+import { liveTownSeated } from "./foundingScene";
 import { buildingItems } from "../layers/buildings";
 import { shelterItems } from "../layers/shelters";
 import { fieldModelItems } from "../layers/fieldModels";
@@ -27,6 +29,7 @@ import { mppAtZoom } from "../view";
 import { seatedWorkSpots } from "../workSpots";
 import { GroundSeat } from "./groundSeat";
 import { townLight } from "./townLight";
+import { townBlend } from "../townEntrance";
 import { WildlifeAttackMotion, WildlifeMotion } from "./wildlifeMotion";
 
 // The town's buildings and built roads on the engine (scene/townMesh.ts), from the same items and model builders as the
@@ -54,7 +57,7 @@ export interface ModelOptions {
 }
 
 export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
-  const mesh = new TownMesh(engine.device, engine.target, engine.frameU.layout);
+  const mesh = new TownMesh(engine.device, engine.target, engine.frameU.layout, engine.hiz);
   engine.drawables.push(mesh);
   attachWildlife(engine, mesh);
   if (!opts.debug) attachRoadside(engine,mesh,projector,merge);
@@ -65,6 +68,7 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
   const cache = new Map<string, Pack>();
   let seatedRoads: Pack[] = [];
   let seatedBuildings: Pack[] = [];
+  const shelterPatches: { at: number; pack: Pack; vertices: Float32Array<ArrayBuffer> }[] = [];
   let originKey = "";
   let streetLamps: StreetLamp[] = [];
   let dirty = true;
@@ -78,7 +82,7 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
 
   effect(() => {
     hasStyled=items.value.some(it=>!!it.styleId);
-    void frame.value;
+    if (!frame.value) liveTownSeated.value = false;
     dirty = true;
   });
   effect(() => {
@@ -149,6 +153,8 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
     const smoke: Emitter[] = [];
     let offset = 0;
     const finishes: { at: number; pack: Pack }[] = [];
+    const raisingShelters = shelterPatches.length > 0 || townBlend() < .22;
+    shelterPatches.length = 0;
     const workSpots = new Map<number, readonly WorkSpot[]>();
     const seatAt = (x: number, y: number) => ground(x, y) ?? 0;
     for (const raw of list) {
@@ -164,6 +170,9 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
       if (isFlatRoad(it)) roads.push(pack);
       else {
         buildings.push(pack);
+        if (it.style === "shelter" && raisingShelters) {
+          shelterPatches.push({ at: offset, pack, vertices: pack.v.slice() });
+        }
         if (it.damage !== pack.damage) {
           // The original facade pattern fits in 6 bits. Keep its exact integer
           // below the damage code so repairs restore the cached mesh losslessly.
@@ -179,11 +188,15 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
     }
     for (const k of [...cache.keys()]) if (!used.has(k)) cache.delete(k);
     if (!samePacks(seatedRoads, roads)) {
-      mesh.setRoads(merge(roads));
+      const merged = merge(roads);
+      const chunked = buildChunkedMesh(merged.vertices, merged.indices, TOWN_VERTEX_FLOATS, 256);
+      mesh.setRoads({ vertices: chunked.vertices, indices: chunked.indices }, chunked.chunks);
       seatedRoads = roads;
     }
     if (!samePacks(seatedBuildings, buildings)) {
-      mesh.setBuildings(merge(buildings));
+      const merged = merge(buildings);
+      const chunked = buildChunkedMesh(merged.vertices, merged.indices, TOWN_VERTEX_FLOATS, 128);
+      mesh.setBuildings({ vertices: chunked.vertices, indices: chunked.indices }, chunked.chunks);
       seatedBuildings = buildings;
     } else {
       for (const { at, pack } of finishes) mesh.patchBuilding(at, pack.v);
@@ -194,6 +207,7 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
     });
     modelEmitters.value = smoke;
     seatedWorkSpots.value = { frame: tf, buildings: workSpots };
+    liveTownSeated.value = true;
     const ms = performance.now() - t0;
     if (import.meta.env.DEV && ms > 100) console.info(`[models] rebuilt ${built} of ${list.length} in ${Math.round(ms)} ms${finer ? " (finer ground)" : ""}`);
     return true;
@@ -216,6 +230,20 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
       if (rebuild(tf)) dirty = false;
       else wait = RETRY_FRAMES;
     }
+    // The survey places temporary shelters only once the town exists. Raise
+    // them from their seated footprint without re-uploading the whole town.
+    if (shelterPatches.length) {
+      const rise = Math.min(1, townBlend() / .22);
+      for (const { at, pack, vertices } of shelterPatches) {
+        for (let i = 0; i < vertices.length; i += TOWN_VERTEX_FLOATS) {
+          const height = pack.v[i + 13];
+          vertices[i + 2] = pack.v[i + 2] - (1 - rise) * (height + .08);
+          vertices[i + 13] = height * rise;
+        }
+        mesh.patchBuilding(at, vertices, true);
+      }
+      if (rise === 1) shelterPatches.length = 0;
+    }
     const mpp = engine.metersPerPixel();
     mesh.ruinsShown = (ruinsShown.peek() || ruinsAutoShown.peek()) && mpp <= RUIN_WALL_MPP;
     if (tf && mesh.ruinsShown && ruinsDirty && ruinsWait-- <= 0) {
@@ -228,11 +256,12 @@ export function attachModels(engine: Engine, opts: ModelOptions): TownMesh {
     const clock = opts.light?.clock.peek();
     const cal = clock === undefined ? null : calendar(clock);
     const hour = cal ? cal.hour + cal.minute / 60 : 12;
+    const lamps = townBlend();
     mesh.look = {
       sunStrength: strength,
       light,
       daylight,
-      lamps: cal ? [lightOpacity("house", hour), lightOpacity("work", hour), lightOpacity("tavern", hour)] : [0, 0, 0],
+      lamps: cal ? [lightOpacity("house", hour) * lamps, lightOpacity("work", hour) * lamps, lightOpacity("tavern", hour) * lamps] : [0, 0, 0],
     };
     engine.frameU.localLights = tf && engine.state.distance < 230
       ? selectStreetLamps(streetLamps, mesh.look.lamps, engine.view?.eye, daylight)

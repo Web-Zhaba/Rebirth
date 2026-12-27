@@ -1,11 +1,13 @@
 import { clamp, cylinder, DOOR, PATTERN, revolve, rgb } from "../../map/modelGeometry";
 import { type Ctx, pick, edgeFrame, body, splitLot, part, inYard, byEdge, beam, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalHunter } from "./cultural";
 
 // The hunting post's 3D model (map/townKit.ts has the shared parts).
 
 // Hunter's lodge: a small log hut with a lean-to roof, a hide stretched on a frame and a fire pit.
 function hut(c: Ctx): void {
+  if (c.opts.culture) return buildCulturalHunter(c, c.opts.culture);
   const { house, yard } = splitLot(c, 0.6);
   const h = part(c, house);
   const eaves = clamp(c.height * 0.7, 2, 2.4);

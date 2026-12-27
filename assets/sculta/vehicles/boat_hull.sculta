@@ -1,0 +1,57 @@
+# Lean low-poly wooden clinker rowboat hull (Z-up, bow at +Y, waterline z=0, keel z=-0.05, floorboard z=0.10)
+flat()
+
+def m_plank(m) = m | mat("plank", color=(0.5490, 0.4784, 0.3765), roughness=0.82) | flat()
+def m_strake_dark(m) = m | mat("strake_dark", color=(0.4392, 0.3827, 0.3012), roughness=0.84) | flat()
+def m_gunwale(m) = m | mat("gunwale", color=(0.4667, 0.4067, 0.3200), roughness=0.78) | flat()
+def m_dark_hull(m) = m | mat("dark_hull", color=(0.3184, 0.2775, 0.2184), roughness=0.90) | flat()
+def m_rib(m) = m | mat("rib", color=(0.3953, 0.3445, 0.2711), roughness=0.85) | flat()
+def m_thwart(m) = m | mat("thwart", color=(0.6149, 0.5358, 0.4216), roughness=0.76) | flat()
+def m_rope(m) = m | mat("rope", color=(0.6927, 0.6325, 0.5120), roughness=0.95) | flat()
+def m_iron(m) = m | mat("iron", color=(0.2275, 0.2275, 0.2353), metallic=0.8, roughness=0.55) | flat()
+
+# Crisp 10-point double-ender hull profile
+def station_xy(w, ls, lb) = [(0.0, -ls), (w * 0.72, -ls * 0.72), (w, -0.18), (w, 0.22), (w * 0.70, lb * 0.72), (0.0, lb), (-w * 0.70, lb * 0.72), (-w, 0.22), (-w, -0.18), (-w * 0.72, -ls * 0.72)]
+
+_hull_lo = loft([(-0.04, station_xy(0.28, 1.06, 1.12)), (0.21, station_xy(0.45, 1.21, 1.27))])
+_hull_hi = loft([(0.18, station_xy(0.44, 1.20, 1.26)), (0.41, station_xy(0.50, 1.27, 1.34))])
+_cav_lo = loft([(0.10, station_xy(0.32, 0.98, 1.04)), (0.48, station_xy(0.44, 1.17, 1.23))])
+
+hull_lower = _hull_lo | cut(_cav_lo) | m_strake_dark()
+hull_upper = _hull_hi | cut(_cav_lo) | m_plank()
+
+keel = box(0.06, 2.12, 0.06, at=(0, 0.02, -0.02)) | m_dark_hull()
+
+_cap_out = loft([(0.39, station_xy(0.515, 1.28, 1.35)), (0.435, station_xy(0.515, 1.28, 1.35))])
+_cap_in = loft([(0.36, station_xy(0.425, 1.16, 1.22)), (0.46, station_xy(0.425, 1.16, 1.22))])
+gunwale = _cap_out | cut(_cap_in) | m_gunwale()
+
+bow_post = box(0.072, 0.11, 0.56) | rot(-20, 0, 0) | move(0, 1.24, 0.25) | m_gunwale()
+stern_post = box(0.072, 0.11, 0.54) | rot(18, 0, 0) | move(0, -1.16, 0.24) | m_gunwale()
+
+bow_knee = loft([(0.33, [(-0.22, 1.00), (0.22, 1.00), (0.04, 1.27), (-0.04, 1.27)]), (0.39, [(-0.22, 1.00), (0.22, 1.00), (0.04, 1.27), (-0.04, 1.27)])]) | m_thwart()
+stern_knee = loft([(0.33, [(-0.04, -1.20), (0.04, -1.20), (0.22, -0.94), (-0.22, -0.94)]), (0.39, [(-0.04, -1.20), (0.04, -1.20), (0.22, -0.94), (-0.22, -0.94)])]) | m_thwart()
+
+duckboard_l = box(0.11, 1.48, 0.024, at=(-0.15, 0.02, 0.108)) | m_dark_hull()
+duckboard_c = box(0.11, 1.66, 0.024, at=(0.0, 0.02, 0.108)) | m_rib()
+duckboard_r = box(0.11, 1.48, 0.024, at=(0.15, 0.02, 0.108)) | m_dark_hull()
+
+_rib_spec = [(-0.62, 0.28), (0.0, 0.35), (0.62, 0.28)]
+ribs = [box(w * 2.02, 0.042, 0.038, at=(0, y, 0.12)) for (y, w) in _rib_spec] | m_rib()
+rib_posts_l = [box(0.038, 0.042, 0.27) | rot(0, -14, 0) | move(-w - 0.01, y, 0.265) for (y, w) in _rib_spec] | m_rib()
+rib_posts_r = [box(0.038, 0.042, 0.27) | rot(0, 14, 0) | move(w + 0.01, y, 0.265) for (y, w) in _rib_spec] | m_rib()
+
+thwart_aft = box(0.86, 0.22, 0.045, at=(0, -0.35, 0.285)) | m_thwart()
+thwart_fwd = box(0.86, 0.22, 0.045, at=(0, 0.34, 0.285)) | m_thwart()
+
+rope_coil = pipe(0.095, 0.045, 0.036, segs=6) | move(0, 1.07, 0.408) | m_rope()
+
+oarlock_l = box(0.08, 0.10, 0.055, at=(-0.46, 0.10, 0.425)) | m_iron()
+oarlock_r = box(0.08, 0.10, 0.055, at=(0.46, 0.10, 0.425)) | m_iron()
+pin_l1 = box(0.022, 0.022, 0.068, at=(-0.46, 0.068, 0.475)) | m_iron()
+pin_l2 = box(0.022, 0.022, 0.068, at=(-0.46, 0.132, 0.475)) | m_iron()
+pin_r1 = box(0.022, 0.022, 0.068, at=(0.46, 0.068, 0.475)) | m_iron()
+pin_r2 = box(0.022, 0.022, 0.068, at=(0.46, 0.132, 0.475)) | m_iron()
+
+assert grounded(keel, z=-0.05, tol=0.005)
+assert connected()

@@ -1,6 +1,7 @@
 import { band, clamp, cornerPosts, cylinder, DOOR, offsetRing, PATTERN, prism, revolve, rgb, roofOf, shade, shiftRoof, square, type XY } from "../../map/modelGeometry";
 import { type Ctx, pick, range, mix, ccw, rect, edgeBox, eavesRoof, part, barrel, crate, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalFisher } from "./cultural";
 
 // The fishing pier's 3D model (map/townKit.ts has the shared parts).
 
@@ -8,6 +9,7 @@ import { TOWN_COLORS } from "../../ui/palette";
 // fish and a net drying, a boat pulled up on one side, barrels, a basket and a coil of rope on the other, and tall
 // mooring posts at the open end.
 function pier(c: Ctx): void {
+  if (c.opts.culture) return buildCulturalFisher(c, c.opts.culture);
   const { hl, hw } = c;
   const wood = pick(c, TOWN_COLORS.planks), pile = shade(wood, 0.8), dark = shade(wood, 0.55);
   const deck = 0.6;
@@ -45,15 +47,15 @@ function pier(c: Ctx): void {
   for (const z of [topZ, lowZ]) cylinder(c.mesh, [ur, -w, z], [ur, w, z], 0.045, wood);
   const fish = (v: number, z: number) => {
     const len = range(c, 0.3, 0.42);
-    prism(c.mesh, rect(ur - 0.035, v - 0.09, ur + 0.035, v + 0.09), z - len, z - 0.04, silver, shade(silver, 0.8));
+    prism(c.mesh, rect(ur - 0.035, v - 0.09, ur + 0.035, v + 0.09), z - len, z + 0.01, silver, shade(silver, 0.8));
   };
   for (let k = 0; k < 7; k++) fish(-w + 0.25 + (k * (2 * w - 0.5)) / 6, topZ);
   for (let k = 0; k < 3; k++) fish(0.3 + (k * (w - 0.6)) / 2, lowZ);
   const net = mix(rgb(TOWN_COLORS.canvas[1]), iron, 0.35);
-  prism(c.mesh, rect(ur - 0.02, -w + 0.1, ur + 0.02, -0.1), lowZ - 0.6, lowZ - 0.03, net, net);
+  prism(c.mesh, rect(ur - 0.02, -w + 0.1, ur + 0.02, -0.1), lowZ - 0.6, lowZ + 0.01, net, net);
   for (let k = 0; k < 4; k++) {
     const v = -w + 0.2 + (k * (w - 0.5)) / 3;
-    prism(c.mesh, square(ur, v, 0.08), lowZ - 0.1, lowZ - 0.02, rgb(TOWN_COLORS.hide[0]), rgb(TOWN_COLORS.hide[0])); // cork floats
+    prism(c.mesh, square(ur, v, 0.08), lowZ - 0.1, lowZ + 0.02, rgb(TOWN_COLORS.hide[0]), rgb(TOWN_COLORS.hide[0])); // cork floats
   }
 
   // a small boat lying along the +v edge: pointed hull, dark inside, two thwarts, an oar
@@ -62,7 +64,7 @@ function pier(c: Ctx): void {
   prism(c.mesh, hull, deck, deck + 0.4, pick(c, TOWN_COLORS.planks), dark);
   const light = shade(wood, 1.2);
   for (const s of [-0.3, 0.3]) prism(c.mesh, rect(ub + s - 0.06, vb - wb / 2 + 0.1, ub + s + 0.06, vb + wb / 2 - 0.1), deck + 0.4, deck + 0.46, light, light);
-  cylinder(c.mesh, [ub - lb / 2 + 0.1, vb - 0.12, deck + 0.52], [ub + lb / 2 - 0.1, vb + 0.22, deck + 0.7], 0.025, light);
+  cylinder(c.mesh, [ub - lb / 2 + 0.1, vb - 0.12, deck + 0.44], [ub + lb / 2 - 0.1, vb + 0.22, deck + 0.56], 0.025, light);
 
   // the other side: barrels, a crate with a basket of fish, a coil of rope
   const vs = -hw + 0.55;

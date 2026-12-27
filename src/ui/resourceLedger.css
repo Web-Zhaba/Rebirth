@@ -1,0 +1,245 @@
+/* One row of holdings. The book stays reachable even when the counters pan. */
+.rv-ledger {
+  display: flex;
+  box-sizing: border-box;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--plate-h);
+  padding: 2px 3px 5px;
+  pointer-events: auto;
+  color: var(--frame-text);
+  border: var(--bw) solid var(--frame-edge);
+  background: var(--frame-lenticel) left bottom 3px / 100% 1px no-repeat,
+    linear-gradient(180deg, var(--frame), var(--frame-deep) 80%);
+  box-shadow: var(--shadow-hard-sm);
+  font: 800 var(--fs-md)/1.15 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+.rv-campaign.topbar .stats { margin-inline: 0; flex: none; }
+.rv-campaign .rv-ledger { margin-inline: auto; }
+.rv-ledger button, .rv-preview-list button, .rv-sections button {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.rv-track, .rv-coins, .rv-ledger button {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.rv-track {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.rv-coins, .rv-ledger button {
+  flex: none;
+  height: 100%;
+  gap: 5px;
+  padding-inline: var(--sp-2);
+}
+.rv-coins, .rv-group > .icon, .rv-all > .icon { color: var(--frame-dim); }
+.rv-coins .icon { color: var(--frame-warn); }
+.rv-ledger .rv-alert { color: var(--frame-down); }
+.rv-ledger .rv-all { font: 700 var(--fs-sm)/1.2 var(--font-body); }
+.rv-ledger small { font: 500 var(--fs-xs)/1.1 var(--font-body); color: var(--frame-dim); }
+.rv-days { display: block; text-align: start; }
+.rv-ledger button:hover { background: var(--frame-raise); }
+.rv-ledger button[aria-expanded=true] { background: var(--paper); color: var(--ink); }
+.rv-ledger button[aria-expanded=true] :is(.icon, small) { color: var(--ink-2); }
+.rv-ledger button[aria-expanded=true] .rv-alert { color: var(--bad); }
+.rv-ledger button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+
+@media (min-width: 1400px) and (max-width: 1699px) {
+  .rv-coins, .rv-ledger button { padding-inline: 5px; gap: 4px; }
+  .rv-all span { display: none; }
+  .rv-campaign .bar-stat { padding-inline: 4px; }
+  .rv-campaign :is(.tb-research, .tb-btn) { gap: 4px; padding-inline: 4px; }
+}
+/* The middle column is the viewport centre even if town and actions differ in width. */
+@media (min-width: 641px) {
+  .topbar.rv-campaign {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "town status actions" "stocks stocks stocks";
+    row-gap: 4px;
+    justify-items: center;
+  }
+  .topbar.rv-campaign::after { display: none; }
+  .rv-campaign > .tb-plate:not([role=status]) { grid-area: town; justify-self: start; }
+  .topbar.rv-campaign .stats { grid-area: status; width: max-content; max-width: 100%; }
+  .topbar.rv-campaign .tb-end { grid-area: actions; margin: 0; justify-self: end; }
+  .rv-campaign .rv-ledger { grid-area: stocks; width: max-content; height: 42px; }
+  .rv-campaign > [role=status] { grid-column: 1 / -1; }
+}
+@media (min-width: 1400px) {
+  .topbar.rv-campaign:has(.rv-ledger[data-inline]) {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-areas: "town stocks actions";
+  }
+  .rv-campaign .rv-ledger[data-inline] { height: var(--plate-h); }
+  .topbar.rv-campaign:has(.rv-ledger[data-inline]) .stats { grid-area: actions; justify-self: start; }
+}
+@media (min-width: 641px) and (max-width: 950px) {
+  .topbar.rv-campaign .stats { overflow-x: auto; scrollbar-width: none; }
+}
+@media (max-width: 640px) {
+  .topbar.rv-campaign, .topbar.rv-campaign:has(>[role=status]) {
+    grid-template-areas: "city city clock end" "speed ledger ledger ledger" "stocks stocks stocks stocks" "survey survey survey survey";
+  }
+  .topbar.rv-campaign .stats { margin-inline: 0; }
+  .rv-campaign .rv-ledger {
+    grid-area: stocks;
+    width: 100%;
+    padding: 0 0 4px;
+    height: 48px;
+    background: none;
+    box-shadow: none;
+    border: 0;
+  }
+  .rv-all span { display: none; }
+}
+@media (max-height: 500px) {
+  .rv-campaign .rv-ledger { height: 40px; }
+}
+
+/* The light stock slip is a portal, so scrolling the counters never clips its contents. */
+.rv-preview, .rv-stockbook {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  box-sizing: border-box;
+  width: min(328px, 100vw - 16px);
+  max-height: min(54dvh, 100dvh - var(--topbar-h) - 16px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  pointer-events: auto;
+  background: var(--paper);
+  color: var(--ink);
+  border: var(--bw) solid var(--rule);
+  box-shadow: var(--shadow-panel);
+  font: var(--fs-sm)/1.35 var(--font-body);
+  font-variant-numeric: tabular-nums;
+}
+.rv-stockbook {
+  width: min(396px, 100vw - 16px);
+  max-height: min(68dvh, 100dvh - var(--topbar-h) - 16px);
+}
+@media (max-width: 640px) and (orientation: portrait) {
+  .rv-preview { max-height: max(148px, 50dvh - var(--topbar-h) - 16px); }
+}
+html.fp-mode :is(.rv-preview, .rv-stockbook) { display: none; }
+.rv-sheet-title {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-2);
+  padding: 3px 4px 3px 12px;
+  background: var(--paper-raised);
+  border-bottom: var(--bw) solid var(--ink);
+}
+.rv-sheet-title h2, .rv-detail-body h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  font: 800 var(--fs-lg)/var(--lh-tight) var(--font-display);
+}
+.rv-sheet-title h2 { margin-right: auto; }
+.rv-sheet-title .icon { flex: none; }
+.rv-sheet-title b { white-space: nowrap; font-size: var(--fs-md); }
+.rv-preview-list, .rv-detail-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--pencil) var(--paper-shade);
+  scrollbar-width: thin;
+}
+.rv-preview-list button, .rv-detail-body article > div, .rv-detail-body dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-2);
+  align-items: baseline;
+  padding: 5px 8px;
+  overflow-wrap: anywhere;
+}
+.rv-preview-list button, .rv-detail-body article, .rv-detail-body dl > div {
+  border-bottom: 1px dotted var(--rule-dotted);
+}
+.rv-preview-list button {
+  grid-template-columns: minmax(0, 1fr) auto 14px;
+  align-items: center;
+  text-align: start;
+  padding: 6px 12px;
+  width: 100%;
+  min-height: 34px;
+  font-size: var(--fs-md);
+}
+.rv-preview-list button:last-child { border-bottom: none; }
+.rv-preview-list button:hover, .rv-preview-list button:focus-visible, .rv-detail-body article.is-selected {
+  background: var(--paper-raised);
+  color: var(--ink);
+}
+.rv-preview-list button:focus-visible, .rv-detail-body:focus-visible { outline-offset: -2px; }
+.rv-preview-list button > .icon { color: var(--pencil); }
+.rv-preview-list button.is-empty, .rv-detail-body .is-empty { color: var(--pencil); }
+.rv-preview-list button.is-missing, .rv-detail-body .is-missing { color: var(--bad); }
+:is(.rv-preview-list, .rv-detail-body) span > .icon { vertical-align: middle; margin-right: 4px; }
+.rv-preview > p, .rv-detail-body p { margin: 8px 12px; }
+.rv-sections {
+  display: flex;
+  flex: none;
+  background: var(--frame-deep);
+  color: var(--frame-text);
+}
+.rv-sections button { flex: auto; padding: 8px; font-weight: 700; }
+.rv-sections button:hover { background: var(--frame-raise); }
+.rv-sections button[aria-pressed=true] { background: var(--paper); color: var(--ink); }
+.rv-sections button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.rv-find {
+  flex: none;
+  margin: 10px 12px 4px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  border: 1px solid var(--rule-dotted);
+  background: var(--paper-raised);
+  color: var(--pencil);
+}
+.rv-find input {
+  flex: 1;
+  min-width: 0;
+  padding-block: 6px;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  font: inherit;
+}
+.rv-find input::placeholder { opacity: 1; color: var(--pencil); }
+.rv-find span { white-space: nowrap; }
+.rv-detail-body { padding: 0 8px 10px; }
+.rv-detail-body h3 {
+  padding: 12px 6px 6px;
+  font-size: var(--fs-md);
+  background: var(--lenticel) left bottom / 100% 1px no-repeat;
+}
+.rv-detail-body dl { margin: 0; }
+.rv-detail-body dl > div { grid-template-columns: 1fr 1.3fr; }
+.rv-detail-body dd { margin: 0; text-align: end; }
+.rv-detail-body article .rv-lot {
+  padding: 0 8px 5px 18px;
+  color: var(--pencil);
+  font-size: 12px;
+}
+@media (pointer: coarse) {
+  .rv-ledger button, .rv-preview-list button, .rv-sheet-title button, .rv-sections button { min-width: 44px; }
+  .rv-preview-list button, .rv-sheet-title button, .rv-sections button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rv-preview, .rv-stockbook { animation: sheet-in 160ms cubic-bezier(.16, 1, .3, 1); }
+}

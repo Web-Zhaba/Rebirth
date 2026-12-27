@@ -4,7 +4,7 @@ import { DETAIL_KINDS, forestProfile, SPECIES, TREE_HEIGHT, type DetailKind } fr
 import type { XY } from "./modelGeometry";
 
 export const CHUNK = 200;
-export const TREES_FROM_ZOOM = 13;
+export const TREES_FROM_ZOOM = 12.25;
 export const TREE_STRIDE = 6;
 export { DETAIL_KINDS, TREE_KINDS, type TreeKind, type DetailKind } from "../world/trees";
 

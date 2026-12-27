@@ -2,6 +2,7 @@ import { clamp, prism, revolve, rgb, ROOF_FAC, shade, square, type RGB } from ".
 import { type Ctx, pick, rect, chimney, type Rect, frameOf, slabIn, beam, logStack, type TownModel } from "../../map/townKit";
 import { workshopHouse } from "../../map/townForms";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalSmithy } from "./cultural";
 
 // The smithy's 3D model (map/townKit.ts has the shared parts).
 
@@ -67,6 +68,7 @@ function smithYard(c: Ctx, yard: Rect, street: number, eaves: number, roofC: RGB
 
 // Smithy: a stone workshop under a sooty plank roof with a tall wide chimney, the smith's work in the yard under a lean-to.
 function smithy(c: Ctx): void {
+  if (c.opts.culture) return buildCulturalSmithy(c, c.opts.culture);
   const { h, yard, street, eaves, rise, r, roofC, brick } = workshopHouse(c, { back: 0.58, stone: true, roof: TOWN_COLORS.roofPlank, sooty: true });
   // a tall wide chimney, and in the yard the smith's work under a lean-to
   chimney(h, r, eaves, eaves + rise + 1.8, h.cu, h.cv, 1.1, shade(brick, 0.8));

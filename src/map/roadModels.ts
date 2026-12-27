@@ -151,8 +151,8 @@ const stationIndex = (st: readonly Station[], x: Station) => st.indexOf(x);
 
 // `joined`: the chain's first/last node is a junction, so that end gets no round joint (its cap would stick out of the
 // junction apron, roadJunctions.ts, which covers the node and the cut instead).
-function groundRoad(mesh: Mesh, pts: readonly XY[], kind: RoadKind, joined: { start?: boolean; end?: boolean; mitredBends?: boolean }): void {
-  const st = stations(pts, GROUND_STEP);
+function groundRoad(mesh: Mesh, pts: readonly XY[], kind: RoadKind, joined: { start?: boolean; end?: boolean; mitredBends?: boolean; step?: number }): void {
+  const st = stations(pts, joined.step ?? GROUND_STEP);
   const w = ROAD_KINDS[kind].width, hw = w / 2;
   const z = groundRoadZ(kind);
   const { col, pat: surface } = roadSurface(kind);
@@ -259,7 +259,7 @@ function stoneBridge(mesh: Mesh, pts: readonly XY[]): void {
 
 // Builds the model of one built road chain (centre line in town metres, chain order). `joined` marks the ends that meet
 // another road at a junction: those get no round joint, the junction apron covers the cut.
-export function buildRoadModel(pts: readonly XY[], kind: RoadKind, joined: { start?: boolean; end?: boolean; mitredBends?: boolean } = {}): Model {
+export function buildRoadModel(pts: readonly XY[], kind: RoadKind, joined: { start?: boolean; end?: boolean; mitredBends?: boolean; step?: number } = {}): Model {
   const mesh = new Mesh({ cx: 0, cy: 0, ux: 1, uy: 0, len: 0, wid: 0 });
   if (kind === "footbridge") footbridge(mesh, pts);
   else if (kind === "bridge") pileBridge(mesh, pts);

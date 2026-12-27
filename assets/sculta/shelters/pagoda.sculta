@@ -1,0 +1,82 @@
+# East Asian curved-eave pagoda canopy shelter (culture.east_ports: wall=#ddd3bd, roof=#323e49, accent=#612e24)
+def m_wall(x) = x | mat("wall", color=(0.8667, 0.8275, 0.7412), roughness=0.88) | flat()
+def m_roof(x) = x | mat("roof", color=(0.1961, 0.2431, 0.2863), roughness=0.82) | flat()
+def m_accent(x) = x | mat("accent", color=(0.3804, 0.1804, 0.1412), roughness=0.78) | flat()
+def m_stone(x) = x | mat("stone", color=(0.5600, 0.5450, 0.5150), roughness=0.92) | flat()
+def m_gold(x) = x | mat("gold", color=(0.7200, 0.5760, 0.3200), roughness=0.45) | flat()
+def beam4(p0, p1, r) = sweep(regpoly2d(4, r), [p0, p1])
+
+W = 1.48
+L = 1.92
+DECK = 0.16
+EAVE = 1.44
+RISE = 0.56
+LIFT = 0.26
+
+# Helper: true concave pagoda surface with dramatic sweeping upturned corners
+def px(u, v) = u * 1.80 * (1.0 + 0.08 * (u * u) * (v * v))
+def py(u, v) = v * 2.22 * (1.0 + 0.08 * (u * u) * (v * v))
+def pz(u, v) = EAVE + RISE * ((1.0 - max(abs(u), abs(v))) ** 1.45) + LIFT * ((abs(u) ** 2.4) * (abs(v) ** 2.4))
+
+# Raised dark-timber veranda sill deck + carved front step + stone pillar pads
+deck = box(W * 2.06, L * 2.04, DECK, at=(0, 0, DECK / 2)) | m_accent()
+step_f = box(1.24, 0.28, 0.09, at=(0, -L - 0.12, 0.045)) | m_stone()
+pad_fl = cyl(0.14, 0.09, segs=6, at=(-W + 0.16, -L + 0.16, DECK + 0.045)) | m_stone()
+pad_fr = cyl(0.14, 0.09, segs=6, at=(W - 0.16, -L + 0.16, DECK + 0.045)) | m_stone()
+pad_bl = cyl(0.14, 0.09, segs=6, at=(-W + 0.16, L - 0.16, DECK + 0.045)) | m_stone()
+pad_br = cyl(0.14, 0.09, segs=6, at=(W - 0.16, L - 0.16, DECK + 0.045)) | m_stone()
+
+# Four lacquered pillars + dougong bracket capitals under eaves
+post_fl = cyl(0.08, EAVE - DECK + 0.06, segs=6, at=(-W + 0.16, -L + 0.16, DECK + (EAVE - DECK + 0.06) / 2)) | m_accent()
+post_fr = cyl(0.08, EAVE - DECK + 0.06, segs=6, at=(W - 0.16, -L + 0.16, DECK + (EAVE - DECK + 0.06) / 2)) | m_accent()
+post_bl = cyl(0.08, EAVE - DECK + 0.06, segs=6, at=(-W + 0.16, L - 0.16, DECK + (EAVE - DECK + 0.06) / 2)) | m_accent()
+post_br = cyl(0.08, EAVE - DECK + 0.06, segs=6, at=(W - 0.16, L - 0.16, DECK + (EAVE - DECK + 0.06) / 2)) | m_accent()
+
+cap_fl = box(0.30, 0.30, 0.12, at=(-W + 0.16, -L + 0.16, EAVE - 0.04)) | m_accent()
+cap_fr = box(0.30, 0.30, 0.12, at=(W - 0.16, -L + 0.16, EAVE - 0.04)) | m_accent()
+cap_bl = box(0.30, 0.30, 0.12, at=(-W + 0.16, L - 0.16, EAVE - 0.04)) | m_accent()
+cap_br = box(0.30, 0.30, 0.12, at=(W - 0.16, L - 0.16, EAVE - 0.04)) | m_accent()
+
+# Tie beams under the upturned roof
+beam_f = box(W * 1.88, 0.11, 0.11, at=(0, -L + 0.16, EAVE - 0.09)) | m_accent()
+beam_b = box(W * 1.88, 0.11, 0.11, at=(0, L - 0.16, EAVE - 0.09)) | m_accent()
+beam_l = box(0.11, L * 1.88, 0.11, at=(-W + 0.16, 0, EAVE - 0.09)) | m_accent()
+beam_r = box(0.11, L * 1.88, 0.11, at=(W - 0.16, 0, EAVE - 0.09)) | m_accent()
+
+# Paper-cream back screen + low lattice side screens framed with lacquer mullions
+back_screen = box(W * 1.76, 0.09, EAVE - DECK - 0.12, at=(0, L - 0.16, DECK + (EAVE - DECK - 0.12) / 2)) | m_wall()
+mull_bc = box(0.08, 0.13, EAVE - DECK - 0.08, at=(0, L - 0.16, DECK + (EAVE - DECK - 0.08) / 2)) | m_accent()
+mull_bl = box(0.08, 0.13, EAVE - DECK - 0.08, at=(-0.64, L - 0.16, DECK + (EAVE - DECK - 0.08) / 2)) | m_accent()
+mull_br = box(0.08, 0.13, EAVE - DECK - 0.08, at=(0.64, L - 0.16, DECK + (EAVE - DECK - 0.08) / 2)) | m_accent()
+side_scr_l = box(0.08, L * 1.36, 0.68, at=(-W + 0.16, 0.28, DECK + 0.34)) | m_wall()
+side_scr_r = box(0.08, L * 1.36, 0.68, at=(W - 0.16, 0.28, DECK + 0.34)) | m_wall()
+rail_l = box(0.12, L * 1.44, 0.07, at=(-W + 0.16, 0.28, DECK + 0.68)) | m_accent()
+rail_r = box(0.12, L * 1.44, 0.07, at=(W - 0.16, 0.28, DECK + 0.68)) | m_accent()
+
+# Watertight curved-eave roof shell (5x5 grid -> ultra-crisp concave flare + upturned corners, low tris!)
+_us = [-1.0, -0.5, 0.0, 0.5, 1.0]
+_vs = [-1.0, -0.5, 0.0, 0.5, 1.0]
+_grid = [[(px(u, v), py(u, v), pz(u, v)) for u in _us] for v in _vs]
+pagoda_roof = sheet(_grid, t=0.11, closed=false) | m_roof()
+
+# Lacquered roof collar rim sitting cleanly beneath the roof connecting to the 4 capitals
+collar_f = box(W * 1.92, 0.12, 0.09, at=(0, -L + 0.16, EAVE + 0.01)) | m_accent()
+collar_b = box(W * 1.92, 0.12, 0.09, at=(0, L - 0.16, EAVE + 0.01)) | m_accent()
+collar_l = box(0.12, L * 1.92, 0.09, at=(-W + 0.16, 0, EAVE + 0.01)) | m_accent()
+collar_r = box(0.12, L * 1.92, 0.09, at=(W - 0.16, 0, EAVE + 0.01)) | m_accent()
+
+# Curved corner hip ribs hugging the exact concave diagonal ridges out to flared upturned tips!
+def hip_pts(sx, sy) = [(sx * px(t, t), sy * py(t, t), pz(t, t) + 0.025) for t in [0.0, 0.5, 1.0]]
+rib_fl = sweep(regpoly2d(4, 0.064), hip_pts(-1.0, -1.0)) | m_accent()
+rib_fr = sweep(regpoly2d(4, 0.064), hip_pts(1.0, -1.0)) | m_accent()
+rib_bl = sweep(regpoly2d(4, 0.064), hip_pts(-1.0, 1.0)) | m_accent()
+rib_br = sweep(regpoly2d(4, 0.064), hip_pts(1.0, 1.0)) | m_accent()
+
+# Swept bronze-capped apex finial seated deeply into the peak of the curved hip canopy
+_peak = EAVE + RISE
+finial_base = cyl(0.24, 0.16, segs=8, at=(0, 0, _peak - 0.01)) | m_accent()
+finial_cone = cone(0.18, 0.04, 0.24, segs=8, at=(0, 0, _peak + 0.16)) | m_gold()
+
+assert grounded(deck, z=0)
+assert grounded(step_f, z=0)
+assert connected()

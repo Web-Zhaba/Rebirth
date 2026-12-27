@@ -19,6 +19,7 @@ import type { RegionSurvey } from "./region";
 import { emptyGrowth, reconcile, seedOf } from "./growth";
 import { isWorkplace, queryBuilding, queryResident, rebalanceJobs, resettleShelterJobs, syncPeople } from "./people";
 import { isFlagDesign } from "./heraldry";
+import { seedStarterSettlement } from "./starterSettlement";
 import { shelterSitesChanged } from "./shelters";
 import type { Cmd, FromWorker, ToWorker } from "./protocol";
 import { productionInfo } from "./production";
@@ -352,6 +353,7 @@ export class Handler {
           };
           try {
             save.sim.weather = await this.weatherFor(city, 0, msg.elevation);
+            if (msg.starter) save.sim = seedStarterSettlement(save.sim, msg.cultureId ?? "", [city.lng, city.lat]);
             this.setSave(save);
             await this.persist(save);
             this.postLoaded(save, false);
@@ -931,7 +933,7 @@ export class Handler {
         this.postSnapshot();this.refreshLife(cur,sim);this.publishResourceRevision();
         if(dayOf(prev)!==dayOf(sim.gameMinutes)){
           this.surveyResourceCorridor();
-          if(dayOf(sim.gameMinutes)-this.lastResourceRegionDay>=7){this.resourceSurveyRetries=0;this.surveyResourceRegion();}
+          if(dayOf(sim.gameMinutes)-this.lastResourceRegionDay>=7||resource.needsDetailFrontier()){this.resourceSurveyRetries=0;this.surveyResourceRegion();}
         }
         if(resource.consumeCheckpoint()||now-this.persistedAt>=PERSIST_MS){this.persistedAt=now;void this.persist(this.save,true);}
       }catch(e){this.post({t:"error",message:errorText(e)});this.post({t:"saveStatus",failed:true});this.speed=0;}

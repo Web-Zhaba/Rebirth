@@ -1,0 +1,89 @@
+# Northern Russian hunter camp balagan/shalash (weathered pine, silver-grey plank/bark roof, fieldstone hearth edge)
+def m_stone(x)  = x | mat("stone", color=(0.4980, 0.4824, 0.4471), roughness=0.95) | flat()
+def m_ash(x)    = x | mat("ash", color=(0.2706, 0.2588, 0.2392), roughness=0.97) | flat()
+def m_wall(x)   = x | mat("wall", color=(0.5490, 0.4275, 0.3020), roughness=0.90) | flat()
+def m_wall_d(x) = x | mat("wall_d", color=(0.4824, 0.3765, 0.2667), roughness=0.92) | flat()
+def m_roof(x)   = x | mat("roof", color=(0.3608, 0.3529, 0.3216), roughness=0.92) | flat()
+def m_roof_l(x) = x | mat("roof_l", color=(0.3922, 0.3804, 0.3490), roughness=0.91) | flat()
+def m_timber(x) = x | mat("timber", color=(0.4235, 0.3412, 0.2510), roughness=0.91) | flat()
+def m_ridge(x)  = x | mat("ridge", color=(0.3059, 0.2510, 0.1961), roughness=0.93) | flat()
+def m_dark(x)   = x | mat("dark_in", color=(0.1490, 0.1255, 0.1020), roughness=0.98) | flat()
+def beam4(p0, p1, r) = sweep(regpoly2d(4, r), [p0, p1])
+
+W = 1.55
+L = 2.05
+H = 1.98
+
+# Heavy weathered-pine base sill frame seated firmly at z = 0
+floor_base = box(W * 1.88, L * 1.92, 0.08, at=(0, 0, 0.04)) | m_dark()
+sill_l = cyl(0.10, L * 2.06, segs=6, axis="y", at=(-W + 0.08, 0, 0.10)) | align_z0(0) | m_timber()
+sill_r = cyl(0.10, L * 2.06, segs=6, axis="y", at=(W - 0.08, 0, 0.10)) | align_z0(0) | m_timber()
+sill_b = cyl(0.10, W * 2.04, segs=6, axis="x", at=(0, L - 0.08, 0.10)) | align_z0(0) | m_timber()
+step_f = box(1.36, 0.26, 0.09, at=(0, -L + 0.02, 0.045)) | m_timber()
+
+# Grounded fieldstone hearth-edge boulders flanking the camp front entry (clear of doorway)
+hearth_l1 = box(0.30, 0.28, 0.16, at=(-1.12, -L + 0.04, 0.08)) | m_stone()
+hearth_l2 = box(0.24, 0.24, 0.12, at=(-0.86, -L - 0.06, 0.06)) | m_stone()
+hearth_r1 = box(0.30, 0.28, 0.16, at=(1.12, -L + 0.04, 0.08)) | m_stone()
+hearth_r2 = box(0.24, 0.24, 0.13, at=(0.86, -L - 0.05, 0.065)) | m_ash()
+
+# Low weathered plank knee-walls lifting the bark/plank roof slopes
+knee_l = box(0.14, L * 1.96, 0.34, at=(-W + 0.12, 0, 0.24)) | m_wall_d()
+knee_r = box(0.14, L * 1.96, 0.34, at=(W - 0.12, 0, 0.24)) | m_wall_d()
+
+# Steep weathered silver-grey aspen plank / bark roof slopes with overhanging eaves
+_sl_l = [(-W - 0.18, 0.22), (-0.01, H + 0.02), (-0.01, H - 0.12), (-W + 0.04, 0.32)]
+roof_l = extrude2d(_sl_l, -L - 0.12, L + 0.12, plane="xz") | m_roof()
+_sl_r = [(W + 0.18, 0.22), (0.01, H + 0.02), (0.01, H - 0.12), (W - 0.04, 0.32)]
+roof_r = extrude2d(_sl_r, -L - 0.12, L + 0.12, plane="xz") | m_roof_l()
+
+# Horizontal timber weight-poles / purlins ("слеги" / "гнёт") holding down the bark-and-plank roof
+rib_l1 = beam4((-W * 0.42, -L - 0.11, H * 0.68), (-W * 0.42, L + 0.11, H * 0.68), 0.044) | m_ridge()
+rib_l2 = beam4((-W * 0.78, -L - 0.11, H * 0.36), (-W * 0.78, L + 0.11, H * 0.36), 0.044) | m_ridge()
+rib_r1 = beam4((W * 0.42, -L - 0.11, H * 0.68), (W * 0.42, L + 0.11, H * 0.68), 0.044) | m_ridge()
+rib_r2 = beam4((W * 0.78, -L - 0.11, H * 0.36), (W * 0.78, L + 0.11, H * 0.36), 0.044) | m_ridge()
+
+# Back weathered-timber gable wall (closing down to the knee-walls so no corner gap peeks through)
+_back = [(-W + 0.08, 0.08), (W - 0.08, 0.08), (W - 0.08, 0.36), (0, H - 0.04), (-W + 0.08, 0.36)]
+back_gable = extrude2d(_back, L - 0.12, L - 0.02, plane="xz") | m_wall()
+
+# Front framed timber gable flanking a modest doorway (heavy dark-timber frame, NO red lintel!)
+_fg_l = [(-W + 0.08, 0.08), (-0.50, 0.08), (-0.50, 1.08), (-0.02, H - 0.04), (-W + 0.08, 0.36)]
+front_l = extrude2d(_fg_l, -L + 0.02, -L + 0.12, plane="xz") | m_wall()
+_fg_r = [(0.50, 0.08), (W - 0.08, 0.08), (W - 0.08, 0.36), (0.02, H - 0.04), (0.50, 1.08)]
+front_r = extrude2d(_fg_r, -L + 0.02, -L + 0.12, plane="xz") | m_wall()
+_fg_top = [(-0.52, 1.06), (0.52, 1.06), (0, H - 0.04)]
+front_tymp = extrude2d(_fg_top, -L + 0.02, -L + 0.12, plane="xz") | m_wall()
+door_post_l = box(0.11, 0.15, 1.06, at=(-0.52, -L + 0.05, 0.58)) | m_ridge()
+door_post_r = box(0.11, 0.15, 1.06, at=(0.52, -L + 0.05, 0.58)) | m_ridge()
+door_lintel = box(1.20, 0.17, 0.12, at=(0, -L + 0.05, 1.11)) | m_ridge()
+door_shadow = box(0.96, 0.12, 1.00, at=(0, -L + 0.16, 0.56)) | m_dark()
+
+# Clean tapered dark weathered-timber bargeboards ("причелины") framing front & back gables
+barge_fl = beam4((-W - 0.18, -L - 0.12, 0.22), (0.0, -L - 0.12, H + 0.06), 0.068) | m_ridge()
+barge_fr = beam4((W + 0.18, -L - 0.12, 0.22), (0.0, -L - 0.12, H + 0.06), 0.068) | m_ridge()
+barge_bl = beam4((-W - 0.18, L + 0.12, 0.22), (0.0, L + 0.12, H + 0.06), 0.068) | m_ridge()
+barge_br = beam4((W + 0.18, L + 0.12, 0.22), (0.0, L + 0.12, H + 0.06), 0.068) | m_ridge()
+
+# Heavy dark weathered-timber ridge-log ("охлупень") with subtle austere notched ends
+ridge_log = cyl(0.105, L * 2.0 + 0.56, segs=6, axis="y", at=(0, 0, H + 0.06)) | m_ridge()
+crest_f = box(0.13, 0.20, 0.22, at=(0, -L - 0.20, H + 0.16)) | m_ridge()
+crest_b = box(0.13, 0.20, 0.22, at=(0, L + 0.20, H + 0.16)) | m_ridge()
+
+# Grounded timber peg-braces anchoring log sills firmly into the ground
+brace_fl = box(0.14, 0.18, 0.24, at=(-W - 0.06, -L + 0.35, 0.12)) | m_timber()
+brace_fr = box(0.14, 0.18, 0.24, at=(W + 0.06, -L + 0.35, 0.12)) | m_timber()
+brace_bl = box(0.14, 0.18, 0.24, at=(-W - 0.06, L - 0.35, 0.12)) | m_timber()
+brace_br = box(0.14, 0.18, 0.24, at=(W + 0.06, L - 0.35, 0.12)) | m_timber()
+
+assert grounded(floor_base, z=0)
+assert grounded(sill_l, z=0)
+assert grounded(sill_r, z=0)
+assert grounded(step_f, z=0)
+assert grounded(hearth_l1, z=0)
+assert grounded(hearth_r1, z=0)
+assert grounded(brace_fl, z=0)
+assert grounded(brace_fr, z=0)
+assert grounded(brace_bl, z=0)
+assert grounded(brace_br, z=0)
+assert connected()

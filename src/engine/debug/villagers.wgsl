@@ -1,4 +1,4 @@
-// Villager figures of the preview page: flat-shaded, per-vertex display colour, one directional light and a flat ambient
+// Villager figures of the preview page: per-vertex normals and display colour, one directional light and a flat ambient
 // term. The game draws them with the town's shaders (scene/townMesh.wgsl).
 
 struct Scene {

@@ -7,6 +7,7 @@ import { foundationKindText, lotRing } from "../sim/foundationLots";
 import { cellCorners } from "../sim/zones";
 import { pointInRing } from "../sim/excavation";
 import { planStroke, strokeTemplate, type StrokeItem, type StrokePlan, type StrokeRejection, type StrokeSpan } from "../sim/stroke";
+import { canEditRegionalRoad, findRegionalSegment, REGIONAL_TOO_FAR } from "../sim/regionalRoadAccess";
 import type { ClientState, FoundFoundation } from "../sim/types";
 import { frame, sendCmd, state } from "../simClient";
 import { NO_FRONTAGE, previewPolygon, unsnappedFootprint } from "./lotPreview";
@@ -224,6 +225,17 @@ export function attachStrokeTool(view: View): void {
     const pending = !ok && reject?.blocked?.block === "pending";
     view.canvas.style.cursor = placementCursor(true, ok ? "ok" : pending ? "pending" : "bad");
     if (!ok) {
+      const f = frame.value;
+      const st = state.value;
+      const seg = !dragging && !onlyFoundations.peek() && f && st?.region && local && !reject && !p?.skipped.length
+        ? findRegionalSegment(st.region, f, local[0], local[1], 24, true)
+        : null;
+      if (seg && st) {
+        const canClaim = canEditRegionalRoad(st, (seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2);
+        view.canvas.style.cursor = placementCursor(true, canClaim ? "ok" : "bad");
+        setLabel(canClaim ? L("Нажмите, чтобы занять дорогу для застройки", "Click to use this road for building") : REGIONAL_TOO_FAR(), canClaim ? "" : "bad");
+        return;
+      }
       const reason = reject?.reason ?? p?.skipped[0]?.reason ?? fallback?.reason ?? NO_FRONTAGE;
       setLabel(reason, pending ? "pending" : "bad");
     } else if (p && path) setLabel(summaryLines(p, new Set()).join("\n"));
@@ -330,6 +342,30 @@ export function attachStrokeTool(view: View): void {
     if (!id || !done || !local) return;
     const r = plan(placeTemplate(id), done);
     if (!r || r.plan.items.length === 0) {
+      const f = frame.value;
+      const st = state.value;
+      const seg = done.length === 1 && !onlyFoundations.peek() && f && st?.region && !r?.plan.rejected?.length && !r?.plan.skipped.length
+        ? findRegionalSegment(st.region, f, local[0], local[1], 24, true)
+        : null;
+      if (seg && st) {
+        if (!canEditRegionalRoad(st, (seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2)) {
+          flash(REGIONAL_TOO_FAR());
+          schedule();
+          return;
+        }
+        busy = true;
+        sendCmd({ type: "claimRegionalRoad", a: seg.a, b: seg.b })
+          .then((res) => {
+            if (!res.ok) flash(res.reason ?? L("Не удалось занять дорогу", "Could not claim road"));
+            else play("click");
+          })
+          .catch(() => flash(L("Не удалось занять дорогу", "Could not claim road")))
+          .then(() => {
+            busy = false;
+            schedule();
+          });
+        return;
+      }
       flash(r?.plan.rejected?.[0]?.reason ?? r?.plan.skipped[0]?.reason ?? (onlyFoundations.peek() ? L("Выбран режим «Только фундаменты»", "Foundations-only mode is on") : NO_FRONTAGE));
       schedule();
       return;

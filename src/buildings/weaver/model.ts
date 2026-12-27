@@ -1,6 +1,7 @@
 import { clamp, cylinder, DOOR, PATTERN, prism, revolve, rgb, ROOF_FAC, shade, square, type XY } from "../../map/modelGeometry";
 import { type Ctx, pick, range, edgeFrame, body, splitLot, part, byEdge, frameOf, up, beam, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalWeaver } from "./cultural";
 
 // The weaving workshop's 3D model (map/townKit.ts has the shared parts).
 
@@ -8,6 +9,7 @@ import { TOWN_COLORS } from "../../ui/palette";
 // and lengths of dyed cloth hanging from it. In the yard: a pavilion with an upright loom under a lean-to roof, two dye
 // vats with a stirring pole, a tenter frame with cloth stretched on it, a wool bale and a basket of yarn.
 function weaver(c: Ctx): void {
+  if (c.opts.culture) return buildCulturalWeaver(c, c.opts.culture);
   const { house, yard, street } = splitLot(c, 0.58);
   const h = part(c, house);
   const wood = pick(c, TOWN_COLORS.planks);

@@ -1,0 +1,48 @@
+# Wild bramble berry bush cluster (~0.52 m wide, ~0.62 m tall), grounded at z=0.
+# Rounded low-poly foliage lobes and plump faceted crimson berries embedded firmly into the canopy.
+def m_stem(x)    = x | flat() | mat("stem",    color=(0.310, 0.235, 0.165), roughness=0.90)
+def m_leaf_d(x)  = x | flat() | mat("leaf_d",  color=(0.235, 0.365, 0.188), roughness=0.86)
+def m_leaf_a(x)  = x | flat() | mat("leaf_a",  color=(0.310, 0.451, 0.247), roughness=0.84)
+def m_leaf_h(x)  = x | flat() | mat("leaf_h",  color=(0.392, 0.541, 0.278), roughness=0.82)
+def m_berry_a(x) = x | flat() | mat("berry_a", color=(0.733, 0.173, 0.267), roughness=0.40)
+def m_berry_b(x) = x | flat() | mat("berry_b", color=(0.875, 0.271, 0.349), roughness=0.36)
+def lobe(x, y, z0, z1, r) = revolve([
+  (0.0, z0),
+  (r * 0.72, z0 + (z1 - z0) * 0.12),
+  (r, z0 + (z1 - z0) * 0.42),
+  (r * 0.90, z0 + (z1 - z0) * 0.74),
+  (r * 0.54, z0 + (z1 - z0) * 0.93),
+  (0.0, z1),
+], segs=7) | move(x, y, 0)
+def berry(x, y, z, r) = revolve([
+  (0.0, -r * 0.92),
+  (r * 0.88, -r * 0.44),
+  (r, 0.0),
+  (r * 0.88, r * 0.44),
+  (0.0, r * 0.92),
+], segs=6) | move(x, y, z)
+
+base_root = revolve([(0.0, 0.0), (0.095, 0.0), (0.078, 0.10), (0.0, 0.13)], segs=6) | m_stem()
+
+base_lobe = lobe(0.0, 0.0, 0.04, 0.42, 0.23) | m_leaf_d()
+lobe_n = lobe(0.09, 0.08, 0.14, 0.50, 0.16) | m_leaf_a()
+lobe_w = lobe(-0.10, 0.04, 0.12, 0.47, 0.15) | m_leaf_a()
+lobe_s = lobe(0.02, -0.10, 0.10, 0.43, 0.15) | m_leaf_d()
+crown  = lobe(-0.01, 0.01, 0.28, 0.62, 0.145) | m_leaf_h()
+
+# Plump crimson berries nestled solidly onto the outer canopy shoulders (zero floating or front-center spikes)
+berries_a = [
+  berry(0.19, 0.13, 0.34, 0.042),
+  berry(-0.20, 0.08, 0.30, 0.040),
+  berry(0.06, -0.20, 0.28, 0.042),
+  berry(0.09, 0.09, 0.50, 0.038),
+] | m_berry_a()
+berries_b = [
+  berry(0.16, 0.17, 0.41, 0.038),
+  berry(-0.15, -0.13, 0.29, 0.040),
+  berry(-0.10, 0.09, 0.46, 0.037),
+  berry(0.14, -0.12, 0.34, 0.039),
+] | m_berry_b()
+
+assert grounded(base_root, z=0)
+assert connected()

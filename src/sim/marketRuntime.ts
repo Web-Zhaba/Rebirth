@@ -16,8 +16,10 @@ export function canonicalHubs(w:MarketContext["world"],roles:Readonly<Record<str
   const role=roles[n.id]??"independent",asset=w.market.assets[n.id],suppliers=[...peers.get(n.id)??[]].sort();
   if(!asset){out[n.id]={role,suppliers};continue;}
   // A fixed cultivated plot/established kitchen garden has a seasonal daily harvest limit.
-  // No forest, mine, extra tech or fuel is inferred from culture/latitude. All output still costs labor.
+  // Local forestry supplies timber for heating, crafts and housing growth using real labor hours.
   const crop=Math.floor(asset.plots*[.85,1.30,1.50,.12][season]),fieldHours=8*asset.fieldCrew,joinHours=8*asset.joiners;
+  const timberCrew=Math.max(1,Math.floor(asset.fieldCrew*.18)),timberHours=8*timberCrew;
+  const timberCap=Math.max(1,Math.ceil(asset.plots*.08));
   // Actual staffed workloads demand one common service reserve, including worn/imported legal tools.
   const service=(fieldHours+joinHours)*100*8;
   const needs:NonNullable<Hub["needs"]>[number][]=service?[{priority:"service",ids:toolIds,q:Math.ceil(service/fullService("gear.tool.field.simple")),servicePoints:service}]:[];
@@ -29,8 +31,8 @@ export function canonicalHubs(w:MarketContext["world"],roles:Readonly<Record<str
    needs.push({priority:"materials",ids:["raw.logs"],q:asset.joiners*1400},
     {priority:"materials",ids:["raw.stone"],q:Math.ceil(smithHours*8/recipe.laborHours)*stone});
   }
-  out[n.id]={role,suppliers,hours:fieldHours+joinHours,sourceCycles:{harvest:crop},techs:asset.joiners?["carpentry","crafts"]:[],
-   works:[{recipeId:"grain",hours:fieldHours},...(asset.joiners?[{recipeId:"saw",hours:sawHours},
+  out[n.id]={role,suppliers,hours:fieldHours+joinHours+timberHours,sourceCycles:{harvest:crop,forest:timberCap},techs:asset.joiners?["carpentry","crafts"]:[],
+   works:[{recipeId:"grain",hours:fieldHours},{recipeId:"cut",hours:timberHours},...(asset.joiners?[{recipeId:"saw",hours:sawHours},
     {recipeId:"make.gear.tool.field.simple",hours:smithHours*.75},{recipeId:"make.gear.tool.workshop.simple",hours:smithHours*.25}]:[])],needs};
  }return out;
 }

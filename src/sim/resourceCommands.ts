@@ -5,7 +5,7 @@ import {evacuateResourceSite} from "./resourceTown";
 import {displayStock,siteAccess} from "./resourceLocal";
 import {applyResourceEvent,batchOf,LEGACY_FAMILIES} from "./resourceEvents";
 import {startResourceResearch} from "./resourceCampaign";
-import {callSettlers} from "./leverCmds";
+import {callSettlers,setFormCmd} from "./leverCmds";
 import {useFind} from "./items";
 import {museumDaily} from "./museum";
 import {applyCmd,type CmdOutcome} from "./commands";
@@ -21,6 +21,8 @@ import type {GearOp} from "./resourceRead";
 import type {SimState,RoadHouses} from "./types";
 import {uint} from "./itemLedger";
 import {forkResourceTown} from "./resourceDraft";
+import {reveal} from "./admin";
+import {grantResourceStock,nextResourceEra,unlockResourceAll} from "./resourceAdmin";
 export {resourceBagRead};
 export {resourceWorkRead,resourceTechRead} from "./resourceCommandWork";
 export type ResourceDirectCommand={type:"resourceGear";op:GearOp}|{type:"resourceWork";id:number;recipeId:string;quality?:QualityId;mode?:string}|{type:"resourceResearch";id:string};
@@ -30,7 +32,7 @@ export interface ResourceCommandOptions extends StylePort {firstPersonEnabled?:b
 const bad=(reason=L("Действие недоступно: проверьте свободные припасы и условия","Action unavailable: check free supplies and prerequisites")):StagedResourceCmd=>({handled:true,ok:false,reason});
 // Only geometry, history, appointments and preferences in this allow-list can reach applyCmd outside our transaction.
 const ordinary=new Set(["placeBuilding","placeOnFoundation","placeStroke","digFoundation","digStreet","setPriority","callToloka","setSchedule","setFireResponse","setFireDepotRadius","setFirePriority","setRations","setAdultSchool","chooseHead","setGovForm","setTerm","setStaff","setJobPriority","nameStall","recordFinds","addArticles","returnFind","setExhibition","arrangeExhibitions","addClearing","removeClearing","fpEnter","fpExit","fpMove","fpDoor"]);
-const geometry=new Set(["addRoad","removeRoad","upgradeRoad","addField","removeField","demolish","cancelStroke"]);
+const geometry=new Set(["addRoad","removeRoad","claimRegionalRoad","removeRegionalRoad","upgradeRoad","addField","removeField","demolish","cancelStroke"]);
 const finite=(x:unknown)=>typeof x==="number"&&Number.isFinite(x);
 const noStores=Object.freeze({});
 function view(t:ResourceTown,s:SimState):SimState{const {inventory:_v1,...fields}=s;return {...fields,stock:displayStock(t,s),stores:noStores};}
@@ -47,10 +49,32 @@ export function stageResourceCommand(t:ResourceTown,s:SimState,cmd:Cmd|ResourceD
   if(!cmd||typeof cmd.type!=="string")return bad();
   if(ordinary.has(cmd.type))return {handled:false};
   if(cmd.type==="setCityIdentity"||cmd.type==="admin"&&cmd.op?.k==="firstPerson")return {handled:false}; // session-level, no resource rewards
-  // Construction-only admin operations may stage a detached draft in a development session.
-  // Never send a V5 admin command to the old scalar-resource grant code.
-  if(import.meta.env.DEV&&cmd.type==="admin"&&(cmd.op?.k==="finish"||cmd.op?.k==="free"&&typeof cmd.op.on==="boolean"))
-    return {handled:true,ok:true,resources:forkResourceTown(t),sim:s};
+  // Dev-only admin operations apply against a detached V5 draft so saves stay valid.
+  if(import.meta.env.DEV&&cmd.type==="admin"){
+    const op=cmd.op;
+    if(!op||typeof op!=="object")return bad(L("Некорректная команда","Invalid command"));
+    if(op.k==="finish"||op.k==="free"&&typeof op.on==="boolean")
+      return {handled:true,ok:true,resources:forkResourceTown(t),sim:s};
+    const v=forkResourceTown(t);
+    if(op.k==="stock"){
+      if(!grantResourceStock(s,v))return bad(L("Не удалось выдать ресурсы","Could not grant resources"));
+      return {handled:true,ok:true,resources:v,sim:view(v,s)};
+    }
+    if(op.k==="unlock")return {handled:true,ok:true,resources:v,sim:view(v,unlockResourceAll(s))};
+    if(op.k==="era")return {handled:true,ok:true,resources:v,sim:view(v,nextResourceEra(s))};
+    if(op.k==="form"){
+      if(!s.gov)return bad(L("Сначала постройте ратушу","Build a town hall first"));
+      const r=setFormCmd(s,s.gov.form==="monarchy"?"republic":"monarchy",true);
+      if(!r.ok)return bad(r.reason);
+      return {handled:true,ok:true,resources:v,sim:view(v,r.sim)};
+    }
+    if(op.k==="reveal"){
+      const r=reveal(s,op.x,op.y,op.r);
+      if(!r.ok)return bad(r.reason);
+      return {handled:true,ok:true,resources:v,sim:view(v,r.sim)};
+    }
+    return bad(L("Неизвестная команда","Unknown command"));
+  }
   if(cmd.type==="admin"||cmd.type==="grantSupplies")return bad(L("В этой кампании нет бесплатных припасов или ускоренной стройки","No free supplies or instant construction in this campaign"));
   if(cmd.type==="setTrade"||cmd.type==="recallCaravan")return bad(L("Используйте рынок физических партий","Use the physical batch market"));
   if(cmd.type.startsWith("fp")&&(!import.meta.env.DEV||!opt.firstPersonEnabled))return bad();

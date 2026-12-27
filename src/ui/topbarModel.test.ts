@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EconomyStats } from "../sim/types";
-import { dayPhase, deltaDir, foodNet, harvestText, perDay, warnings } from "./topbarModel";
+import { dayPhase, deltaDir, foodNet, formatFoodDuration, harvestText, perDay, warnings } from "./topbarModel";
 import { calendar, isNight } from "../sim/clock";
 
 const eco = (o: Partial<EconomyStats> = {}): EconomyStats => ({
@@ -58,6 +58,15 @@ describe("top bar model", () => {
     expect(harvestText(h(356, 356))).toBe("356 кг из 356 кг"); // nothing lost, nothing left standing
     expect(harvestText(h(356, 0))).toBe("356 кг"); // no sowing to compare with
     expect(harvestText(h(0, 356))).toBe("0 кг из 356 кг"); // sowing done, the reaping ahead
+  });
+
+  it("formats food duration in game years and days using YEAR_DAYS = 32", () => {
+    expect(formatFoodDuration(0)).toBe("0 дн.");
+    expect(formatFoodDuration(12.9)).toBe("12 дн.");
+    expect(formatFoodDuration(31)).toBe("31 дн.");
+    expect(formatFoodDuration(32)).toBe("1 год");
+    expect(formatFoodDuration(100)).toBe("3 года 4 дн.");
+    expect(formatFoodDuration(361.4)).toBe("11 лет 9 дн.");
   });
 
   it("warns about famine, low food, missing hands and logs", () => {

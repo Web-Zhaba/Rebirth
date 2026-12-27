@@ -6,24 +6,26 @@ import { DEM_SIZE, samplePage } from "../bake/terrarium";
 import type { CameraView } from "../camera/camera";
 import { frustumPlanes, sphereInView } from "../camera/frustum";
 import type { Drawable, Engine } from "../engine";
+import type { HiZ } from "../frame/hiz";
 import { ecefToGeodetic, type Vec3 } from "../geo/ellipsoid";
 import { lngLatToTile, tileWidthMeters } from "../geo/mercator";
 import { createShader } from "../gpu/wgsl";
 import type { Page as HeightPage } from "../terrain/heightPages";
 import { EXAGGERATION, type Terrain } from "../terrain/terrain";
 import type { Forest } from "./forest";
+import { DETAIL_DENSITY, MEADOW_FAR_CAP } from "./forestBudget";
 import { SCATTER_ZOOM, tileFrame, type TileFrame } from "./forestTiles";
 import meadowWgsl from "./meadow.wgsl?raw";
 
 const PATCH_ZOOM = 20;
 const MAX_PATCHES = 1024;
-const NEAR_BUDGET = 24_576;
-const MAX_CANDIDATES = 65_536;
-const SPACING = 0.8; // m between tufts at full density
+const NEAR_BUDGET = 24_576 * DETAIL_DENSITY;
+const MAX_CANDIDATES = 65_536 * DETAIL_DENSITY;
+const SPACING = 0.8 / Math.sqrt(DETAIL_DENSITY); // m between tufts at full density
 const NEAR_REACH = 250;
-const COARSE_SPACING = 6; // m between candidate stands before distance thinning
+const COARSE_SPACING = 6 / Math.sqrt(DETAIL_DENSITY); // m between candidate stands before distance thinning
 const COARSE_BANDS = [550, 1450, 3000, 6000, 9800] as const;
-const JOB_WORDS = 28;
+const JOB_WORDS = 32;
 const UNMAPPED_ID = coverIdOf("unmapped", "");
 
 function unmappedGrassDensity(biome: number): number {
@@ -86,7 +88,7 @@ function tuftAtlas(device: GPUDevice): GPUTexture {
 
 type Box = readonly [number, number, number, number];
 type Page = { z: number; x: number; y: number; layer: number };
-type Patch = { x: number; y: number; tile: TileFrame; h: Page; c: Page; d: number; grid: number; stride: number };
+type Patch = { x: number; y: number; tile: TileFrame; h: Page; c: Page; d: number; grid: number; stride: number; mid: number; radius: number };
 const candidates = (patch: Patch) => Math.ceil(patch.grid / patch.stride) ** 2;
 
 // Each bilinear piece reaches its extrema at its corners. A patch is narrower than one DEM texel,
@@ -145,7 +147,15 @@ export class Meadow implements Drawable {
   private readonly nearGeometry = new MeadowPatchCache();
   private biomes: BiomeMap | null = null;
   private mask: Box | null = null;
+  private maskTexture: GPUTexture | null = null;
   private scatterGroup: GPUBindGroup | null = null;
+  private readonly device: GPUDevice;
+  private readonly hiz: HiZ;
+  private hizVersion = -1;
+  private farCap = MEADOW_FAR_CAP;
+  private budgetScale = 1;
+  private readonly hizUniform: GPUBuffer;
+  private readonly hizData = new Float32Array(8);
   private readonly scatterPipe: GPUComputePipeline;
   private readonly drawPipe: GPURenderPipeline;
   private readonly drawGroup: GPUBindGroup;
@@ -157,23 +167,26 @@ export class Meadow implements Drawable {
   private readonly frame: Engine["frameU"];
   private readonly floats = new Float32Array(MAX_PATCHES * JOB_WORDS);
   private readonly words = new Uint32Array(this.floats.buffer);
-  private readonly lastKey = new Float64Array(24).fill(NaN);
+  private readonly lastKey = new Float64Array(27).fill(NaN);
   private jobCount = 0;
   private dirty = true;
 
   constructor(engine: Engine, private readonly forest: Forest) {
     const { device, target, terrain } = engine;
+    this.device = device;
     this.frame = engine.frameU;
+    this.hiz = engine.hiz;
     const module = createShader(device, "meadow grass", meadowWgsl, { REGIONAL_LAYERS: REGION_PAGES,
       MAX_CANDIDATES, GRASS_IDS: GRASS_COVER_MASK, UNMAPPED_ID, WOOD_ID: coverIdOf("wood", ""),
       COARSE_BANDS: COARSE_BANDS.map((distance) => distance.toFixed(1)).join(", "),
       WET_MEADOW_ID: coverIdOf("grass", "wet_meadow"), MSAA: target.sampleCount > 1 ? "true" : "false",
     });
     const buffer = (label: string, size: number, usage: GPUBufferUsageFlags) => device.createBuffer({ label, size, usage });
-    const { STORAGE, COPY_DST, VERTEX, INDIRECT } = GPUBufferUsage;
+    const { STORAGE, COPY_DST, VERTEX, INDIRECT, UNIFORM } = GPUBufferUsage;
     this.jobs = buffer("meadow patches", this.floats.byteLength, STORAGE | COPY_DST);
     this.instances = buffer("meadow tufts", MAX_CANDIDATES * 32, STORAGE | VERTEX);
     this.args = buffer("meadow draw", 16, STORAGE | INDIRECT | COPY_DST);
+    this.hizUniform = buffer("meadow hiz", this.hizData.byteLength, UNIFORM | COPY_DST);
     device.queue.writeBuffer(this.args, 0, new Uint32Array([4, 0, 0, 0]));
 
     const { COMPUTE, FRAGMENT } = GPUShaderStage;
@@ -186,6 +199,8 @@ export class Meadow implements Drawable {
         { binding: 4, visibility: COMPUTE, texture: { sampleType: "uint", viewDimension: "2d-array" } },
         { binding: 5, visibility: COMPUTE, texture: { viewDimension: "2d-array" } },
         { binding: 6, visibility: COMPUTE, texture: {} },
+        { binding: 9, visibility: COMPUTE, texture: { sampleType: "unfilterable-float" } },
+        { binding: 10, visibility: COMPUTE, buffer: { type: "uniform" } },
       ],
     });
     this.scatterPipe = device.createComputePipeline({
@@ -222,6 +237,20 @@ export class Meadow implements Drawable {
     });
   }
 
+  setFarCap(farCap: number): void {
+    const clamped = Math.max(0, Math.min(MEADOW_FAR_CAP, farCap));
+    if (clamped === this.farCap) return;
+    this.farCap = clamped;
+    this.invalidate();
+  }
+
+  setBudgetScale(scale: number): void {
+    const clamped = Number.isFinite(scale) ? Math.max(0, Math.min(1, scale)) : 1;
+    if (clamped === this.budgetScale) return;
+    this.budgetScale = clamped;
+    this.invalidate();
+  }
+
   setBiomes(map: BiomeMap): void {
     this.biomes = map;
     this.invalidate();
@@ -229,17 +258,33 @@ export class Meadow implements Drawable {
 
   setMask(device: GPUDevice, texture: GPUTexture, box: Box | null): void {
     this.mask = box;
-    this.scatterGroup = device.createBindGroup({
+    this.maskTexture = texture;
+    this.scatterGroup = null;
+    this.invalidate();
+  }
+
+  private ensureScatterGroup(device: GPUDevice): GPUBindGroup | null {
+    if (!this.maskTexture || !this.hiz.texture) return null;
+    if (this.hiz.version !== this.hizVersion) {
+      this.hizVersion = this.hiz.version;
+      this.scatterGroup = null;
+    }
+    return (this.scatterGroup ??= device.createBindGroup({
       layout: this.scatterLayout,
       entries: [
         { binding: 0, resource: { buffer: this.jobs } },
         { binding: 1, resource: { buffer: this.instances } },
         { binding: 2, resource: { buffer: this.args } },
         ...this.views.map((resource, i) => ({ binding: 3 + i, resource })),
-        { binding: 6, resource: texture.createView() },
+        { binding: 6, resource: this.maskTexture.createView() },
+        { binding: 9, resource: this.hiz.texture.createView() },
+        { binding: 10, resource: { buffer: this.hizUniform } },
       ],
-    });
-    this.invalidate();
+    }));
+  }
+
+  wantsHiZ(): boolean {
+    return this.dirty && this.jobCount > 0;
   }
 
   private invalidate(): void {
@@ -248,14 +293,22 @@ export class Meadow implements Drawable {
 
   update(view: CameraView, engine: Engine): void {
     const { terrain } = engine;
-    const far = this.forest.treeDrawDistance;
+    const far = Math.min(this.forest.treeDrawDistance, this.farCap);
     const grow = this.forest.grow;
-    if (!far || !this.scatterGroup || view.eyeAboveGround >= far) {
+    if (!far || this.budgetScale <= 0 || !this.maskTexture || view.eyeAboveGround >= far) {
       this.jobCount = 0;
       this.invalidate();
       return;
     }
-    const key = [...view.eye, ...view.viewProj, view.viewportH, terrain.groundVersion, terrain.drape.version, this.forest.scatterVersion, grow];
+    const nearBudget = Math.max(1, Math.round(NEAR_BUDGET * this.budgetScale));
+    const maxCandidates = Math.max(1, Math.round(MAX_CANDIDATES * this.budgetScale));
+    const hz = this.hiz.texture;
+    this.hizData.set([
+      view.near, view.tanHalfY * view.aspect, view.tanHalfY, hz ? this.hiz.levels : 0,
+      hz?.width ?? 1, hz?.height ?? 1, 0, 0,
+    ]);
+    engine.device.queue.writeBuffer(this.hizUniform, 0, this.hizData);
+    const key = [...view.eye, ...view.viewProj, view.viewportH, terrain.groundVersion, terrain.drape.version, this.forest.scatterVersion, grow, this.farCap, this.hiz.version, this.budgetScale];
     if (key.every((v, i) => v === this.lastKey[i])) return;
     this.lastKey.set(key);
     this.dirty = true;
@@ -267,7 +320,7 @@ export class Meadow implements Drawable {
       const patches = this.nearPatches(view, engine, near);
       for (const patch of patches.sort((a, b) => a.d - b.d)) {
         const count = candidates(patch);
-        if (total + count > NEAR_BUDGET || this.jobCount >= MAX_PATCHES / 2) break;
+        if (total + count > nearBudget || this.jobCount >= MAX_PATCHES / 2) break;
         total += count;
         this.writePatch(this.jobCount++, patch, view, PATCH_ZOOM, near, grow);
       }
@@ -281,12 +334,17 @@ export class Meadow implements Drawable {
       if (!h || !c || c.z < 10) continue;
       const band = COARSE_BANDS.findIndex((edge) => d < edge);
       const stride = 2 ** (band === -1 ? COARSE_BANDS.length : band);
-      coarse.push({ x, y, tile, h, c, d, stride, grid: Math.max(1, Math.round(tile.width / COARSE_SPACING)) });
+      const r = terrain.ranges.range(SCATTER_ZOOM, x, y);
+      const lo = r?.min ?? 0;
+      const hi = r?.max ?? 0;
+      const mid = (lo + hi) * 0.5;
+      const radius = Math.hypot(tile.radius, (hi - lo) * 0.5) + 20;
+      coarse.push({ x, y, tile, h, c, d, stride, grid: Math.max(1, Math.round(tile.width / COARSE_SPACING)), mid, radius });
     }
     coarse.sort((a, b) => a.d - b.d);
     coarse.length = Math.min(coarse.length, MAX_PATCHES - this.jobCount);
     // Keep coverage across the whole range when the candidate budget is tight.
-    while (coarse.reduce((sum, patch) => sum + candidates(patch), total) > MAX_CANDIDATES) {
+    while (coarse.reduce((sum, patch) => sum + candidates(patch), total) > maxCandidates) {
       for (const patch of coarse) patch.stride *= 2;
     }
     for (const patch of coarse) this.writePatch(this.jobCount++, patch, view, SCATTER_ZOOM, far, grow);
@@ -322,13 +380,13 @@ export class Meadow implements Drawable {
         if (d >= far || !sphereInView(planes, centre, radius)) continue;
         // Nested grids keep the same roots. meadow.wgsl fades the skipped ranks before these distances.
         const stride = d < 45 ? 1 : d < 85 ? 2 : d < 145 ? 4 : 8;
-        patches.push({ x, y, tile, h, c, d, stride, grid: Math.max(1, Math.round(tile.width / SPACING)) });
+        patches.push({ x, y, tile, h, c, d, stride, grid: Math.max(1, Math.round(tile.width / SPACING)), mid, radius });
       }
     }
     return patches;
   }
 
-  private writePatch(index: number, { x, y, tile, h, c, grid, stride }: Patch, view: CameraView, zoom: number, far: number, grow: number): void {
+  private writePatch(index: number, { x, y, tile, h, c, grid, stride, mid, radius }: Patch, view: CameraView, zoom: number, far: number, grow: number): void {
     const { floats, words } = this;
     const o = index * JOB_WORDS;
     for (let i = 0; i < 3; i++) floats[o + i] = tile.centre[i] - 0.5 * (tile.east[i] + tile.south[i]) - view.eye[i];
@@ -355,16 +413,22 @@ export class Meadow implements Drawable {
     floats[o + 25] = this.biomes ? unmappedGrassDensity(biomeAt(this.biomes, (x + 0.5) / n * 360 - 180, tile.lat)) : 0;
     floats[o + 26] = far;
     words[o + 27] = stride;
+    floats[o + 28] = tile.centre[0] + tile.up[0] * mid - view.eye[0];
+    floats[o + 29] = tile.centre[1] + tile.up[1] * mid - view.eye[1];
+    floats[o + 30] = tile.centre[2] + tile.up[2] * mid - view.eye[2];
+    floats[o + 31] = radius;
   }
 
   compute(encoder: GPUCommandEncoder): void {
-    if (!this.jobCount || !this.dirty || !this.scatterGroup) return;
+    if (!this.jobCount || !this.dirty) return;
+    const group = this.ensureScatterGroup(this.device);
+    if (!group) return;
     this.dirty = false;
     encoder.clearBuffer(this.args, 4, 4);
     const pass = encoder.beginComputePass({ label: "meadow scatter" });
     pass.setPipeline(this.scatterPipe);
     pass.setBindGroup(0, this.frame.bindGroup);
-    pass.setBindGroup(1, this.scatterGroup);
+    pass.setBindGroup(1, group);
     pass.dispatchWorkgroups(this.jobCount);
     pass.end();
   }

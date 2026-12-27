@@ -20,6 +20,8 @@ export type Cmd =
   //, once its ground is surveyed
   | { type: "addRoad"; kind: RoadKind; pts: [number, number][]; snapTol: number; labor: number[]; span?: number; shape?: "line" | "arc" | "restore"; verified?: [number, number][]; houses?: { template: string; onlyFoundations?: boolean } }
   | { type: "removeRoad"; edgeId: number }
+  | { type: "claimRegionalRoad"; a: [number, number]; b: [number, number] }
+  | { type: "removeRegionalRoad"; a: [number, number]; b: [number, number] }
   | { type: "upgradeRoad"; kind: RoadKind; edges: number[]; labor: number[]; span?: number } // labor: each edge built anew as `kind`; span: longest water run of the bridge
   | { type: "addField"; pts: [number, number][] }
   | { type: "removeField"; id: number }
@@ -92,7 +94,7 @@ export type Cmd =
 export type ToWorker =
   | { t: "resource"; id: number; request: import("./resourceProtocol").ResourceRequest }
   | { t: "load"; legacy: string | null; now: number; savePort?: MessagePort; legacySavePort?:MessagePort }
-  | { t: "found"; city: City; now: number; elevation?: number }
+  | { t: "found"; city: City; now: number; elevation?: number; starter?: boolean; cultureId?: string }
   | { t: "cmd"; id: number; cmd: Cmd }
   | { t: "query"; id: number; q: { type:"regionalInventory"; settlement:string; id:number } | { type: "building"; id: number } | { type: "resident"; id: number } | { type: "dialogue"; id: number } }
   | { t: "flush" }

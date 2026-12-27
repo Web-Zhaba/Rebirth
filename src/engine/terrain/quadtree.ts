@@ -401,19 +401,31 @@ export function selectNodes(v: SelectView, cache: NodeCache, heights: HeightRang
   const casters = opt.casters && opt.casters.radius > 0 ? opt.casters : null;
   const castersAt = casters ? eyeCache(casters.at) : e;
   let visited = 0;
+  let reserved = 1; // committed leaves plus pending nodes still on the recursion stack
+  const softCap = opt.regionalFloor ? Math.max(1, opt.maxNodes - 120) : opt.maxNodes;
   const visit = (node: NodeInfo) => {
     visited++;
     refreshBounds(node, heights, version);
-    if (!inFrustum(node, v, sx, sy)) return;
-    if (outOfView(node, v) && !(casters && nodeDistance(node, casters.at, castersAt) <= casters.radius)) return;
+    if (!inFrustum(node, v, sx, sy)) {
+      reserved--;
+      return;
+    }
+    if (outOfView(node, v) && !(casters && nodeDistance(node, casters.at, castersAt) <= casters.radius)) {
+      reserved--;
+      return;
+    }
     node.dist = nodeDistance(node, v, e);
     const sse = (node.cell / Math.max(node.dist, near)) * k;
     node.sse = sse;
     const limit = prevSplit.has(node.key) ? opt.tau * MERGE : opt.tau;
-    const force=opt.regionalFloor?.(node.z,node.x,node.y) ?? false;
-    const refining = node.z < opt.maxZoom && ((sse>limit && nodes.length < opt.maxNodes-(opt.regionalFloor ? 120 : 0)) || force);
-    if (!aboveHorizon(node, v, refining)) return;
+    const force = opt.regionalFloor?.(node.z, node.x, node.y) ?? false;
+    const refining = node.z < opt.maxZoom && reserved + 3 <= opt.maxNodes && ((sse > limit && reserved + 3 <= softCap) || force);
+    if (!aboveHorizon(node, v, refining)) {
+      reserved--;
+      return;
+    }
     if (refining) {
+      reserved += 3;
       split.add(node.key);
       for (let i = 0; i < 4; i++) visit(cache.child(node, i));
     } else nodes.push(node);

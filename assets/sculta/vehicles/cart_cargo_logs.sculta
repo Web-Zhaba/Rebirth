@@ -1,0 +1,24 @@
+# Lean stacked timber logs cargo with chamfered cut ends and flat hemp strap bands (grounded z=0)
+flat()
+
+def m_bark(m) = m | mat("bark", color=(0.5608, 0.4157, 0.2706), roughness=0.90) | flat()
+def m_bark_d(m) = m | mat("bark_dark", color=(0.4902, 0.3686, 0.2510), roughness=0.92) | flat()
+def m_bark_l(m) = m | mat("bark_light", color=(0.6431, 0.4863, 0.3216), roughness=0.88) | flat()
+def m_cut(m) = m | mat("cut", color=(0.8985, 0.6927, 0.4618), roughness=0.82) | flat()
+def m_rope(m) = m | mat("rope", color=(0.6927, 0.6325, 0.5120), roughness=0.95) | flat()
+
+r = 0.115
+logs_d = cyl(r, 1.50, segs=6, axis="y", at=(-0.24, -0.01, r)) | m_bark_d()
+logs_c = cyl(r, 1.54, segs=6, axis="y", at=(0.0, 0.0, r)) | m_bark()
+logs_r = cyl(r, 1.48, segs=6, axis="y", at=(0.24, -0.02, r)) | m_bark_l()
+logs_tl = cyl(r, 1.52, segs=6, axis="y", at=(-0.12, 0.01, r * 2.66)) | m_bark_l()
+logs_tr = cyl(r, 1.49, segs=6, axis="y", at=(0.12, -0.01, r * 2.66)) | m_bark()
+
+caps = [cyl(r * 0.86, 0.014, segs=6, axis="y", at=(x, y, z)) for (x, y, z) in [(-0.24, 0.742, r), (-0.24, -0.762, r), (0.0, 0.772, r), (0.0, -0.772, r), (0.24, 0.722, r), (0.24, -0.762, r), (-0.12, 0.772, r * 2.66), (-0.12, -0.752, r * 2.66), (0.12, 0.737, r * 2.66), (0.12, -0.757, r * 2.66)]] | m_cut()
+
+chocks = [box(0.68, 0.044, 0.036, at=(0, y, 0.018)) for y in [-0.46, 0.44]] | m_rope()
+top_straps = [box(0.42, 0.040, 0.026, at=(0, y, 0.408)) for y in [-0.46, 0.44]] | m_rope()
+side_straps = [box(0.026, 0.040, 0.40) | rot(0, ang, 0) | move(x, y, 0.215) for (x, ang) in [(-0.278, 22), (0.278, -22)] for y in [-0.46, 0.44]] | m_rope()
+
+assert grounded(chocks, z=0, tol=0.005)
+assert connected()

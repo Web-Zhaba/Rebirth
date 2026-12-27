@@ -4,7 +4,7 @@ import { daylight } from "../sim/clock";
 // the evening lights of houses, workshops and taverns are by the hour (view/engine/life.ts draws them).
 
 export type CartCargo = "logs" | "planks" | "stone" | "food" | "goods" | "settlers";
-export type CarryCargo = "logs" | "planks" | "stone" | "food" | "goods" | "water" | "game";
+export type CarryCargo = "logs" | "planks" | "stone" | "food" | "goods" | "water" | "game" | "saplings";
 
 export interface Trip {
   id: number;
@@ -38,9 +38,10 @@ export interface Rest {
     from: number;
     to: number;
     build?: boolean;
-    task?: "felling" | "sawing" | "forging";
+    task?: "felling" | "planting" | "sawing" | "forging";
     pause?: { from: number; to: number };
     boat?: true; // stationed in a boat on open water
+    fishing?: { index: number; reach: number }; // open-water crew, refined against the visible shoreline
     station?: { building: number; index: number }; // optional spot authored by the building's model
     facing?: number; // model-facing angle once the station is resolved
     height?: number; // feet above sea level once the station is resolved

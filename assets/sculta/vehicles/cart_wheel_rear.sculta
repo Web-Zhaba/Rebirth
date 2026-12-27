@@ -1,0 +1,17 @@
+# Lean spoked iron-rimmed rear cart wheel (r=0.38, width=0.082, axis along X, grounded z=0, hub center (0,0,0.38))
+flat()
+
+def m_iron(m) = m | mat("iron", color=(0.2275, 0.2275, 0.2353), metallic=0.8, roughness=0.52) | flat()
+def m_rim(m) = m | mat("rim_wood", color=(0.3933, 0.2850, 0.1515), roughness=0.84) | flat()
+def m_spoke(m) = m | mat("spoke_wood", color=(0.5044, 0.3656, 0.1944), roughness=0.80) | flat()
+
+tire = pipe(0.380, 0.354, 0.082, segs=8) | rot(0, 90, 0) | move(0, 0, 0.38) | m_iron()
+felloe = pipe(0.355, 0.292, 0.074, segs=8) | rot(0, 90, 0) | move(0, 0, 0.38) | m_rim()
+hub = box(0.138, 0.120, 0.120, at=(0, 0, 0.38)) | m_iron()
+spoke0 = box(0.048, 0.606, 0.038, at=(0, 0, 0.38)) | m_spoke()
+spoke1 = box(0.048, 0.606, 0.038) | rot(45, 0, 0) | move(0, 0, 0.38) | m_spoke()
+spoke2 = box(0.048, 0.606, 0.038) | rot(90, 0, 0) | move(0, 0, 0.38) | m_spoke()
+spoke3 = box(0.048, 0.606, 0.038) | rot(135, 0, 0) | move(0, 0, 0.38) | m_spoke()
+
+assert grounded(tire, z=0, tol=0.005)
+assert connected()

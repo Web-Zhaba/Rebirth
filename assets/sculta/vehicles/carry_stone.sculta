@@ -1,0 +1,11 @@
+# Handheld chamfered quarried stone blocks (grounded z=0)
+flat()
+
+def m_stone(m) = m | mat("stone", color=(0.6039, 0.5804, 0.5412), roughness=0.92) | flat()
+def m_light(m) = m | mat("stone_light", color=(0.7159, 0.6808, 0.6149), roughness=0.90) | flat()
+
+s1 = box(0.32, 0.23, 0.19) | bevel("all", 0.024, segs=1) | move(-0.015, 0, 0.095) | m_stone()
+s2 = box(0.25, 0.17, 0.12) | bevel("all", 0.020, segs=1) | rot(0, 0, 8) | move(0.035, 0.005, 0.225) | m_light()
+
+assert grounded(s1, z=0, tol=0.005)
+assert connected()

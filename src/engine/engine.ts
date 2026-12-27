@@ -3,6 +3,7 @@ import { pickGround } from "./camera/pick";
 import { transformPoint } from "./camera/projection";
 import { FrameUniforms, type Highlight } from "./frame/frameUniforms";
 import { motionTime, nightLight, renderScale } from "../map/graphicsSettings";
+import { cameraFov } from "../map/userSettings";
 import { HiZ } from "./frame/hiz";
 import { enuAt, geodeticToEcef, sub, type Geodetic, type Vec3 } from "./geo/ellipsoid";
 import { DEPTH_FORMAT, fitCanvas, initGpu, SAMPLE_COUNT, type Gpu, type RenderTarget } from "./gpu/device";
@@ -33,6 +34,7 @@ export interface Drawable {
   update?(view: CameraView, engine: Engine): void;
   compute?(encoder: GPUCommandEncoder): void; // GPU work the draw depends on (culling, scatter), before the main pass
   draw(pass: GPURenderPassEncoder): void;
+  drawAfterHiZ?(pass: GPURenderPassEncoder): void; // non-occluder geometry drawn after Hi-Z culling inside the main pass
   drawShadow?(pass: GPURenderPassEncoder, shadow: ShadowMap): void; // casts into the shadow cascade being drawn (depth only)
   shadowVersion?: number; // changes whenever what drawShadow draws changed (the cascades are re-rendered then)
   afterSubmit?(): void; // the frame's commands are on the queue (timer read-backs)
@@ -252,6 +254,7 @@ export class Engine {
       s.h = this.snapHeight || Math.abs(g - s.h) > 0.2 * s.distance ? g : s.h + (g - s.h) * 0.2;
       this.snapHeight = false;
     }
+    if (!s.eyeAnchor) s.fovY = cameraFov.peek();
     clampState(s);
     const view = buildView(s, this.width, this.height, this.groundAt);
     this.view = view;
@@ -314,7 +317,10 @@ export class Engine {
       timestampWrites: times && { querySet: times.querySet, endOfPassWriteIndex: times.endOfPassWriteIndex },
     });
     pass.setBindGroup(0, this.frameU.bindGroup);
-    for (const d of this.drawables) if (!d.occluder && !d.transparent) d.draw(pass);
+    for (const d of this.drawables) {
+      if (!d.occluder && !d.transparent) d.draw(pass);
+      else if (d.occluder) d.drawAfterHiZ?.(pass);
+    }
     this.sky.draw(pass); // only pixels nothing solid covered pay for the sky
     for (const d of this.drawables) if (d.transparent) d.draw(pass);
     pass.end();

@@ -72,7 +72,7 @@ export interface WeatherLook {
   ages: [number, number]; // game days
   offsets: [Vec3, Vec3];
   mix: number; // share of cube B
-  shadows: boolean; // clouds on and cube A loaded
+  shadows: number; // 0..1 shared by the local cloud field, reflections and shadows
   wind: [westerlies: number, trades: number, period: number]; // degrees per game day, days
   days: number; // game days
   shadowDrift: number; // degrees per game day
@@ -83,7 +83,7 @@ export interface WeatherLook {
   impacts?: number; // moving rain at ground level, independent of cloud settings
   rainWind?: [east: number, north: number];
   ice: number; // 0..1
-  climate: boolean; // away from the town the weather cube's climate lies on the ground (the cube is loaded)
+  climate: number; // 0..1 share of the weather cube's climate away from the town
   town: { eye: Vec3; east: Vec3; north: Vec3 } | null; // eye - town origin (f64) and its axes; null before founding
   groundFade: number; // 0 when weather cover is hidden .. 1
   snowColour: Vec3; // sRGB
@@ -105,7 +105,7 @@ export const calmWeather = (): WeatherLook => ({
     [0, 0, 0],
   ],
   mix: 0,
-  shadows: false,
+  shadows: 0,
   wind: [0, 0, 1],
   days: 0,
   shadowDrift: 0,
@@ -113,7 +113,7 @@ export const calmWeather = (): WeatherLook => ({
   townTemp: null,
   wet: 0,
   ice: 0,
-  climate: false,
+  climate: 0,
   town: null,
   groundFade: 0,
   snowColour: [1, 1, 1],
@@ -196,10 +196,10 @@ export class WeatherGpu {
     const t = l.town;
     d.set([l.weights[0], l.weights[1], l.ages[0], l.ages[1]], 0);
     d.set([...l.offsets[0], l.mix], 4);
-    d.set([...l.offsets[1], l.shadows ? 1 : 0], 8);
+    d.set([...l.offsets[1], l.shadows], 8);
     d.set([...l.wind, l.days], 12);
     d.set([l.shadowDrift, l.townTemp ?? 0, l.townTemp === null ? 0 : 1, l.rain ?? 0], 16);
-    d.set([l.snow, l.wet, l.ice, l.climate ? 1 : 0], 20);
+    d.set([l.snow, l.wet, l.ice, l.climate], 20);
     d.set(t ? [...t.eye, 1] : [0, 0, 0, 0], 24);
     d.set(t ? [...t.east, l.groundFade] : [1, 0, 0, l.groundFade], 28);
     d.set(t ? [...t.north, l.impacts ?? 0] : [0, 1, 0, 0], 32);

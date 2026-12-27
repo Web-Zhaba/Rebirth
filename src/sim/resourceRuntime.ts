@@ -20,7 +20,12 @@ import { validResourceProgress } from "./resourceProgress";
 import { isStyleStamp } from "./cultureStamp";
 import { emptyGrowth, seedOf } from "./growth";
 import { emptyRoads } from "./roads";
-import { emptyZones } from "./zones";
+import { emptyZones, regenerateCells } from "./zones";
+import { decideNeighbor } from "./neighborLocal";
+import { playerBuildPolicy, playerLandMask } from "./neighborCollision";
+import { finishedStreets } from "./neighborDistrict";
+import { DAY_MIN } from "./time";
+import type { NeighborExpansion } from "./region";
 import { displayStock, siteAccess } from "./resourceLocal";
 import { isStore, storePoints } from "./storage";
 import { savedDurability } from "./saveMigrations";
@@ -42,6 +47,8 @@ import { step, tickMs, capGap, type Pace, BASE_TICK } from "./clock";
 import { finishResourceConstruction } from "./resourceAdmin";
 import { forkResourceTown } from "./resourceDraft";
 import { isEraId } from "./epochDefs";
+import { isFlagDesign } from "./heraldry";
+import { seedStarterSettlement } from "./starterSettlement";
 import type { SaveV4 } from "./types";
 
 export type TownBody = Omit<SimState, "inventory" | "stock" | "stores" | "region" | "gameMinutes">;
@@ -52,14 +59,16 @@ export interface ResourceGameSave extends SaveV5 {
   sim:ResourceTownSave & {details?:Record<string,ResourceTownDetail>;regional?:ResourceRegionalSave};
   world:MarketWorld;
 }
-export type ResourceRegionalSave=Pick<Region,"origin"|"homeTerminal"|"homeAccess"|"links"|"networkVersion">&{aggregateCorridors?:readonly CertifiedAggregateCorridor[];officialMappedCorridors?:readonly ApprovedMappedAggregateCorridor[];corridorCursor?:number;lastCorridorDay?:number};
+export type ResourceRegionalSave=Pick<Region,"origin"|"homeTerminal"|"homeAccess"|"links"|"removedLinks"|"networkVersion">&{aggregateCorridors?:readonly CertifiedAggregateCorridor[];officialMappedCorridors?:readonly ApprovedMappedAggregateCorridor[];corridorCursor?:number;lastCorridorDay?:number};
 export interface DetailRuntime {town:SimState;resource:ResourceTown}
+export interface DetailFrontier {plan?:NeighborExpansion;surveyedStreets:number}
 export interface ResourceRuntime {
   city:City;
   home:SimState;
   player:ResourceTown;
   world:MarketWorld;
   details:Record<string,DetailRuntime>;
+  detailExpansions?:Record<string,DetailFrontier>;
   region?:Region;
   aggregateCorridors?:readonly CertifiedAggregateCorridor[];
   officialMappedCorridors?:readonly ApprovedMappedAggregateCorridor[];
@@ -116,7 +125,7 @@ function validLocal(s:Readonly<Record<string,unknown>>,w:Readonly<Record<string,
   // No hidden legacy holdings in a nested regional record. Canonical identities
   // are rebuilt; only certified link geometry is retained in this payload.
   if(s.regional!==undefined){
-    const r=s.regional;if(!rec(r)||Object.keys(r).some(k=>!["origin","links","networkVersion","homeTerminal","homeAccess","aggregateCorridors","officialMappedCorridors","corridorCursor","lastCorridorDay"].includes(k)))return false;
+    const r=s.regional;if(!rec(r)||Object.keys(r).some(k=>!["origin","links","removedLinks","networkVersion","homeTerminal","homeAccess","aggregateCorridors","officialMappedCorridors","corridorCursor","lastCorridorDay"].includes(k)))return false;
     const pos=local.lngLat as [number,number],origin={lng:pos[0],lat:pos[1],foundedAt:b.realTime},world=w as unknown as MarketWorld;
     if(!restoreCanonicalRegionGeometry(world,origin,r))return false;
     if(r.aggregateCorridors!==undefined&&!validAggregateCorridors(world,r.aggregateCorridors))return false;
@@ -184,7 +193,7 @@ export function packResourceGame(r:ResourceRuntime):ResourceGameSave {
     details[ref]={...payload(d.town,d.resource),revision:n.revision};
   }
   return {version:5,city:r.city,sim:{...payload(r.home,r.player),...(Object.keys(details).length&&{details}),
-    ...((r.region||r.officialMappedCorridors?.length)&&{regional:{origin:r.region?.origin??[r.city.lng,r.city.lat],links:r.region?.links,networkVersion:r.region?.networkVersion,homeAccess:r.region?.homeAccess,homeTerminal:r.region?.homeTerminal,
+    ...((r.region||r.officialMappedCorridors?.length)&&{regional:{origin:r.region?.origin??[r.city.lng,r.city.lat],links:r.region?.links,...(r.region?.removedLinks?.length&&{removedLinks:r.region.removedLinks}),networkVersion:r.region?.networkVersion,homeAccess:r.region?.homeAccess,homeTerminal:r.region?.homeTerminal,
       aggregateCorridors:r.aggregateCorridors,...(r.officialMappedCorridors&&{officialMappedCorridors:r.officialMappedCorridors}),corridorCursor:r.corridorCursor,lastCorridorDay:r.lastCorridorDay}})},
     world:r.world,...(r.roadHouses?.length&&{roadHouses:r.roadHouses})};
 }
@@ -207,11 +216,13 @@ export function createLegacyResourceGame(request:FoundRequest,now:number,survey:
   return createGame(request,now,survey,weather,false);
 }
 function createGame(request:FoundRequest,now:number,survey:WorkerSiteSurvey|null,weather:WeatherState|undefined,independent:boolean):CreatedGame {
-  const city=parseCity({name:request?.name,lng:request?.lngLat?.[0],lat:request?.lngLat?.[1],foundedAt:now});
+  if(request?.flag!==undefined&&!isFlagDesign(request.flag))return {ok:false,reason:"bad-request"};
+  const city=parseCity({name:request?.name,lng:request?.lngLat?.[0],lat:request?.lngLat?.[1],foundedAt:now,...(request?.flag!==undefined&&{flag:request.flag})});
   if(!city)return {ok:false,reason:"bad-request"};
   const initial=initialResourceWorld(independent),claimed=applyFoundingGeography(initial,{...request,name:city.name,site:undefined},survey);
   if(!claimed.allowed)return {ok:false,reason:claimed.reason};
-  const home:SimState={realTime:now,gameMinutes:0,roads:emptyRoads(),zones:emptyZones(),...emptyGrowth(seedOf(city.foundedAt)),...(weather&&{weather})};
+  let home:SimState={realTime:now,gameMinutes:0,roads:emptyRoads(),zones:emptyZones(),...emptyGrowth(seedOf(city.foundedAt)),...(weather&&{weather})};
+  if(request.starter)home=seedStarterSettlement(home,claimed.cultureId,[city.lng,city.lat]);
   const world=commitCharter(initial,claimed.world);if(!world)return {ok:false,reason:"charter"};
   const p=foundResourceEconomy(world.playerSettlementId,home),n=world.settlements[p.settlementId];
   world.settlements={...world.settlements,[n.id]:{...n,population:Object.keys(home.residents).length}};
@@ -303,8 +314,16 @@ export function advanceResourceStep(r:ResourceRuntime,realDelta:number,sleeping=
   const player=forkResourceTown(r.player);let details=r.details;
   const stepped=step(r.home,sleeping,player,r.world.settlements[player.settlementId]);
   const home={...(import.meta.env.DEV&&free?finishResourceConstruction(stepped,player):stepped),realTime:r.home.realTime+realDelta};
+  let mask:ReturnType<typeof playerLandMask>|undefined;
   for(const [ref,d] of Object.entries(r.details)){
-    const resource=forkResourceTown(d.resource),town={...step(d.town,false,resource,r.world.settlements[resource.settlementId]),realTime:home.realTime};
+    const resource=forkResourceTown(d.resource),ws=r.world.settlements[resource.settlementId];
+    let ready=d.town;
+    if(ready.gameMinutes%DAY_MIN===0){
+      const origin=r.region?.origin??[r.city.lng,r.city.lat] as [number,number];
+      const policy=ws?playerBuildPolicy(origin,{lng:ws.lngLat[0],lat:ws.lngLat[1]},()=>mask??=playerLandMask(home)):undefined;
+      ready=decideNeighbor(ready,r.detailExpansions?.[ref]?.plan,policy,{resource,culture:ws});
+    }
+    const town={...step(ready,false,resource,ws),realTime:home.realTime};
     if(details===r.details)details={...r.details};
     details[ref]={town,resource};
   }
@@ -332,11 +351,20 @@ export function acceptResourceSurvey(r:ResourceRuntime,survey:Region):ResourceRu
     }
     r={...r,world:{...staged,settlements,market:{...staged.market,assets},money:{...staged.money,balances}}};
   }
-  const geometry=restoreCanonicalRegionGeometry(r.world,r.city,{...survey,neighbors:undefined});
+  const geometry=restoreCanonicalRegionGeometry(r.world,r.city,{...survey,neighbors:undefined,...(r.region?.removedLinks?.length&&{removedLinks:r.region.removedLinks})});
   if(!geometry)throw Error("Invalid canonical survey");
   let out={...r,region:geometry};
   for(const n of survey.neighbors){
-    const w=out.world.settlements[n.id],town=n.local;
+    const w=out.world.settlements[n.id];
+    if(w?.mode==="localRef"&&n.surveyedStreets!==undefined&&Object.hasOwn(out.details,w.localRef)){
+      const detail=out.details[w.localRef];
+      const mergedTerrain=n.surveyedTerrain?{...detail.town.zones.terrain,...n.surveyedTerrain}:detail.town.zones.terrain;
+      const town=n.surveyedTerrain?{...detail.town,zones:{...detail.town.zones,terrain:mergedTerrain,cells:regenerateCells(detail.town.roads,detail.town.zones.fields,mergedTerrain),rev:detail.town.zones.rev+1}}:detail.town;
+      const detailExpansions={...(out.detailExpansions??{}),[w.localRef]:{plan:n.expansion,surveyedStreets:finishedStreets(town)}};
+      out={...out,details:{...out.details,[w.localRef]:{...detail,town}},detailExpansions};
+      continue;
+    }
+    const town=n.local;
     if(!w||w.mode!=="aggregate"||Object.values(out.world.shipments).some(j=>j.route.kind==="network"&&(j.from===n.id||j.to===n.id))||!town||Object.keys(out.details).length>=8||Object.keys(town.residents).length!==w.population||town.progress.era!==w.eraId)continue;
     const locals:Record<string,DetailedMarket>={};
     for(const [ref,d] of Object.entries(out.details)){
@@ -353,7 +381,8 @@ export function acceptResourceSurvey(r:ResourceRuntime,survey:Region):ResourceRu
     if(!applyResourceEvent(access,all.map(batch=>({kind:"credit",batch}))).ok)continue;
     // Keep detail geometry at its exact survey anchor; no V4 local stock or region.
     const d:DetailRuntime={town:{...t,stock:displayStock(v,t)},resource:v};
-    out={...out,world:stage.world,details:{...out.details,[w.id]:d}};
+    const detailExpansions=n.expansion?{...(out.detailExpansions??{}),[w.id]:{plan:n.expansion,surveyedStreets:finishedStreets(t)}}:out.detailExpansions;
+    out={...out,world:stage.world,details:{...out.details,[w.id]:d},...(detailExpansions&&{detailExpansions})};
   }
   return out;
 }

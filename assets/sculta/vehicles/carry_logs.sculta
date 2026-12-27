@@ -1,0 +1,21 @@
+# Lean handheld lashed firewood bundle (3 split logs + tight flat hemp bands, grounded z=0)
+flat()
+
+def m_bark(m) = m | mat("bark", color=(0.5608, 0.4157, 0.2706), roughness=0.90) | flat()
+def m_bark_d(m) = m | mat("bark_dark", color=(0.4902, 0.3686, 0.2510), roughness=0.92) | flat()
+def m_cut(m) = m | mat("cut", color=(0.8985, 0.6927, 0.4618), roughness=0.82) | flat()
+def m_rope(m) = m | mat("rope", color=(0.6927, 0.6325, 0.5120), roughness=0.95) | flat()
+
+r = 0.068
+log_l = cyl(r, 0.52, segs=6, axis="x", at=(0, -0.056, r)) | m_bark_d()
+log_r = cyl(r, 0.54, segs=6, axis="x", at=(0, 0.060, r)) | m_bark()
+log_t = cyl(r, 0.50, segs=6, axis="x", at=(0, 0.002, r * 2.55)) | m_bark()
+
+caps = [cyl(r * 0.86, 0.012, segs=6, axis="x", at=(x, y, z)) for (x, y, z) in [(0.262, -0.056, r), (-0.262, -0.056, r), (0.272, 0.060, r), (-0.272, 0.060, r), (0.252, 0.002, r * 2.55), (-0.252, 0.002, r * 2.55)]] | m_cut()
+
+ties_b = [box(0.024, 0.16, 0.018, at=(x, 0.0, 0.009)) for x in [-0.14, 0.14]] | m_rope()
+ties_t = [box(0.024, 0.088, 0.018, at=(x, 0.002, 0.232)) for x in [-0.14, 0.14]] | m_rope()
+ties_s = [box(0.024, 0.018, 0.19) | rot(ang, 0, 0) | move(x, y, 0.130) for (y, ang) in [(-0.070, -22), (0.072, 22)] for x in [-0.14, 0.14]] | m_rope()
+
+assert grounded(log_l, z=0, tol=0.005)
+assert connected()

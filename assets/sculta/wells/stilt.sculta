@@ -1,0 +1,79 @@
+# Tropical stilt well (culture.mekong, r = 0.85 m)
+def wall_m(m)   = m | mat("wall", color=(0.627, 0.455, 0.278), roughness=0.88) | flat()
+def roof_m(m)   = m | mat("roof", color=(0.663, 0.541, 0.290), roughness=0.92) | flat()
+def roof_dk(m)  = m | mat("roof_dk", color=(0.478, 0.384, 0.196), roughness=0.95) | flat()
+def accent_m(m) = m | mat("accent", color=(0.247, 0.482, 0.451), roughness=0.78) | flat()
+def wood_m(m)   = m | mat("wood", color=(0.404, 0.294, 0.192), roughness=0.86) | flat()
+def water_m(m)  = m | mat("water", color=(0.247, 0.416, 0.510), roughness=0.18) | flat()
+def iron_m(m)   = m | mat("iron", color=(0.227, 0.227, 0.235), metallic=0.65, roughness=0.45) | flat()
+def rope_m(m)   = m | mat("rope", color=(0.722, 0.639, 0.463), roughness=0.95) | flat()
+
+p_off = 0.94
+
+# Four tall ground-anchored hardwood corner stilts + center deck support pilings
+stilts = wood_m(
+    [cyl(0.068, 2.08, segs=6) | align_z0(0) | move(sx * p_off, sy * p_off, 0)
+     for sx in [-1, 1] for sy in [-1, 1]]
+    + [cyl(0.060, 0.42, segs=6) | align_z0(0) | move(sx * 0.45, sy * 0.45, 0)
+       for sx in [-1, 1] for sy in [-1, 1]]
+)
+
+# Raised planked deck frame resting cleanly atop pilings (z = 0.36..0.50)
+deck = wood_m(box(2.26, 2.26, 0.14) | align_z0(0.36))
+
+# Front two-step grounded wooden access stair block
+steps = wall_m([
+    box(0.86, 0.26, 0.18, at=(0, -1.24, 0.09)),
+    box(0.86, 0.24, 0.36, at=(0, -1.04, 0.18))
+])
+
+# Signature teal bamboo lashings/ties wrapping every corner stilt (solid collars, zero hidden inner walls!)
+ties = accent_m([
+    cyl(0.092, 0.10, segs=6) | align_z0(z) | move(sx * p_off, sy * p_off, 0)
+    for sx in [-1, 1] for sy in [-1, 1] for z in [0.49, 1.56, 1.94]
+])
+
+# Bamboo perimeter ring-frame & overhead cross-rafters + diagonal cross-braces
+ring_frame = accent_m(extrude2d(rect2d(2.04, 2.04), 1.94, 2.05, holes=[rect2d(1.76, 1.76)]))
+rafters_x = accent_m(box(1.94, 0.08, 0.08, at=(0, 0, 1.99)))
+rafters_y = accent_m(box(0.08, 1.94, 0.08, at=(0, 0, 1.99)))
+def brace_xz(sx, py) = extrude2d([
+    (sx * 0.94, 1.58), (sx * 0.94, 1.68), (sx * 0.56, 2.01), (sx * 0.46, 2.01)
+], py - 0.032, py + 0.032, plane="xz")
+def brace_yz(px, sy) = extrude2d([
+    (sy * 0.94, 1.58), (sy * 0.94, 1.68), (sy * 0.56, 2.01), (sy * 0.46, 2.01)
+], px - 0.032, px + 0.032, plane="yz")
+braces = accent_m(
+    [brace_xz(sx, sy * p_off) for sx in [-1, 1] for sy in [-1, 1]]
+    + [brace_yz(sx * p_off, sy) for sx in [-1, 1] for sy in [-1, 1]]
+)
+
+# Low round curb atop deck with recessed water & teal trim rim
+curb = wall_m(pipe(0.68, 0.51, 0.52, segs=8) | align_z0(0.50))
+curb_trim = accent_m(pipe(0.71, 0.50, 0.07, segs=8) | align_z0(0.99))
+curb_floor = wood_m(cyl(0.53, 0.30, segs=8) | align_z0(0.50))
+water = water_m(cyl(0.52, 0.04, segs=8) | align_z0(0.79))
+
+# Bamboo windlass support struts, roller, crank, rope & visible bucket
+wind_posts = wood_m([cyl(0.048, 1.54, segs=6) | align_z0(0.50) | move(sx * p_off, 0, 0) for sx in [-1, 1]])
+windlass = wood_m(cyl(0.058, 1.82, segs=6, axis=x) | move(0, 0, 1.62))
+axle = iron_m(cyl(0.024, 2.24, segs=4, axis=x) | move(0.06, 0, 1.62))
+rope_coil = rope_m(cyl(0.082, 0.22, segs=6, axis=x) | move(0, 0, 1.62))
+crank_arm = accent_m(box(0.028, 0.044, 0.22, at=(1.16, 0, 1.72)))
+crank_grip = wood_m(cyl(0.024, 0.14, segs=4, axis=x) | move(1.23, 0, 1.81))
+
+rope_drop = rope_m(cyl(0.016, 0.30, segs=4) | move(0, 0, 1.43))
+bail_top = iron_m(box(0.20, 0.020, 0.020, at=(0, 0, 1.28)))
+bail_arms = iron_m([box(0.020, 0.020, 0.11, at=(sx * 0.09, 0, 1.23)) for sx in [-1, 1]])
+bucket = wood_m(cone(0.092, 0.118, 0.19, segs=6) | align_z0(1.03))
+bucket_hoop = iron_m(cyl(0.116, 0.028, segs=6) | align_z0(1.14))
+
+# Lush 3-tiered conical palm-thatch roof with dark soffit & teal bamboo collar finial
+soffit = roof_dk(cyl(1.56, 0.08, segs=10) | align_z0(1.98))
+tier1 = roof_m(cone(1.62, 1.04, 0.50, segs=10) | align_z0(2.02))
+tier2 = roof_m(cone(1.20, 0.62, 0.50, segs=10) | align_z0(2.44))
+tier3 = roof_m(cone(0.76, 0.12, 0.52, segs=10) | align_z0(2.88))
+finial = accent_m(cone(0.20, 0.0, 0.48, segs=6) | align_z0(3.32))
+
+assert grounded(stilts, z=0)
+assert connected()

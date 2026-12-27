@@ -2,9 +2,13 @@ import { effect, signal } from "@preact/signals";
 import type { SettlementLevels, SettlementSound } from "../view/settlement";
 import type { View } from "../view/view";
 import { sampleLoader, type Sample } from "./audioSample";
-import { soundMutedByPlatform, soundPaused, soundVolume } from "./sound";
+import { createChannelVolume, soundMutedByPlatform, soundPaused, soundVolume } from "./sound";
 
 const KEY = "rebirth.settlementSound";
+const VOL_KEY = "rebirth.settlementSoundVolume";
+const channelVol = createChannelVolume(VOL_KEY);
+export const settlementSoundVolume = channelVol.level;
+export const setSettlementSoundVolume = channelVol.set;
 export const settlementSoundOn = signal(false);
 try {
   settlementSoundOn.value = localStorage.getItem(KEY) === "1";
@@ -90,10 +94,10 @@ export function attachSettlementSound(view: View) {
     let ctx: AudioContext | undefined;
     let player: ReturnType<typeof createPlayer> | undefined;
     let unsubscribe: (() => void) | undefined;
-    const muted = () => document.hidden || soundMutedByPlatform.peek() || soundPaused.peek() || !soundVolume.peek();
+    const muted = () => document.hidden || soundMutedByPlatform.peek() || soundPaused.peek() || !soundVolume.peek() || !settlementSoundVolume.peek();
     function update(levels: SettlementLevels) {
       const indoors = view.firstPerson?.pose()?.interiorId != null;
-      player?.update(levels, ctx?.state === "running" ? soundVolume.peek() * (indoors ? 0.18 : 1) : 0);
+      player?.update(levels, ctx?.state === "running" ? soundVolume.peek() * settlementSoundVolume.peek() * (indoors ? 0.18 : 1) : 0);
     }
     function wake() {
       if (muted()) return;
@@ -115,6 +119,7 @@ export function attachSettlementSound(view: View) {
       void soundPaused.value;
       void soundMutedByPlatform.value;
       void soundVolume.value;
+      void settlementSoundVolume.value;
       sync();
     });
     document.addEventListener("pointerdown", wake);

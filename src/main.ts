@@ -16,6 +16,8 @@ import { soundMutedByPlatform, soundPaused } from "./ui/sound";
 import { tryMountEngineView } from "./view/engine/mount";
 import type { View } from "./view/view";
 import { TOWN_START_MPP } from "./view/scale";
+import { foundingHandoffPending } from "./view/foundingScene";
+import { enterTown } from "./view/townEntrance";
 import { displayedRests } from "./view/workSpots";
 import { attachArticleMarkers } from "./view/layers/articleMarkers";
 import { attachBadges } from "./view/layers/badges";
@@ -111,8 +113,15 @@ function start(view: View): void {
     const c = city.value;
     if (c && !centred) {
       centred = true;
-      if (!hasHash) view.jumpTo({ center: [c.lng, c.lat], mpp: TOWN_START_MPP });
+      if (foundingHandoffPending.peek()) {
+        enterTown(view, [c.lng, c.lat]);
+      } else if (!hasHash) {
+        view.jumpTo({ center: [c.lng, c.lat], mpp: TOWN_START_MPP });
+      }
     }
+  });
+  effect(() => {
+    if (simClient.foundFailed.value) foundingHandoffPending.value = false;
   });
 
   render(h(App, { view }), document.getElementById("ui")!);

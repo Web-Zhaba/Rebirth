@@ -14,6 +14,13 @@ export interface NeighborExpansion extends NeighborStreet {
   alternatives?: NeighborStreet[]; // verified alternatives from the same road-graph survey
 }
 
+export interface NeighborSceneLife {
+  day: number;
+  trips: import("../map/life").Trip[];
+  rests: import("../map/life").Rest[];
+  lights: import("../map/life").Light[];
+}
+
 export interface Neighbor {
   ordinalInventory?: import("./residentInventory").Inventory; // aggregate towns only; not a roster
   id: string;
@@ -22,10 +29,21 @@ export interface Neighbor {
   lat: number;
   population: number;
   form: Form;
+  cultureId?: string;
+  eraId?: import("./epochDefs").EraId;
   economy?: NeighborEconomy;
   expansion?: NeighborExpansion; // optional pre-surveyed continuation, not a road yet
+  surveyedTerrain?: SimState["zones"]["terrain"]; // transient worker survey delta for a localRef town's next street frontier
   local?: SimState; // authoritative local city; never contains its own region
-  scene?: { marketApproach?: number|null; buildings: SimState["buildings"]; roads: SimState["roads"]; techs: string[]; activeTech: string|null };
+  scene?: {
+    marketApproach?: number|null;
+    buildings: SimState["buildings"];
+    roads: SimState["roads"];
+    techs: string[];
+    activeTech: string|null;
+    shelters?: (import("./types").TemporaryShelter & { id: number })[];
+    life?: NeighborSceneLife;
+  };
   frontierSearch?: { next:number; day:number; gates:number[] }; // bounded negative search; node id x 3 + blocked heading
   surveyedStreets?: number; // count of completed local roads at last complete frontier survey
   surveyedExpansion?: true; // final terrain verdict; missing data is retried on load
@@ -67,6 +85,7 @@ export interface Region {
   barter?: RegionalBarter; // most recent daily clearing; older saves start without a report
   neighbors: Neighbor[];
   links?: RegionalLink[]; // existing intersettlement routes; finished local feeder roads can join them
+  removedLinks?: string[]; // canonical keys of regional road chunks/bridges demolished by the player
   networkVersion?: 2; // surveyed junction-preserving geometry
   homeAccess?: [lng:number,lat:number]; // V5 surveyed mapped road entrance, not a free feeder
   homeTerminal?: string; // V5 only, actual charter ID. No equivalent second town in neighbors.

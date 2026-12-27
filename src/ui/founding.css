@@ -1,0 +1,906 @@
+/* Three-stage founding flow in Rebirth's world «Береста и грамота»:
+   Opaque tar plates (--frame) and birch-bark sheets (--paper), zero border-radius, lenticel rules,
+   resin amber (--resin) single warm accent, soft downward shadows, full WCAG AA contrast. */
+
+/* ---- Collapsible corner site-survey tag (keeps the 3D scene open) ---- */
+
+.found-survey {
+  position: absolute;
+  top: 16px;
+  right: 62px;
+  z-index: var(--z-panel);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  max-width: min(350px, calc(100vw - 88px));
+  pointer-events: none;
+}
+
+.found-survey-toggle {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 38px;
+  padding: 6px 12px;
+  border: var(--bw) solid var(--frame-edge);
+  border-radius: 0;
+  background: linear-gradient(180deg, var(--frame), var(--frame-deep));
+  color: var(--frame-text);
+  font: 600 var(--fs-sm)/1.2 var(--font-body);
+  cursor: pointer;
+  box-shadow: var(--shadow-hard-sm);
+}
+
+.found-survey-toggle:hover {
+  background: var(--frame-raise);
+}
+
+.found-survey-toggle:focus-visible {
+  outline: 2px solid var(--frame-night);
+  outline-offset: 2px;
+}
+
+.found-survey-toggle.is-warn {
+  border-color: var(--resin);
+}
+
+.found-survey-toggle .found-survey-bead {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: var(--resin);
+}
+
+.found-survey-toggle.is-warn .found-survey-bead {
+  background: var(--frame-down);
+}
+
+.found-survey-coords {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.found-survey-biome {
+  color: var(--frame-dim);
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 170px;
+}
+
+.found-survey-sheet {
+  pointer-events: auto;
+  width: min(340px, calc(100vw - 24px));
+  max-height: min(420px, calc(100vh - 280px));
+  overflow-y: auto;
+  padding: var(--sp-3) var(--sp-4);
+  color: var(--ink);
+  border: var(--bw) solid var(--ink);
+  background:
+    repeating-linear-gradient(0deg, rgba(31, 26, 19, 0.06) 0 1px, transparent 1px 22px),
+    linear-gradient(178deg, var(--paper-raised), var(--paper-shade));
+  box-shadow: var(--shadow-panel);
+  scrollbar-color: var(--ink) var(--paper-shade);
+  animation: found-lay 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.found-survey-meta {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  line-height: 1.4;
+}
+
+.found-survey-alert {
+  margin: 0 0 var(--sp-2);
+  padding: 6px 8px;
+  background: var(--bad-fill);
+  color: var(--bad);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.found-survey-retry {
+  margin-top: var(--sp-2);
+}
+
+/* ---- Stage 2: Pin confirmation bar (confirm or click map to move pin) ---- */
+
+.found-pin-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: var(--z-panel);
+  width: min(640px, calc(100vw - 24px));
+  filter: drop-shadow(0 14px 28px rgba(10, 14, 8, 0.58));
+  pointer-events: none;
+}
+
+.found-pin-plate {
+  pointer-events: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-3) var(--sp-4);
+  padding: 14px 18px;
+  color: var(--ink);
+  background:
+    repeating-linear-gradient(0deg, rgba(31, 26, 19, 0.06) 0 1px, transparent 1px 23px),
+    linear-gradient(178deg, var(--paper-raised), var(--paper-shade) 70%, var(--paper-sunk));
+  clip-path: polygon(0 4%, 1.4% 0, 100% 0, 100% 96%, 98.6% 100%, 0 100%);
+  border-top: 2px solid var(--ink);
+  animation: found-lay 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.found-pin-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.found-pin-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--fs-lg);
+  line-height: var(--lh-tight);
+  color: var(--ink);
+}
+
+.found-pin-sub {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  line-height: 1.35;
+}
+
+.found-pin-sub.is-bad {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+.found-pin-hint {
+  margin: 2px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--pencil);
+}
+
+.found-pin-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.found-pin-go {
+  min-height: 44px;
+  padding: 0 18px;
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  background: var(--ink);
+  color: var(--paper-raised);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--fs-md);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  white-space: nowrap;
+}
+
+.found-pin-go:hover:not(:disabled) {
+  background: var(--moss-deep);
+}
+
+.found-pin-go:disabled {
+  background: transparent;
+  color: var(--pencil);
+  cursor: default;
+}
+
+/* ---- Stage 3: Diegetic in-world flag customizer ---- */
+
+.found-flag-layer {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-label);
+  pointer-events: none;
+}
+
+.found-flag-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 10px 0 6px;
+  border: var(--bw) solid var(--frame-edge);
+  border-radius: 0;
+  background: linear-gradient(180deg, var(--frame), var(--frame-deep));
+  color: var(--frame-text);
+  font: 700 var(--fs-xs)/1 var(--font-body);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: var(--shadow-hard-sm);
+  will-change: transform;
+}
+
+.found-flag-pin:hover:not(:disabled) {
+  background: var(--frame-raise);
+  border-color: var(--resin);
+}
+
+.found-flag-pin:focus-visible {
+  outline: 2px solid var(--frame-night);
+  outline-offset: 2px;
+}
+
+.found-flag-pin-cloth {
+  width: 26px;
+  height: 18px;
+  border: 1px solid var(--frame-line);
+  flex: none;
+  display: block;
+}
+
+.found-flag-pin-cloth svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.found-flag-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: auto;
+  border: var(--bw) solid var(--ink);
+  background: linear-gradient(178deg, var(--paper-raised), var(--paper-shade));
+  color: var(--ink);
+  box-shadow: var(--shadow-panel);
+  will-change: transform;
+}
+
+.found-flag-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px 8px;
+  background: linear-gradient(180deg, var(--frame), var(--frame-deep));
+  color: var(--frame-text);
+  border-bottom: var(--bw-hair) solid var(--frame-edge);
+}
+
+.found-flag-head-cloth {
+  width: 28px;
+  height: 19px;
+  border: 1px solid var(--frame-line);
+  flex: none;
+}
+
+.found-flag-head-cloth svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.found-flag-title {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--fs-sm);
+  margin-right: auto;
+}
+
+.found-flag-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.found-flag-head-actions .icon-btn {
+  width: 28px;
+  height: 28px;
+  color: var(--frame-text);
+  background: transparent;
+  border-color: transparent;
+}
+
+.found-flag-head-actions .icon-btn:hover:not(:disabled) {
+  background: var(--frame-raise);
+}
+
+.found-flag-body {
+  display: grid;
+  gap: 10px;
+  padding: 10px 11px 11px;
+}
+
+.found-flag-row {
+  display: grid;
+  gap: 5px;
+}
+
+.found-flag-row + .found-flag-row {
+  padding-top: 8px;
+  background: var(--lenticel) top left / 100% 2px no-repeat;
+}
+
+.found-flag-cap {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pencil);
+}
+
+.found-flag-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.found-flag-opt {
+  width: 36px;
+  height: 26px;
+  padding: 2px;
+  border: var(--bw-hair) solid var(--pencil-faint);
+  border-radius: 0;
+  background: var(--paper-raised);
+  color: var(--ink);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.found-flag-opt:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.found-flag-opt[aria-pressed="true"] {
+  border: 2px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper-raised);
+}
+
+.found-flag-opt svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.found-flag-opt.is-sym {
+  width: 29px;
+  height: 26px;
+  padding: 0;
+}
+
+.found-flag-opt.is-sym svg {
+  transform: scale(1.7);
+}
+
+.found-flag-opt.is-none {
+  width: 29px;
+  height: 26px;
+}
+
+.found-flag-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.found-flag-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: var(--bw-hair) solid var(--rule-soft);
+  border-radius: 0;
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: 700 var(--fs-xs)/1.1 var(--font-body);
+  cursor: pointer;
+}
+
+.found-flag-tab[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper-raised);
+}
+
+.found-flag-dot {
+  width: 10px;
+  height: 10px;
+  border: 1px solid currentColor;
+  flex: none;
+}
+
+.found-flag-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.found-flag-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: var(--bw-hair) solid var(--ink);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.found-flag-swatch[aria-pressed="true"] {
+  outline: 2px solid var(--resin);
+  outline-offset: 1px;
+}
+
+.found-flag-custom {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border: var(--bw-hair) solid var(--ink);
+  background: var(--paper-raised);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.found-flag-custom input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---- Stage 3: Bottom founding dock (architectural style switcher + city naming + found) ---- */
+
+.found-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: var(--z-panel);
+  width: min(980px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  filter: drop-shadow(0 16px 32px rgba(8, 12, 7, 0.62));
+  animation: found-dock-arrive 440ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Upper tar slab: live architectural style selector */
+.found-style-slab {
+  pointer-events: auto;
+  background: linear-gradient(180deg, var(--frame), var(--frame-deep));
+  border: var(--bw) solid var(--frame-edge);
+  border-bottom: 2px solid var(--resin);
+  color: var(--frame-text);
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.found-style-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.found-style-label {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--frame-dim);
+  white-space: nowrap;
+}
+
+.found-style-active {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--fs-md);
+  color: var(--frame-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.found-style-adapt {
+  font-size: var(--fs-xs);
+  color: var(--frame-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.found-style-step {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.found-style-step .icon-btn {
+  width: 28px;
+  height: 28px;
+  color: var(--frame-text);
+  background: var(--frame-raise);
+  border: 1px solid var(--frame-line);
+}
+
+.found-style-step .icon-btn:hover:not(:disabled) {
+  background: var(--resin);
+  color: var(--on-resin);
+  border-color: var(--resin);
+}
+
+.found-style-count {
+  min-width: 4.5ch;
+  text-align: center;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--frame-dim);
+}
+
+.found-style-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--frame-line) var(--frame-deep);
+}
+
+.found-style-tile {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px 5px 6px;
+  border: 1px solid var(--frame-line);
+  border-radius: 0;
+  background: var(--frame-deep);
+  color: var(--frame-text);
+  font: 600 var(--fs-xs)/1.15 var(--font-body);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.found-style-tile:hover:not(:disabled) {
+  background: var(--frame-raise);
+  border-color: var(--frame-dim);
+}
+
+.found-style-tile:focus-visible {
+  outline: 2px solid var(--frame-night);
+  outline-offset: -2px;
+}
+
+.found-style-tile[aria-pressed="true"] {
+  background: var(--resin);
+  color: var(--on-resin);
+  border-color: var(--resin);
+  font-weight: 700;
+}
+
+/* Mini architectural silhouette icon showing roof, veranda, stilts, arches or dome */
+.found-style-glyph {
+  display: block;
+  width: 28px;
+  height: 22px;
+  flex: none;
+  background: rgba(244, 236, 214, 0.12);
+  border: 1px solid rgba(17, 23, 19, 0.55);
+}
+
+.found-style-tile[aria-pressed="true"] .found-style-glyph {
+  background: rgba(255, 248, 228, 0.36);
+  border-color: var(--on-resin);
+}
+
+/* Lower birch-bark slab: back, name chips + input, found action */
+.found-name-slab {
+  pointer-events: auto;
+  background:
+    repeating-linear-gradient(0deg, rgba(31, 26, 19, 0.06) 0 1px, transparent 1px 23px),
+    linear-gradient(178deg, var(--paper-raised), var(--paper-shade) 72%, var(--paper-sunk));
+  border: var(--bw) solid var(--ink);
+  border-top: 0;
+  color: var(--ink);
+  padding: 10px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.found-name-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.found-name-chips-cap {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pencil);
+  margin-right: 2px;
+}
+
+.found-name-chips .chip-btn {
+  padding: 3px 9px;
+  font-size: var(--fs-xs);
+}
+
+.found-name-row {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1fr) auto;
+  align-items: stretch;
+  gap: var(--sp-2);
+}
+
+.found-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 700 var(--fs-sm)/1 var(--font-body);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.found-back-btn:hover:not(:disabled) {
+  background: var(--paper-sunk);
+}
+
+.found-name-input {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  background: var(--paper-raised);
+  color: var(--ink);
+  caret-color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--fs-lg);
+}
+
+.found-name-input::placeholder {
+  color: var(--pencil);
+  font-weight: 400;
+  opacity: 1;
+}
+
+.found-submit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: 0 22px;
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  background: var(--ink);
+  color: var(--paper-raised);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--fs-lg);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.found-submit-btn:hover:not(:disabled) {
+  background: var(--moss-deep);
+}
+
+.found-submit-btn:disabled {
+  background: transparent;
+  color: var(--pencil);
+  cursor: default;
+}
+
+.found-dock-status {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.found-dock-status.is-error {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+/* Narrow screens */
+@media (max-width: 760px) {
+  .found-survey {
+    top: 96px;
+    left: 12px;
+    right: auto;
+    align-items: flex-start;
+    max-width: calc(100vw - 72px);
+  }
+
+  .found-pin-bar {
+    bottom: 12px;
+    width: calc(100vw - 20px);
+  }
+
+  .found-pin-plate {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 14px;
+  }
+
+  .found-pin-actions {
+    justify-content: flex-end;
+  }
+
+  .found-dock {
+    bottom: 8px;
+    width: calc(100vw - 16px);
+  }
+
+  .found-style-adapt {
+    display: none;
+  }
+
+  .found-name-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .found-submit-btn {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .found-survey-sheet,
+  .found-pin-plate,
+  .found-dock {
+    animation: none;
+  }
+}
+
+/* Leave the landscape and flag unobstructed until the camera settles. */
+.found-vignette.is-arriving ~ .place-search,
+body:has(.found-vignette.is-arriving) .engine-nav {
+  visibility: hidden;
+}
+
+.found-skip {
+  position: absolute;
+  right: max(24px, env(safe-area-inset-right));
+  bottom: max(28px, env(safe-area-inset-bottom));
+  z-index: var(--z-panel);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 10px 16px;
+  pointer-events: auto;
+  background: var(--frame);
+  color: var(--frame-text);
+  border: var(--bw) solid var(--frame-edge);
+  box-shadow: var(--shadow-hard-sm);
+  cursor: pointer;
+  font: 600 var(--fs-sm)/1.4 var(--font-body);
+}
+
+.found-skip:hover {
+  background: var(--frame-raise);
+}
+
+@keyframes found-dock-arrive {
+  from { opacity: 0; transform: translate(-50%, 28px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* Keep the outgoing dock in place for its fade. The landscape stays live. */
+#ui:has(.town-enter.is-leaving) > :not(.town-enter) {
+  animation: town-leave 300ms ease-out both;
+}
+
+.town-enter {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-dialog);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.town-enter::before {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: linear-gradient(0deg, rgba(14, 19, 17, .81), transparent 39%);
+  animation: town-shade var(--entrance-ms) ease-in-out both;
+}
+
+.town-enter-title {
+  position: absolute;
+  bottom: 11%;
+  inset-inline: 8%;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  text-shadow: 0 2px 8px #111a16;
+  animation: town-caption var(--entrance-ms) ease-in-out both;
+}
+
+.town-enter-title span {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font: 600 clamp(10px, 1vw, 14px)/1.4 var(--font-body);
+  text-transform: uppercase;
+  letter-spacing: .22em;
+  color: #ffe1a0;
+}
+
+.town-enter-title span::before, .town-enter-title span::after {
+  content: "";
+  height: 1px;
+  width: min(9vw, 84px);
+  background: currentColor;
+  opacity: .8;
+}
+
+.town-enter-title strong {
+  max-width: 100%;
+  font: 600 clamp(26px, 4vw, 68px)/1.12 var(--font-display);
+  color: #fff9eb;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.town-enter .found-skip { animation: town-show 380ms ease-out both; }
+.town-enter.is-controls { pointer-events: none; }
+body:has(.town-enter:not(.is-controls)) :is(.engine-markers, .engine-nav, .engine-game-labels, .engine-place-labels) {
+  visibility: hidden;
+}
+#ui:has(.town-enter.is-controls) > :not(.town-enter),
+body:has(.town-enter.is-controls) :is(.engine-markers, .engine-nav, .engine-game-labels, .engine-place-labels) {
+  animation: town-show 540ms ease-out both;
+}
+@keyframes town-show { from { opacity: 0; } to { opacity: 1; } }
+@keyframes town-leave { to { opacity: 0; } }
+@keyframes town-caption {
+  0%, 12% { opacity: 0; transform: translateY(14px); }
+  30%, 64% { opacity: 1; transform: translateY(0); }
+  81%, 100% { opacity: 0; transform: translateY(-8px); }
+}
+@keyframes town-shade {
+  0%, 90%, 100% { opacity: 0; }
+  26%, 67% { opacity: 1; }
+}

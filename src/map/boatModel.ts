@@ -1,13 +1,12 @@
-import { rgb, shade, type RGB } from "./modelGeometry";
-import { mul, orient, rotX, rotY, type Affine, type Mat, type Vec3 } from "./villagerModel";
-import { TOWN_COLORS } from "../ui/palette";
+import { BOAT_HULL_DATA, BOAT_OAR_DATA, type BakedModelData } from "./scultaAssets/vehicles";
+import { orient, type Affine, type Mat, type Vec3 } from "./villagerModel";
+import { DECK_Y, OAR_LOCKS, oarRotation } from "./villagerMotion";
 
-// Low-poly wooden skiff/rowboat for fishermen on open water, matching villagerModel.ts's 9-float vertex layout
-// (position, normal, colour). Built in figure metres: y up (y = 0 waterline, BOAT_FLOOR_Y floorboard), bow at +z.
+// Low-poly wooden clinker skiff/rowboat for fishermen on open water, matching villagerModel.ts's 9-float vertex layout
+// (position, normal, colour). Geometry authored offline in Sculta (assets/sculta/vehicles/boat_*.sculta) and baked to
+// Z-up Rebirth coordinates; converted here to figure metres: y up (y = 0 waterline, BOAT_FLOOR_Y floorboard), bow at +z.
 
-export const BOAT_FLOOR_Y = 0.1;
-
-type Tri = [Vec3, Vec3, Vec3];
+export const BOAT_FLOOR_Y = DECK_Y;
 
 export interface BoatRig {
   data: Float32Array;
@@ -17,24 +16,7 @@ export interface BoatRig {
 }
 
 const I3: Mat = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-const ZERO: Vec3 = [0, 0, 0];
-
-const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const cross = (a: Vec3, b: Vec3): Vec3 => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-];
-const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const unit = (v: Vec3): Vec3 => {
-  const l = Math.hypot(v[0], v[1], v[2]) || 1;
-  return [v[0] / l, v[1] / l, v[2] / l];
-};
-const centroid = (t: Tri): Vec3 => [
-  (t[0][0] + t[1][0] + t[2][0]) / 3,
-  (t[0][1] + t[1][1] + t[2][1]) / 3,
-  (t[0][2] + t[1][2] + t[2][2]) / 3,
-];
+const OAR_COLLAR_Z = 0.048; // height of oar collar center inside baked boat_oar.sculta
 
 function applyMat(m: Mat, v: Vec3): Vec3 {
   return [
@@ -49,155 +31,60 @@ function turned(r: Mat, pivot: Vec3, t: Vec3): Affine {
   return { m: r, t: [pivot[0] + t[0] - rp[0], pivot[1] + t[1] - rp[1], pivot[2] + t[2] - rp[2]] };
 }
 
-function outward(tris: Tri[], centre: Vec3): Tri[] {
-  const out: Tri[] = [];
-  for (const t of tris) {
-    const n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
-    if (Math.hypot(n[0], n[1], n[2]) < 1e-12) continue;
-    out.push(dot(n, sub(centroid(t), centre)) < 0 ? [t[0], t[2], t[1]] : t);
+// Proper rotation (det = +1) from baked Z-up (+Y forward, +X east) to figure frame (+Z forward, +Y up, -X east).
+function pushBaked(
+  data: BakedModelData,
+  out: number[],
+  ox: number,
+  oy: number,
+  oz: number,
+  rotY180 = false,
+): void {
+  const { positions: p, normals: n, colors: c, indices: idx } = data;
+  const s = rotY180 ? -1 : 1;
+  for (let i = 0; i < idx.length; i++) {
+    const k = idx[i] * 3;
+    const nx = -n[k] * s;
+    const ny = n[k + 2];
+    const nz = n[k + 1] * s;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    out.push(
+      -p[k] * s + ox,
+      p[k + 2] + oy,
+      p[k + 1] * s + oz,
+      nx / nl,
+      ny / nl,
+      nz / nl,
+      c[k],
+      c[k + 1],
+      c[k + 2],
+    );
   }
-  return out;
-}
-
-function boxTris(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Tri[] {
-  const p: Vec3[] = [
-    [x0, y0, z0],
-    [x1, y0, z0],
-    [x1, y1, z0],
-    [x0, y1, z0],
-    [x0, y0, z1],
-    [x1, y0, z1],
-    [x1, y1, z1],
-    [x0, y1, z1],
-  ];
-  const raw: Tri[] = [
-    [p[0], p[2], p[1]],
-    [p[0], p[3], p[2]],
-    [p[4], p[5], p[6]],
-    [p[4], p[6], p[7]],
-    [p[0], p[1], p[5]],
-    [p[0], p[5], p[4]],
-    [p[3], p[7], p[6]],
-    [p[3], p[6], p[2]],
-    [p[0], p[4], p[7]],
-    [p[0], p[7], p[3]],
-    [p[1], p[2], p[6]],
-    [p[1], p[6], p[5]],
-  ];
-  return outward(raw, [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2]);
-}
-
-interface ColouredTris {
-  tris: Tri[];
-  colour: RGB;
-}
-
-function packBoat(parts: ColouredTris[][]): Omit<BoatRig, "pivots"> {
-  let vertices = 0;
-  for (const list of parts) for (const item of list) vertices += 3 * item.tris.length;
-  const data = new Float32Array(vertices * 9);
-  const ranges: BoatRig["parts"] = [];
-  let v = 0;
-  for (const list of parts) {
-    const start = v;
-    for (const item of list) {
-      for (const t of item.tris) {
-        const n = unit(cross(sub(t[1], t[0]), sub(t[2], t[0])));
-        for (const q of t) {
-          data.set([q[0], q[1], q[2], n[0], n[1], n[2], item.colour[0], item.colour[1], item.colour[2]], v * 9);
-          v++;
-        }
-      }
-    }
-    ranges.push({ start, count: v - start });
-  }
-  return { data, vertices, parts: ranges };
 }
 
 /** Builds the shared low-poly wooden rowboat rig (hull + left/right oars). */
 export function buildBoatRig(): BoatRig {
-  const plank = rgb(TOWN_COLORS.planks[0]);
-  const darkHull = shade(plank, 0.58);
-  const gunwale = shade(plank, 0.85);
-  const thwartCol = shade(plank, 1.12);
-  const oarCol = shade(plank, 1.25);
+  const [leftPivot, rightPivot] = OAR_LOCKS;
+  const buf: number[] = [];
+  const parts: BoatRig["parts"] = [];
 
-  // Station profiles [z, halfBeamTop, halfBeamKeel, gunwaleY]
-  const stations: readonly [number, number, number, number][] = [
-    [-1.25, 0.04, 0.02, 0.44],
-    [-0.78, 0.41, 0.27, 0.39],
-    [0.0, 0.48, 0.33, 0.37],
-    [0.78, 0.41, 0.27, 0.40],
-    [1.32, 0.03, 0.01, 0.46],
-  ];
+  // Part 0: hull (waterline y = 0, duckboards y = BOAT_FLOOR_Y)
+  const hullStart = buf.length / 9;
+  pushBaked(BOAT_HULL_DATA, buf, 0, 0, 0, false);
+  parts.push({ start: hullStart, count: buf.length / 9 - hullStart });
 
-  const outerTris: Tri[] = [];
-  const innerTris: Tri[] = [];
-  const rimTris: Tri[] = [];
+  // Part 1: left oar (-x outboard), collar seated at leftPivot
+  const leftStart = buf.length / 9;
+  pushBaked(BOAT_OAR_DATA, buf, leftPivot[0], leftPivot[1] - OAR_COLLAR_Z, leftPivot[2], false);
+  parts.push({ start: leftStart, count: buf.length / 9 - leftStart });
 
-  for (let i = 0; i + 1 < stations.length; i++) {
-    const [z0, wt0, wb0, y0] = stations[i];
-    const [z1, wt1, wb1, y1] = stations[i + 1];
-    const ky = -0.04;
-    const fy = BOAT_FLOOR_Y;
+  // Part 2: right oar (+x outboard, rotated 180 deg around figure Y so winding stays outward)
+  const rightStart = buf.length / 9;
+  pushBaked(BOAT_OAR_DATA, buf, rightPivot[0], rightPivot[1] - OAR_COLLAR_Z, rightPivot[2], true);
+  parts.push({ start: rightStart, count: buf.length / 9 - rightStart });
 
-    // Outer port (-x), starboard (+x), and bottom keel
-    outerTris.push(
-      [[-wt0, y0, z0], [-wb0, ky, z0], [-wb1, ky, z1]],
-      [[-wt0, y0, z0], [-wb1, ky, z1], [-wt1, y1, z1]],
-      [[wt0, y0, z0], [wb1, ky, z1], [wb0, ky, z0]],
-      [[wt0, y0, z0], [wt1, y1, z1], [wb1, ky, z1]],
-      [[-wb0, ky, z0], [wb0, ky, z0], [wb1, ky, z1]],
-      [[-wb0, ky, z0], [wb1, ky, z1], [-wb1, ky, z1]],
-    );
-
-    // Inner bilge floor + inner hull sides
-    const it0 = Math.max(0.01, wt0 - 0.04);
-    const it1 = Math.max(0.01, wt1 - 0.04);
-    const ib0 = Math.max(0.01, wb0 - 0.03);
-    const ib1 = Math.max(0.01, wb1 - 0.03);
-    innerTris.push(
-      [[-ib0, fy, z0], [ib1, fy, z1], [ib0, fy, z0]],
-      [[-ib0, fy, z0], [-ib1, fy, z1], [ib1, fy, z1]],
-      [[-it0, y0, z0], [-ib1, fy, z1], [-ib0, fy, z0]],
-      [[-it0, y0, z0], [-it1, y1, z1], [-ib1, fy, z1]],
-      [[it0, y0, z0], [ib0, fy, z0], [ib1, fy, z1]],
-      [[it0, y0, z0], [ib1, fy, z1], [it1, y1, z1]],
-    );
-
-    // Top gunwale rim strips
-    rimTris.push(
-      [[-wt0, y0, z0], [-it1, y1, z1], [-it0, y0, z0]],
-      [[-wt0, y0, z0], [-wt1, y1, z1], [-it1, y1, z1]],
-      [[it0, y0, z0], [wt1, y1, z1], [wt0, y0, z0]],
-      [[it0, y0, z0], [it1, y1, z1], [wt1, y1, z1]],
-    );
-  }
-
-  const hullParts: ColouredTris[] = [
-    { tris: outerTris, colour: plank },
-    { tris: innerTris, colour: darkHull },
-    { tris: rimTris, colour: gunwale },
-    { tris: boxTris(-0.34, 0.26, -0.45, 0.34, 0.31, -0.25), colour: thwartCol },
-    { tris: boxTris(-0.34, 0.26, 0.24, 0.34, 0.31, 0.44), colour: thwartCol },
-  ];
-
-  // Oars pivoting at left (-x) and right (+x) gunwales
-  const leftPivot: Vec3 = [-0.46, 0.4, 0.1];
-  const rightPivot: Vec3 = [0.46, 0.4, 0.1];
-  const leftOar: ColouredTris[] = [
-    { tris: boxTris(-1.12, 0.38, 0.08, -0.1, 0.42, 0.12), colour: oarCol },
-    { tris: boxTris(-1.42, 0.35, 0.05, -1.1, 0.43, 0.15), colour: gunwale },
-  ];
-  const rightOar: ColouredTris[] = [
-    { tris: boxTris(0.1, 0.38, 0.08, 1.12, 0.42, 0.12), colour: oarCol },
-    { tris: boxTris(1.1, 0.35, 0.05, 1.42, 0.43, 0.15), colour: gunwale },
-  ];
-
-  return {
-    ...packBoat([hullParts, leftOar, rightOar]),
-    pivots: [leftPivot, rightPivot],
-  };
+  const data = new Float32Array(buf);
+  return { data, vertices: buf.length / 9, parts, pivots: [leftPivot, rightPivot] };
 }
 
 export function boatBob(time: number): number {
@@ -209,19 +96,16 @@ export function writeBoat(
   rig: BoatRig,
   dir: readonly [number, number],
   origin: readonly [number, number, number],
-  rowing: boolean,
+  rowing: boolean | number,
   time: number,
   out: Float32Array,
   at: number,
 ): number {
   const bob = boatBob(time);
-  const phase = time * 2.6;
-  const sweep = rowing ? 0.42 * Math.sin(phase) : -0.22;
-  const dip = rowing ? 0.18 * Math.cos(phase) : 0.16;
 
   const hullLocal: Affine = { m: I3, t: [0, bob, 0] };
-  const leftLocal = turned(mul(rotY(sweep), rotX(dip)), rig.pivots[0], [0, bob, 0]);
-  const rightLocal = turned(mul(rotY(-sweep), rotX(dip)), rig.pivots[1], [0, bob, 0]);
+  const leftLocal = turned(oarRotation(0, time, rowing), rig.pivots[0], [0, bob, 0]);
+  const rightLocal = turned(oarRotation(1, time, rowing), rig.pivots[1], [0, bob, 0]);
   const worldPose = orient([hullLocal, leftLocal, rightLocal], dir[0], dir[1]);
 
   const d = rig.data;

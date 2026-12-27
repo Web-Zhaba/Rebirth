@@ -5,10 +5,9 @@ import type { RenderTarget } from "../gpu/device";
 import { createShader } from "../gpu/wgsl";
 import "../frame/frameUniforms";
 import precipWgsl from "./precip.wgsl?raw";
-import { cellPhase, precipBands, PRECIP_SPANS } from "./precipBands";
+import { cellPhase, precipCounts, PRECIP_SPANS } from "./precipBands";
 
 // Analytic particles in fixed, repeating world fields, rendered camera-relative for precision.
-// Up to two adjacent scales draw during a zoom transition. No CPU particle array.
 export interface PrecipAnchor {
   east: Vec3;
   north: Vec3;
@@ -19,7 +18,6 @@ export interface PrecipAnchor {
 export interface PrecipLook {
   anchor: PrecipAnchor;
   count: number; // particles
-  distance: number; // camera distance picks a crossfade between world fields
   snow: boolean;
   dust?: boolean;
   hail?: boolean;
@@ -40,7 +38,7 @@ export class Precip implements Drawable {
   private lastTime: number | undefined;
   private driftEast = 0;
   private driftNorth = 0;
-  private data = new Float32Array(32);
+  private data = new Float32Array(28);
 
   constructor(
     private readonly device: GPUDevice,
@@ -51,8 +49,8 @@ export class Precip implements Drawable {
       label: "precip",
       entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }],
     });
-    this.bands = PRECIP_SPANS.map((size) => {
-      const buffer = device.createBuffer({ label: `precip ${size} m`, size: this.data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.bands = PRECIP_SPANS.map((_, i) => {
+      const buffer = device.createBuffer({ label: `precip band ${i}`, size: this.data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const group = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer } }] });
       return { buffer, group, count: 0 };
     });
@@ -84,20 +82,17 @@ export class Precip implements Drawable {
     this.driftEast += l.drift[0] * dt;
     this.driftNorth += l.drift[1] * dt;
     this.lastTime = l.time;
-    const weights = precipBands(l.distance);
-    const total = Math.min(l.snow || l.dust ? PRECIP_MAX : RAIN_MAX, l.count);
+    const counts = precipCounts(Math.min(l.snow || l.dust ? PRECIP_MAX : RAIN_MAX, l.count));
     this.bands.forEach((band, i) => {
-      const blend = weights[i];
-      band.count = blend > 0.004 ? Math.ceil(total * blend) : 0;
+      band.count = counts[i];
       if (!band.count) return;
       const span = PRECIP_SPANS[i];
       this.data.set([
         ...east, 0, ...north, 0, ...up, 0,
-        span, l.time, l.hail ? 3 : l.dust ? 2 : l.snow ? 1 : 0, l.opacity * Math.sqrt(blend),
+        span, l.time, l.hail ? 3 : l.dust ? 2 : l.snow ? 1 : 0, l.opacity,
         ...l.drift, this.driftEast / span, this.driftNorth / span,
         ...l.colour, 1,
         cellPhase(eye[0], span), cellPhase(eye[1], span), cellPhase(eye[2], span), i,
-        blend, 0, 0, 0,
       ]);
       this.device.queue.writeBuffer(band.buffer, 0, this.data);
     });

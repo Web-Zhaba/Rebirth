@@ -2,7 +2,7 @@ import type {Engine} from "../../engine/engine";
 import {FIGURE_VERTEX_FLOATS,type TownMesh} from "../../engine/scene/townMesh";
 import {buildCartRig,CART_PULLER_Z,writeCart,type CartRig} from "../../map/cartModel";
 import type {CartCargo} from "../../map/life";
-import {buildRig,orient,poseOf,villagerLook,writeVillager,type Rig} from "../../map/villagerModel";
+import {buildRig,orient,poseOf,villagerLook,walkTime,writeVillager,type Rig} from "../../map/villagerModel";
 import {city,frame,gameNow,state} from "../../simClient";
 import {roadItems} from "../layers/roads";
 import {visibleJobs} from "./caravanVisual";
@@ -50,7 +50,7 @@ export function attachCaravans(engine:Engine,town:TownMesh){
     for(const {p,pos,front,dir,cart,person,pitch} of scenes){
       const moving=p.c.status==="outbound"||p.c.status==="returning";
       at=writeCart(cart,dir,pos,p.walked,pitch,buffer,at);
-      at=writeVillager(person,orient(poseOf(person,moving?"pull":"idle",moving?p.walked/(1.4*person.look.scale*.9):0),...dir),front,buffer,at);
+      at=writeVillager(person,orient(poseOf(person,moving?"pull":"idle",moving?walkTime(person,p.walked):0),...dir),front,buffer,at);
     }
     town.setCaravanFigures(buffer,at/FIGURE_VERTEX_FLOATS);last=sig;
   });

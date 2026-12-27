@@ -2,6 +2,7 @@ import { prism, revolve, shade, square, type XY } from "../../map/modelGeometry"
 import { type Ctx, pick, inRect, beam, type TownModel } from "../../map/townKit";
 import { workshopHouse } from "../../map/townForms";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalPottery } from "./cultural";
 
 // The pottery's 3D model (map/townKit.ts has the shared parts).
 
@@ -13,6 +14,7 @@ function pot(c: Ctx, p: XY, z: number, k = 1): void {
 // Pottery: a stone workshop under a roof of the potter's own tiles; in the yard a domed kiln with a stub chimney and pots
 // on a board and on the ground.
 function pottery(c: Ctx): void {
+  if (c.opts.culture) return buildCulturalPottery(c, c.opts.culture);
   const { yard } = workshopHouse(c, { back: 0.5, stone: true, roof: TOWN_COLORS.clay });
   // a domed kiln with a stub chimney, pots on a board and on the ground
   const k = inRect(yard, 0.32, 0.5);

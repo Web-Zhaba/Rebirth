@@ -60,6 +60,22 @@ it("clips short owned road sections without hiding the two regional ends or a cr
   expect(uncoveredRoad([0,0],[64,0],[[[-2,.1],[80,.2]]])).toEqual([]);
 });
 
+it("clips a wide regional road shifted beside a starter path or crossing starter building lots",()=>{
+  // Regional stone road (hw=2.5) at y=-4 runs alongside starter path (hw=1.0) at y=-6 over x=-24..24.
+  const spans=uncoveredRoad([64,-4],[-64,-4],[[[-24,-6],[24,-6]]],{roadHw:2.5,localHws:[1]});
+  expect(spans).toHaveLength(2);
+  expect(spans[0][0][0]).toBeCloseTo(64);
+  expect(spans[0][1][0]).toBeCloseTo(24);
+  expect(spans[1][0][0]).toBeCloseTo(-24);
+  expect(spans[1][1][0]).toBeCloseTo(-64);
+  // A building lot right in the path clips only the overlap inside roadHw of its edges.
+  const house:Pt[]=[[10,-2],[20,-2],[20,8],[10,8]];
+  const lotSpans=uncoveredRoad([0,0],[40,0],[],{lots:[house],roadHw:2.5});
+  expect(lotSpans).toHaveLength(2);
+  expect(lotSpans[0][1][0]).toBeLessThanOrEqual(8);
+  expect(lotSpans[1][0][0]).toBeGreaterThanOrEqual(22);
+});
+
 it("restores the complete V5 road to a player entrance, signs it with the player name, and rejects the camp centre masquerading as its gate",()=>{
  const home=town("home",["Camp","Camp"],[300,0]),remote=town("remote",["Remote","Remote"],[4000,0]);
  const l=line(home,remote,[[300,0],[1000,0],[4000,0]]);
@@ -79,4 +95,12 @@ it("does not put a junction or sign on a coincident bridge-interior vertex",()=>
  const p=planRoadside({neighbors:[a,b,c,d],worldScenes:[],links:[l,line(c,d,[[0,-1000],[0,0],[0,1000]])]},f);
  expect(p.posts.every(x=>!x.junction)).toBe(true);
  expect(p.nearbyRoads(0,0,50).filter(x=>x.bridge)).toHaveLength(1);
+});
+
+it("finds roads across large view radii without dropping far ends of a visible corridor",()=>{
+ const a=town("a",["A","A"],[-8000,0]),b=town("b",["B","B"],[8000,0]);
+ const p=planRoadside({neighbors:[a,b],links:[line(a,b,[[-8000,0],[8000,0]])]},f);
+ const found=p.nearbyRoads(0,0,7500);
+ expect(found.length).toBeGreaterThan(200);
+ expect(Math.max(...found.map(r=>Math.abs(r.line[0][0])))).toBeGreaterThan(7000);
 });

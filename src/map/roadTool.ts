@@ -16,6 +16,7 @@ import { samplePathProfile } from "../world/profile";
 import { etaText, freeBuildHint } from "./buildCost";
 import { needsRoadDemolishConfirm } from "../ui/actionModel";
 import { makeRegionalJunctions } from "./regionalJunction";
+import { canEditRegionalRoad, findRegionalSegment, REGIONAL_TOO_FAR } from "../sim/regionalRoadAccess";
 import type { RegionalLink } from "../sim/region";
 import type { Frame } from "../world/frame";
 import { arcPath, snapAngle, tangentAtRoadEnd, type Pt } from "./curve";
@@ -770,8 +771,22 @@ export function attachRoadTool(view: View): void {
       hoverEdge = nearestEdge(x, y, tol);
       const edge = hoverEdge === null ? null : g.edges[hoverEdge];
       if (!edge) {
-        view.overlay("road-hover").setData(empty());
-        setLabel(null);
+        const s = state.peek();
+        const seg = s?.region ? findRegionalSegment(s.region, f, x, y, tol, false) : null;
+        if (!seg || !s) {
+          view.overlay("road-hover").setData(empty());
+          setLabel(null);
+          return;
+        }
+        const ok = canEditRegionalRoad(s, (seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2);
+        view.overlay("road-hover").setData({
+          type: "FeatureCollection",
+          features: [line(f.toLngLat(seg.a[0], seg.a[1]), f.toLngLat(seg.b[0], seg.b[1]), { w: ROAD_KINDS[seg.level].width })],
+        });
+        const len = Math.round(Math.hypot(seg.b[0] - seg.a[0], seg.b[1] - seg.a[1]));
+        setLabel(ok
+          ? `${ROAD_KINDS[seg.level].name}${seg.bridge ? ` (${L("мост", "bridge")})` : ""} · ${len} ${L("м", "m")} · ${L("регион. дорога", "regional road")}`
+          : REGIONAL_TOO_FAR());
         return;
       }
       const a = g.nodes[edge.a];
@@ -860,7 +875,7 @@ export function attachRoadTool(view: View): void {
     if (!t || busy) return;
     const ctx = context(e);
     if (!ctx || view.metersPerPixel() > ROAD_MAX_MPP || spaceDown) return;
-    const { g, x, y, tol } = ctx;
+    const { g, f, x, y, tol } = ctx;
     if (t === "restore") {
       // The click picks the street under it (a finger has no hover); a click on the street already picked restores it.
       const picked = restore;
@@ -872,7 +887,22 @@ export function attachRoadTool(view: View): void {
     }
     if (t === "bulldoze") {
       const id = nearestEdge(x, y, tol);
-      if (id === null) return;
+      if (id === null) {
+        const s = state.peek();
+        const seg = s?.region ? findRegionalSegment(s.region, f, x, y, tol, false) : null;
+        if (!seg || !s) return;
+        if (!canEditRegionalRoad(s, (seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2)) {
+          flash(REGIONAL_TOO_FAR());
+          return;
+        }
+        view.overlay("road-hover").setData(empty());
+        setLabel(null);
+        void sendCmd({ type: "removeRegionalRoad", a: seg.a, b: seg.b }).then((r) => {
+          if (!r.ok) flash(r.reason ?? L("Не удалось снести", "Could not demolish"));
+          else play("place");
+        });
+        return;
+      }
       const edge = g.edges[id];
       hoverEdge = null;
       view.overlay("road-hover").setData(empty());

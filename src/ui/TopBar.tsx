@@ -1,4 +1,5 @@
 import {resourcePort} from "./resourcePort";
+import { ResourceLedger } from "./ResourceStats";
 import { GOODS as GOOD_LIST, GOOD_NAMES, goodsTotal } from "../sim/goods";
 import type { View } from "../view/view";
 import { TOWN_VIEW_MPP } from "../view/scale";
@@ -24,7 +25,7 @@ import { BADGE_TEXT } from "./techModel";
 import { badge, techView } from "./techState";
 import { Stat, Tooltip } from "./kit";
 import { researchStatusView } from "./researchStatusModel";
-import { amount, deltaDir, foodNet, harvestText, LOW_FOOD_DAYS, perDay, roadQueue, tons, warnings } from "./topbarModel";
+import { amount, deltaDir, foodNet, formatFoodDuration, harvestText, LOW_FOOD_DAYS, perDay, roadQueue, tons, warnings } from "./topbarModel";
 import { weatherChip } from "./weatherModel";
 import { Clock, ClockDate, NightBoost } from "./Clock";
 import { signedDaily } from "./resourceModel";
@@ -228,13 +229,13 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
             value={`${tons(st.food)} ${L("т", "t")}`}
             delta={perDay(net, L("кг", "kg"))}
             dir={deltaDir(net)}
-            caption={eco.foodPerDay > 0 ? L(`на ${eco.foodDays >= 999 ? "999+" : Math.floor(eco.foodDays)} дн.`, `for ${eco.foodDays >= 999 ? "999+" : Math.floor(eco.foodDays)} d`) : L("еда", "food")}
+            caption={eco.foodPerDay > 0 ? L(`на ${eco.foodDays >= 999 ? `${formatFoodDuration(999)}+` : formatFoodDuration(eco.foodDays)}`, `for ${eco.foodDays >= 999 ? `${formatFoodDuration(999)}+` : formatFoodDuration(eco.foodDays)}`) : L("еда", "food")}
             tone={eco.foodPerDay > 0 && st.food < eco.foodPerDay ? "bad" : eco.foodPerDay > 0 && eco.foodDays < LOW_FOOD_DAYS ? "warn" : undefined}
             title={L("Еда", "Food")}
             tip={
               <>
                 <Row label={L("На складах", "In store")} value={L(`${tons(st.food)} из ${tons(eco.foodCap)} т`, `${tons(st.food)} of ${tons(eco.foodCap)} t`)} />
-                {eco.foodPerDay > 0 && <Row label={L("Хватит на", "Lasts")} value={`${eco.foodDays >= 999 ? "999+" : Math.floor(eco.foodDays)} ${L("дн.", "d")}`} />}
+                {eco.foodPerDay > 0 && <Row label={L("Хватит на", "Lasts")} value={eco.foodDays >= 999 ? `${formatFoodDuration(999)}+` : formatFoodDuration(eco.foodDays)} />}
                 {eco.harvest.potential > 0 && <Row label={L("С полей в этом году", "From the fields this year")} value={harvestText(eco.harvest)} />}
                 {eco.foodIn.fields > 0 && <Row label={L("С полей, в среднем за день", "Fields, a day on average")} value={`+${amount(eco.foodIn.fields)} ${L("кг", "kg")}`} />}
                 {eco.foodIn.makers >= 0.05 && <Row label={L("Промыслы и сады, в среднем за день", "Trades and orchards, a day on average")} value={`+${amount(eco.foodIn.makers)} ${L("кг", "kg")}`} />}
@@ -294,6 +295,7 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
           />
         </section>
       )}
+      {port && <ResourceLedger port={port} />}
       <div class="tb-end" role="toolbar" aria-label={L("Основные действия", "Main actions")}>
         <ResearchButton />
         {import.meta.env.DEV && fpEnabled.value && (

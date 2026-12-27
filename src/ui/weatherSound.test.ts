@@ -126,6 +126,18 @@ describe("weather sound setting", () => {
     expect(() => s.setWeatherSound(true)).not.toThrow();
     expect(() => s.setWeatherSound(false)).not.toThrow();
   });
+
+  it("persists and clamps weatherSoundVolume", async () => {
+    const s = await setup();
+    expect(s.weatherSoundVolume.value).toBe(1);
+    s.setWeatherSoundVolume(0.35);
+    expect(s.weatherSoundVolume.value).toBe(0.35);
+    expect(store.get("rebirth.weatherSoundVolume")).toBe("0.35");
+    s.setWeatherSoundVolume(4);
+    expect(s.weatherSoundVolume.value).toBe(1);
+    s.setWeatherSoundVolume(-2);
+    expect(s.weatherSoundVolume.value).toBe(0);
+  });
 });
 
 describe("recorded rain", () => {
@@ -152,6 +164,24 @@ describe("recorded rain", () => {
     });
     return { starts, decode };
   }
+
+  it("waits for rain to become visible during founding even if the clock is paused", async () => {
+    vi.useFakeTimers();
+    const { attachWeatherSound, setWeatherSound } = await setup();
+    audio();
+    const fetch = vi.fn().mockResolvedValue({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(16)) });
+    vi.stubGlobal("fetch", fetch);
+    let visibility = 0;
+    const detach = attachWeatherSound(signal(ws({ precip: 3 })), () => 0, () => visibility);
+    try {
+      setWeatherSound(true);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fetch).not.toHaveBeenCalled();
+      visibility = 1;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally { detach(); vi.useRealTimers(); }
+  });
 
   it("lazily downloads and starts one recording after audible rain", async () => {
     vi.useFakeTimers();

@@ -21,7 +21,7 @@ export const fieldPatchItems: ReadonlySignal<ModelItem[]> = computed(() => {
     let variant: string | null = null;
     let height = 0.6;
     if (p.kind === "forestry") {
-      if (p.phase === "recovering" && p.progress >= 0.35) continue;
+      if (p.phase === "recovering" && p.progress >= 0.28) continue;
       const burned = p.burned && p.phase === "depleted";
       variant = burned ? "forestry:burned" : p.phase === "depleted" ? "forestry:felled" : "forestry:sapling";
       height = burned ? 5.2 : p.phase === "depleted" ? 0.6 : 1.3;

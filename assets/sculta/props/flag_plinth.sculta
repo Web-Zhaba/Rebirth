@@ -1,0 +1,28 @@
+# Stepped cut-stone founding monument plinth with bronze mast socket (3.06 m base, 0.72 m tall).
+def m_st_base(x) = x | flat() | mat("st_base", color=(0.478, 0.455, 0.416), roughness=0.92)
+def m_st_mid(x)  = x | flat() | mat("st_mid",  color=(0.541, 0.518, 0.478), roughness=0.90)
+def m_st_cap(x)  = x | flat() | mat("st_cap",  color=(0.639, 0.612, 0.565), roughness=0.86)
+def m_st_dark(x) = x | flat() | mat("st_dark", color=(0.400, 0.384, 0.349), roughness=0.94)
+def m_brass(x)   = x | flat() | mat("brass",   color=(0.788, 0.561, 0.133), metallic=0.72, roughness=0.38)
+def m_brass_d(x) = x | flat() | mat("brass_d", color=(0.600, 0.420, 0.094), metallic=0.72, roughness=0.46)
+def m_iron(x)    = x | flat() | mat("iron",    color=(0.227, 0.208, 0.188), metallic=0.65, roughness=0.55)
+
+step_1 = box(3.04, 3.04, 0.24) | bevel(top_rim, 0.07) | align_z0(0.0) | m_st_base()
+piers = [box(0.46, 0.46, 0.29) | bevel(top_rim, 0.045) | align_z0(0.0) | move(sx * 1.29, sy * 1.29, 0) for sx in [-1, 1] for sy in [-1, 1]] | m_st_dark()
+reveal = box(2.26, 2.26, 0.065) | align_z0(0.22) | m_st_dark()
+step_2 = box(2.08, 2.08, 0.22) | bevel(top_rim, 0.04) | align_z0(0.27) | m_st_mid()
+cap_slab = box(2.18, 2.18, 0.07) | bevel(top_rim, 0.03) | align_z0(0.465) | m_st_cap()
+
+treads = (
+  [box(0.84, 0.34, 0.045) | bevel(top_rim, 0.015) | align_z0(0.22) | move(0, sy * 1.24, 0) for sy in [-1, 1]]
+  + [box(0.34, 0.84, 0.045) | bevel(top_rim, 0.015) | align_z0(0.22) | move(sx * 1.24, 0, 0) for sx in [-1, 1]]
+) | m_st_cap()
+
+bolts = [box(0.11, 0.11, 0.055) | align_z0(0.515) | move(sx * 0.82, sy * 0.82, 0) for sx in [-1, 1] for sy in [-1, 1]] | m_iron()
+
+socket_plate = cyl(0.42, 0.07, segs=8) | align_z0(0.515) | m_brass_d()
+socket_neck = revolve([(0.0, 0.56), (0.28, 0.56), (0.24, 0.63), (0.17, 0.72), (0.0, 0.72)], segs=8) | m_brass()
+gussets = [box(0.34, 0.07, 0.18) | rot(0, 0, i * 90) | move(0.22 * cos(i * pi / 2), 0.22 * sin(i * pi / 2), 0.60) for i in range(4)] | m_brass_d()
+
+assert grounded(step_1, z=0)
+assert connected()

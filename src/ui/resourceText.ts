@@ -16,7 +16,7 @@ export function amountQ(s:string,scale:number):number|null{
  return Number.isSafeInteger(milli*scale)&&Number.isSafeInteger(q)&&q>0?q:null
 }
 export const batchKey=(b:BatchKey)=>JSON.stringify([b.itemId,b.quality??"",b.state??""]);
-const unit=(u:Unit)=>({kg:L("кг","kg"),m3:L("м³","m³"),t:L("т","t"),piece:L("шт.","pcs")})[u];
+export const unit=(u:Unit)=>({kg:L("кг","kg"),m3:L("м³","m³"),t:L("т","t"),piece:L("шт.","pcs")})[u];
 export const sku=(r:ItemRegistry,id:string)=>r[id]?.names[lang]??L("Неизвестный предмет","Unknown item");
 export function qty(r:ItemRegistry,id:string,q:number){const d=r[id];return d?numbers[lang].format(q/d.quantaPerUnit)+" "+unit(d.unit):"…"}
 export function batchName(r:ItemRegistry,b:BatchKey){return [sku(r,b.itemId),b.quality&&({normal:L("обычное","normal"),sturdy:L("прочное","sturdy"),masterwork:L("мастерское","masterwork")})[b.quality],b.state&&({fresh:L("свежее","fresh"),aging:L("теряет свежесть","aging"),new:L("новое","new"),used:L("в употреблении","used"),worn:L("изношено","worn")})[b.state]].filter(Boolean).join(" · ")}

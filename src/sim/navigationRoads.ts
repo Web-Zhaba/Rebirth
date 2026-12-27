@@ -12,7 +12,7 @@ const geometry=new WeakMap<RoadGraph["nodes"],Cached&{stamp:string;owned:RoadGra
 // sections within walking range of a completed owned feeder can be used by residents.
 export function navigationRoads(town:Town):RoadGraph{
  const {roads,region}=town;if(!region?.links?.length||!region.origin)return roads;
- const key=[region.origin,region.homeTerminal,region.homeAccess,region.neighbors.map(n=>[n.id,n.lng,n.lat].join(":")).join("|")].join("/");
+ const key=[region.origin,region.homeTerminal,region.homeAccess,region.removedLinks?.join(";"),region.neighbors.map(n=>[n.id,n.lng,n.lat].join(":")).join("|")].join("/");
  const old=cache.get(roads);if(old&&old.links===region.links&&old.key===key)return old.roads;
  const stamp=[roads.nextId,...Object.values(roads.edges).map(e=>[e.id,e.a,e.b,e.kind,e.done>=e.labor].join(":"))].join("|");
  const previous=geometry.get(roads.nodes);
@@ -25,7 +25,7 @@ export function navigationRoads(town:Town):RoadGraph{
   cache.set(roads,entry);geometry.set(roads.nodes,{...entry,stamp,owned:roads});return value;
  };
  const net=roadNet(roads);if(!net.edges.length)return remember(roads);
- const f=makeFrame(region.origin[1],region.origin[0]),network=regionalNetwork(region.links,region.neighbors,f,net,region.homeTerminal,region.homeAccess,Object.values(roads.nodes));
+ const f=makeFrame(region.origin[1],region.origin[0]),network=regionalNetwork(region.links,region.neighbors,f,net,region.homeTerminal,region.homeAccess,Object.values(roads.nodes),region.removedLinks);
  const {adjacency,localNodes,positions,physicalEdges,joinedLocal,finishedLocal}=network;
  const seeds=[...joinedLocal].filter(id=>finishedLocal.has(id));
  if(!seeds.length)return remember(roads);

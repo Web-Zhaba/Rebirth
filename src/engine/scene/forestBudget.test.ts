@@ -1,11 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { candidateStride, fitCandidates, type CandidateJob } from "./forestBudget";
+import { DETAIL_SPACING, TREE_SPACING } from "../../world/forestMix";
+import { CANDIDATE_BUDGET, DETAIL_BUDGET, TREE_BUDGET, candidateStride, detailGrid, dispatchWidth, fitCandidates, treeGrid, type CandidateJob } from "./forestBudget";
+import { forestSlotCaps } from "./forestProfiles";
 
 const job = (dMin: number, grid = 16, keep = 1): CandidateJob => ({ grid, dMin, keep });
 const total = (jobs: CandidateJob[]) => jobs.reduce((sum, j) =>
   sum + (j.keep > 0 ? Math.ceil(j.grid / candidateStride(j.keep)) ** 2 : 0), 0);
 
 describe("forest candidate budget", () => {
+  it("keeps tree spacing wider than the tripled detail grid across latitudes", () => {
+    for (const width of [110, 683, 1223]) {
+      expect(Math.abs(treeGrid(width) - width / TREE_SPACING * 1.2)).toBeLessThanOrEqual(0.5);
+      for (const spacing of Object.values(DETAIL_SPACING)) {
+        expect(Math.abs(detailGrid(width, spacing) - width / spacing * Math.sqrt(3))).toBeLessThanOrEqual(0.5);
+      }
+    }
+  });
+
+  it("can draw the whole tree budget in either distance band within a 32 MiB instance buffer", () => {
+    const caps = forestSlotCaps(TREE_BUDGET, DETAIL_BUDGET);
+    for (const band of caps.slice(-3, -1)) expect(band).toBeGreaterThanOrEqual(TREE_BUDGET);
+    expect(caps.at(-1)).toBeGreaterThanOrEqual(DETAIL_BUDGET);
+    expect(caps.reduce((sum, n) => sum + n, 0) * 32).toBeLessThanOrEqual(32 * 1024 ** 2);
+
+    const extCaps = forestSlotCaps(TREE_BUDGET, DETAIL_BUDGET, 6, 65_536);
+    for (const band of extCaps.slice(-3, -1)) expect(band).toBeGreaterThanOrEqual(TREE_BUDGET);
+    expect(extCaps.at(-1)).toBeGreaterThanOrEqual(DETAIL_BUDGET);
+    expect(extCaps.reduce((sum, n) => sum + n, 0) * 32).toBeLessThanOrEqual(32 * 1024 ** 2);
+  });
+
+  it("dispatches the dense grid without a nearly empty last row", () => {
+    for (const n of [1, 65535, 65536, 131071, Math.ceil(CANDIDATE_BUDGET / 64)]) {
+      const x = dispatchWidth(n), y = Math.ceil(n / x);
+      expect(x).toBeLessThanOrEqual(65535);
+      expect(x * y).toBeGreaterThanOrEqual(n);
+      expect(x * y - n).toBeLessThan(y);
+    }
+  });
+
   it("uses the coarsest grid that represents the requested density", () => {
     expect([1, 0.251, 0.25, 0.063, 1 / 16].map(candidateStride)).toEqual([1, 1, 2, 2, 4]);
   });

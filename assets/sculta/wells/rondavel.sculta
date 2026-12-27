@@ -1,0 +1,75 @@
+# Round thatch compound well (culture.hills, r = 0.85 m)
+def wall_m(m)   = m | mat("wall", color=(0.835, 0.722, 0.561), roughness=0.88) | flat()
+def roof_m(m)   = m | mat("roof", color=(0.624, 0.506, 0.271), roughness=0.92) | flat()
+def roof_dk(m)  = m | mat("roof_dk", color=(0.459, 0.369, 0.188), roughness=0.95) | flat()
+def accent_m(m) = m | mat("accent", color=(0.424, 0.224, 0.176), roughness=0.84) | flat()
+def wood_m(m)   = m | mat("wood", color=(0.408, 0.282, 0.184), roughness=0.86) | flat()
+def water_m(m)  = m | mat("water", color=(0.247, 0.416, 0.510), roughness=0.18) | flat()
+def iron_m(m)   = m | mat("iron", color=(0.227, 0.227, 0.235), metallic=0.65, roughness=0.45) | flat()
+def rope_m(m)   = m | mat("rope", color=(0.722, 0.639, 0.463), roughness=0.95) | flat()
+
+r = 0.85
+p_r = 0.99
+eave_z = 2.02
+
+# Painted terracotta dado skirt & footing apron grounded at z = 0
+dado_base = accent_m(cyl(1.06, 0.32, segs=10) | align_z0(0))
+
+# Smooth cylindrical ochre-plaster curb with recessed coping
+curb = wall_m(pipe(r + 0.04, r - 0.18, 0.52, segs=8) | align_z0(0.32))
+coping = accent_m(pipe(r + 0.06, r - 0.19, 0.06, segs=8) | align_z0(0.81))
+curb_floor = wall_m(cyl(r - 0.16, 0.28, segs=8) | align_z0(0.32))
+water = water_m(cyl(r - 0.17, 0.04, segs=8) | align_z0(0.58))
+
+# 6 slender hardwood posts arranged on a regular hexagon (capped cleanly under soffit)
+posts = wood_m([
+    cyl(0.062, eave_z - 0.02, segs=6) | align_z0(0)
+    | move(cos(k * pi / 3) * p_r, sin(k * pi / 3) * p_r, 0)
+    for k in range(6)
+])
+
+# Closed hexagonal hardwood ring-beam ("обвязка") — split even/odd to avoid boolean-union bloat
+ring_a = accent_m([
+    cyl(0.062, p_r + 0.08, segs=4, axis=y)
+    | rot(0, 0, k * 60 + 30)
+    | move(cos((k + 0.5) * pi / 3) * p_r * 0.866, sin((k + 0.5) * pi / 3) * p_r * 0.866, eave_z - 0.10)
+    for k in [0, 2, 4]
+])
+ring_b = accent_m([
+    cyl(0.062, p_r + 0.08, segs=4, axis=y)
+    | rot(0, 0, k * 60 + 30)
+    | move(cos((k + 0.5) * pi / 3) * p_r * 0.866, sin((k + 0.5) * pi / 3) * p_r * 0.866, eave_z - 0.10)
+    for k in [1, 3, 5]
+])
+
+# 6 radial roof tie-beams converging to a separate central hub beneath the cone
+radials = wood_m([
+    cyl(0.044, p_r - 0.06, segs=4, axis=x)
+    | rot(0, 0, k * 60)
+    | move(cos(k * pi / 3) * (p_r * 0.5 + 0.03), sin(k * pi / 3) * (p_r * 0.5 + 0.03), eave_z - 0.10)
+    for k in range(6)
+])
+hub = wood_m(cyl(0.12, 0.12, segs=6) | move(0, 0, eave_z - 0.10))
+
+# Windlass spanning directly between opposite posts 0 and 3
+windlass = wood_m(cyl(0.056, p_r * 2.0, segs=6, axis=x) | move(0, 0, 1.56))
+axle = iron_m(cyl(0.024, p_r * 2.0 + 0.24, segs=4, axis=x) | move(0.08, 0, 1.56))
+rope_coil = rope_m(cyl(0.080, 0.22, segs=6, axis=x) | move(0, 0, 1.56))
+crank_arm = iron_m(box(0.030, 0.044, 0.22, at=(p_r + 0.16, 0, 1.66)))
+crank_grip = wood_m(cyl(0.024, 0.14, segs=4, axis=x) | move(p_r + 0.23, 0, 1.76))
+
+rope_drop = rope_m(cyl(0.016, 0.30, segs=4) | move(0, 0, 1.37))
+bail_top = iron_m(box(0.20, 0.020, 0.020, at=(0, 0, 1.22)))
+bail_arms = iron_m([box(0.020, 0.020, 0.12, at=(sx * 0.09, 0, 1.16)) for sx in [-1, 1]])
+bucket = wood_m(cone(0.092, 0.118, 0.20, segs=6) | align_z0(0.95))
+bucket_hoop = iron_m(cyl(0.116, 0.028, segs=6) | align_z0(1.06))
+
+# Wide 3-tier conical grass-thatch roof with dark soffit & terracotta apex finial
+soffit = roof_dk(cyl(1.48, 0.08, segs=10) | align_z0(eave_z - 0.04))
+tier1 = roof_m(cone(1.56, 1.02, 0.48, segs=10) | align_z0(eave_z))
+tier2 = roof_m(cone(1.18, 0.62, 0.48, segs=10) | align_z0(eave_z + 0.42))
+tier3 = roof_m(cone(0.74, 0.14, 0.48, segs=10) | align_z0(eave_z + 0.84))
+finial = accent_m(cone(0.22, 0.0, 0.44, segs=6) | align_z0(eave_z + 1.24))
+
+assert grounded(dado_base, z=0)
+assert connected()

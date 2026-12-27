@@ -75,6 +75,14 @@ export class ShadowMap {
     return this.cascades[this.current].start;
   }
 
+  // Farthest point of the snapped cascade box from the eye used to scatter the casters.
+  castReach(eye: Vec3): number {
+    const f = this.cascades[this.current].frame;
+    if (!f) return Infinity;
+    const d: Vec3 = [eye[0] - f.origin[0], eye[1] - f.origin[1], eye[2] - f.origin[2]];
+    return Math.hypot(Math.abs(dot(d, f.right)) + f.radius, Math.abs(dot(d, f.up)) + f.radius, Math.abs(dot(d, f.fwd)) + f.depth / 2);
+  }
+
   castSun(i: number): Vec3 {
     return this.cascades[i].sun ?? [0, 0, 1];
   }

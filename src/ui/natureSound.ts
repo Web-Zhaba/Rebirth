@@ -5,9 +5,13 @@ import { makeFrame } from "../world/frame";
 import { sampleSoundscape, type Soundscape } from "../world/soundscape";
 import { FAR_MPP, natureLevels, QUIET } from "./natureModel";
 import { createNaturePlayer } from "./naturePlayer";
-import { soundMutedByPlatform, soundPaused, soundVolume } from "./sound";
+import { createChannelVolume, soundMutedByPlatform, soundPaused, soundVolume } from "./sound";
 
 const KEY = "rebirth.natureSound";
+const VOL_KEY = "rebirth.natureSoundVolume";
+const channelVol = createChannelVolume(VOL_KEY);
+export const natureSoundVolume = channelVol.level;
+export const setNatureSoundVolume = channelVol.set;
 export const natureSoundOn = signal(false);
 try {
   natureSoundOn.value = localStorage.getItem(KEY) === "1";
@@ -34,10 +38,10 @@ export function attachNatureSound(view: View, climate: () => Climate | null) {
 
     function tick() {
       if (!player || !ctx) return;
-      const muted = document.hidden || soundMutedByPlatform.peek() || soundPaused.peek() || !soundVolume.peek();
+      const muted = document.hidden || soundMutedByPlatform.peek() || soundPaused.peek() || !soundVolume.peek() || !natureSoundVolume.peek();
       const mpp = view.metersPerPixel();
       if (muted || mpp >= FAR_MPP || ctx.state !== "running") {
-        player.update(QUIET, muted ? 0 : soundVolume.peek());
+        player.update(QUIET, muted ? 0 : soundVolume.peek() * natureSoundVolume.peek());
         return;
       }
       const [lng, lat] = view.camera().center;
@@ -56,11 +60,11 @@ export function attachNatureSound(view: View, climate: () => Climate | null) {
       const state = climate();
       const levels = site ? natureLevels(site, mpp, state?.gameMinutes ?? 240, state?.weather.now) : QUIET;
       const indoors = view.firstPerson?.pose()?.interiorId != null;
-      player.update(levels, soundVolume.peek() * (indoors ? 0.18 : 1));
+      player.update(levels, soundVolume.peek() * natureSoundVolume.peek() * (indoors ? 0.18 : 1));
     }
 
     function wake() {
-      if (document.hidden || soundMutedByPlatform.peek() || soundPaused.peek() || !soundVolume.peek()) return;
+      if (document.hidden || soundMutedByPlatform.peek() || soundPaused.peek() || !soundVolume.peek() || !natureSoundVolume.peek()) return;
       try {
         if (!ctx) {
           ctx = new AudioContext();
@@ -74,6 +78,7 @@ export function attachNatureSound(view: View, climate: () => Climate | null) {
       void soundPaused.value;
       void soundMutedByPlatform.value;
       void soundVolume.value;
+      void natureSoundVolume.value;
       if (navigator.userActivation?.hasBeenActive) wake();
       tick();
     });

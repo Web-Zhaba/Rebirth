@@ -1,12 +1,17 @@
 import { cylinder, PATTERN, prism, revolve, shade, type RGB, type XY } from "../../map/modelGeometry";
 import { type Ctx, pick, range, streetEdge, frameOf, slabIn, up, beam, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalStoneyard } from "./cultural";
 
 // The stone yard's 3D model (map/townKit.ts has the shared parts).
 
 // Stone yard: a pale gravel floor inside a low stone wall with a gate, piles of dressed blocks, slabs standing in a rack,
 // heaps of rubble, a mason's trestle with a block being dressed, and a hand cart loaded with stone.
 function stoneYard(c: Ctx): void {
+  if (c.opts.culture) {
+    buildCulturalStoneyard(c, c.opts.culture);
+    return;
+  }
   const F = frameOf([-c.hl, -c.hw, c.hl, c.hw], streetEdge(c));
   const { L, D } = F;
   const stone = pick(c, TOWN_COLORS.stone), wood = pick(c, TOWN_COLORS.planks);

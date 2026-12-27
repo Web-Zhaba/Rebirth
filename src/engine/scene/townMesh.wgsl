@@ -72,7 +72,7 @@ fn shadowVs(@location(0) pos: vec3f) -> @builtin(position) vec4f {
   return frame.shadowCast * vec4f(toRel(pos), 1.0);
 }
 
-// The townspeople (TownMesh.setFigures): flat-shaded figures with a colour per vertex, lit like the buildings' walls
+// The townspeople (TownMesh.setFigures): figures with normals and colour per vertex, lit like the buildings' walls
 // and the ground around. Positions and normals are in the origin's east/north/up frame already.
 struct FigureOut {
   @builtin(position) pos: vec4f,
@@ -484,8 +484,8 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   // The packed road bed sheds snow before its verge, with even less in worn wheel ruts. Roofs lose a thin
   // layer to wind and slippage, faster on steep and equator-facing sides. Earth pads use the ground's depth.
   let up = smoothstep(0.12, 0.45, n.z);
-  col *= 1.0 - weather.ground.y * mix(0.08, 0.2, up);
-  var depth = weather.ground.x * weather.townE.w;
+  col *= 1.0 - weather.ground.y * weather.townE.w * mix(0.08, 0.2, up);
+  var depth = weather.ground.x;
   var snowUp = smoothstep(0.22, 0.64, n.z);
   if (isRoad) {
     let roadWidth = max(abs(v.f.z), 0.01);
@@ -553,4 +553,45 @@ fn lampFs(v: VsOut) -> @location(0) vec4f {
     discard;
   }
   return vec4f(vec3f(1.0, 0.72, 0.38) * a, 0.0);
+}
+
+// Lightweight fragment shader for distant town chunks (>= 320 m): skips fine procedural textures,
+// glazing bars, doorways, lamp spill and out-of-range shadow sampling.
+@fragment
+fn farFs(v: VsOut) -> @location(0) vec4f {
+  let surface = i32(v.f.w + 0.5);
+  let code = surface & 63;
+  let isRoad = code >= 30 && code < 38;
+  let dk = select(0, code / 10, code < 30);
+  let p = code - dk * 10;
+  let n = normalize(v.n);
+  var col = v.c;
+
+  var glow = vec3f(0.0);
+  let g = grid(p, v.f);
+  if (!isRoad && g[1].x > 0.0 && abs(n.z) < 0.5) {
+    let winShare = clamp(0.7 * g[0].w * g[0].z / (g[1].x * max(g[0].x, 1.0)), 0.0, 0.35);
+    let pane = vec3f(0.24, 0.30, 0.36);
+    col = mix(col, pane, winShare * 0.65);
+    let lamp = lampLevel(floor(v.lamp + 0.01));
+    if (lamp > 0.01 && model.params.x < 0.85) {
+      let lit = 0.45 * lamp * (1.0 - smoothstep(0.4, 0.85, model.params.x));
+      glow = vec3f(1.0, 0.72, 0.36) * winShare * lit;
+    }
+  }
+
+  let up = smoothstep(0.12, 0.45, n.z);
+  col *= 1.0 - weather.ground.y * weather.townE.w * mix(0.08, 0.2, up);
+  let snow = smoothstep(0.22, 0.64, n.z) * smoothstep(0.04, 0.28, weather.ground.x);
+  col = mix(col, weather.snowCol.rgb, snow);
+
+  let nEcef = toEcef(n);
+  let dist2 = dot(v.rel, v.rel);
+  var s = 1.0;
+  if (dist2 < frame.shadowData.w * frame.shadowData.w) {
+    s = sunShadow(v.rel, nEcef);
+  }
+  let k = modelLight(nEcef, model.u.xyz, s, model.params.x);
+  let colour = col * k * cloudDim(v.shade) + glow;
+  return vec4f(groundHaze(colour, v.rel, model.u.xyz, model.params.x), 1.0);
 }

@@ -1,0 +1,11 @@
+# Lean handheld cinched burlap grain sack with rope collar & ruffled top (grounded z=0)
+flat()
+
+def m_sack(m) = m | mat("sack", color=(0.8039, 0.7490, 0.6235), roughness=0.95) | flat()
+def m_tie(m) = m | mat("tie", color=(0.4275, 0.3098, 0.1647), roughness=0.90) | flat()
+
+body = revolve([(0.0, 0.0), (0.128, 0.0), (0.155, 0.13), (0.125, 0.25), (0.052, 0.32), (0.078, 0.37), (0.0, 0.36)], segs=6) | m_sack()
+tie = cyl(0.066, 0.026, segs=6, at=(0, 0, 0.325)) | m_tie()
+
+assert grounded(body, z=0, tol=0.005)
+assert connected()

@@ -13,7 +13,8 @@ import { SHELTER_DRAW_DISTANCE, shelterDoor, shelterPoint } from "./shelters";
 import { worksFromCamp } from "./jobs";
 import { GOOD } from "./production";
 import { isCleared } from "./clearing";
-import { fieldWorkWorkerAssignments, isFieldWorkBuilding, type FieldWorkSlot } from "./fieldWork";
+import { fieldWorkReach, fieldWorkWorkerAssignments, fireDuty, isFieldWorkBuilding, type FieldWorkSlot } from "./fieldWork";
+import { SIGNS } from "./weatherSigns";
 import { ORIGIN_RADIUS, ROAD_KINDS, roadCrew, workableEdges } from "./roads";
 import { pedestrianLanes } from "./walkLanes";
 import { CAMP_STORE_ID, Ledger } from "./storage";
@@ -229,6 +230,7 @@ export function computeLife(s: SimState, day = 0): LifeData {
       if (legLen < 4) continue;
       const speed = WALK_SPEED * residentMoveFactor(r);
       const travel = legLen / speed;
+      const planting = slot.kind === "tend" && BUILDINGS[work.template]?.fieldWork === "forestry" && !fireDuty(s.weather, work.id);
       for (let round = 0; round < 2; round++) {
         const depart = sch.workFrom + 90 + ((round + unit(r.id, 40 + round)) / 2) * span;
         trips.push({
@@ -251,6 +253,7 @@ export function computeLife(s: SimState, day = 0): LifeData {
           ...p,
           purpose: "work",
           midday: true,
+          ...(planting ? { carry: true as const, carryCargo: "saplings" as const } : {}),
         });
       }
     }
@@ -729,6 +732,7 @@ function restsOf(
   };
   const idle = idleWorkplaces(s);
   const staffed = new Map<number, number>();
+  const fishingCrew = new Map<number, number>();
   const hours = { from: sch.workFrom, to: sch.workTo };
   return all.map((r) => {
     const age = ageOf(r.born, s.gameMinutes);
@@ -765,7 +769,13 @@ function restsOf(
       } else rest.work = { at: null, ...hours };
       if (!idle.has(job.id)) {
         const good = recipeOf(job.template)?.good;
-        if (fslot?.kind === "extract" && BUILDINGS[job.template].fieldWork === "forestry") rest.work.task = "felling";
+        if (fslot && BUILDINGS[job.template].fieldWork === "fishing" && s.weather.ice <= SIGNS.iceAbove) {
+          // The yard hand fishes from the bank. The remaining crew can use boats where the shore allows.
+          const index = fishingCrew.get(job.id) ?? 0;
+          fishingCrew.set(job.id, index + 1);
+          rest.work.fishing = { index, reach: fieldWorkReach(job) };
+        } else if (fslot?.kind === "extract" && BUILDINGS[job.template].fieldWork === "forestry") rest.work.task = "felling";
+        else if (fslot?.kind === "tend" && BUILDINGS[job.template].fieldWork === "forestry" && !fireDuty(s.weather, job.id)) rest.work.task = "planting";
         else if (good === "planks") rest.work.task = "sawing";
         else if (good === "tools") rest.work.task = "forging";
       }

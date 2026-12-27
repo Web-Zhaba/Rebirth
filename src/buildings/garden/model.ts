@@ -1,11 +1,13 @@
 import { PATTERN, prism } from "../../map/modelGeometry";
 import { type Ctx, pick, range, inside, rect, groundGrid, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalGarden } from "./cultural";
 
 // The vegetable garden's 3D model (map/townKit.ts has the shared parts).
 
 // Kitchen garden: soil with beds in rows, subdivided so the plot drapes cleanly over hillsides.
 function garden(c: Ctx): void {
+  if (c.opts.culture) return buildCulturalGarden(c, c.opts.culture);
   const soil = pick(c, TOWN_COLORS.soil);
   if (c.uv.length === 4) groundGrid(c.mesh, [-c.hl, -c.hw, c.hl, c.hw], 0, 0.06, soil, soil, PATTERN.earth, 3.5);
   else prism(c.mesh, c.uv, 0, 0.06, soil, soil, PATTERN.earth);

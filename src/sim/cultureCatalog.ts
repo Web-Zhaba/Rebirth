@@ -1,4 +1,5 @@
 // Pure v1 compact style identities. Never derive old buildings from a current owner or stock.
+import factionData from "./canon/factions.v1.json";
 import { biomeByKey, type BiomeKey } from "../world/biomeCatalog";
 import { isEraId, type EraId } from "./epochDefs";
 import type { MaterialRequest } from "./itemTypes";
@@ -18,43 +19,61 @@ export const ROLE_NAMES: Record<StyleRole,Pair> = {
   work:["Мастерская","Workshop"],exchange:["Торговые ряды","Market stalls"],civic:["Общественный дом","Civic hall"],
   industry:["Производственный корпус","Industrial hall"],yard:["Рабочий двор","Work yard"],
 };
+export const ARCH_STYLES = ["russian","nordic","timberframe","pagoda","stilt","courtyard","sahel","rondavel","terrace"] as const;
+export type ArchStyle = typeof ARCH_STYLES[number];
+export const ARCH_STYLE_IDS: readonly CultureId[] = [
+  "culture.veche","culture.north","culture.masonry","culture.east_ports","culture.mekong",
+  "culture.nile","culture.niger","culture.hills","culture.solstice",
+];
+export const ARCH_STYLE_META: Record<ArchStyle,{name:Pair;summary:Pair;climate:Climate}> = {
+  russian:{name:["Русское зодчество","Russian timber & stone"],summary:["Сруб, повал, тёс и белокаменные палаты","Log srub, flared eaves, plank roofs & white stone"],climate:"cold"},
+  nordic:{name:["Северный сруб","Northern timber"],summary:["Крутая крыша, крыльцо, дымоход","Steep gable, porch, chimney"],climate:"cold"},
+  timberframe:{name:["Городской фахверк","Half-timber town"],summary:["Нависающий этаж, черепица, мезонин","Jettied floor, tiles, dormer"],climate:"temperate"},
+  pagoda:{name:["Восточная пагода","Curved-eave pavilion"],summary:["Изогнутые карнизы, круговая веранда","Upturned eaves, engawa deck"],climate:"temperate"},
+  stilt:{name:["Свайный дом","Tropical stilt house"],summary:["Высокие сваи, навес из пальмы","Tall stilts, open veranda, thatch"],climate:"humid-hot"},
+  courtyard:{name:["Пустынный двор","Arched courtyard"],summary:["Плоская терраса, арки, башня ветра","Flat roof, arches, windcatcher"],climate:"dry-hot"},
+  sahel:{name:["Башни Сахеля","Sahel pier house"],summary:["Глиняные пики и торчащие балки","Clay pinnacles and timber torons"],climate:"dry-hot"},
+  rondavel:{name:["Круглый дом","Round thatch compound"],summary:["Цилиндр, конусная крыша, обход","Cylinder drum, cone thatch, ring porch"],climate:"humid-hot"},
+  terrace:{name:["Горная терраса","Highland terrace"],summary:["Ступенчатый цоколь и лоджия","Stepped stone plinth and loggia"],climate:"mountain-coast"},
+};
 type Motif = "porch"|"rack"|"carving"|"brace"|"screen"|"courses"|"terrace"|"piers"|"bay"|"vault"|"slats"|"arcade"|"felt";
 type Crown = "gable"|"hip"|"halfhip"|"gambrel";
-const token=(name: Pair, motif: Motif, crown: Crown, wall:string,roof:string,accent:string,bays:2|3|4) =>
-  ({name,motif,crown,wall,roof,accent,bays} as const);
-// Imagined civil building grammars; none maps to the ethnicity of a resident or a political doctrine.
+const token=(name: Pair, arch: ArchStyle, motif: Motif, crown: Crown, wall:string,roof:string,accent:string,bays:2|3|4) =>
+  ({name,arch,motif,crown,wall,roof,accent,bays} as const);
+// Eight deeply worked architectural traditions shared across the 19 canonical faction identities.
+// None maps to the ethnicity of a resident or a political doctrine; legacy cs1/* IDs stay valid.
 const forms = {
-  lakes:token(["Озёрная веранда","Lakeside porch"],"porch","gable","#a18d6a","#595b53","#536f79",3),
-  north:token(["Портовая галерея","Wharf gallery"],"rack","gable","#a56a4c","#474c49","#d9bf92",3),
-  veche:token(["Резной наличник","Carved lintel"],"carving","halfhip","#997456","#685948","#729080",2),
-  masonry:token(["Рядовой дом","Street-front house"],"brace","gambrel","#c4ac87","#775548","#544c46",3),
-  jade:token(["Осевой двор","Axial court"],"screen","hip","#aeaa92","#4d5a58","#815344",4),
-  nile:token(["Тенистый двор","Shaded court"],"courses","hip","#d0b38b","#b79771","#618b91",3),
-  hills:token(["Каменный пояс","Stone belt"],"courses","halfhip","#ac8c75","#736856","#9b5b4e",2),
-  niger:token(["Рельефные устои","Relief piers"],"piers","gable","#c5916f","#98745a","#805741",4),
-  solstice:token(["Террасный цоколь","Terraced base"],"terrace","gable","#ab927d","#856454","#be905f",3),
-  straits:token(["Выступающий эркер","Projecting bay"],"bay","hip","#b6a387","#7e594f","#685848",3),
-  gardens:token(["Сводчатая ниша","Vaulted recess"],"vault","halfhip","#b99a79","#9a806f","#5c8586",2),
-  mekong:token(["Речная галерея","River gallery"],"slats","hip","#af8c61","#796f50","#648579",4),
-  two_coasts:token(["Двор-площадка","Platform court"],"terrace","halfhip","#c0a184","#8f6656","#a25f4d",2),
-  atlas:token(["Тенистый проход","Shaded passage"],"arcade","hip","#c6aa89","#827963","#718b89",3),
-  monsoon:token(["Дождевая веранда","Rain veranda"],"porch","hip","#b59379","#92684f","#7a6759",4),
-  steppe:token(["Тканая полоса","Woven band"],"felt","halfhip","#bead8b","#9a886a","#845d54",3),
-  east_ports:token(["Модульная решётка","Modular screen"],"screen","halfhip","#bcae93","#4f5859","#685648",3),
-  pacific:token(["Открытая лоджия","Open loggia"],"slats","gable","#ac946d","#766c50","#557f80",2),
-  swahili:token(["Каменный портик","Stone portico"],"vault","hip","#bfbaa1","#847e66","#627b6b",3),
+  lakes:token(["Озёрный сруб","Lakeside timber"],"nordic","porch","gable","#8e7657","#495860","#cfd6cf",3),
+  north:token(["Фьордовый дом","Fjord timber"],"nordic","rack","gable","#9b4533","#343b3e","#e4d8be",3),
+  veche:token(["Русское зодчество","Russian timber & stone"],"russian","carving","gable","#8c6d4d","#5c5a52","#c8b99e",2),
+  masonry:token(["Городской фахверк","Half-timber town"],"timberframe","brace","gambrel","#e3d5ba","#a44f38","#3f2d21",3),
+  jade:token(["Осевой двор","Axial court"],"pagoda","screen","hip","#d8cfb6","#2d4d46","#8e362a",4),
+  nile:token(["Тенистый двор","Shaded court"],"courtyard","courses","hip","#e7d4ae","#c9a87a","#38838c",3),
+  hills:token(["Круглый дом","Round thatch compound"],"rondavel","courses","halfhip","#d5b88f","#9f8145","#6c392d",2),
+  niger:token(["Башни Сахеля","Sahel pier house"],"sahel","piers","gable","#c1774b","#9e5635","#3a261b",4),
+  solstice:token(["Горная терраса","Highland terrace"],"terrace","terrace","gable","#cbb293","#9c4b36","#c69440",3),
+  straits:token(["Южная аркада","Mediterranean arcade"],"courtyard","bay","hip","#e7e1d4","#b5563b","#3d6d8c",3),
+  gardens:token(["Садовый бадгир","Windcatcher house"],"courtyard","vault","halfhip","#dec99f","#b98f64","#2e7f94",2),
+  mekong:token(["Свайный дом","Tropical stilt house"],"stilt","slats","hip","#a07447","#a98a4a","#3f7b73",4),
+  two_coasts:token(["Каменный двор","Stepped stone court"],"terrace","terrace","halfhip","#d2c3a7","#964e3d","#477667",2),
+  atlas:token(["Атласский риад","Atlas riad"],"courtyard","arcade","hip","#e4cbaf","#b86c4d","#2f6d82",3),
+  monsoon:token(["Дождевая веранда","Rain veranda"],"stilt","porch","hip","#b28056","#785838","#a36835",4),
+  steppe:token(["Степной павильон","Steppe oasis court"],"terrace","felt","halfhip","#dfd0b1","#9a6d43","#813830",3),
+  east_ports:token(["Восточная пагода","Curved-eave pavilion"],"pagoda","screen","hip","#ddd3bd","#323e49","#612e24",3),
+  pacific:token(["Островной навес","Island stilt pavilion"],"stilt","slats","gable","#aa8e63","#b79a58","#3d7682",2),
+  swahili:token(["Коралловый круг","Coral round house"],"rondavel","vault","hip","#e0d9c6","#927c4f","#3f6f64",3),
 } as const;
 type Key = keyof typeof forms;
 export type CultureToken = ReturnType<typeof token>;
 export const CULTURE_IDS = Object.keys(forms).map(k=>"culture."+k);
 const variants: Partial<Record<Key,Record<string,Partial<CultureToken>>>> = {
-  solstice:{andes:{},forest:{name:["Лесная галерея","Forest gallery"],motif:"slats",crown:"hip",accent:"#728b68"},pampas:{name:["Веранда пампы","Pampas veranda"],motif:"porch",crown:"halfhip",accent:"#925f57"}},
-  east_ports:{archipelago:{},peninsula:{name:["Полуостровной двор","Peninsula courtyard"],motif:"bay",crown:"hip",accent:"#855c54"}},
-  pacific:{archipelago:{},islands:{name:["Островной навес","Island canopy"],motif:"porch",crown:"hip",bays:3},south:{name:["Прибрежный каркас","Coastal frame"],motif:"brace",crown:"gable",accent:"#986e58"}},
-  swahili:{harbour:{},highland:{name:["Двор нагорья","Highland court"],motif:"terrace",crown:"halfhip"},interior:{name:["Речная рама","River frame"],motif:"slats",crown:"hip"}},
-  two_coasts:{interior:{},caribbean:{name:["Береговая веранда","Shore veranda"],motif:"porch",crown:"hip",accent:"#6f9290"}},
-  steppe:{oasis:{motif:"arcade"},upland:{motif:"terrace"},plain:{}},
-  monsoon:{delta:{},dry:{motif:"arcade"},coast:{motif:"slats"}},
+  solstice:{andes:{},forest:{name:["Лесная галерея","Forest gallery"],arch:"stilt",motif:"slats",crown:"hip",accent:"#537d59"},pampas:{name:["Веранда пампы","Pampas veranda"],arch:"nordic",motif:"porch",crown:"halfhip",accent:"#925f57"}},
+  east_ports:{archipelago:{},peninsula:{name:["Полуостровной двор","Peninsula courtyard"],arch:"pagoda",motif:"bay",crown:"hip",accent:"#7b4238"}},
+  pacific:{archipelago:{},islands:{name:["Островной навес","Island canopy"],arch:"stilt",motif:"porch",crown:"hip",bays:3},south:{name:["Прибрежный каркас","Coastal frame"],arch:"nordic",motif:"brace",crown:"gable",accent:"#986e58"}},
+  swahili:{harbour:{},highland:{name:["Двор нагорья","Highland court"],arch:"rondavel",motif:"terrace",crown:"halfhip"},interior:{name:["Речная рама","River frame"],arch:"stilt",motif:"slats",crown:"hip"}},
+  two_coasts:{interior:{},caribbean:{name:["Береговая веранда","Shore veranda"],arch:"stilt",motif:"porch",crown:"hip",accent:"#4c8a88"}},
+  steppe:{oasis:{arch:"courtyard",motif:"arcade"},upland:{arch:"terrace",motif:"terrace"},plain:{arch:"terrace",motif:"felt"}},
+  monsoon:{delta:{},dry:{arch:"courtyard",motif:"arcade"},coast:{arch:"stilt",motif:"slats"}},
 };
 const own=(o:object,k:string)=>Object.hasOwn(o,k);
 function region(k:Key,c:Climate,p?:LngLat):string {
@@ -133,4 +152,52 @@ export function styleFromId(id:unknown):StyleIdentity|null{
 }
 export function frozenStyleId(record:object):string|undefined {
   return "styleId" in record&&typeof record.styleId==="string"?record.styleId:undefined;
+}
+function pointInRing(x:number,y:number,ring:readonly (readonly number[])[]):boolean{
+  let inside=false;
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+    const xi=ring[i][0],yi=ring[i][1],xj=ring[j][0],yj=ring[j][1];
+    if((yi>y)!==(yj>y)&&x<((xj-xi)*(y-yi))/(yj-yi)+xi)inside=!inside;
+  }
+  return inside;
+}
+function anchorDistanceKm(lngLat:LngLat,anchor:readonly number[]):number{
+  const r=Math.PI/180,dLat=(anchor[1]-lngLat[1])*r,dLng=(anchor[0]-lngLat[0])*r;
+  const h=Math.sin(dLat/2)**2+Math.cos(lngLat[1]*r)*Math.cos(anchor[1]*r)*Math.sin(dLng/2)**2;
+  return 12742*Math.asin(Math.sqrt(Math.min(1,Math.max(0,h))));
+}
+function nearestFactionNodeKm(lngLat:LngLat,nodes:readonly {anchor:readonly number[]}[]):number{
+  let best=Infinity;
+  for(const n of nodes){const d=anchorDistanceKm(lngLat,n.anchor);if(d<best)best=d;}
+  return best;
+}
+const ARCH_KEYS=new Set(ARCH_STYLE_IDS.map(id=>id.slice(8)));
+/** Map any Earth coordinate to a canonical `culture.<key>` using the regional envelopes in
+ * factions.v1.json (resolving border overlaps by nearest canonical anchor). Outside all
+ * envelopes, fall back to the nearest canonical faction node (preferring `climate` if given). */
+export function geoCultureFor(lngLat:LngLat,climate?:Climate):CultureId{
+  const [rawLng,rawLat]=lngLat;
+  if(!Number.isFinite(rawLng)||!Number.isFinite(rawLat)){
+    return (climate&&ARCH_STYLE_IDS.find(id=>ARCH_STYLE_META[forms[id.slice(8) as Key].arch].climate===climate))??ARCH_STYLE_IDS[0];
+  }
+  const lng=rawLng>180||rawLng< -180?(((rawLng+180)%360)+360)%360-180:rawLng;
+  const lat=Math.max(-90,Math.min(90,rawLat));
+  const pt:LngLat=[lng,lat];
+  let hitKey:string|null=null,hitKm=Infinity;
+  for(const f of factionData){
+    if(!f.envelopes.some(poly=>pointInRing(lng,lat,poly)))continue;
+    const km=nearestFactionNodeKm(pt,f.nodes);
+    if(km<hitKm){hitKm=km;hitKey=f.key;}
+  }
+  if(hitKey&&own(forms,hitKey))return "culture."+hitKey;
+  const validPool=factionData.filter(f=>own(forms,f.key));
+  const climatePool=climate?validPool.filter(f=>ARCH_STYLE_META[forms[f.key as Key].arch].climate===climate):[];
+  const archClimatePool=climate?climatePool.filter(f=>ARCH_KEYS.has(f.key)):[];
+  const pool=archClimatePool.length?archClimatePool:climatePool.length?climatePool:validPool;
+  let bestKey=ARCH_STYLE_IDS[0].slice(8),bestKm=Infinity;
+  for(const f of pool){
+    const km=nearestFactionNodeKm(pt,f.nodes);
+    if(km<bestKm){bestKm=km;bestKey=f.key;}
+  }
+  return "culture."+bestKey;
 }

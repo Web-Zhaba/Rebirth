@@ -1,11 +1,16 @@
-import { PATTERN, prism, rgb, shade, square } from "../../map/modelGeometry";
+import { PATTERN, prism, shade, square } from "../../map/modelGeometry";
 import { type Ctx, pick, range, rect, barrel, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalMarket } from "./cultural";
 
 // The market's 3D model (map/townKit.ts has the shared parts).
 
 // Market: stalls in two rows facing the middle, each a counter with goods under a striped canopy on four posts.
 function market(c: Ctx): void {
+  if (c.opts.culture) {
+    buildCulturalMarket(c, c.opts.culture);
+    return;
+  }
   const wood = pick(c, TOWN_COLORS.planks);
   const dust = shade(pick(c, TOWN_COLORS.soil), 1.5);
   prism(c.mesh, c.uv, 0, 0.03, dust, dust, PATTERN.earth);
@@ -17,9 +22,8 @@ function market(c: Ctx): void {
     for (let k = 0; k < cols; k++) {
       const cu = stallU(k), back = side * (c.hw - 0.3), front = side * frontV;
       const hw = sw / 2 - 0.25;
-      const style=c.opts.culture;
-      const stripeA = style?rgb(style.token.accent):pick(c, TOWN_COLORS.goods), stripeB = style?rgb(style.token.wall):pick(c, TOWN_COLORS.trim);
-      const top=style?.climate==="cold"?2.95:style?.climate==="dry-hot"?2.2:2.5;
+      const stripeA = pick(c, TOWN_COLORS.goods), stripeB = pick(c, TOWN_COLORS.trim);
+      const top = 2.5;
       const n = 4;
       for (let s = 0; s < n; s++) {
         const u0 = cu - hw + (2 * hw * s) / n, u1 = cu - hw + (2 * hw * (s + 1)) / n;

@@ -1,0 +1,73 @@
+# Desert courtyard shade-cloth awning shelter (culture.nile: wall=#e7d4ae, roof=#c9a87a, accent=#38838c)
+def m_wall(x) = x | mat("wall", color=(0.9059, 0.8314, 0.6824), roughness=0.92) | flat()
+def m_roof(x) = x | mat("roof", color=(0.7882, 0.6588, 0.4784), roughness=0.94) | flat()
+def m_roof_d(x) = x | mat("roof_d", color=(0.6400, 0.5250, 0.3750), roughness=0.95) | flat()
+def m_accent(x) = x | mat("accent", color=(0.2196, 0.5137, 0.5490), roughness=0.82) | flat()
+def m_wood(x) = x | mat("wood", color=(0.4500, 0.3400, 0.2200), roughness=0.90) | flat()
+def m_rope(x) = x | mat("rope", color=(0.7600, 0.6800, 0.5200), roughness=0.95) | flat()
+def beam4(p0, p1, r) = sweep(regpoly2d(4, r), [p0, p1])
+
+W = 1.50
+L = 1.98
+TOP = 1.88
+
+# Low sandstone ground curb & woven desert rug inside shaded space
+rug_base = box(W * 1.90, L * 1.88, 0.06, at=(0, 0.08, 0.03)) | m_wall()
+rug_stripe = box(1.62, 1.82, 0.075, at=(0, 0.04, 0.038)) | m_accent()
+cushion_bench = box(1.42, 0.44, 0.28, at=(0.0, L - 0.52, 0.17)) | m_roof_d()
+
+# Four square plaster plinth collars seated at z=0 supporting turquoise painted posts
+pad_fl = box(0.28, 0.28, 0.16, at=(-W + 0.14, -L + 0.14, 0.08)) | m_wall()
+pad_fr = box(0.28, 0.28, 0.16, at=(W - 0.14, -L + 0.14, 0.08)) | m_wall()
+pad_bl = box(0.28, 0.28, 0.16, at=(-W + 0.14, L - 0.14, 0.08)) | m_wall()
+pad_br = box(0.28, 0.28, 0.16, at=(W - 0.14, L - 0.14, 0.08)) | m_wall()
+
+post_fl = cyl(0.072, TOP + 0.06, segs=6, at=(-W + 0.14, -L + 0.14, (TOP + 0.06) / 2)) | m_accent()
+post_fr = cyl(0.072, TOP + 0.06, segs=6, at=(W - 0.14, -L + 0.14, (TOP + 0.06) / 2)) | m_accent()
+post_bl = cyl(0.072, TOP - 0.04, segs=6, at=(-W + 0.14, L - 0.14, (TOP - 0.04) / 2)) | m_accent()
+post_br = cyl(0.072, TOP - 0.04, segs=6, at=(W - 0.14, L - 0.14, (TOP - 0.04) / 2)) | m_accent()
+
+# Timber perimeter roof rails + center cross-pole holding sagging shade cloth
+rail_f = beam4((-W - 0.06, -L + 0.14, TOP - 0.02), (W + 0.06, -L + 0.14, TOP - 0.02), 0.056) | m_wood()
+rail_b = beam4((-W - 0.06, L - 0.14, TOP - 0.10), (W + 0.06, L - 0.14, TOP - 0.10), 0.056) | m_wood()
+rail_l = beam4((-W + 0.14, -L - 0.06, TOP - 0.02), (-W + 0.14, L + 0.06, TOP - 0.10), 0.052) | m_wood()
+rail_r = beam4((W - 0.14, -L - 0.06, TOP - 0.02), (W - 0.14, L + 0.06, TOP - 0.10), 0.052) | m_wood()
+purlin_m = beam4((-W + 0.12, 0, TOP - 0.06), (W - 0.12, 0, TOP - 0.06), 0.048) | m_wood()
+
+# Corner wood diagonal knee braces under the front lintel
+brace_fl = beam4((-W + 0.14, -L + 0.14, TOP - 0.42), (-W + 0.54, -L + 0.14, TOP - 0.02), 0.038) | m_wood()
+brace_fr = beam4((W - 0.14, -L + 0.14, TOP - 0.42), (W - 0.54, -L + 0.14, TOP - 0.02), 0.038) | m_wood()
+
+# Gently draped / sagging desert woven shade-cloth canopy (3 transverse cloth panels seated cleanly over rails)
+_c_front = [(-W - 0.04, TOP + 0.09), (0, TOP + 0.03), (W + 0.04, TOP + 0.09), (W + 0.04, TOP + 0.01), (0, TOP - 0.05), (-W - 0.04, TOP + 0.01)]
+cloth_f = extrude2d(_c_front, -L - 0.04, -0.58, plane="xz") | m_roof()
+_c_mid = [(-W - 0.04, TOP + 0.06), (0, TOP + 0.00), (W + 0.04, TOP + 0.06), (W + 0.04, TOP - 0.02), (0, TOP - 0.08), (-W - 0.04, TOP - 0.02)]
+cloth_m = extrude2d(_c_mid, -0.64, 0.64, plane="xz") | m_roof_d()
+_c_back = [(-W - 0.04, TOP + 0.03), (0, TOP - 0.03), (W + 0.04, TOP + 0.03), (W + 0.04, TOP - 0.05), (0, TOP - 0.11), (-W - 0.04, TOP - 0.05)]
+cloth_b = extrude2d(_c_back, 0.58, L + 0.04, plane="xz") | m_roof()
+
+# Turquoise woven wind-cloth front valance and partial upper side drape
+valance_f = box(W * 2.04, 0.08, 0.30, at=(0, -L - 0.01, TOP - 0.09)) | m_accent()
+valance_l = box(0.08, L * 1.18, 0.24, at=(-W - 0.01, -0.25, TOP - 0.09)) | m_accent()
+valance_r = box(0.08, L * 1.18, 0.24, at=(W + 0.01, -0.25, TOP - 0.09)) | m_accent()
+
+# Sandstone-cream wind screen back wall with turquoise vertical rib strips
+back_wall = box(W * 1.86, 0.10, TOP - 0.12, at=(0, L - 0.14, (TOP - 0.12) / 2)) | m_wall()
+rib_bl = box(0.09, 0.14, TOP - 0.14, at=(-0.62, L - 0.14, (TOP - 0.14) / 2)) | m_accent()
+rib_br = box(0.09, 0.14, TOP - 0.14, at=(0.62, L - 0.14, (TOP - 0.14) / 2)) | m_accent()
+
+# Grounded front corner anchor stakes + guy ropes pulling awning corners taut
+stake_fl = beam4((-W - 0.24, -L - 0.14, 0.0), (-W - 0.30, -L - 0.20, 0.28), 0.042) | align_z0(0) | m_wood()
+stake_fr = beam4((W + 0.24, -L - 0.14, 0.0), (W + 0.30, -L - 0.20, 0.28), 0.042) | align_z0(0) | m_wood()
+rope_fl = beam4((-W + 0.04, -L + 0.04, TOP - 0.04), (-W - 0.28, -L - 0.18, 0.22), 0.022) | m_rope()
+rope_fr = beam4((W - 0.04, -L + 0.04, TOP - 0.04), (W + 0.28, -L - 0.18, 0.22), 0.022) | m_rope()
+
+assert grounded(rug_base, z=0)
+assert grounded(pad_fl, z=0)
+assert grounded(pad_fr, z=0)
+assert grounded(pad_bl, z=0)
+assert grounded(pad_br, z=0)
+assert grounded(back_wall, z=0)
+assert grounded(stake_fl, z=0)
+assert grounded(stake_fr, z=0)
+assert connected()

@@ -5,6 +5,7 @@ import {mappedRegionalBridgeKind,regionalBridgeKind} from "../roadStandards";
 import type {RoadKind,RoadNode} from "./types";
 import {ROAD_KINDS} from "./roads";
 import {projectRegionalLinks,regionalTerminals,regionalVertexKey,regionalSegmentKey,REGIONAL_JOIN_M} from "./regionalGeometry";
+import {regionalGroundChunks,regionalSegmentKeyLngLat,removedLinkSet} from "./regionalRoadAccess";
 
 type XY = [number, number];
 type Line = { a: XY; b: XY; u: number; v: number; len: number; factor: number; level:RegionalLink["level"] };
@@ -29,8 +30,9 @@ const box = (lines: Line[]): Box => {
 
 // A single read-only physical network. Owned edges remain in the player's save;
 // only their completed endpoints may split a positively surveyed ground run.
-export function regionalNetwork(links:RegionalLink[],neighbors:Neighbor[],frame:Frame,net:Net,homeTerminal?:string,homeAccess?:XY,planned:readonly RoadNode[]=[]){
-  const origin=frame.toLngLat(0,0),region={links,neighbors,homeTerminal,homeAccess,origin};
+export function regionalNetwork(links:RegionalLink[],neighbors:Neighbor[],frame:Frame,net:Net,homeTerminal?:string,homeAccess?:XY,planned:readonly RoadNode[]=[],removedLinks?:readonly string[]){
+  const origin=frame.toLngLat(0,0),region={links,neighbors,homeTerminal,homeAccess,origin,removedLinks:removedLinks?[...removedLinks]:undefined};
+  const removed=removedLinkSet(region);
   const pos=new Map(regionalTerminals(region).map(n=>[n.id,frame.toLocal(n.lng,n.lat)]));
   const adjacency:Edge[][]=[], lines:Line[]=[],physicalEdges:PhysicalEdge[]=[];
   const coordinates=new Map<string,number>(),terminals=new Map<string,number>(),localNodes=new Map<number,number>();
@@ -61,10 +63,25 @@ export function regionalNetwork(links:RegionalLink[],neighbors:Neighbor[],frame:
       if(s===0)connect(terminals.get(start)!,ids[0],d(points[0],pos.get(start)!),1,{terminal:true});
       const length=points.slice(1).reduce((sum,p,i)=>sum+d(points[i],p),0);
       const kind=link.source==="generated"?regionalBridgeKind(link.level):mappedRegionalBridgeKind(link.level,length);
+      if(section.bridge&&removed.size){
+        const rawPts=link.sections[s]?.points;
+        if(rawPts&&rawPts.length>=2&&removed.has(regionalSegmentKeyLngLat(rawPts[0],rawPts.at(-1)!))){lastVertex=undefined;continue;}
+      }
       for(let i=1;i<points.length;i++){
         const a=points[i-1],b=points[i],len=d(a,b),u=ids[i-1],v=ids[i];
         if(len<=1e-6)continue;
         if(section.bridge)connect(u,v,len,factor,{kind});
+        else if(removed.size){
+          const rawSec=link.sections[s]?.points;
+          const chunks=rawSec&&rawSec[i-1]&&rawSec[i]?regionalGroundChunks(rawSec[i-1],rawSec[i],frame):[];
+          if(!chunks.length||chunks.every(c=>!removed.has(c.key)))lines.push({a,b,u,v,len,factor,level:link.level});
+          else{
+            for(const ch of chunks)if(!removed.has(ch.key)){
+              const cu=node(ch.a),cv=node(ch.b),cl=d(ch.a,ch.b);
+              if(cl>1e-6)lines.push({a:ch.a,b:ch.b,u:cu,v:cv,len:cl,factor,level:link.level});
+            }
+          }
+        }
         else lines.push({a,b,u,v,len,factor,level:link.level});
       }
       lastVertex=ids.at(-1)!;

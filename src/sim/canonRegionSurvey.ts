@@ -11,10 +11,12 @@ import { blockedPlayerCorridor, playerLandMask,playerBuildPolicy } from "./neigh
 import type { Region, RegionOrigin,Neighbor,RegionalLink } from "./region";
 import type { SimState } from "./types";
 import { distanceKm, isLngLat, normalizedLng } from "./canon/earth";
-import { surveyLocalCandidate } from "./canonLocalSurvey";
+import { surveyDetailFrontier, surveyLocalCandidate } from "./canonLocalSurvey";
+import { finishedStreets } from "./neighborDistrict";
 import { CANON_NODES,INDEPENDENT_NODES } from "./worldCanon";
 import type { MappedCandidate } from "./regionNetwork";
-import { MAX_REGIONAL_COMMUNITIES, regionalCommunityId, regionalCommunityNodes, stageRegionalCommunities } from "./regionalCommunities";
+import { MAX_REGIONAL_COMMUNITIES, regionalCommunityId, regionalCommunityNodes, regionalCommunityTarget, stageRegionalCommunities } from "./regionalCommunities";
+import { validRemovedLinks } from "./regionalRoadAccess";
 
 // Independent worker evidence for the selected point. The frontend Site describes a neighbourhood.
 export async function surveyFoundSite(lngLat:LngLat):Promise<WorkerSiteSurvey|null>{
@@ -28,14 +30,20 @@ export async function surveyFoundSite(lngLat:LngLat):Promise<WorkerSiteSurvey|nu
 // V5 never calls V4 worldRegion, selectPlaces or procedural makeRegion, even on an offline first run.
 export function needsCanonicalRoadSurvey(region:Region|undefined):boolean{
   const independent=region?.neighbors.filter(n=>regionalCommunityId(n.id))??[];
-  if(independent.length<MAX_REGIONAL_COMMUNITIES)return true;
+  const target=region?.origin?regionalCommunityTarget(region.origin):MAX_REGIONAL_COMMUNITIES;
+  if(independent.length<target)return true;
   const reach=neighborReach(region!)(independent[0].id);
   return independent.some(n=>!reach.has(n.id));
 }
-export async function surveyCanonicalRegion(w:WorldState,origin:RegionOrigin,home:SimState,prior?:Region):Promise<Region>{
+export interface SurveyedDetails {
+  towns: Readonly<Record<string, { town: SimState }>>;
+  expansions?: Readonly<Record<string, { plan?: import("./region").NeighborExpansion; surveyedStreets: number }>>;
+}
+export async function surveyCanonicalRegion(w:WorldState,origin:RegionOrigin,home:SimState,prior?:Region,details?:SurveyedDetails):Promise<Region>{
   // Independent communities return even when the player starts far from any
   // canonical town. An unknown tile is not dry land. Bounded and repeatable.
-  const available=MAX_REGIONAL_COMMUNITIES-Object.keys(w.settlements).filter(regionalCommunityId).length;
+  const target=regionalCommunityTarget(w.settlements[w.playerSettlementId]?.lngLat??[origin.lng,origin.lat]);
+  const available=target-Object.keys(w.settlements).filter(regionalCommunityId).length;
   const verified:string[]=[];
   if(available>0){
     const candidates=regionalCommunityNodes(w).filter(c=>!Object.hasOwn(w.settlements,c.id));
@@ -73,8 +81,24 @@ export async function surveyCanonicalRegion(w:WorldState,origin:RegionOrigin,hom
     const local=await surveyLocalCandidate(n,w.settlements[n.id],result.origin!,home,playerBuildPolicy(result.origin!,n,()=>mask));
     if(local){n.local=local;break;}
   }
+  // Survey street frontiers for already-promoted localRef neighbors so they can expand roads as they grow.
+  if(details){
+    let frontierBudget=2;
+    for(const n of result.neighbors){
+      if(frontierBudget<=0)break;
+      const ws=w.settlements[n.id];
+      if(!ws||ws.mode!=="localRef")continue;
+      const detail=details.towns[ws.localRef];if(!detail)continue;
+      const priorExp=details.expansions?.[ws.localRef];
+      if(priorExp&&priorExp.surveyedStreets===finishedStreets(detail.town))continue;
+      frontierBudget--;
+      const frontier=await surveyDetailFrontier(n,detail.town,playerBuildPolicy(result.origin!,n,()=>mask));
+      if(frontier){n.expansion=frontier.plan;n.surveyedTerrain=frontier.terrain;n.surveyedStreets=finishedStreets(detail.town);}
+    }
+  }
   const saved=priorGeometry?.links??[];
   result.links=saved;
+  if(priorGeometry?.removedLinks?.length)result.removedLinks=priorGeometry.removedLinks;
   if(priorGeometry?.homeAccess)result.homeAccess=priorGeometry.homeAccess;
   // "Complete tile survey" does not mean "all communities connected".
   // A prior partial forest must be extended on reload/weekly retry, rather
@@ -88,9 +112,15 @@ export async function surveyCanonicalRegion(w:WorldState,origin:RegionOrigin,hom
     // Mapped home endpoint is a geographic pin, not a fictional second settlement or a market.
     const homeFrame=makeFrame(origin.lat,origin.lng);
     const accesses=homeTerminal?map.ways.filter(v=>!v.bridge).flatMap(v=>[v.from,v.to]).flatMap(p=>{
-      const d=Math.hypot(...homeFrame.toLocal(...p));return d<=360?[{p,d:distanceKm(result.origin!,p)}]:[];
-    }).filter(x=>x.d<=.35).sort((a,b)=>a.d-b.d||a.p[0]-b.p[0]||a.p[1]-b.p[1]):[];
-    const access=result.homeAccess??accesses[0]?.p;
+      const lp=homeFrame.toLocal(...p),d=Math.hypot(...lp);
+      return d<=360?[{p,lp,d:distanceKm(result.origin!,p)}]:[];
+    }).filter(x=>x.d<=.35):[];
+    const roadNodes=Object.values(home.roads.nodes).map(n=>[n.x,n.y] as [number,number]);
+    const clearAccess=(lp:[number,number])=>!blockedPlayerCorridor(mask,lp,lp,"stone");
+    const roadDist=(lp:[number,number])=>roadNodes.length?Math.min(...roadNodes.map(n=>Math.hypot(n[0]-lp[0],n[1]-lp[1]))):Infinity;
+    const pool=accesses.some(x=>clearAccess(x.lp))?accesses.filter(x=>clearAccess(x.lp)):accesses;
+    pool.sort((a,b)=>(roadNodes.length?roadDist(a.lp)-roadDist(b.lp):0)||a.d-b.d||a.p[0]-b.p[0]||a.p[1]-b.p[1]);
+    const access=result.homeAccess??pool[0]?.p;
     if(access&&homeTerminal)result.homeAccess=[...access];
     const pivot:Neighbor|undefined=homeTerminal&&access?{id:homeTerminal,name:["",""],lng:access[0],lat:access[1],population:player!.population,form:"republic"}:undefined;
     const terminals=pivot?[...region.neighbors,pivot]:region.neighbors;
@@ -158,7 +188,9 @@ export function restoreCanonicalRegionGeometry(w:WorldState,origin:Pick<RegionOr
     if(!samePoint(cursor,ids.get(l.to)!)||km<=0||km>250)return null;
     links.push({from:l.from,to:l.to,level:l.level,sections,...(l.source==="generated"&&{source:"generated" as const})});
   }
-  return {...fresh,links,...(raw.networkVersion===2&&{networkVersion:2 as const})};
+  if(raw.removedLinks!==undefined&&!validRemovedLinks(raw.removedLinks))return null;
+  const removedLinks=raw.removedLinks&&raw.removedLinks.length?[...raw.removedLinks]:undefined;
+  return {...fresh,links,...(removedLinks&&{removedLinks}),...(raw.networkVersion===2&&{networkVersion:2 as const})};
 }
 export interface RegionalAdjacency {from:string;to:string;distanceKm:number;kind:"surveyed-road"}
 // Geographical travel graph only from certified physical segments. No inferred transoceanic routes.

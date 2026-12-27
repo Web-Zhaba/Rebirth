@@ -1,7 +1,7 @@
 // @ts-expect-error node typings are not installed; vitest runs this file in Node
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { contrast, mixHex, PALETTE, type PaletteKey } from "./palette";
+import { contrast, PALETTE, type PaletteKey } from "./palette";
 
 const P = PALETTE;
 const SURFACES: PaletteKey[] = ["paper", "paperRaised", "paperShade"];
@@ -72,14 +72,12 @@ describe("labels", () => {
   });
 });
 
-it("the translucent resource rail has AA contrast on the brightest possible terrain",()=>{
-  const tokens=readFileSync(decodeURIComponent(new URL("./tokens.css",import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,"$1")),"utf8");
-  const style=readFileSync(decodeURIComponent(new URL("./resourceExperience.css",import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,"$1")),"utf8");
-  const token=(k:string)=>tokens.match(new RegExp("--"+k+":\\s*(#[0-9a-f]{6})","i"))![1];
-  const opacity=Number(style.match(/var\(--frame-deep\) (\d+)%,transparent/)![1])/100;
-  const bright=mixHex(token("frame-deep"),"#ffffff",1-opacity);
-  const subdued=mixHex(token("frame-text"),token("frame-dim"),.12);
-  expect(contrast(token("frame-text"),bright)).toBeGreaterThanOrEqual(4.5);
-  expect(contrast(subdued,bright)).toBeGreaterThanOrEqual(4.5);
-  expect(contrast(token("frame-text"),token("frame-raise"))).toBeGreaterThanOrEqual(4.5);
+it("keeps stock figures, units and warnings legible across the top plate", () => {
+  const tokens = readFileSync(decodeURIComponent(new URL("./tokens.css", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "utf8");
+  const token = (k: string) => tokens.match(new RegExp("--frame" + k + ":\\s*(#[0-9a-f]{6})", "i"))![1];
+  for (const bg of ["", "-deep", "-raise"]) {
+    for (const fg of ["-text", "-dim", "-warn", "-down"]) {
+      expect(contrast(token(fg), token(bg))).toBeGreaterThanOrEqual(4.5);
+    }
+  }
 });

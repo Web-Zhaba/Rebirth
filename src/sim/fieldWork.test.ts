@@ -377,7 +377,10 @@ describe("fieldWork simulation (forestry)", () => {
     const life = computeLife(sim, 1);
     const forestWorkers = life.rests.filter((r) => r.work?.at && !r.work.station);
     expect(forestWorkers.length).toBe(2);
-    expect(life.trips.some((t) => t.midday && t.carry)).toBe(true);
+    expect(forestWorkers.some((r) => r.work?.task === "felling")).toBe(true);
+    expect(forestWorkers.some((r) => r.work?.task === "planting")).toBe(true);
+    expect(life.trips.some((t) => t.midday && t.carry && t.carryCargo === "logs")).toBe(true);
+    expect(life.trips.some((t) => t.midday && t.carry && t.carryCargo === "saplings")).toBe(true);
     expect(life.trips.some((t) => t.midday && !t.carry)).toBe(true);
   });
 });
@@ -488,6 +491,7 @@ describe("fieldWork simulation (fishing & boats)", () => {
     // Open water: boat rests & boat trips; road walk commutes stay on land (ending at pier door, never water)
     const summer = computeLife({ ...sim, weather: { ...sim.weather, ice: 0 } }, 1);
     const boatWorkers = summer.rests.filter((r) => r.work?.boat);
+    expect(summer.rests.map(r => r.work?.fishing)).toEqual([0, 1, 2].map(index => ({ index, reach: 100 })));
     expect(boatWorkers.length).toBe(2);
     const boatTrips = summer.trips.filter((t) => t.kind === "boat");
     expect(boatTrips.length).toBeGreaterThanOrEqual(4); // launch + midday + dock per boat worker
@@ -500,6 +504,7 @@ describe("fieldWork simulation (fishing & boats)", () => {
     // Thick ice: switches to walking out onto the ice without boats
     const winter = computeLife({ ...sim, weather: { ...sim.weather, ice: 0.8 } }, 1);
     expect(winter.rests.some((r) => r.work?.boat)).toBe(false);
+    expect(winter.rests.some(r => r.work?.fishing)).toBe(false);
     expect(winter.trips.some((t) => t.kind === "boat")).toBe(false);
     expect(winter.trips.some((t) => t.kind === "walk" && t.midday)).toBe(true);
   });

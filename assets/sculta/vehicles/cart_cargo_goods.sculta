@@ -1,0 +1,31 @@
+# Lean trade goods cargo: framed wooden crates, iron-hooped barrel, crimson & gold cloth bolts (grounded z=0)
+flat()
+
+def m_crate(m) = m | mat("crate", color=(0.6118, 0.5412, 0.4235), roughness=0.84) | flat()
+def m_crate_d(m) = m | mat("crate_dark", color=(0.4831, 0.4210, 0.3313), roughness=0.86) | flat()
+def m_barrel(m) = m | mat("barrel", color=(0.6431, 0.4863, 0.3216), roughness=0.84) | flat()
+def m_iron(m) = m | mat("iron", color=(0.2275, 0.2275, 0.2353), metallic=0.8, roughness=0.52) | flat()
+def m_red(m) = m | mat("red_cloth", color=(0.6980, 0.3020, 0.2745), roughness=0.92) | flat()
+def m_gold(m) = m | mat("gold_cloth", color=(0.7686, 0.6039, 0.1725), roughness=0.90) | flat()
+def m_rope(m) = m | mat("rope", color=(0.4275, 0.3098, 0.1647), roughness=0.92) | flat()
+
+crate_r = box(0.38, 0.46, 0.36, at=(-0.21, -0.44, 0.18)) | m_crate()
+trim_r = [box(0.41, 0.05, 0.385, at=(-0.21, y, 0.1925)) for y in [-0.665, -0.215]] | m_crate_d()
+crate_f = box(0.54, 0.54, 0.40, at=(-0.09, 0.26, 0.20)) | m_crate_d()
+trim_f = [box(0.57, 0.05, 0.425, at=(-0.09, y, 0.2125)) for y in [-0.005, 0.525]] | m_crate()
+
+barrel = revolve([(0.0, 0.0), (0.145, 0.0), (0.182, 0.18), (0.182, 0.34), (0.145, 0.52), (0.0, 0.52)], segs=7) | move(0.22, -0.39, 0) | m_barrel()
+hoop_b = cyl(0.176, 0.030, segs=7, at=(0.22, -0.39, 0.090)) | m_iron()
+hoop_t = cyl(0.176, 0.030, segs=7, at=(0.22, -0.39, 0.430)) | m_iron()
+
+bolt_red = cyl(0.098, 0.40, segs=6, axis="x", at=(-0.09, 0.26, 0.495)) | m_red()
+bolt_red_wrap = cyl(0.106, 0.04, segs=6, axis="x", at=(-0.09, 0.26, 0.495)) | m_rope()
+bolt_gold = box(0.28, 0.36, 0.15, at=(-0.21, -0.44, 0.435)) | m_gold()
+bolt_gold_wrap = box(0.30, 0.04, 0.162, at=(-0.21, -0.44, 0.435)) | m_rope()
+
+skid_l = box(0.07, 0.72, 0.018, at=(-0.19, -0.09, 0.009)) | m_crate_d()
+skid_r = box(0.07, 0.68, 0.018, at=(0.14, -0.06, 0.009)) | m_crate_d()
+skid_c = box(0.38, 0.08, 0.018, at=(0.01, -0.14, 0.009)) | m_crate_d()
+
+assert grounded(crate_r, z=0, tol=0.005)
+assert connected()

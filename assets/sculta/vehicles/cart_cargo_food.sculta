@@ -1,0 +1,26 @@
+# Lean grain sacks & iron-hooped provision barrel cargo (grounded z=0, maxZ ~0.56)
+flat()
+
+def m_sack(m) = m | mat("sack", color=(0.8039, 0.7490, 0.6235), roughness=0.95) | flat()
+def m_sack_a(m) = m | mat("sack_alt", color=(0.7216, 0.6588, 0.5333), roughness=0.95) | flat()
+def m_sack_l(m) = m | mat("sack_light", color=(0.8392, 0.7843, 0.6588), roughness=0.95) | flat()
+def m_barrel(m) = m | mat("barrel", color=(0.6431, 0.4863, 0.3216), roughness=0.84) | flat()
+def m_iron(m) = m | mat("iron", color=(0.2275, 0.2275, 0.2353), metallic=0.8, roughness=0.52) | flat()
+def m_rope(m) = m | mat("rope", color=(0.4275, 0.3098, 0.1647), roughness=0.92) | flat()
+
+_sack_prof = [(0.0, 0.0), (0.165, 0.0), (0.205, 0.17), (0.175, 0.34), (0.06, 0.46), (0.095, 0.53), (0.0, 0.52)]
+s1 = revolve(_sack_prof, segs=6) | rot(0, 0, 12) | move(-0.19, -0.38, 0) | m_sack()
+s2 = revolve(_sack_prof, segs=6) | rot(0, 0, -18) | move(0.19, -0.32, 0) | m_sack_a()
+s3 = revolve(_sack_prof, segs=6) | rot(0, 0, 25) | move(-0.18, 0.26, 0) | m_sack_l()
+ties = [cyl(0.080, 0.028, segs=6, at=(x, y, 0.46)) for (x, y) in [(-0.19, -0.38), (0.19, -0.32), (-0.18, 0.26)]] | m_rope()
+
+barrel = revolve([(0.0, 0.0), (0.165, 0.0), (0.205, 0.18), (0.205, 0.38), (0.165, 0.56), (0.0, 0.56)], segs=7) | move(0.19, 0.32, 0) | m_barrel()
+hoop_b = cyl(0.198, 0.032, segs=7, at=(0.19, 0.32, 0.095)) | m_iron()
+hoop_t = cyl(0.198, 0.032, segs=7, at=(0.19, 0.32, 0.465)) | m_iron()
+
+pallet_l = box(0.06, 0.68, 0.018, at=(-0.185, -0.06, 0.009)) | m_rope()
+pallet_r = box(0.06, 0.68, 0.018, at=(0.19, 0.0, 0.009)) | m_rope()
+pallet_x = box(0.42, 0.06, 0.018, at=(0.0, -0.04, 0.009)) | m_rope()
+
+assert grounded(pallet_x, z=0, tol=0.005)
+assert connected()

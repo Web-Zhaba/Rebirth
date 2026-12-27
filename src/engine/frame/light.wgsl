@@ -127,7 +127,7 @@ fn lowMist(up: vec3f) -> vec4f {
   let layer = 1.0 - smoothstep(280.0, 2200.0, frame.eye.w);
   let unsettled = max(max(weather.front.x, weather.front.y), max(weather.shadow.w, abs(weather.strikeTop.w)));
   let clear = 1.0 - smoothstep(0.04, 0.48, unsettled);
-  let humidity = clamp(weather.ground.y, 0.0, 1.0);
+  let humidity = clamp(weather.ground.y * weather.townE.w, 0.0, 1.0);
   let tint = mix(vec3f(0.68, 0.79, 0.86), vec3f(0.95, 0.74, 0.65), dawnDusk);
   return vec4f(tint, layer * clear * (0.43 + 0.41 * dawnDusk + 0.16 * humidity));
 }

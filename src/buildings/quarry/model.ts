@@ -1,11 +1,16 @@
 import { cylinder, PATTERN, prism, rgb, shade, square, type XY } from "../../map/modelGeometry";
 import { type Ctx, pick, range, inside, rect, groundGrid, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalQuarry } from "./cultural";
 
 // The quarry's 3D model (map/townKit.ts has the shared parts).
 
 // Quarry: rubble, cut blocks and a lifting tripod with a block hanging from it.
 function quarry(c: Ctx): void {
+  if (c.opts.culture) {
+    buildCulturalQuarry(c, c.opts.culture);
+    return;
+  }
   const base = pick(c, TOWN_COLORS.stone);
   if (c.uv.length === 4) groundGrid(c.mesh, [-c.hl, -c.hw, c.hl, c.hw], 0, 0.12, shade(base, 0.9), shade(base, 0.9), PATTERN.masonry, 4.5);
   else prism(c.mesh, c.uv, 0, 0.12, shade(base, 0.9), shade(base, 0.9), PATTERN.masonry);

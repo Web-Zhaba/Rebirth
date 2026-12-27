@@ -345,11 +345,11 @@ export function downloadUnreadableSave(): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function found(c: City, elevation?: number): void {
+export function found(c: City, elevation?: number, opts?: { starter?: boolean; cultureId?: string }): void {
   if (!loaded.peek() || loadFailure.peek() || city.peek() || foundPending.peek()) return;
   foundFailed.value = false;
   foundPending.value = true;
-  send({ t: "found", city: c, now: Date.now(), elevation });
+  send({ t: "found", city: c, now: Date.now(), elevation, ...(opts?.starter && { starter: true }), ...(opts?.cultureId && { cultureId: opts.cultureId }) });
 }
 
 export const flush = () => send({ t: "flush" });

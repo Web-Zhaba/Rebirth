@@ -60,6 +60,23 @@ describe("sound settings", () => {
     s.setSoundVolume(7);
     expect(s.soundVolume.value).toBe(1);
   });
+  it("supports per-channel UI volume without altering rebirth.sound format", async () => {
+    const made = fakeCtx();
+    const s = await setup();
+    s.setSoundEnabled(true);
+    s.setSoundVolume(0.8);
+    s.setUiSoundVolume(0);
+    expect(s.uiSoundVolume.value).toBe(0);
+    expect(store.get("rebirth.uiSoundVolume")).toBe("0");
+    expect(JSON.parse(store.get("rebirth.sound")!)).toEqual({ enabled: true, volume: 0.8 });
+    s.play("click");
+    expect(made.osc).toBe(0);
+
+    s.setUiSoundVolume(1.5);
+    expect(s.uiSoundVolume.value).toBe(1);
+    s.play("click");
+    expect(made.osc).toBe(1);
+  });
 });
 
 describe("play", () => {

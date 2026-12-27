@@ -143,16 +143,26 @@ export class DrapePages {
 
   // Water coverage 0..1 at a point from the finest resident page, or null when none covers it.
   waterAt(lat: number, lng: number): number | null {
+    const q = this.pageAt(lat, lng);
+    if (!q) return null;
+    const i = Math.min(DRAPE_SIZE - 1, Math.floor((q.fx - q.tx) * DRAPE_SIZE));
+    const j = Math.min(DRAPE_SIZE - 1, Math.floor((q.fy - q.ty) * DRAPE_SIZE));
+    return readWater(q.page.water, j * DRAPE_SIZE + i) / 255;
+  }
+
+  // Zoom of the finest resident drape page covering a point, or -1 when none covers it.
+  waterZoomAt(lat: number, lng: number): number {
+    return this.pageAt(lat, lng)?.page.z ?? -1;
+  }
+
+  private pageAt(lat: number, lng: number): { page: Resident; fx: number; fy: number; tx: number; ty: number } | null {
     for (let z = DRAPE_MAX_ZOOM; z >= 0; z--) {
       const f = lngLatToTile(lng, lat, z);
       const n = 2 ** z;
       const tx = Math.floor(f.x);
       const ty = Math.max(0, Math.min(n - 1, Math.floor(f.y)));
-      const p = this.pages.get(tileKey(z, ((tx % n) + n) % n, ty));
-      if (!p) continue;
-      const i = Math.min(DRAPE_SIZE - 1, Math.floor((f.x - tx) * DRAPE_SIZE));
-      const j = Math.min(DRAPE_SIZE - 1, Math.floor((f.y - ty) * DRAPE_SIZE));
-      return readWater(p.water, j * DRAPE_SIZE + i) / 255;
+      const page = this.pages.get(tileKey(z, ((tx % n) + n) % n, ty));
+      if (page) return { page, fx: f.x, fy: f.y, tx, ty };
     }
     return null;
   }

@@ -1,124 +1,211 @@
-import {createPortal} from "preact/compat";
-import {useLayoutEffect,useRef,useState} from "preact/hooks";
-import {L,lang} from "../i18n";
-import type {Batch,ItemRegistry} from "../sim/itemTypes";
-import {Icon} from "./Icon";
-import {IconButton} from "./kit";
-import {ReadNote} from "./ResourceMarket";
-import {useRead} from "./resourceRead";
-import type {ResourcePort,ResourceSummary} from "./resourcePort";
-import {batchKey,batchName,money,qty,tr} from "./resourceText";
-import {hudGroups,hudSidebarRows,hudTotals} from "./resourceHudModel";
+import { createPortal } from "preact/compat";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { L, lang } from "../i18n";
+import { Icon } from "./Icon";
+import { IconButton } from "./kit";
+import { ResourceBook } from "./ResourceBook";
+import { hudGroups, type HudGroup } from "./resourceHudModel";
+import type { ResourcePort } from "./resourcePort";
+import { useRead } from "./resourceRead";
+import { money, qty, unit } from "./resourceText";
+import { formatFoodDuration, LOW_FOOD_DAYS } from "./topbarModel";
+import "./resourceLedger.css";
 
-export function useResourceSummary(port:ResourcePort|null){
-  return useRead(port?"summary":"",()=>port!.summary?port!.summary():port!.town(),port?.revision.value??0);
-}
-type SummaryRead=ReturnType<typeof useResourceSummary>;
-const fmt=(n:number|null)=>n===null?"—":n.toLocaleString(lang,{maximumFractionDigits:3});
-const quantity=(r:ItemRegistry,id:string,q:number|null)=>q===null?"—":qty(r,id,q);
-
-function Overview({summary,registry}:{summary:ResourceSummary;registry:ItemRegistry}){
-  const total=hudTotals(registry,summary.stock).food;
-  return <dl class="rv-stock-overview">
-    <div><dt><Icon name="food" size={16}/><span>{L("Еда","Food")}{summary.foodDays!==null&&<small> · {Math.floor(summary.foodDays)} {L("дн.","d")}</small>}</span></dt><dd><b>{total===null?"—":fmt(total)+" "+L("кг","kg")}</b></dd></div>
-    <div><dt><Icon name="value" size={16}/>{L("Казна","Treasury")}</dt><dd><b>{money(summary.treasuryMinor)}</b></dd></div>
-  </dl>;
-}
-function StockLines({registry,rows}:{registry:ItemRegistry;rows:readonly Batch[]}) {
-  return <ul class="rv-lines">{rows.map((b,i)=><li key={batchKey(b)+":"+i}>
-    <span>{batchName(registry,b)}</span><b>{qty(registry,b.itemId,b.q)}</b>
-  </li>)}</ul>;
+export function useResourceSummary(port: ResourcePort) {
+  return useRead("summary", () => port.summary ? port.summary() : port.town(), port.revision.value);
 }
 
-type DetailRequest={item?:string;trigger:HTMLElement};
-function ResourceDetail({port,summary,request,anchor,close}:{
-  port:ResourcePort;summary:ResourceSummary|undefined;request:DetailRequest;anchor:HTMLElement|null;close:(restore:boolean)=>void
-}){
-  const r=port.registry,read=useRead("town",()=>port.town(),port.revision.value),t=read.value;
-  const book=useRef<HTMLElement>(null),body=useRef<HTMLDivElement>(null),jumped=useRef(false);
-  const [query,search]=useState("");
-  useLayoutEffect(()=>{
-    const el=book.current;if(!el)return;
-    const position=()=>{
-      const a=anchor?.getBoundingClientRect();
-      const width=Math.min(410,innerWidth-16),topbar=document.querySelector(".topbar")?.getBoundingClientRect().bottom??0;
-      const x=a&&a.right+8+width<=innerWidth-8?a.right+8:8;
-      const y=Math.max(topbar+6,Math.min(a?.top??topbar+6,innerHeight-Math.min(250,innerHeight*.55)));
-      el.style.setProperty("--rv-detail-x",Math.max(8,Math.min(innerWidth-width-8,x))+"px");
-      el.style.setProperty("--rv-detail-y",Math.round(y)+"px");
+export function ResourceLedger({ port }: { port: ResourcePort }) {
+  return <ResourceStocks port={port} read={useResourceSummary(port)} />;
+}
+
+type Popup = {
+  trigger: HTMLButtonElement;
+  group?: HudGroup["id"];
+  item?: string;
+  pinned: boolean;
+  keyboard?: boolean;
+};
+
+const exact = new Intl.NumberFormat(lang, { maximumFractionDigits: 3 });
+const compact = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
+function shortTotal(total: number | null) {
+  if (total === null) return "—";
+  if (total > 0 && total < .1) return "<" + compact.format(.1);
+  return compact.format(total);
+}
+
+function GroupList({ group, port, select }: {
+  group: HudGroup; port: ResourcePort; select: (id: string) => void;
+}) {
+  return <div class="rv-preview-list">
+    {group.rows.map(({ d, q, missing }) => (
+      <button key={d.id} type="button" class={missing ? "is-missing" : q === 0 ? "is-empty" : ""}
+        data-item-id={d.id} data-q={q ?? undefined} onClick={() => select(d.id)}>
+        <span>{missing && <Icon name="warning" size={14} label={L("Нет в запасе", "Out of stock")} />}{d.names[lang]}</span>
+        <b>{q === null ? "—" : qty(port.registry, d.id, q)}</b>
+        <Icon name="arrowRight" size={14} />
+      </button>
+    ))}
+  </div>;
+}
+
+export function ResourceStocks({ port, read }: { port: ResourcePort; read: ReturnType<typeof useResourceSummary> }) {
+  const summary = read.value;
+  const groups = summary ? hudGroups(port.registry, summary.era, summary.stock) : [];
+  const [popup, setPopup] = useState<Popup | null>(null);
+  const group = groups.find(g => g.id === popup?.group);
+  const ledger = useRef<HTMLElement>(null);
+  const sheet = useRef<HTMLElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const cancel = () => window.clearTimeout(timer.current);
+  const close = (restore: boolean) => {
+    cancel();
+    setPopup(null);
+    if (restore) popup?.trigger.focus({ preventScroll: true });
+  };
+  const hover = (trigger: HTMLButtonElement, id: HudGroup["id"]) => {
+    cancel();
+    if (popup?.pinned) return;
+    timer.current = window.setTimeout(() => setPopup({ trigger, group: id, pinned: false }), 120);
+  };
+  const leave = () => {
+    cancel();
+    if (popup && !popup.pinned) timer.current = window.setTimeout(() => setPopup(null), 220);
+  };
+  const pin = (trigger: HTMLButtonElement, keyboard: boolean, id?: HudGroup["id"]) => {
+    cancel();
+    if (popup?.pinned && popup.trigger === trigger && popup.group === id) return close(false);
+    setPopup({ trigger, group: id, pinned: true, keyboard });
+  };
+
+  useLayoutEffect(() => cancel, []);
+  // Both flanks must fit beside a truly centred ledger, including a long town or research name.
+  useLayoutEffect(() => {
+    const bar = ledger.current;
+    const top = bar?.closest<HTMLElement>(".topbar");
+    const town = top?.querySelector<HTMLElement>(".tb-plate:not([role=status])");
+    const stats = top?.querySelector<HTMLElement>(".stats");
+    const actions = top?.querySelector<HTMLElement>(".tb-end");
+    if (!bar || !top || !town || !stats || !actions) return;
+    const fit = () => {
+      const style = getComputedStyle(top);
+      const gap = parseFloat(style.columnGap);
+      const side = Math.max(town.offsetWidth, stats.offsetWidth + gap + actions.offsetWidth);
+      const space = top.clientWidth - 2 * (parseFloat(style.paddingLeft) + gap + side);
+      bar.toggleAttribute("data-inline", bar.offsetWidth + 2 <= space);
     };
-    position();const observer=new ResizeObserver(position);if(anchor)observer.observe(anchor);
-    const topbar=document.querySelector(".topbar");if(topbar)observer.observe(topbar);
-    const outside=(e:PointerEvent)=>{if(!el.contains(e.target as Node)&&!anchor?.contains(e.target as Node))close(false)};
-    const escape=(e:KeyboardEvent)=>{if(e.key==="Escape"&&el.contains(e.target as Node)){e.preventDefault();e.stopPropagation();close(true)}};
-    const column=anchor?.closest(".side-col");window.addEventListener("resize",position);column?.addEventListener("scroll",position,{passive:true});
-    document.addEventListener("pointerdown",outside);el.addEventListener("keydown",escape);
-    el.querySelector<HTMLButtonElement>(".rv-detail-close")?.focus({preventScroll:true});
-    return ()=>{observer.disconnect();window.removeEventListener("resize",position);column?.removeEventListener("scroll",position);
-      document.removeEventListener("pointerdown",outside);el.removeEventListener("keydown",escape)};
-  },[request,anchor]);
-  useLayoutEffect(()=>{
-    if(!t||!body.current||!request.item||jumped.current)return;
-    const target=body.current.querySelector<HTMLElement>('[data-item-id="'+request.item+'"]');
-    if(target){const box=body.current.getBoundingClientRect();body.current.scrollTop+=target.getBoundingClientRect().top-box.top-4;jumped.current=true;}
-  },[t,request]);
-  const stock=summary?.stock??t?.stock,era=summary?.era??t?.era;
-  const groups=stock&&era?hudGroups(r,era,stock):[];
-  const term=query.trim().toLocaleLowerCase(lang);
-  const matched=groups.map(g=>({...g,rows:g.rows.filter(x=>x.d.names[lang].toLocaleLowerCase(lang).includes(term))})).filter(g=>g.rows.length);
-  // Group real batches once. The item total and each lot are separate values; don't infer a missing lot.
-  const byItem=new Map<string,Array<Batch&{location:readonly [string,string]}>>();
-  for(const b of t?.stockDetails??[]){const old=byItem.get(b.itemId);if(old)old.push(b);else byItem.set(b.itemId,[b]);}
-  return createPortal(<section id="resource-stock-detail" ref={book} class="rv-stockbook" role="dialog" aria-modal="false" aria-labelledby="rv-stock-title">
-    <header class="rv-stock-head"><h2 id="rv-stock-title">{L("Запасы и партии","Stock and batches")}</h2><IconButton icon="close" label={L("Закрыть запасы","Close stock")} class="rv-detail-close" onClick={()=>close(true)}/></header>
-    <div class="rv-stock-search"><Icon name="search" size={17}/><input type="search" value={query} onInput={e=>{search(e.currentTarget.value);if(body.current)body.current.scrollTop=0;}}
-      aria-label={L("Найти товар","Find goods")} placeholder={L("Найти товар","Find goods")}/><span aria-live="polite">{matched.reduce((n,g)=>n+g.rows.length,0)} / {groups.reduce((n,g)=>n+g.rows.length,0)}</span></div>
-    <div ref={body} class="rv-detail-body">
-      {!t&&<ReadNote error={read.failed} retry={read.reload}/>}
-      {stock?.truncated&&<p class="rv-detail-note">{L("Показана часть запасов.","Showing part of the stock.")}</p>}
-      {term&&!matched.length&&<p>{L("Товары не найдены.","No matching goods.")}</p>}
-      {matched.map(g=><section class="rv-detail-group" key={g.id}><h3><Icon name={g.icon} size={16}/>{L(g.ru,g.en)}</h3>
-        {g.rows.map(({d,q})=><article class={`rv-detail-item${request.item===d.id?" is-selected":""}${q===0?" is-zero":""}`} key={d.id} data-item-id={d.id} data-q={q??undefined}>
-          <div class="rv-full-line"><span>{d.names[lang]}</span><b>{quantity(r,d.id,q)}</b></div>
-          {byItem.get(d.id)?.map((b,i)=><div class="rv-batch-line" key={batchKey(b)+":"+i}><span>
-            {batchName(r,b).split(" · ").slice(1).join(" · ")||tr(b.location)}
-            {batchName(r,b).includes(" · ")&&<small>{tr(b.location)}</small>}</span><b>{qty(r,b.itemId,b.q)}</b></div>)}
-        </article>)}
-      </section>)}
-      {t?.stock.truncated&&<p class="rv-detail-note">{L("Список партий неполный.","Some batches are not shown.")}</p>}
-      {!term&&t&&<>
-        {!!t.supply?.length&&<><h3>{L("Заполнение складов","Storage use")}</h3><dl class="rv-figures">{t.supply.map(s=><div key={s.name[0]}><dt>{tr(s.name)}</dt><dd>{s.used.toLocaleString(lang)} / {s.capacity.toLocaleString(lang)} {tr(s.unit)}</dd></div>)}</dl></>}
-        <h3>{L("Поселение","Settlement")}</h3><dl class="rv-figures">
-          {t.household&&<div><dt>{L("Быт","Household")}</dt><dd>{tr(t.household)}</dd></div>}
-          {t.work&&<div><dt>{L("Готовность к работе","Work readiness")}</dt><dd>{tr(t.work)}</dd></div>}
-          <div><dt>{L("Свободная казна","Spendable treasury")}</dt><dd>{money(t.treasuryMinor)}</dd></div>
-        </dl><h3>{L("В пути, не на складе","Incoming, not in store")}</h3>
-        {t.incoming.length?<StockLines registry={r} rows={t.incoming}/>:<p>{L("Нет поставок.","No shipments.")}</p>}
-      </>}
-    </div>
-  </section>,document.getElementById("ui")??document.body);
-}
+    fit();
+    const observer = new ResizeObserver(fit);
+    for (const plate of [top, town, stats, bar, actions]) observer.observe(plate);
+    return () => observer.disconnect();
+  }, [!!summary]);
+  useLayoutEffect(() => {
+    const el = sheet.current, bar = ledger.current;
+    if (!popup || !el || !bar) return;
+    const top = bar.closest(".topbar") ?? bar;
+    const position = () => {
+      const rect = popup.trigger.getBoundingClientRect();
+      const left = Math.min(innerWidth - el.offsetWidth - 8, rect.left + (rect.width - el.offsetWidth) / 2);
+      el.style.left = Math.max(8, Math.round(left)) + "px";
+      el.style.top = Math.ceil(top.getBoundingClientRect().bottom + 4) + "px";
+    };
+    const outside = (e: Event) => {
+      if (!el.contains(e.target as Node) && !bar.contains(e.target as Node)) close(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      close(popup.pinned);
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(top);
+    observer.observe(bar);
+    observer.observe(popup.trigger);
+    bar.addEventListener("scroll", position, true);
+    window.addEventListener("resize", position);
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape, true);
+    if (!popup.group || popup.keyboard) {
+      el.querySelector<HTMLElement>(popup.group ? "[data-item-id]" : ".rv-detail-close")?.focus({ preventScroll: true });
+    }
+    return () => {
+      observer.disconnect();
+      bar.removeEventListener("scroll", position, true);
+      window.removeEventListener("resize", position);
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [popup]);
 
-/** Quiet on-map rail. Holdings and key stockouts need no click; all other SKUs and lots need just one. */
-export function ResourceStocks({port,read}:{port:ResourcePort;read:SummaryRead}){
-  const s=read.value,r=port.registry,panel=useRef<HTMLElement>(null),[request,setRequest]=useState<DetailRequest|null>(null);
-  const rows=s?hudSidebarRows(r,s.era,s.stock):[];
-  const total=s?hudGroups(r,s.era,s.stock).reduce((n,g)=>n+g.rows.length,0):null;
-  const show=(item:string|undefined,trigger:HTMLElement)=>setRequest(old=>old?.trigger===trigger?null:{item,trigger});
-  const close=(restore:boolean)=>{const trigger=request?.trigger;setRequest(null);if(restore&&trigger?.isConnected)trigger.focus({preventScroll:true});};
-  return <section ref={panel} class="rv-stock-sidebar" aria-label={L("Ресурсы на складах","Resources in store")}>
-    <header class="rv-sidebar-head"><h2>{L("Ресурсы","Resources")}</h2>
-      <button type="button" class="rv-all" aria-controls={request?"resource-stock-detail":undefined} aria-expanded={!!request}
-        onClick={e=>show(undefined,e.currentTarget)}>{total!==null?L("Все ","All ")+total:L("Подробнее","Details")}<Icon name="caretDown" size={13}/></button>
-    </header>
-    {s?<><Overview summary={s} registry={r}/>
-      <div class="rv-stock-list" role="region" aria-label={L("Запасы. Прокрутка по вертикали","Stocks. Scroll vertically")} tabIndex={0}>
-        {rows.map(({d,q,icon})=><button type="button" class={`rv-stock-row${q===0?" is-zero":""}`} key={d.id} data-item-id={d.id} data-q={q??undefined}
-          aria-expanded={request?.item===d.id} aria-controls={request?.item===d.id?"resource-stock-detail":undefined}
-          onClick={e=>show(d.id,e.currentTarget)}><Icon name={icon} size={15}/><span>{d.names[lang]}</span><b>{quantity(r,d.id,q)}</b></button>)}
-      </div>
-      {s.stock.truncated&&<p class="rv-sidebar-note">{L("Показана часть запасов.","Partial stock data.")}</p>}
-    </>:<div class="rv-sidebar-note">{read.failed?<button type="button" class="rv-all" onClick={read.reload}>{L("Нет данных · Повторить","Unavailable · Retry")}</button>:L("Читаем запасы…","Reading stores…")}</div>}
-    {request&&<ResourceDetail key={request.item??"all"} port={port} summary={s} request={request} anchor={panel.current} close={close}/>}
+  const days = summary?.foodDays;
+  const coverage = days == null ? "" : formatFoodDuration(days);
+  const coins = summary ? money(summary.treasuryMinor) : "—";
+  const all = L("Все запасы", "All stock");
+  return <section class="rv-ledger" ref={ledger} aria-label={L("Запасы поселения", "Settlement stocks")}>
+    <div class="rv-track" onWheel={e => {
+      const track = e.currentTarget;
+      if (track.scrollWidth > track.clientWidth && !e.deltaX && !e.ctrlKey) {
+        track.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    }}>
+      {summary ? <>
+        <span class="rv-coins" title={L("Казна", "Treasury") + " · " + coins} aria-label={L("Казна", "Treasury") + " " + coins}>
+          <Icon name="value" size={20} />{coins.split(" ")[0]}
+        </span>
+        {groups.map(g => {
+          const food = g.id === "food";
+          const low = food && days != null && days < LOW_FOOD_DAYS;
+          const missing = g.rows.filter(x => x.missing).map(x => x.d.names[lang]);
+          const label = [L(g.ru, g.en), g.total === null ? L("Нет данных", "Unknown") : exact.format(g.total) + " " + unit(g.unit),
+            food && coverage, low && L("Мало еды", "Low food"), missing.length && L("Нет", "Out of stock") + " " + missing.join(", ")].filter(Boolean).join(" · ");
+          const active = group?.id === g.id;
+          return <button type="button" key={g.id} data-group={g.id} data-total={g.total ?? undefined}
+            class="rv-group" aria-label={label} aria-haspopup="dialog" aria-expanded={active}
+            aria-controls={active ? "rv-stock-popup" : undefined}
+            onPointerEnter={e => { if (e.pointerType === "mouse") hover(e.currentTarget, g.id); }}
+            onPointerLeave={leave}
+            onKeyDown={e => {
+              if (e.key === "ArrowDown") { e.preventDefault(); pin(e.currentTarget, true, g.id); }
+            }}
+            onClick={e => pin(e.currentTarget, e.detail === 0, g.id)}>
+            <Icon name={g.icon} size={20} />
+            <span>{shortTotal(g.total)}{g.unit !== "piece" && <small> {unit(g.unit)}</small>}
+              {food && coverage && <small class="rv-days">{coverage}</small>}
+            </span>
+            {(low || missing.length > 0) && <Icon name="warning" class="rv-alert" size={15} />}
+          </button>;
+        })}
+      </> : read.failed
+        ? <button type="button" onClick={read.reload}>{L("Нет данных · Повторить", "Unavailable · Retry")}</button>
+        : <span role="status">{L("Читаем запасы…", "Reading stocks…")}</span>}
+    </div>
+    <button class="rv-all" type="button" title={all} aria-label={all} aria-haspopup="dialog"
+      aria-expanded={!!popup && !group} aria-controls={popup && !group ? "rv-stock-popup" : undefined}
+      onClick={e => pin(e.currentTarget, e.detail === 0)}>
+      {summary?.stock.truncated && <Icon name="warning" class="rv-alert" label={L("Неполные данные", "Partial data")} size={15} />}
+      <Icon name="notebook" size={18} /><span>{L("Запасы", "Stock")}</span>
+    </button>
+    {popup && createPortal(
+      <section ref={sheet} class={group ? "rv-preview" : "rv-stockbook"} id="rv-stock-popup"
+        role="dialog" aria-modal="false" aria-labelledby="rv-stock-title"
+        onPointerEnter={cancel} onPointerLeave={leave}>
+        <header class="rv-sheet-title">
+          <h2 id="rv-stock-title"><Icon name={group?.icon ?? "notebook"} size={19} />
+            {group ? L(group.ru, group.en) : L("Запасы поселения", "Settlement stocks")}</h2>
+          {group && <b>{group.total === null ? "—" : exact.format(group.total) + " " + unit(group.unit)}</b>}
+          <IconButton icon="close" class="rv-detail-close" label={L("Закрыть запасы", "Close stocks")} onClick={() => close(true)} />
+        </header>
+        {group ? <>
+          {group.total === null && <p>{L("Данные неполные", "Partial data")}</p>}
+          <GroupList key={group.id} group={group} port={port}
+            select={item => setPopup({ trigger: popup.trigger, item, pinned: true })} />
+        </> : <ResourceBook port={port} item={popup.item} />}
+      </section>, document.getElementById("ui") ?? document.body)}
   </section>;
 }

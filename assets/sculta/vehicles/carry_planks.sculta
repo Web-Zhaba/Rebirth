@@ -1,0 +1,14 @@
+# Lean handheld stack of dressed timber planks with flat cord ties (grounded z=0)
+flat()
+
+def m_plank(m) = m | mat("plank", color=(0.8704, 0.6711, 0.4474), roughness=0.78) | flat()
+def m_plank_d(m) = m | mat("plank_dark", color=(0.7300, 0.5628, 0.3752), roughness=0.80) | flat()
+def m_rope(m) = m | mat("rope", color=(0.6927, 0.6325, 0.5120), roughness=0.95) | flat()
+
+p1 = box(0.56, 0.21, 0.048, at=(0, 0, 0.024)) | m_plank()
+p2 = box(0.58, 0.20, 0.048, at=(0.008, 0.004, 0.088)) | m_plank_d()
+p3 = box(0.54, 0.21, 0.048, at=(-0.006, -0.002, 0.152)) | m_plank()
+straps = [box(0.024, 0.226, 0.184, at=(x, 0, 0.092)) for x in [-0.18, 0.18]] | m_rope()
+
+assert grounded(p1, z=0, tol=0.005)
+assert connected()

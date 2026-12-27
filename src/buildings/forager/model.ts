@@ -1,11 +1,13 @@
 import { clamp, cylinder, prism, revolve, rgb, shade, type XY } from "../../map/modelGeometry";
 import { type Ctx, pick, rect, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalForager } from "./cultural";
 
 // The forager's 3D model (map/townKit.ts has the shared parts).
 
 // Forager's camp: a shelter of poles and bark like a cone, baskets of berries, a tray of mushrooms and a small fire.
 function tent(c: Ctx): void {
+  if (c.opts.culture) return buildCulturalForager(c, c.opts.culture);
   const r = Math.min(c.hl, c.hw) * 0.55, cu = -c.hl * 0.3, cv = -c.hw * 0.25, H = clamp(c.height + 0.6, 2.2, 3);
   const bark = pick(c, TOWN_COLORS.logs), pole = shade(bark, 1.2);
   revolve(c.mesh, cu, cv, 0, [[r, 0], [r * 0.55, H * 0.45], [r * 0.18, H * 0.78]], shade(bark, 0.85), 9);

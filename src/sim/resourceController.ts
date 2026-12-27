@@ -10,8 +10,9 @@ import {parseCity} from "./saveChecks";
 import {seatActive} from "./government";
 import {isFlagDesign} from "./heraldry";
 import {surveyFoundSite,surveyCanonicalRegion,canonicalCorridorCandidates,surveyAggregateCorridor,validAggregateCorridor,type CertifiedAggregateCorridor} from "./canonRegionSurvey";
+import {finishedStreets} from "./neighborDistrict";
 import {VERIFIED_MAPPED_AGGREGATE_PROOFS,availableMappedAggregateProof,type ApprovedMappedAggregateCorridor} from "./aggregateMappedProof";
-import {foundingPreview} from "./worldSeed";
+import {foundingPreview,validateFound} from "./worldSeed";
 import {createResourceGame,initialResourceWorld,independentCopy,packResourceGame,restoreResourceGame,resourceGameView,rebaseResourceView,syncLocalWorld,resourceTownRead,resourceTownSummary,advanceResourceTo,advanceResourceStep,acceptResourceSurvey,type ResourceRuntime} from "./resourceRuntime";
 import {resourceMarketRead,quoteResourceOrder,dispatchResourceOrder,recallResourceOrder,type ResourceMarketRuntime} from "./resourceMarketRuntime";
 import type {Region} from "./region";
@@ -65,14 +66,16 @@ export class ResourceController {
   }
   async found(req:Extract<ResourceRequest,{kind:"found"}>,weather:(city:City)=>Promise<WeatherState>):Promise<{reply:Reply;view?:SaveV4}>{
     if(this.game||req.confirmed!==true)return {reply:failed("already-founded")};
-    const city=parseCity({name:req.request?.name,lng:req.request?.lngLat?.[0],lat:req.request?.lngLat?.[1],foundedAt:req.now});
+    if(req.request?.flag!==undefined&&!isFlagDesign(req.request.flag))return {reply:failed("bad-request")};
+    const city=parseCity({name:req.request?.name,lng:req.request?.lngLat?.[0],lat:req.request?.lngLat?.[1],foundedAt:req.now,...(req.request?.flag!==undefined&&{flag:req.request.flag})});
     if(!city)return {reply:failed("bad-request")};
     if(typeof req.request.cultureId!=="string"||req.request.factionId!==undefined)return {reply:failed("bad-request")};
     const p=foundingPreview(this.initial(),req.request.cultureId,[city.lng,city.lat]);
     if(!p.allowed)return {reply:failed(p.reason)};
     // Independently verify the exact location; never trust a site's frontend projection.
     const survey=await this.surveySite([city.lng,city.lat]);
-    if(!survey||!survey.dry||survey.buildable===false)return {reply:failed(survey?.dry===false?"water":"unverified-site")};
+    const checked=validateFound(this.initial(),req.request.cultureId,[city.lng,city.lat],survey);
+    if(!checked.allowed)return {reply:failed(checked.reason)};
     const created=createResourceGame(req.request,req.now,survey,await weather(city));
     if(!created.ok)return {reply:created};
     try{await this.session.start(packResourceGame(created.runtime),req.confirmed);}
@@ -119,7 +122,16 @@ export class ResourceController {
     return this.update(next,next.home.gameMinutes!==base.home.gameMinutes);
   }
   survey(view:SaveV4):Promise<Region>{
-    const r=this.rebase(view);return this.surveyRegion(r.world,r.city,r.home,r.region);
+    const r=this.rebase(view);
+    const details=Object.keys(r.details).length?{towns:r.details,expansions:r.detailExpansions}:undefined;
+    return this.surveyRegion(r.world,r.city,r.home,r.region,details);
+  }
+  needsDetailFrontier():boolean{
+    const r=this.game;if(!r)return false;
+    return Object.entries(r.details).some(([ref,d])=>{
+      const prior=r.detailExpansions?.[ref];
+      return !prior||prior.surveyedStreets!==finishedStreets(d.town);
+    });
   }
   private missingOfficial(r:ResourceRuntime):ApprovedMappedAggregateCorridor|undefined{
     if((r.officialMappedCorridors?.length??0)>=128)return;
@@ -174,7 +186,8 @@ export class ResourceController {
     }
     const completed=import.meta.env.DEV&&(free||cmd.type==="admin"&&cmd.op?.k==="finish")?finishResourceConstruction(result.sim,player):result.sim;
     const home=resourceShelters(player,base.home,resettleShelterJobs(completed),advanced.world.settlements[player.settlementId]);
-    const runtime=syncLocalWorld({...advanced,home,player,...(result.roads&&{roadHouses:result.roadHouses})});
+    const region=result.sim.region&&result.sim.region!==base.home.region?result.sim.region:advanced.region;
+    const runtime=syncLocalWorld({...advanced,home,player,...(region&&{region}),...(result.roads&&{roadHouses:result.roadHouses})});
     return {ok:true,runtime,result};
   }
   async legacyCommand(view:SaveV4,cmd:Cmd,fpEnabled=false,free=false):Promise<LegacyStage>{
@@ -195,7 +208,12 @@ export class ResourceController {
   }
   async request(req:ResourceRequest,view:SaveV4|null):Promise<{data:unknown;view?:SaveV4}>{
     if(!rec(req)||typeof req.kind!=="string")throw Error("Invalid resource request");
-    if(req.kind==="preview")return {data:foundingPreview(this.game?.world??this.initial(),req.cultureId??"",req.lngLat)};
+    if(req.kind==="preview"){
+      const w=this.game?.world??this.initial(),cultureId=req.cultureId??"";
+      const p=foundingPreview(w,cultureId,req.lngLat);
+      if(!p.allowed)return {data:p};
+      return {data:validateFound(w,cultureId,req.lngLat,await this.surveySite(req.lngLat))};
+    }
     if(["territories","atlas","diplomacy","offer","decide"].includes(req.kind))return {data:failed("unsupported-resource-command")};
     if(req.kind==="legacyArchive")return {data:await this.session.exportLegacy()};
     if(!this.game||!view)return {data:failed("no-settlement")};

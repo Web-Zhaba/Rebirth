@@ -1,7 +1,7 @@
 import { gestureIntent, trackpadCameraDelta, WHEEL_GESTURE_MS, type WheelGesture } from "./trackpad";
 import type { Engine } from "../engine";
 import { buildView, clampState, rayDir, MAX_DISTANCE, MAX_PITCH, MIN_DISTANCE, type CameraState } from "./camera";
-import type { CameraControl, CameraEvents, CameraTarget } from "./cameraControl";
+import type { CameraControl, CameraEvents, CameraTarget, FlightOptions } from "./cameraControl";
 import { descentPitch, easeDescent, easeFly, easeOutCubic } from "./ease";
 import { fitBounds as fitBoundsDistance } from "./fit";
 import { angleDelta, flyDuration, flyPath, groundDistance, slerpLatLng } from "./fly";
@@ -9,6 +9,7 @@ import { panAboutCentre, panByPixels, rotateByPixels, solveGrab, zoomAbout, type
 import { inertiaStart, inertiaStep, PAN_INERTIA, ROTATE_INERTIA, VelocityTracker } from "./inertia";
 import { pickGround } from "./pick";
 import { wheelSmoothStep, wheelZoomOctaves } from "./wheel";
+import { cameraRotateSens, cameraZoomSens, invertPitch } from "../../map/userSettings";
 
 // Camera input for the engine: mouse, wheel, trackpad, touch and keyboard with the feel of the MapLibre map the game
 // has today, plus inertia and flights. All of it edits Engine.state from a pre-frame hook, once per frame; the pure
@@ -51,6 +52,7 @@ type Inertia = { kind: "pan"; v: number[] } | { kind: "rotate"; v: number[] };
 interface Anim {
   t0: number | null;
   dur: number;
+  elapsed?: FlightOptions["elapsed"];
   update(k: number): void;
   goal?: Required<CameraTarget>;
   long?: boolean; // covers a lot of ground: keep the target's height glued to the terrain
@@ -150,7 +152,7 @@ export function createCameraControl(engine: Engine): CameraControl {
     if (t.lat !== undefined || t.lng !== undefined) engine.snapToGround();
   };
 
-  const flyTo = (t: CameraTarget, opts?: { duration?: number }): void => {
+  const flyTo = (t: CameraTarget, opts?: FlightOptions): void => {
     cancelMotion();
     owned = true;
     const from = { lat: s.lat, lng: s.lng, distance: s.distance, heading: s.heading, pitch: s.pitch };
@@ -171,10 +173,12 @@ export function createCameraControl(engine: Engine): CameraControl {
       t0: null,
       dur,
       goal: to,
+      elapsed: opts?.elapsed,
       long: u1 > 20_000,
       centre: travels,
       update(k) {
-        const e = descent ? easeDescent(k) : easeFly(k);
+        const frame = opts?.profile?.(k);
+        const e = frame?.travel ?? (descent ? easeDescent(k) : easeFly(k));
         if (k >= 1) {
           if (travels) Object.assign(s, to);
           else Object.assign(s, { distance: to.distance, heading: to.heading, pitch: to.pitch });
@@ -185,10 +189,10 @@ export function createCameraControl(engine: Engine): CameraControl {
             s.lat = ll.lat;
             s.lng = ll.lng;
           }
-          s.distance = p.w / kW;
-          s.heading = from.heading + dh * e;
-          const tilt = descent && to.pitch > from.pitch ? descentPitch(e) : e;
-          s.pitch = from.pitch + (to.pitch - from.pitch) * tilt;
+          s.distance = (p.w / kW) * (frame?.distanceScale ?? 1);
+          s.heading = from.heading + dh * (frame?.turn ?? e);
+          const tilt = frame?.tilt ?? (descent && to.pitch > from.pitch ? descentPitch(e) : e);
+          s.pitch = from.pitch + (to.pitch - from.pitch) * tilt + (frame?.pitchOffset ?? 0);
         }
         clampState(s);
       },
@@ -248,8 +252,10 @@ export function createCameraControl(engine: Engine): CameraControl {
       d.px = d.x;
       d.py = d.y;
     } else {
-      const dx = d.x - d.px;
-      const dy = d.y - d.py;
+      const rotSens = cameraRotateSens.peek();
+      const pitchSign = invertPitch.peek() ? -1 : 1;
+      const dx = (d.x - d.px) * rotSens;
+      const dy = (d.y - d.py) * rotSens * pitchSign;
       rotateByPixels(s, dx, dy);
       rotAcc = { h: rotAcc.h + dx * 0.8, p: rotAcc.p - dy * 0.5 };
       d.px = d.x;
@@ -321,7 +327,8 @@ export function createCameraControl(engine: Engine): CameraControl {
 
     if (anim) {
       if (anim.t0 === null) anim.t0 = now;
-      const k = Math.min(1, (now - anim.t0) / anim.dur);
+      const elapsed = anim.elapsed?.(now) ?? now - anim.t0;
+      const k = Math.max(0, Math.min(1, elapsed / anim.dur));
       anim.update(k);
       if (anim.long) engine.snapToGround();
       if (k >= 1) anim = null;
@@ -489,14 +496,16 @@ export function createCameraControl(engine: Engine): CameraControl {
     if (wheelGesture.intent === "camera") {
       // Two-finger trackpad movement: turn and tilt, as the game does today.
       const d = trackpadCameraDelta(e);
+      const rotSens = cameraRotateSens.peek();
+      const pitchSign = invertPitch.peek() ? -1 : 1;
       beginHand(false);
       wheel = null;
-      s.heading += d.bearing;
-      s.pitch += d.pitch;
+      s.heading += d.bearing * rotSens;
+      s.pitch += d.pitch * rotSens * pitchSign;
       clampState(s);
       return;
     }
-    const oct = wheelZoomOctaves(e);
+    const oct = wheelZoomOctaves(e) * cameraZoomSens.peek();
     if (oct === 0) return;
     const [x, y] = local(e);
     beginHand(false);

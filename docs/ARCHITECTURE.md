@@ -119,7 +119,7 @@ of town buildings, discoveries and simulation state.
   Local worker scenes always take precedence. Existing saves preserve actual population; the new canon
   starts state capitals at 3,000/5,200 and their smaller settlements at 1,000–1,800.
 - `sim/regionalCommunities` derives a bounded roster of candidates from the player's immutable geographic
-  anchor. Only strict worker land/DEM observations can admit up to three independent communities.
+  anchor. Only strict worker land/DEM observations can admit five to seven independent villages (era 2, 160–420 residents; deterministic per anchor).
   Each gains its declared finite starting aggregate assets once, a zero-balance trade account (no extra
   minted money), and normal markets. The current V5 save retains identity/stock/ownership and validates
   candidate coordinates independently. Surveyed small towns use the same local promotion path as the

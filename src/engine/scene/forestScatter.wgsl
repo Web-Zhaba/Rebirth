@@ -1,51 +1,63 @@
-// GPU tree scatter (scene/forest.ts): one thread per candidate of the tiles chosen this frame
-// (scene/forestTiles.ts). A candidate is a jittered cell of a web-mercator tile's grid; it grows when the cover page's
-// class under it carries its kind (world/forestMix.ts), the game mask does not block it (clearings, lots, roads, zones,
-// fields; ruins add bushes and stones), the distance keeps it, it lies inside the view and inside its kind's reach. The
-// survivors are appended, camera-relative, to their (kind, level of detail) slot; `finalize` turns the counts into the
-// instance counts of the indirect draws. A candidate in view is also tested against the Hi-Z of this frame's occluders
-// (frame/hiz.ts: terrain and buildings, drawn before this pass): behind a ridge or a house, it is not drawn. How many
-// the frustum and the occlusion took is counted per workgroup, after the draw slots, for the stats.
+#include "hizCull"
+
+// GPU tree & macro-cluster scatter (scene/forest.ts):
+// 1. `cullJobs` performs hierarchical tile + 4x4 sub-tile frustum and Hi-Z culling
+//    and compacts surviving workgroups into `workgroups`.
+// 2. `prepareDispatch` writes the 2D indirect dispatch args for `scatter`.
+// 3. `scatter` evaluates candidates with O(1) job lookup, Earth curvature correction,
+//    LOD0/LOD1/LOD2/Cluster selection, and workgroup shared-memory compaction for
+//    impostor/cluster/detail bands (up to 64x fewer global atomics on iGPUs).
+// 4. `finalize` converts atomic counts into indirect draw instance counts.
 
 struct Job {
   corner: vec3f, // the tile's north-west corner at height 0, relative to the eye (ECEF m)
-  start: u32,    // first candidate index of the job
+  start: u32,    // first candidate index (kept for CPU diagnostics)
   east: vec3f,   // across the tile, u 0 -> 1
   cols: u32,     // candidates per row at this stride
   south: vec3f,  // down the tile, v 0 -> 1
   grid: u32,     // candidates per side at full density
   stride: u32,
-  group: u32,    // 0 trees, 1 bush, 2 reed, 3 boulder
+  group: u32,    // 0 trees, 1 bush, 2 reed, 3 boulder, 4 z13 cluster, 5 z12 cluster
   seed: u32,
   hLayer: u32,   // height page layer (NO_PAGE: none)
   cLayer: u32,   // cover page layer
-  biome: u32, // a uniform tile, or 0 to mix its corners
-  p1: u32,
+  biome: u32,    // a uniform tile, or 0 to mix its corners
+  halfRelief: f32, // half of (hi - lo) terrain height for conservative sub-tile bounds
   p2: u32,
   hPage: vec4f,  // tile uv -> height page uv: xy offset, z scale
   cPage: vec4f,  // tile uv -> cover page uv
   mask: vec4f,   // tile uv -> game mask uv: xy offset, zw scale (0: the mask does not reach the tile)
-  misc: vec4f,   // x maximum keep, y talus reach (0 for ordinary scatter), z permanent snow altitude
+  misc: vec4f,   // x maximum keep, y talus reach (0 for ordinary scatter), z permanent snow altitude, w tile mid height
   biomes: vec4u, // four packed raster IDs per tile corner
-  weights: vec4u, // each corner's bilinear fractions as unorm16 pairs
+  weights: vec4u,// each corner's bilinear fractions as unorm16 pairs
+  bounds: vec4f, // xyz tile bounding sphere center (eye-relative), w radius
+};
+
+struct DispatchArgs {
+  x: u32,
+  y: u32,
+  z: u32,
 };
 
 struct Scatter {
-  planes: array<vec4f, 5>, // view frustum (sides and near), eye-relative: inside when dot(n, p) + w >= -radius
-  up: vec4f,               // xyz a tree's shadow on the ground per metre of its height (0: no shadows), w candidates in all
-  dims: vec4u,             // x jobs, y threads per dispatch row
-  far: vec4f,              // reach per group (m)
+  planes: array<vec4f, 5>, // view frustum (sides and near), eye-relative
+  up: vec4f,               // xyz shadow reach vector per m of height (0: off), w candidates in all
+  dims: vec4u,             // x jobs, y reserved, z solid slot offset, w cluster slot index
+  far: vec4f,              // x individual treeFar, y bushFar, z reedFar, w boulderFar
   reach: vec4f,            // x full-density reach of trees, y of details, z grow 0..1, w terrain exaggeration
-  near: vec4f,             // x trees drawn as models within, y details within, z sink below the ground (m), w focal length in CSS px
-  slots: array<vec4u, ${SLOTS}>, // per (kind, lod): x first instance, y capacity
-  cover: array<vec4f, ${COVER_IDS}>, // per cover id: tree (0/1), bush, reed, boulder shares
-  profiles: array<vec4f, ${PROFILES}>, // choice start, count, wooded density, open density
-  ruin: vec4f,             // shares the ruins add: y bush, z reed, w boulder
-  sizes: array<vec4f, 3>,  // details: x lo, y hi, z max share
-  viewProj: mat4x4f,       // the frame's, eye-relative
-  occl: vec4f,             // x near plane (m), y tan half fov x, z tan half fov y, w Hi-Z levels (0: no occlusion test)
-  hizSize: vec4f,          // xy Hi-Z level 0 size (texels)
-  jobShift: vec4f,         // original job eye minus current eye, in metres
+  near: vec4f,             // x full-density tree radius, y detail radius, z sink below ground (m), w focal length in CSS px
+  lod: vec4f,              // x lod0Far, y meshFar (LOD1), z clusterStart (z13), w clusterMidFar (z13->z12)
+  clusterCfg: vec4f,       // x clusterFar (z12), y z13 scale, z z12 scale, w clusterKeep
+  solidMap: array<vec4u, ${SOLID_MAP_VEC4}>, // 4 kinds per vec4u: solid slot index or 0xffffffff
+  slots: array<vec4u, ${SLOTS}>,             // per draw: x first instance, y capacity
+  cover: array<vec4f, ${COVER_IDS}>,         // per cover id: tree (0/1/2), bush, reed, boulder shares
+  profiles: array<vec4f, ${PROFILES}>,       // choice start, count, wooded density, open density
+  ruin: vec4f,                               // shares the ruins add: y bush, z reed, w boulder
+  sizes: array<vec4f, 3>,                    // details: x lo, y hi, z max share
+  viewProj: mat4x4f,                         // the frame's, eye-relative
+  occl: vec4f,                               // x near plane (m), y tan half fov x, z tan half fov y, w Hi-Z levels (0: off)
+  hizSize: vec4f,                            // xy Hi-Z level 0 size (texels)
+  jobShift: vec4f,                           // original job eye minus current eye, in metres
 };
 
 @group(0) @binding(0) var<uniform> sc: Scatter;
@@ -63,18 +75,30 @@ struct TreeChoice {
   height: f32,
 };
 @group(0) @binding(9) var<storage, read> choices: array<TreeChoice>;
+@group(0) @binding(10) var<storage, read_write> workgroups: array<vec2u>; // x jobIdx, y (subIdx << 16) | localWg
+@group(0) @binding(11) var<storage, read_write> workgroupCount: atomic<u32>;
+@group(0) @binding(12) var<storage, read_write> dispatchArgs: DispatchArgs;
 
 const NO_PAGE = 0xffffffffu;
 const DEM = 256.0;
 const TAU = 6.2831853;
+const INV_TWO_EARTH_R = 0.5 / 6378137.0;
 const MIN_KEEP = 1.0 / 16.0;
 const REJECTED = 0u;
 const FRUSTUM = 1u;
 const OCCLUDED = 2u;
 const DRAWN = 3u;
+const BAND_CLUSTER = 0u;
+const BAND_NEAR = 1u;
+const BAND_MID = 2u;
+const BAND_DETAIL = 3u;
+const BAND_SLOTS = array<u32, 4>(${CLUSTER_SLOT}u, ${BAND0_SLOT}u, ${BAND1_SLOT}u, ${DETAIL_SLOT}u);
 
+var<workgroup> wgTileKeep: u32;
 var<workgroup> wgFrustum: atomic<u32>;
 var<workgroup> wgOccluded: atomic<u32>;
+var<workgroup> wgBandCount: array<atomic<u32>, 4>;
+var<workgroup> wgBandBase: array<u32, 4>;
 
 fn mixu(x: u32) -> u32 {
   var h = x;
@@ -92,7 +116,6 @@ fn rnd(seed: u32, i: u32, j: u32, salt: u32) -> f32 {
 }
 
 // Mirror the small spill across the tile edge rather than drawing a row against it.
-// The position depends on the cell, never on the stride chosen for this frame.
 fn treeUv(cell: vec2u, random: vec2f, grid: f32) -> vec2f {
   let bits = cell.x | cell.y;
   let width = select(select(1.125, 1.5, (bits & 1u) == 0u), 1.875, (bits & 3u) == 0u);
@@ -100,9 +123,7 @@ fn treeUv(cell: vec2u, random: vec2f, grid: f32) -> vec2f {
   return (grid - abs(grid - abs(p))) / grid;
 }
 
-// Rank the full grid once, independent of the stride used to dispatch it. The first
-// sixteenth lives on stride 4, the first quarter on stride 2. A stride change can
-// then only skip cells that would have failed the very same test at stride 1.
+// Rank the full grid once, independent of the stride used to dispatch it.
 fn cellRank(i: u32, j: u32, r: f32) -> f32 {
   let bits = i | j;
   if ((bits & 3u) == 0u) {
@@ -122,78 +143,226 @@ fn pageHeight(layer: u32, uv: vec2f) -> f32 {
   let b = textureLoad(heights, i0 + vec2i(1, 0), l, 0).r;
   let c = textureLoad(heights, i0 + vec2i(0, 1), l, 0).r;
   let d = textureLoad(heights, i0 + vec2i(1, 1), l, 0).r;
-  if(regional){return select(d+(c-d)*(1.0-f.x)+(b-d)*(1.0-f.y),a+(b-a)*f.x+(c-a)*f.y,f.x+f.y<=1.0);}
+  if (regional) {
+    return select(d + (c - d) * (1.0 - f.x) + (b - d) * (1.0 - f.y), a + (b - a) * f.x + (c - a) * f.y, f.x + f.y <= 1.0);
+  }
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-// Screen bounds (ndc) of a sphere along one axis: `a` its centre's view-space offset on that axis, `w` its depth, `t`
-// the tangent of the half field of view there. Exact: the planes through the eye and that axis' perpendicular that
-// touch the sphere (the plain r / w under-reaches on the outer side off-axis).
-fn sphereSpan(a: f32, w: f32, r: f32, t: f32) -> vec2f {
-  let s = r * sqrt(max(a * a + w * w - r * r, 0.0));
-  let d = (w * w - r * r) * t;
-  return vec2f((a * w - s) / d, (a * w + s) / d);
-}
-
 fn visible(c: vec3f, r: f32) -> bool {
-  for (var k = 0; k < 5; k++) {
-    if (dot(sc.planes[k].xyz, c) + sc.planes[k].w < -r) {
-      return false;
-    }
-  }
-  return true;
+  return hizFrustumVisible(sc.planes, c, r);
 }
 
-// A tree out of view whose shadow still falls into it (a low sun behind the camera, a tree just below the screen): kept,
-// so its shadow does not go missing along the view's edge. The sphere around the tree and its shadow on the ground.
 fn castsIntoView(p: vec3f, up: vec3f, size: f32) -> bool {
   let reach = sc.up.xyz * size;
   let len = length(reach);
   if (len == 0.0) {
     return false;
   }
-  // Bound both the centre and radius change until the next scatter (forestVisibility.ts).
   return visible(p + up * (0.25 * size) + reach * 0.5, 0.5 * len + (0.75 + ${CASTER_MARGIN}) * size);
 }
 
-// Hidden behind this frame's occluders: the sphere's nearest depth is farther than the farthest depth the Hi-Z holds
-// over the square it covers on screen (reversed Z, so farther is smaller).
 fn occluded(c: vec3f, r: f32) -> bool {
-  let levels = u32(sc.occl.w);
-  if (levels == 0u) {
-    return false;
-  }
-  let clip = sc.viewProj * vec4f(c, 1.0);
-  let w = clip.w;
-  if (w - r <= sc.occl.x) {
-    return false; // reaches the near plane
-  }
-  // clip.xy is the view-space offset over the tangent of the half fov (projection.ts)
-  let sx = sphereSpan(clip.x * sc.occl.y, w, r, sc.occl.y);
-  let sy = sphereSpan(clip.y * sc.occl.z, w, r, sc.occl.z);
-  let size0 = sc.hizSize.xy;
-  let lo = vec2f(sx.x, -sy.y) * 0.5 + 0.5; // uv, y down
-  let hi = vec2f(sx.y, -sy.x) * 0.5 + 0.5;
-  let p0 = vec2u(clamp(floor(lo * size0), vec2f(0.0), size0 - 1.0));
-  let p1 = vec2u(clamp(floor(hi * size0), vec2f(0.0), size0 - 1.0));
-  let span = max(p1.x - p0.x, p1.y - p0.y);
-  let level = min(select(firstLeadingBit(span - 1u) + 1u, 0u, span <= 1u), levels - 1u); // ceil(log2(span)): 2 x 2 texels there
-  let last = textureDimensions(hiz, level) - 1u;
-  let a = min(p0 >> vec2u(level), last);
-  let b = min(p1 >> vec2u(level), last);
-  let far = min(min(textureLoad(hiz, a, level).r, textureLoad(hiz, vec2u(b.x, a.y), level).r), min(textureLoad(hiz, vec2u(a.x, b.y), level).r, textureLoad(hiz, b, level).r));
-  return sc.occl.x / (w - r) < far;
+  return hizOccluded(hiz, sc.viewProj, sc.occl, sc.hizSize.xy, c, r);
 }
 
+fn solidSlotOf(kind: u32) -> u32 {
+  let v = sc.solidMap[kind >> 2u];
+  let idx = kind & 3u;
+  if (idx == 0u) { return v.x; }
+  if (idx == 1u) { return v.y; }
+  if (idx == 2u) { return v.z; }
+  return v.w;
+}
+
+fn tileShadowEligible(center: vec3f, radius: f32, isTree: bool) -> bool {
+  if (!isTree) {
+    return false;
+  }
+  let reach = sc.up.xyz * 30.0;
+  let len = length(reach);
+  if (len == 0.0) {
+    return false;
+  }
+  return visible(center + reach * 0.5, radius + 0.5 * len + 30.0);
+}
+
+// Pass 1: hierarchical tile + 4x4 sub-tile frustum and Hi-Z culling.
+@compute @workgroup_size(16)
+fn cullJobs(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) lid: u32) {
+  let jobIdx = wg.x;
+  if (jobIdx >= sc.dims.x) {
+    return;
+  }
+  let job = jobs[jobIdx];
+  let isTree = job.group == 0u;
+  if (lid == 0u) {
+    let tc = job.bounds.xyz + sc.jobShift.xyz;
+    let tr = job.bounds.w;
+    var keep = 1u;
+    if (!visible(tc, tr)) {
+      if (!tileShadowEligible(tc, tr, isTree)) {
+        keep = 0u;
+      }
+    } else if (occluded(tc, tr)) {
+      keep = 0u;
+    }
+    wgTileKeep = keep;
+  }
+  workgroupBarrier();
+  if (wgTileKeep == 0u) {
+    return;
+  }
+
+  let cols = job.cols;
+  if (cols == 0u) {
+    return;
+  }
+  // Small tiles (far/sparse) emit dense 64-thread workgroups as a single tile.
+  if (cols <= 16u) {
+    if (lid == 0u) {
+      let nWg = (cols * cols + 63u) / 64u;
+      let base = atomicAdd(&workgroupCount, nWg);
+      for (var w = 0u; w < nWg; w++) {
+        if (base + w < ${MAX_WORKGROUPS}u) {
+          workgroups[base + w] = vec2u(jobIdx, (16u << 16u) | w);
+        }
+      }
+    }
+    return;
+  }
+
+  // Large tiles: each lane tests one of 4 x 4 sub-tiles against frustum + Hi-Z.
+  let sx = lid & 3u;
+  let sy = lid >> 2u;
+  let i0 = (sx * cols) / 4u;
+  let i1 = ((sx + 1u) * cols) / 4u;
+  let j0 = (sy * cols) / 4u;
+  let j1 = ((sy + 1u) * cols) / 4u;
+  let sw = i1 - i0;
+  let sh = j1 - j0;
+  let count = sw * sh;
+  if (count == 0u) {
+    return;
+  }
+  let uMid = (f32(i0) + f32(i1)) * (0.5 / f32(cols));
+  let vMid = (f32(j0) + f32(j1)) * (0.5 / f32(cols));
+  let up = normalize(cross(job.south, job.east));
+  let horiz = job.east * (uMid - 0.5) + job.south * (vMid - 0.5);
+  let sag = dot(horiz, horiz) * INV_TWO_EARTH_R;
+  let subCenter = job.corner + sc.jobShift.xyz + job.east * uMid + job.south * vMid + up * (job.misc.w - sag);
+  let subHoriz = 0.125 * sqrt(dot(job.east, job.east) + dot(job.south, job.south));
+  let subRadius = sqrt(subHoriz * subHoriz + job.halfRelief * job.halfRelief) + 160.0;
+  var keepSub = true;
+  if (!visible(subCenter, subRadius)) {
+    keepSub = tileShadowEligible(subCenter, subRadius, isTree);
+  } else if (occluded(subCenter, subRadius)) {
+    keepSub = false;
+  }
+  if (!keepSub) {
+    return;
+  }
+  let nWg = (count + 63u) / 64u;
+  let base = atomicAdd(&workgroupCount, nWg);
+  for (var w = 0u; w < nWg; w++) {
+    if (base + w < ${MAX_WORKGROUPS}u) {
+      workgroups[base + w] = vec2u(jobIdx, (lid << 16u) | w);
+    }
+  }
+}
+
+// Pass 2: convert surviving workgroup count into balanced 2D indirect dispatch dimensions.
+@compute @workgroup_size(1)
+fn prepareDispatch() {
+  let n = min(atomicLoad(&workgroupCount), ${MAX_WORKGROUPS}u);
+  if (n == 0u) {
+    dispatchArgs.x = 0u;
+    dispatchArgs.y = 0u;
+    dispatchArgs.z = 1u;
+    return;
+  }
+  let rows = max(1u, (n + 65534u) / 65535u);
+  let x = (n + rows - 1u) / rows;
+  dispatchArgs.x = x;
+  dispatchArgs.y = (n + x - 1u) / x;
+  dispatchArgs.z = 1u;
+}
+
+struct Pending {
+  band: u32,
+  localIdx: u32,
+  a: vec4f,
+  b: vec4f,
+};
+
+// Pass 3: evaluate candidates for surviving workgroups with shared-memory compaction.
 @compute @workgroup_size(64)
-fn scatter(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) lid: u32) {
-  let status = candidate(gid.y * sc.dims.y + gid.x);
+fn scatter(
+  @builtin(workgroup_id) wg: vec3u,
+  @builtin(num_workgroups) numWg: vec3u,
+  @builtin(local_invocation_index) lid: u32,
+) {
+  if (lid < 4u) {
+    atomicStore(&wgBandCount[lid], 0u);
+    wgBandBase[lid] = 0u;
+  }
+  if (lid == 0u) {
+    atomicStore(&wgFrustum, 0u);
+    atomicStore(&wgOccluded, 0u);
+  }
+  workgroupBarrier();
+
+  let flatWg = wg.y * numWg.x + wg.x;
+  let totalWg = min(atomicLoad(&workgroupCount), ${MAX_WORKGROUPS}u);
+  var pending = Pending(0xffffffffu, 0u, vec4f(0.0), vec4f(0.0));
+  var status = REJECTED;
+
+  if (flatWg < totalWg) {
+    let entry = workgroups[flatWg];
+    let job = jobs[entry.x];
+    let subIdx = entry.y >> 16u;
+    let localWg = entry.y & 0xffffu;
+    let cols = job.cols;
+    let kLocal = localWg * 64u + lid;
+    var ci = cols;
+    var cj = cols;
+    if (subIdx >= 16u) {
+      if (kLocal < cols * cols) {
+        ci = (kLocal % cols) * job.stride;
+        cj = (kLocal / cols) * job.stride;
+      }
+    } else {
+      let sx = subIdx & 3u;
+      let sy = subIdx >> 2u;
+      let i0 = (sx * cols) / 4u;
+      let i1 = ((sx + 1u) * cols) / 4u;
+      let j0 = (sy * cols) / 4u;
+      let j1 = ((sy + 1u) * cols) / 4u;
+      let sw = i1 - i0;
+      let sh = j1 - j0;
+      if (kLocal < sw * sh) {
+        ci = (i0 + (kLocal % sw)) * job.stride;
+        cj = (j0 + (kLocal / sw)) * job.stride;
+      }
+    }
+    if (ci < job.grid && cj < job.grid) {
+      status = candidate(job, ci, cj, &pending);
+    }
+  }
+
   if (status == FRUSTUM) {
     atomicAdd(&wgFrustum, 1u);
   } else if (status == OCCLUDED) {
     atomicAdd(&wgOccluded, 1u);
   }
   workgroupBarrier();
+
+  if (lid < 4u) {
+    let c = atomicLoad(&wgBandCount[lid]);
+    if (c > 0u) {
+      wgBandBase[lid] = atomicAdd(&counts[BAND_SLOTS[lid]], c);
+    }
+  }
   if (lid == 0u) {
     let f = atomicLoad(&wgFrustum);
     let o = atomicLoad(&wgOccluded);
@@ -204,47 +373,38 @@ fn scatter(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_
       atomicAdd(&counts[${SLOTS} + 1], o);
     }
   }
-}
+  workgroupBarrier();
 
-fn candidate(idx: u32) -> u32 {
-  if (f32(idx) >= sc.up.w) {
-    return REJECTED;
-  }
-  // the job holding this candidate: the last one starting at or before it
-  var lo = 0u;
-  var hi = sc.dims.x;
-  while (hi - lo > 1u) {
-    let mid = (lo + hi) / 2u;
-    if (jobs[mid].start <= idx) {
-      lo = mid;
-    } else {
-      hi = mid;
+  if (pending.band < 4u) {
+    let slot = BAND_SLOTS[pending.band];
+    let n = wgBandBase[pending.band] + pending.localIdx;
+    if (n < sc.slots[slot].y) {
+      let at = (sc.slots[slot].x + n) * 2u;
+      instances[at] = pending.a;
+      instances[at + 1u] = pending.b;
     }
   }
-  let job = jobs[lo];
-  let k = idx - job.start;
-  let ci = (k % job.cols) * job.stride;
-  let cj = (k / job.cols) * job.stride;
-  if (ci >= job.grid || cj >= job.grid) {
-    return REJECTED;
-  }
+}
+
+fn candidate(job: Job, ci: u32, cj: u32, out: ptr<function, Pending>) -> u32 {
   let g = job.group;
-  let cliff = job.misc.y > 0.0;
-  let s = g * 16u;
+  let isCluster = g >= 4u;
+  let isFarCluster = g == 5u;
+  let cliff = g == 3u && job.misc.y > 0.0;
+  let s = select(g * 16u, select(80u, 96u, isFarCluster), isCluster);
   let seed = job.seed;
   // details: most cells hold nothing, rejected before any texture is read
   let h0 = rnd(seed, ci, cj, s + 2u);
-  if (g > 0u && h0 >= sc.sizes[g - 1u].z) {
+  if (!isCluster && g > 0u && h0 >= sc.sizes[g - 1u].z) {
     return REJECTED;
   }
-  // Reject cells outside the entire job's density envelope before reading any textures.
   let rank = cellRank(ci, cj, rnd(seed, ci, cj, s + 7u));
   if (rank >= job.misc.x) {
     return REJECTED;
   }
   let random = vec2f(rnd(seed, ci, cj, s), rnd(seed, ci, cj, s + 1u));
   var uv = (vec2f(f32(ci), f32(cj)) + random) / f32(job.grid);
-  if (g == 0u) {
+  if (g == 0u || isCluster) {
     uv = treeUv(vec2u(ci, cj), random, f32(job.grid));
   }
 
@@ -265,7 +425,6 @@ fn candidate(idx: u32) -> u32 {
       young = m.b;
     }
   }
-  // Draw a profile at this fixed world cell, then use that same profile for both density and species.
   var biome = job.biome;
   if (biome == 0u) {
     let corner = select(0u, 1u, rnd(seed, ci, cj, 64u) < uv.x) + 2u * select(0u, 1u, rnd(seed, ci, cj, 65u) < uv.y);
@@ -278,12 +437,12 @@ fn candidate(idx: u32) -> u32 {
     return REJECTED;
   }
   var h = 0.0;
-  if (g == 0u) {
+  if (g == 0u || isCluster) {
     let habitat = sc.cover[id].x;
     if (habitat == 0.0 || h0 >= select(profile.z, profile.w, habitat == 2.0)) {
       return REJECTED;
     }
-    h = rnd(seed, ci, cj, 3u);
+    h = rnd(seed, ci, cj, s + 3u);
     if (h < block) {
       return REJECTED;
     }
@@ -312,7 +471,6 @@ fn candidate(idx: u32) -> u32 {
     if (biome == ${CLIFF_ICE_BIOME}u || altitude < ${CLIFF_ROCK_MIN_HEIGHT}.0 || altitude >= snowHeight) {
       return REJECTED;
     }
-    // Real slope over 24 metres in each direction; clamp to the tile edge.
     let step = vec2f(24.0 / length(job.east), 24.0 / length(job.south));
     let a = max(vec2f(0.0), uv - step);
     let b = min(vec2f(1.0), uv + step);
@@ -326,12 +484,9 @@ fn candidate(idx: u32) -> u32 {
     rockTurn = atan2(dv, -du);
     let mappedRock = (${CLIFF_STONE_MASK}u & (1u << id)) != 0u;
     let alpineBiome = (${CLIFF_ALPINE_BIOMES}u & (1u << biome)) != 0u;
-    // Unmapped or meadow land needs evidence of an alpine zone and a fold; mapped scree can occur lower.
     let exposed = select(select(0.13, 0.46, alpineBiome || altitude > treeHeight - 200.0), 0.9, mappedRock);
-    // Concave folds and moderate slopes collect talus. The sheer walls mostly remain bare.
     let fold = smoothstep(0.4, 3.0, (east + west + north + south) * 0.25 - altitude);
     let talus = smoothstep(0.16, 0.36, rockSlope) * (1.0 - smoothstep(0.53, 0.82, rockSlope));
-    // Fixed broad patches, smoothly interpolated over the coarse scatter grid. Leave room between clusters.
     let patchUv = vec2f(f32(ci), f32(cj)) / 5.0;
     let cell = vec2u(floor(patchUv));
     let f = smoothstep(vec2f(0.0), vec2f(1.0), fract(patchUv));
@@ -344,10 +499,55 @@ fn candidate(idx: u32) -> u32 {
       return REJECTED;
     }
   }
-  // the tile's own up (east x south points down): the target's leans by the distance to it, metres at mountain heights
+
   let up = normalize(cross(job.south, job.east));
-  var p = job.corner + sc.jobShift.xyz + job.east * uv.x + job.south * uv.y + up * (ground - select(sc.near.z, 0.0, cliff));
+  let horiz = job.east * (uv.x - 0.5) + job.south * (uv.y - 0.5);
+  let sag = dot(horiz, horiz) * INV_TWO_EARTH_R;
+  var p = job.corner + sc.jobShift.xyz + job.east * uv.x + job.south * uv.y + up * (ground - sag - select(sc.near.z, 0.0, cliff));
   let d = length(p);
+
+  if (isCluster) {
+    let minD = select(sc.lod.z, sc.lod.w * 0.82, isFarCluster);
+    let maxD = select(sc.lod.w, sc.clusterCfg.x, isFarCluster);
+    if (d < minD || d > maxD) {
+      return REJECTED;
+    }
+    let fadeIn = smoothstep(minD, minD * 1.18 + 200.0, d);
+    let fadeOut = 1.0 - smoothstep(maxD * 0.82, maxD, d);
+    let keep = min(job.misc.x, max(MIN_KEEP, sc.clusterCfg.w));
+    if (rank >= keep) {
+      return REJECTED;
+    }
+    let r = rnd(seed, ci, cj, s + 4u);
+    var i = u32(profile.x);
+    let last = i + u32(profile.y) - 1u;
+    while (i < last && r >= choices[i].upto) {
+      i++;
+    }
+    let kind = u32(choices[i].kind);
+    let cScale = select(sc.clusterCfg.y, sc.clusterCfg.z, isFarCluster);
+    let size = choices[i].height * (0.78 + 0.44 * rnd(seed, ci, cj, s + 5u)) * cScale * mix(1.0, 0.25, young) * sc.reach.z * fadeIn * fadeOut;
+    if (size < 0.5) {
+      return REJECTED;
+    }
+    let centre = p + up * (0.45 * size);
+    let cullR = 1.15 * size;
+    if (!visible(centre, cullR)) {
+      return FRUSTUM;
+    }
+    if (occluded(centre, cullR)) {
+      return OCCLUDED;
+    }
+    let localIdx = atomicAdd(&wgBandCount[BAND_CLUSTER], 1u);
+    (*out) = Pending(
+      BAND_CLUSTER,
+      localIdx,
+      vec4f(p, size),
+      vec4f(rnd(seed, ci, cj, s + 6u) * TAU, h, 0.85 + 0.3 * fract(h * 13.7), f32(kind)),
+    );
+    return DRAWN;
+  }
+
   let far = select(sc.far[g], job.misc.y, cliff);
   if (d > far) {
     return REJECTED;
@@ -358,11 +558,10 @@ fn candidate(idx: u32) -> u32 {
   if (rank >= keep) {
     return REJECTED;
   }
-  // Fade individual trees at the density boundary as well as at the horizon.
-  // At full density every tree reaches its original size.
   let band = max(0.000001, min(0.12 * keep, 1.0 - keep));
   let thinning = select(1.0, smoothstep(0.0, band, keep - rank), g == 0u && keep < 1.0);
-  let fade = thinning * (1.0 - smoothstep(far * 0.85, far, d));
+  let fadeStart = select(far * 0.85, far * 0.72, g == 0u);
+  let fade = thinning * (1.0 - smoothstep(fadeStart, far, d));
   var kind = ${SPECIES}u + g - 1u;
   var size = 0.0;
   if (g == 0u) {
@@ -373,8 +572,8 @@ fn candidate(idx: u32) -> u32 {
       i++;
     }
     kind = u32(choices[i].kind);
-    // the survivors of a thinned forest grow a little, so it does not look sparse from afar; replanted coupes grow back from saplings
-    size = choices[i].height * (0.6 + 0.6 * rnd(seed, ci, cj, 5u)) * min(2.0, pow(keep, -0.3)) * mix(1.0, 0.14, young);
+    let growth = pow(min(1.0, keep * ${TREE_DENSITY}), -0.3);
+    size = choices[i].height * (0.6 + 0.6 * rnd(seed, ci, cj, 5u)) * growth * mix(1.0, 0.08, young);
   } else {
     let t = rnd(seed, ci, cj, s + 3u);
     size = select(mix(sc.sizes[g - 1u].x, sc.sizes[g - 1u].y, t * t), mix(${CLIFF_ROCK_MIN_SIZE}, ${CLIFF_ROCK_MAX_SIZE}, t * t), cliff);
@@ -384,7 +583,6 @@ fn candidate(idx: u32) -> u32 {
     return REJECTED;
   }
   if (cliff) {
-    // Bury a fraction of each stone rather than a fixed depth that hides smaller talus.
     p -= up * ((0.18 + min(0.20, 0.28 * rockSlope)) * size);
   }
   let centre = p + up * (0.5 * size);
@@ -395,28 +593,49 @@ fn candidate(idx: u32) -> u32 {
   } else if (occluded(centre, 0.75 * size)) {
     return OCCLUDED;
   }
-  // Preserve density and close silhouettes. Stagger the switch to the baked atlas by tree,
-  // using forward depth so trees at the edge of a wide view keep their detail too.
-  var mesh = d < select(sc.near.y, sc.near.x, g == 0u);
-  if (mesh && g == 0u && d > 200.0) {
-    let depth = (sc.viewProj * vec4f(centre, 1.0)).w;
-    let threshold = mix(28.0, 38.0, rnd(seed, ci, cj, 9u));
-    mesh = size * sc.near.w >= threshold * depth;
-  }
-  if (cliff) {
-    let depth = (sc.viewProj * vec4f(centre, 1.0)).w;
-    mesh = size * sc.near.w >= 16.0 * max(1.0, depth);
-  }
-  let lod = select(1u, 0u, mesh);
-  let slot = kind * 2u + lod;
-  let n = atomicAdd(&counts[slot], 1u);
-  if (n >= sc.slots[slot].y) {
-    return DRAWN; // over the slot's capacity: counted, not stored
-  }
-  let at = (sc.slots[slot].x + n) * 2u;
-  instances[at] = vec4f(p, size);
+
   let turn = select(rnd(seed, ci, cj, s + 6u) * TAU, rockTurn + (rnd(seed, ci, cj, s + 6u) - 0.5) * 0.9, cliff);
-  instances[at + 1u] = vec4f(turn, h, 0.85 + 0.3 * fract(h * 13.7), f32(kind));
+  let instA = vec4f(p, size);
+  let instB = vec4f(turn, h, 0.85 + 0.3 * fract(h * 13.7), f32(kind));
+
+  // LOD0 (decorated mesh) -> LOD1 (solid zero-discard mesh) -> LOD2 (impostor quad).
+  var useLod0 = false;
+  var useLod1 = false;
+  if (g == 0u) {
+    let depth = max(1.0, (sc.viewProj * vec4f(centre, 1.0)).w);
+    let projPx = size * sc.near.w / depth;
+    if (d < sc.lod.x || (d < sc.lod.y && projPx >= mix(60.0, 76.0, rnd(seed, ci, cj, 9u)))) {
+      useLod0 = true;
+    } else if (d < sc.lod.y && projPx >= mix(28.0, 38.0, rnd(seed, ci, cj, 9u))) {
+      let sSlot = solidSlotOf(kind);
+      if (sSlot != NO_PAGE) {
+        useLod1 = true;
+      } else {
+        useLod0 = true;
+      }
+    }
+  } else if (cliff) {
+    let depth = max(1.0, (sc.viewProj * vec4f(centre, 1.0)).w);
+    useLod0 = size * sc.near.w >= 16.0 * depth;
+  } else {
+    useLod0 = d < 70.0;
+  }
+
+  if (useLod0 || useLod1) {
+    let slot = select(kind, solidSlotOf(kind), useLod1);
+    let n = atomicAdd(&counts[slot], 1u);
+    if (n < sc.slots[slot].y) {
+      let at = (sc.slots[slot].x + n) * 2u;
+      instances[at] = instA;
+      instances[at + 1u] = instB;
+    }
+    return DRAWN;
+  }
+
+  // High-volume impostor & detail bands use workgroup shared-memory compaction.
+  let bandId = select(select(BAND_NEAR, BAND_MID, d - 2.0 * size > ${DISTANT_TREES}.0), BAND_DETAIL, g != 0u);
+  let localIdx = atomicAdd(&wgBandCount[bandId], 1u);
+  (*out) = Pending(bandId, localIdx, instA, instB);
   return DRAWN;
 }
 
@@ -427,8 +646,8 @@ fn finalize(@builtin(global_invocation_id) gid: vec3u) {
   if (i < ${SLOTS}u) {
     let n = min(atomicLoad(&counts[i]), sc.slots[i].y);
     args[i * 5u + 1u] = n;
-    if (i % 2u == 0u) {
-      args[${SLOTS}u * 5u + (i / 2u) * 4u + 1u] = n; // the models as impostor quads (scene/forest.ts QUAD_ARGS)
+    if (i < ${CLUSTER_SLOT}u) {
+      args[${SLOTS}u * 5u + i * 4u + 1u] = n; // LOD0 & LOD1 meshes as impostor quads (scene/forest.ts QUAD_ARGS)
     }
   }
 }

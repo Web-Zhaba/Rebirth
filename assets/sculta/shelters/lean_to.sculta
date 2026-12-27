@@ -1,0 +1,74 @@
+# Default lean-to plank & thatch shelter (3.10 x 4.10 x 2.45 m, front open facing -Y, grounded z=0)
+def m_thatch(x) = x | mat("thatch", color=(0.5804, 0.4863, 0.3020), roughness=0.95) | flat()
+def m_thatch_d(x) = x | mat("thatch_dark", color=(0.4550, 0.3760, 0.2320), roughness=0.96) | flat()
+def m_board(x) = x | mat("board", color=(0.5176, 0.3922, 0.2745), roughness=0.90) | flat()
+def m_board_d(x) = x | mat("board_dark", color=(0.3900, 0.2900, 0.2000), roughness=0.92) | flat()
+def m_pole(x) = x | mat("pole", color=(0.3882, 0.3137, 0.2275), roughness=0.88) | flat()
+def m_hide(x) = x | mat("hide", color=(0.5608, 0.4000, 0.2706), roughness=0.90) | flat()
+def m_woven(x) = x | mat("mat_woven", color=(0.6600, 0.5200, 0.3300), roughness=0.92) | flat()
+def m_rope(x) = x | mat("rope", color=(0.7400, 0.6400, 0.4700), roughness=0.95) | flat()
+def beam4(p0, p1, r) = sweep(regpoly2d(4, r), [p0, p1])
+
+W = 1.55
+L = 2.05
+FRONT = 2.34
+BACK = 0.72
+
+# Ground sill rails + low plank sleeping deck inside back half
+sill_b = box(W * 2.0, 0.14, 0.10, at=(0, L - 0.07, 0.05)) | m_pole()
+sill_l = box(0.14, L * 2.0, 0.10, at=(-W + 0.07, 0, 0.05)) | m_pole()
+sill_r = box(0.14, L * 2.0, 0.10, at=(W - 0.07, 0, 0.05)) | m_pole()
+floor_deck = box(W * 1.88, L * 1.72, 0.09, at=(0, 0.22, 0.045)) | m_board_d()
+
+# Woven bedroll & timber log seat tucked inside the shelter
+bedroll = box(1.26, 1.38, 0.08, at=(0.36, 0.52, 0.12)) | m_woven()
+pillow_roll = cyl(0.09, 0.96, segs=6, axis="x", at=(0.36, 1.06, 0.19)) | m_hide()
+bench_log = cyl(0.14, 1.15, segs=6, axis="x", at=(-0.48, -0.92, 0.14)) | m_pole()
+
+# Front & back vertical posts + front beam + top back beam
+post_fl = cyl(0.085, FRONT + 0.04, segs=6, at=(-W + 0.12, -L + 0.12, (FRONT + 0.04) / 2)) | m_pole()
+post_fr = cyl(0.085, FRONT + 0.04, segs=6, at=(W - 0.12, -L + 0.12, (FRONT + 0.04) / 2)) | m_pole()
+post_bl = cyl(0.075, BACK + 0.08, segs=6, at=(-W + 0.12, L - 0.12, (BACK + 0.08) / 2)) | m_pole()
+post_br = cyl(0.075, BACK + 0.08, segs=6, at=(W - 0.12, L - 0.12, (BACK + 0.08) / 2)) | m_pole()
+
+front_beam = cyl(0.08, W * 2.0 + 0.24, segs=6, axis="x", at=(0, -L + 0.12, FRONT - 0.04)) | m_pole()
+back_beam = cyl(0.07, W * 2.0 + 0.16, segs=6, axis="x", at=(0, L - 0.12, BACK)) | m_pole()
+
+# Three sloped rafters connecting front beam to rear beam (seated cleanly below thatch)
+rafter_l = beam4((-W + 0.12, -L - 0.04, FRONT - 0.04), (-W + 0.12, L + 0.08, BACK + 0.01), 0.058) | m_pole()
+rafter_c = beam4((0, -L - 0.04, FRONT - 0.04), (0, L + 0.08, BACK + 0.01), 0.058) | m_pole()
+rafter_r = beam4((W - 0.12, -L - 0.04, FRONT - 0.04), (W - 0.12, L + 0.08, BACK + 0.01), 0.058) | m_pole()
+
+# Front diagonal knee braces for crisp carpentry
+brace_l = beam4((-W + 0.12, -L + 0.12, FRONT - 0.56), (-W + 0.62, -L + 0.12, FRONT - 0.04), 0.044) | m_pole()
+brace_r = beam4((W - 0.12, -L + 0.12, FRONT - 0.56), (W - 0.62, -L + 0.12, FRONT - 0.04), 0.044) | m_pole()
+
+# Back plank wall + side triangular plank windbreaks
+back_wall = box(W * 1.92, 0.11, BACK + 0.08, at=(0, L - 0.12, (BACK + 0.08) / 2)) | m_board()
+_side_prof = [(-L + 0.62, 0.0), (L - 0.10, 0.0), (L - 0.10, BACK + 0.04), (-L + 0.62, 1.88)]
+side_l = extrude2d(_side_prof, -W + 0.05, -W + 0.15, plane="yz") | m_board()
+side_r = extrude2d(_side_prof, W - 0.15, W - 0.05, plane="yz") | m_board()
+
+# Draped hide curtain half-closing the front-left windward opening
+_curtain = [(-W + 0.14, 0.10), (-W + 0.88, 0.14), (-W + 0.96, FRONT - 0.04), (-W + 0.14, FRONT - 0.04)]
+front_curtain = extrude2d(_curtain, -L + 0.06, -L + 0.14, plane="xz") | m_hide()
+
+# Two-layer stepped thatched sloped roof with overhanging eaves
+_thatch_bot = [(-L - 0.22, FRONT - 0.02), (L + 0.22, BACK - 0.04), (L + 0.22, BACK + 0.10), (-L - 0.22, FRONT + 0.11)]
+roof_under = extrude2d(_thatch_bot, -W - 0.20, W + 0.20, plane="yz") | m_thatch_d()
+_thatch_top = [(-L - 0.16, FRONT + 0.08), (0.10, 1.48), (0.10, 1.62), (-L - 0.16, FRONT + 0.18)]
+roof_tier_front = extrude2d(_thatch_top, -W - 0.18, W + 0.18, plane="yz") | m_thatch()
+_thatch_mid = [(-0.08, 1.54), (L + 0.14, BACK + 0.06), (L + 0.14, BACK + 0.16), (-0.08, 1.64)]
+roof_tier_back = extrude2d(_thatch_mid, -W - 0.18, W + 0.18, plane="yz") | m_thatch()
+
+# Lashings holding front overhang poles
+lash_l = box(0.18, 0.18, 0.14, at=(-W + 0.12, -L + 0.12, FRONT - 0.01)) | m_rope()
+lash_r = box(0.18, 0.18, 0.14, at=(W - 0.12, -L + 0.12, FRONT - 0.01)) | m_rope()
+
+assert grounded(floor_deck, z=0)
+assert grounded(post_fl, z=0)
+assert grounded(post_fr, z=0)
+assert grounded(post_bl, z=0)
+assert grounded(post_br, z=0)
+assert grounded(bench_log, z=0)
+assert connected()

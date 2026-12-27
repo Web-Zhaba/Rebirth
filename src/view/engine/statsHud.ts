@@ -1,5 +1,6 @@
 import type { Engine } from "../../engine/engine";
 import type { Forest } from "../../engine/scene/forest";
+import { distantTownStats } from "./neighborTowns";
 
 // Engine stats over the map, for development: frame times, the terrain's nodes and pages and
 // what the forest's GPU culling did (candidates, drawn, taken by the frustum and by the occluders). `?stats=1` shows it
@@ -38,12 +39,15 @@ export function attachStatsHud(engine: Engine, container: HTMLElement, forest: F
     const fs = forest.stats;
     const fc = forest.culling;
     const gpu = engine.timer ? `${engine.timer.last.toFixed(2)} ms` : "n/a";
-    hud.textContent = [
+    const dt = distantTownStats();
+    const lines = [
       `frame ${interval.toFixed(1)} ms  cpu ${cpu.toFixed(2)} ms  gpu ${gpu}`,
       `terrain ${t.nodes} nodes  pages ${t.pages}/${t.pageLayers}  drape ${t.drapePages}`,
       fs.jobs
-        ? `forest ${k(fc.drawn)} drawn of ${k(fs.candidates)} candidates (${fs.jobs} tiles)${fc.over ? `, ${k(fc.over)} over capacity` : ""}\n  culled: frustum ${k(fc.frustum)}, occluded ${k(fc.occluded)}${forest.occlusion ? "" : " (test off)"}\n  scatter ${forest.timer ? scatter.toFixed(2) + " ms" : "n/a"}  reach ${Number.isFinite(fs.reach) ? Math.round(fs.reach) + " m" : "all"}`
+        ? `forest ${k(fc.drawn)} drawn of ${k(fs.candidates)} candidates (${fs.jobs} tiles)${fs.clusterJobs ? `, clusters ${k(fc.clusters)} (${fs.clusterJobs} jobs)` : ""}${fc.over ? `, ${k(fc.over)} over capacity` : ""}\n  culled: frustum ${k(fc.frustum)}, occluded ${k(fc.occluded)}${forest.occlusion ? "" : " (test off)"}\n  scatter ${forest.timer ? scatter.toFixed(2) + " ms" : "n/a"}  reach ${Number.isFinite(fs.reach) ? Math.round(fs.reach) + " m" : "all"}`
         : "forest: none in view",
-    ].join("\n");
+    ];
+    if (dt.towns > 0) lines.push(`distant ${dt.towns} towns  ${k(dt.instances)} proxies`);
+    hud.textContent = lines.join("\n");
   });
 }

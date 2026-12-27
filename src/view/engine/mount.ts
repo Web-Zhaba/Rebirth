@@ -1,5 +1,7 @@
 import { createCameraControl } from "../../engine/camera/controller";
 import { Engine } from "../../engine/engine";
+import { madd, normalize, sub } from "../../engine/geo/ellipsoid";
+import { advanceTownEntrance, townBlend } from "../townEntrance";
 import { createGeoModels } from "../../engine/scene/geoModels";
 import { WebGpuUnavailable } from "../../engine/gpu/device";
 import type { CameraControl } from "../../engine/camera/cameraControl";
@@ -19,6 +21,7 @@ import { createResidentCamera } from "./residentCamera";
 import { buildings, gameNow, state } from "../../simClient";
 import { attachLife, type LifeOptions } from "./life";
 import { attachCaravans } from "./caravans";
+import { attachFoundingScene } from "./foundingScene";
 import { attachModels } from "./models";
 import { attachPlaceLabels } from "./placeLabels";
 import { attachStatsHud } from "./statsHud";
@@ -73,6 +76,7 @@ export async function mountEngineView(o: EngineMountOptions): Promise<EngineMoun
   }
   shadowQuality.subscribe((q) => (engine.shadow.quality = q));
   const light = o.light;
+  engine.onBeforeFrame(advanceTownEntrance);
   // The sun and weather share one eased sample per frame. Explicit jumps (loads and season previews) take effect at once.
   let clock = 0;
   let clockAt: number | null = null;
@@ -99,6 +103,12 @@ export async function mountEngineView(o: EngineMountOptions): Promise<EngineMoun
         // The compressed date controls the orbit. Keep noon on the settlement's meridian, regardless of latitude.
         cached = celestialAt(gameEphemerisDate(total, YEAR_MIN, phase), { lng, minuteOfDay: total % DAY_MIN });
       }
+      const blend = townBlend();
+      if (blend < 1) {
+        const from = defaultLight(s).sun;
+        const sun = normalize(madd(from, sub(cached.sun, from), blend));
+        return { sun, intensity: SUN_INTENSITY, sky: { ...cached, sun } };
+      }
       return { sun: cached.sun, intensity: SUN_INTENSITY, sky: cached };
     };
   }
@@ -108,10 +118,11 @@ export async function mountEngineView(o: EngineMountOptions): Promise<EngineMoun
   const view = createEngineView(engine, camera, container, () => firstPerson, (id) => lifeRef?.activeWalk(id) ?? null);
   if (import.meta.env.DEV) keepCameraInHash(engine, view, camera);
   const town = attachModels(engine, { light: o.light, debug: o.debug3dModels });
+  if (!o.debug3dModels) attachFoundingScene(engine, town);
   if (!o.debug3dModels) attachCaravans(engine, town);
   const wonders = (Object.keys(WONDERS) as WonderId[]).map((id) => ({ ...WONDERS[id], mesh: wonderModel(id) }));
   engine.drawables.push(createGeoModels(engine, wonders));
-  const life = o.life && attachLife(engine, view, town, { buildings, ...o.life, hunters: () => { const s = state.peek(); return { poses: s?.hunters, tick: s?.gameMinutes, clock: gameNow() }; } }, o.weather);
+  const life = o.life && attachLife(engine, view, town, { buildings, ...o.life, hunters: () => { const s = state.peek(); return { poses: s?.hunters, tick: s?.gameMinutes, clock: gameNow() }; }, fieldPatches: () => state.peek()?.fieldPatches }, o.weather);
   lifeRef = life;
   const residentCamera = life ? createResidentCamera(engine.state, life, camera) : null;
   if (residentCamera) engine.onBeforeFrame(residentCamera.update);
@@ -119,8 +130,24 @@ export async function mountEngineView(o: EngineMountOptions): Promise<EngineMoun
   attachToolContext(engine);
   const weather = light && o.cloudSite ? attachWeather(engine, { now: () => clock, site: o.cloudSite, weather: o.weather }) : null;
   attachFields(engine, { clock: o.light?.clock });
-  const anchor = attachIncident(engine, o.weather);
-  const forest = attachForest(engine, { clock: o.light?.clock, weather: o.weather, snow: weather?.snowOnTrees, anchor });
+  const incidentAnchor = attachIncident(engine, o.weather);
+  type AnchorPin = ReturnType<typeof incidentAnchor>[number] | ReturnType<NonNullable<typeof life>["forestryPins"]>[number];
+  const emptyPins: readonly AnchorPin[] = [];
+  let lastIncidentPins: readonly AnchorPin[] | null = null;
+  let lastForestryPins: readonly AnchorPin[] | null = null;
+  let mergedPins: readonly AnchorPin[] = emptyPins;
+  const anchor = () => {
+    const a = incidentAnchor();
+    const b = life ? life.forestryPins() : emptyPins;
+    if (a === lastIncidentPins && b === lastForestryPins) return mergedPins;
+    lastIncidentPins = a;
+    lastForestryPins = b;
+    if (!b.length) mergedPins = a;
+    else if (!a.length) mergedPins = b;
+    else mergedPins = [...a, ...b].sort((p, q) => p.kind - q.kind || p.x - q.x || p.y - q.y);
+    return mergedPins;
+  };
+  const forest = attachForest(engine, { clock: o.light?.clock, weather: o.weather, snow: weather?.snowOnTrees, anchor, clearSpots: life ? () => life.forestryClears() : undefined });
   if (import.meta.env.DEV && life && o.fp) {
     firstPerson = createFirstPerson(engine, camera, life, {
       ...o.fp,

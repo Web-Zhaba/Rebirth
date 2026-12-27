@@ -1,7 +1,28 @@
 import { describe, expect, it } from "vitest";
 import type { WeatherState } from "../../sim/weather";
 import { mppAtZoom, zoomAtMpp } from "../view";
-import { climateGround, frontLook, snowAtTemp, townShare, townWeather, wetness } from "./townWeather";
+import { climateGround, foundingCubeFade, frontLook, snowAtTemp, townShare, townWeather, wetness } from "./townWeather";
+
+describe("founding weather cube", () => {
+  it("uses the slower of the first texture and the live reveal without fading twice", () => {
+    const fade = foundingCubeFade();
+    expect(fade(0, true, 0)).toBe(0);
+    expect(fade(450, true, .3)).toBe(.3);
+    expect(fade(1000, true, .6)).toBe(.6);
+    expect(fade(1500, true, 1)).toBe(1);
+  });
+  it("softens a late first upload without delaying later refreshes or save loads", () => {
+    const fade = foundingCubeFade();
+    expect(fade(0, false, .2)).toBe(0);
+    expect(fade(5000, false, 1)).toBe(0);
+    expect(fade(6000, true, 1)).toBe(0);
+    expect(fade(6450, true, 1)).toBeCloseTo(.5);
+    expect(fade(6900, true, 1)).toBe(1);
+    expect(fade(7000, false, 1)).toBe(0);
+    expect(fade(7100, true, 1)).toBe(1);
+    expect(foundingCubeFade()(1000, true, 1)).toBe(1);
+  });
+});
 
 const state = (now: Partial<WeatherState["now"]>, rest: Partial<WeatherState> = {}): WeatherState =>
   ({ now: { temp: 5, cloud: 0.5, precip: 0, snow: false, wind: 3, ...now }, snowpack: 0, ice: 0, soil: 0.3, ...rest }) as WeatherState;

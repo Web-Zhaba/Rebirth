@@ -1,0 +1,54 @@
+# Circular rondavel reed & grass-thatch shelter (culture.hills: wall=#d5b88f, roof=#9f8145, accent=#6c392d)
+def m_wall(x) = x | mat("wall", color=(0.8353, 0.7216, 0.5608), roughness=0.92) | flat()
+def m_roof(x) = x | mat("roof", color=(0.6235, 0.5059, 0.2706), roughness=0.95) | flat()
+def m_roof_m(x) = x | mat("roof_mid", color=(0.5650, 0.4560, 0.2420), roughness=0.96) | flat()
+def m_roof_d(x) = x | mat("roof_dark", color=(0.4850, 0.3900, 0.2060), roughness=0.96) | flat()
+def m_accent(x) = x | mat("accent", color=(0.4235, 0.2235, 0.1765), roughness=0.88) | flat()
+def m_dark(x) = x | mat("dark_in", color=(0.1800, 0.1150, 0.0900), roughness=0.98) | flat()
+
+R = 1.24
+WALL_H = 1.00
+
+# Circular terracotta-earth stepped plinth base grounded at z=0
+plinth = cyl(R * 1.12, 0.18, segs=12, at=(0, 0, 0.09)) | m_accent()
+door_step = box(0.76, 0.32, 0.12, at=(0, -R * 1.08, 0.06)) | m_accent()
+
+# Cylindrical woven-reed wall drum with horizontal binding bands
+drum_wall = cyl(R * 0.98, WALL_H, segs=12, at=(0, 0, WALL_H / 2)) | m_wall()
+band_low = cyl(R * 1.01, 0.09, segs=12, at=(0, 0, 0.24)) | m_accent()
+band_mid = cyl(R * 1.01, 0.07, segs=12, at=(0, 0, 0.62)) | m_accent()
+band_top = cyl(R * 1.02, 0.09, segs=12, at=(0, 0, WALL_H - 0.04)) | m_accent()
+
+# Recessed doorway frame & dark opening facing -Y
+door_frame_l = box(0.11, 0.22, 0.88, at=(-0.34, -R * 0.96, 0.48)) | m_accent()
+door_frame_r = box(0.11, 0.22, 0.88, at=(0.34, -R * 0.96, 0.48)) | m_accent()
+door_lintel = box(0.84, 0.26, 0.11, at=(0, -R * 0.96, 0.90)) | m_accent()
+door_open = box(0.58, 0.16, 0.78, at=(0, -R * 0.95, 0.45)) | m_dark()
+
+# Six slender perimeter veranda poles grounded on the plinth rim supporting the wide eave
+post_0 = cyl(0.052, WALL_H - 0.06, segs=5, at=(1.32, -0.34, (WALL_H - 0.06) / 2)) | m_accent()
+post_1 = cyl(0.052, WALL_H - 0.06, segs=5, at=(0.94, 0.98, (WALL_H - 0.06) / 2)) | m_accent()
+post_2 = cyl(0.052, WALL_H - 0.06, segs=5, at=(-0.94, 0.98, (WALL_H - 0.06) / 2)) | m_accent()
+post_3 = cyl(0.052, WALL_H - 0.06, segs=5, at=(-1.32, -0.34, (WALL_H - 0.06) / 2)) | m_accent()
+post_fl = cyl(0.055, WALL_H - 0.06, segs=5, at=(-0.62, -1.20, (WALL_H - 0.06) / 2)) | m_accent()
+post_fr = cyl(0.055, WALL_H - 0.06, segs=5, at=(0.62, -1.20, (WALL_H - 0.06) / 2)) | m_accent()
+
+# Lush 3-tier overlapping conical grass-thatch roof with crisp step overhangs
+tier_1 = cone(1.56, 1.06, 0.44, segs=12, at=(0, 0, WALL_H - 0.10 + 0.22)) | m_roof_d()
+tier_2 = cone(1.18, 0.62, 0.40, segs=12, at=(0, 0, WALL_H + 0.24 + 0.20)) | m_roof_m()
+tier_3 = cone(0.76, 0.12, 0.42, segs=12, at=(0, 0, WALL_H + 0.56 + 0.21)) | m_roof()
+
+# Woven apex cap collar and wooden crown finial seated into the top cone
+apex_cap = cone(0.30, 0.06, 0.26, segs=8, at=(0, 0, WALL_H + 0.90 + 0.13)) | m_accent()
+finial_pole = cyl(0.048, 0.36, segs=6, at=(0, 0, WALL_H + 1.08)) | m_accent()
+
+assert grounded(plinth, z=0)
+assert grounded(door_step, z=0)
+assert grounded(drum_wall, z=0)
+assert grounded(post_0, z=0)
+assert grounded(post_1, z=0)
+assert grounded(post_2, z=0)
+assert grounded(post_3, z=0)
+assert grounded(post_fl, z=0)
+assert grounded(post_fr, z=0)
+assert connected()

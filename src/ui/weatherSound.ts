@@ -1,11 +1,15 @@
 import { effect, signal, type ReadonlySignal } from "@preact/signals";
 import { sheetInterval } from "../sim/phenomena";
 import type { WeatherState } from "../sim/weather";
-import { soundPaused, soundVolume } from "./sound";
+import { createChannelVolume, soundPaused, soundVolume } from "./sound";
 
 // Ambient weather (field-recorded rain, synthesized wind and snow hush) through the Web Audio API. Off by default, separate from UI
-// clicks: it shares the volume slider but ignores `soundEnabled`. Nothing here ever throws.
+// clicks: it shares the master volume slider plus its own channel slider, and ignores `soundEnabled`. Nothing here ever throws.
 const KEY = "rebirth.weatherSound";
+const VOL_KEY = "rebirth.weatherSoundVolume";
+const channelVol = createChannelVolume(VOL_KEY);
+export const weatherSoundVolume = channelVol.level;
+export const setWeatherSoundVolume = channelVol.set;
 const MASTER_SCALE = 0.35; // ambience sits under the UI sounds
 const RAMP = 0.25; // setTargetAtTime time constant, about 0.6 s to settle
 const THROTTLE_MS = 500;
@@ -112,7 +116,7 @@ function buildGraph(): AmbienceGraph | null {
     shared.loop = true;
 
     const master = c.createGain();
-    master.gain.value = soundVolume.peek() * MASTER_SCALE;
+    master.gain.value = soundVolume.peek() * weatherSoundVolume.peek() * MASTER_SCALE;
     master.connect(c.destination);
 
     const rainFilter = c.createBiquadFilter();
@@ -251,7 +255,7 @@ function apply(): void {
     const rain = live ? current.rain : 0;
     const wind = live ? current.wind : 0;
     const hush = live ? current.hush : 0;
-    g.master.gain.setTargetAtTime(live ? soundVolume.peek() * MASTER_SCALE : 0, t, RAMP);
+    g.master.gain.setTargetAtTime(live ? soundVolume.peek() * weatherSoundVolume.peek() * MASTER_SCALE : 0, t, RAMP);
     if (rain > 0 && !g.rain.request) void loadRain(g);
     // Keep a little filtered noise beneath the recording for a stronger downpour.
     g.rain.gain.gain.setTargetAtTime(rain * RAIN_TRIM * (g.rain.recording ? 0.22 : 1), t, RAMP);
@@ -326,7 +330,11 @@ function thunder(g: AmbienceGraph, near: boolean, delay: number): void {
   } catch { /* tolerate a closing audio context */ }
 }
 
-export function attachWeatherSound(weather: ReadonlySignal<WeatherState | null>, minute: () => number = () => 0): () => void {
+export function attachWeatherSound(
+  weather: ReadonlySignal<WeatherState | null>,
+  minute: () => number = () => 0,
+  visibility: () => number = () => 1,
+): () => void {
   let previous: number | null = null;
   let previousSeed: number | undefined;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -336,10 +344,13 @@ export function attachWeatherSound(weather: ReadonlySignal<WeatherState | null>,
 
   const commit = () => {
     timer = null;
-    current.rain = pending.rain;
-    current.wind = pending.wind;
-    current.hush = pending.hush;
-    const key = `${Math.round(pending.rain * 100)}:${Math.round(pending.wind * 100)}:${Math.round(pending.hush * 100)}`;
+    const level = visibility();
+    current.rain = pending.rain * level;
+    current.wind = pending.wind * level;
+    current.hush = pending.hush * level;
+    // The cinematic runs on wall time even when the simulation is paused.
+    if (level < 1 && weatherSoundOn.peek()) schedule();
+    const key = `${Math.round(current.rain * 100)}:${Math.round(current.wind * 100)}:${Math.round(current.hush * 100)}`;
     if (key === last) return;
     last = key;
     apply();
@@ -373,6 +384,7 @@ export function attachWeatherSound(weather: ReadonlySignal<WeatherState | null>,
   const stopControl = effect(() => {
     const on = weatherSoundOn.value;
     void soundVolume.value;
+    void weatherSoundVolume.value;
     void soundPaused.value;
     if (!on) {
       stopGraph();

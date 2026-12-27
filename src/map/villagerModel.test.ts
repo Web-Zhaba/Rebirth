@@ -89,9 +89,51 @@ describe("buildRig", () => {
     }
   });
 
+  it("interpolates normals across rounded head and limb triangles", () => {
+    for (const part of [PART.head, PART.armL, PART.legL, PART.footL]) {
+      const { start, count } = rig.parts[part];
+      const d = rig.data;
+      let curved = 0;
+      for (let i = start * 9 + 3; i < (start + count) * 9; i += 27) {
+        const varies = (j: number) => Math.hypot(d[i] - d[j], d[i + 1] - d[j + 1], d[i + 2] - d[j + 2]) > 1e-4;
+        if (varies(i + 9) || varies(i + 18)) curved++;
+      }
+      expect(curved, `part ${part}`).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps height and finite, consistently wound triangles across detail levels", () => {
+    const looks = [
+      villagerLook(3, 1, "f"),
+      { ...villagerLook(9, 70, "m"), hat: "brim" as const },
+      { ...villagerLook(17, 24, "f"), hat: "scarf" as const },
+      { ...villagerLook(13, 30, "m"), hat: "cloth" as const },
+      villagerLook(7, 33, "f", true),
+    ];
+    for (const look of looks) {
+      const close = buildRig(look, 2);
+      expect(buildRig(look).vertices).toBe(close.vertices);
+      for (const mesh of [buildRig(look, 0), buildRig(look, 1), close]) {
+        expect(mesh.top).toBeCloseTo(close.top, 2);
+        const d = mesh.data;
+        expect(d.every(Number.isFinite)).toBe(true);
+        // The unnormalised cross product also rejects zero-area triangles.
+        let minDot = Infinity;
+        for (let i = 0; i < d.length; i += 27) {
+          const ax = d[i + 9] - d[i], ay = d[i + 10] - d[i + 1], az = d[i + 11] - d[i + 2];
+          const bx = d[i + 18] - d[i], by = d[i + 19] - d[i + 1], bz = d[i + 20] - d[i + 2];
+          const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
+          for (let j = i + 3; j < i + 27; j += 9) {
+            minDot = Math.min(minDot, x * d[j] + y * d[j + 1] + z * d[j + 2]);
+          }
+        }
+        expect(minDot, `${look.hat}, ${mesh.vertices} vertices`).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it("winds the closed parts outward", () => {
-    // An arm is a sleeve over a ball hand, a leg a peg, a foot a ball: every face's normal points away from the part's
-    // axis, a segment from `lo` up to `hi` (a point for the ball).
+    // Limb normals point away from the segment from `lo` to `hi` (a single point for the shoe).
     for (const [part, x, z, lo, hi] of [
       [PART.armL, -0.25, 0, 0.94, 1.33],
       [PART.legL, -0.1, 0, 0.07, 0.74],

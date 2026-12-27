@@ -1,0 +1,70 @@
+# Nordic fjord timber well (culture.north, r = 0.85 m)
+def wall_m(m)   = m | mat("wall", color=(0.608, 0.271, 0.200), roughness=0.86) | flat()
+def stone_m(m)  = m | mat("stone", color=(0.541, 0.518, 0.478), roughness=0.92) | flat()
+def roof_m(m)   = m | mat("roof", color=(0.204, 0.231, 0.243), roughness=0.82) | flat()
+def roof_dk(m)  = m | mat("roof_dk", color=(0.145, 0.169, 0.180), roughness=0.88) | flat()
+def accent_m(m) = m | mat("accent", color=(0.894, 0.847, 0.745), roughness=0.78) | flat()
+def wood_m(m)   = m | mat("wood", color=(0.459, 0.333, 0.224), roughness=0.84) | flat()
+def water_m(m)  = m | mat("water", color=(0.247, 0.416, 0.510), roughness=0.18) | flat()
+def iron_m(m)   = m | mat("iron", color=(0.227, 0.227, 0.235), metallic=0.65, roughness=0.45) | flat()
+def rope_m(m)   = m | mat("rope", color=(0.722, 0.639, 0.463), roughness=0.95) | flat()
+
+r = 0.85
+p_off = 0.96
+
+# Heavy octagonal stone base ring at z = 0
+base_ring = stone_m(cyl(1.06, 0.16, segs=8) | align_z0(0))
+
+# Red timber stave curb sitting recessed inside stone base
+curb = wall_m(pipe(r, r - 0.19, 0.64, segs=8) | align_z0(0.16))
+coping = accent_m(pipe(r + 0.05, r - 0.20, 0.09, segs=8) | align_z0(0.78))
+curb_hoop = iron_m(cyl(r + 0.02, 0.048, segs=8) | align_z0(0.46))
+curb_floor = stone_m(cyl(r - 0.17, 0.46, segs=8) | align_z0(0.16))
+water = water_m(cyl(r - 0.18, 0.04, segs=8) | align_z0(0.60))
+
+# Full-height gable posts running from z = 0 all the way up to the ridgepole
+posts = accent_m([box(0.16, 0.16, 3.06, at=(sx * p_off, 0, 1.53)) for sx in [-1, 1]])
+
+# Collar tie-beams & side eave wall-plates — split to avoid boolean-union bloat
+beams_y = accent_m([box(0.14, 1.54, 0.13, at=(sx * p_off, 0, 2.08)) for sx in [-1, 1]])
+beams_x = accent_m([box(2.14, 0.12, 0.12, at=(0, sy * 0.68, 2.08)) for sy in [-1, 1]])
+
+# Exact-endpoint diagonal A-frame knee braces linking posts into front/back collar eaves
+def brace_yz(px, sy) = extrude2d([
+    (0, 1.58), (sy * 0.07, 1.58), (sy * 0.64, 2.08), (sy * 0.50, 2.08)
+], px - 0.045, px + 0.045, plane="yz")
+braces = accent_m([brace_yz(sx * p_off, sy) for sx in [-1, 1] for sy in [-1, 1]])
+
+# Windlass roller, rope coil, crank, taut rope & clearly visible bucket
+windlass = wood_m(cyl(0.068, 1.78, segs=6, axis=x) | move(0, 0, 1.62))
+axle = iron_m(cyl(0.026, 2.16, segs=4, axis=x) | move(0.09, 0, 1.62))
+rope_coil = rope_m(cyl(0.092, 0.25, segs=6, axis=x) | move(0, 0, 1.62))
+crank_arm = iron_m(box(0.032, 0.048, 0.25, at=(1.16, 0, 1.73)))
+crank_grip = wood_m(cyl(0.026, 0.15, segs=4, axis=x) | move(1.23, 0, 1.83))
+
+rope_drop = rope_m(cyl(0.017, 0.34, segs=4) | move(0, 0, 1.41))
+bail_top = iron_m(box(0.22, 0.022, 0.022, at=(0, 0, 1.24)))
+bail_arms = iron_m([box(0.022, 0.022, 0.13, at=(sx * 0.10, 0, 1.18)) for sx in [-1, 1]])
+bucket = wood_m(cone(0.10, 0.126, 0.21, segs=6) | align_z0(0.96))
+bucket_hoop = iron_m(cyl(0.125, 0.03, segs=6) | align_z0(1.08))
+
+# Steep dark slate gable roof with solid dark soffit & cream vergeboards
+roof = roof_m(extrude2d([(-0.94, 0), (0.94, 0), (0, 1.04)], -1.32, 1.32, plane="yz") | move(0, 0, 2.06))
+soffit = roof_dk(extrude2d([(-0.90, -0.05), (0.90, -0.05), (0, 0.94)], -1.28, 1.28, plane="yz") | move(0, 0, 2.06))
+vergeboards = accent_m([
+    extrude2d([(-0.96, -0.04), (0, 1.02), (0.96, -0.04), (0.96, 0.06), (0, 1.12), (-0.96, 0.06)], sx * 1.29 - 0.04, sx * 1.29 + 0.04, plane="yz")
+    | move(0, 0, 2.04)
+    for sx in [-1, 1]
+])
+
+# Projecting cream ridgepole & Nordic crossed gable horn finials (exact extrusions touching ridge!)
+ridge = accent_m(cyl(0.070, 2.86, segs=6, axis=x) | move(0, 0, 3.10))
+horns = accent_m([
+    extrude2d([
+        (sy * -0.10, 3.04), (sy * -0.02, 3.00), (sy * 0.28, 3.38), (sy * 0.20, 3.44)
+    ], sx * 1.29 - 0.035, sx * 1.29 + 0.035, plane="yz")
+    for sx in [-1, 1] for sy in [-1, 1]
+])
+
+assert grounded(base_ring, z=0)
+assert connected()

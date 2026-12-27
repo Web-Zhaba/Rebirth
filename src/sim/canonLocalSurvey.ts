@@ -1,8 +1,9 @@
 import type { LngLat, WorldSettlement } from "./worldTypes";
-import type { Neighbor } from "./region";
+import type { Neighbor, NeighborExpansion } from "./region";
 import type { SimState } from "./types";
 import { BUILDINGS,homesOf,storeRoom } from "./buildings";
 import { buildNeighborLocal } from "./neighborLocal";
+import { surveyStreets } from "./neighborDistrict";
 import { safeNeighborTerrain,type NeighborLayoutMap,type NeighborSample } from "./neighborLayout";
 import type { NeighborBuildPolicy } from "./neighborCollision";
 import { availablePartnerMarkets } from "./trade";
@@ -106,6 +107,31 @@ export async function surveyLocalCandidate(n:Neighbor,town:WorldSettlement,origi
       const seed=[...n.id].reduce((h,c)=>Math.imul(h^c.charCodeAt(0),16777619)>>>0,2166136261);
       return await planCanonicalLocal(n,town,{sample,map,policy,cancelled:()=>cancelled,
         environment:{wildland,weather:{lng:n.lng,lat:n.lat,elev:t.elevation!,seed,phase:n.lat<0?.5:0,biome:biome.key},gameMinutes:home.gameMinutes}});
+    }catch{return;}
+  };
+  const timeout=new Promise<undefined>(resolve=>{timer=setTimeout(()=>{cancelled=true;resolve(undefined);},deadlineMs);});
+  try{return await Promise.race([task(),timeout]);}finally{clearTimeout(timer!);}
+}
+// Survey the next buildable street continuation for an already promoted V5 localRef town.
+// Bounded timeout and strict dry/DEM checks; returns undefined on offline/missing tiles.
+export async function surveyDetailFrontier(n:Neighbor,town:SimState,policy:NeighborBuildPolicy,deadlineMs=8_000):Promise<{plan?:NeighborExpansion;terrain:SimState["zones"]["terrain"]} | undefined>{
+  let cancelled=false,timer:ReturnType<typeof setTimeout>;
+  const frame=makeFrame(n.lat,n.lng),memo=new Map<string,Promise<Float32Array>>();
+  const sample:NeighborSample=async(x,y)=>{
+    if(cancelled||Math.hypot(x,y)>1800)throw Error("Frontier budget");
+    const [lng,lat]=frame.toLngLat(x,y);
+    const [land,t]=await Promise.all([landAt(lng,lat,true),terrainAt(lng,lat,memo)]);
+    if(t.incomplete||!Number.isFinite(t.elevation)||!Number.isFinite(t.slope))throw Error("Incomplete DEM");
+    return {land,slope:t.slope,elevation:t.elevation};
+  };
+  const task=async()=>{
+    try{
+      const radius=Object.values(town.roads.nodes).reduce((r,p)=>Math.max(r,Math.hypot(p.x,p.y)),0);
+      const map=await neighborMapAt(n.lat,n.lng,n.population,radius).catch(()=>undefined);
+      if(cancelled)return;
+      const out=await surveyStreets(n,town,sample,policy,map);
+      if(cancelled||!out.complete)return;
+      return {plan:out.plan,terrain:out.terrain};
     }catch{return;}
   };
   const timeout=new Promise<undefined>(resolve=>{timer=setTimeout(()=>{cancelled=true;resolve(undefined);},deadlineMs);});

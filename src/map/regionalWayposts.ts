@@ -3,6 +3,8 @@ import { mappedRegionalBridgeKind,MAPPED_BRIDGE_MAX_M } from "../roadStandards";
 import type { Region } from "../sim/region";
 import { distToSegment } from "../world/landcover";
 import type { Frame } from "../world/frame";
+import { pointInRing } from "./modelGeometry";
+import { regionalGroundChunks, regionalSegmentKeyLngLat, removedLinkSet } from "../sim/regionalRoadAccess";
 
 type Pt = [number, number];
 type Direction = { id: string; name: [string, string]; dx: number; dy: number };
@@ -17,6 +19,7 @@ const cell = ([x,y]: Pt) => Math.floor(x/100) + ":" + Math.floor(y/100);
 export type RoadPiece = { key: string; kind: "path"|"dirt"|"stone"|"footbridge"|"bridge"|"stonebridge"; line: Pt[]; bridge: boolean };
 const rank = {path:0,dirt:1,stone:2,footbridge:0,bridge:1,stonebridge:2};
 export function planRoadside(region: Region, frame: Frame, homeName?:string) {
+  const removed = removedLinkSet(region);
   const tiles = new Map<string, Set<RoadPiece>>(), unique = new Map<string,RoadPiece>();
   function addRoad(kind:RoadPiece["kind"],line:Pt[],bridge=false) {
     const ids=line.map(pointKey), seq=ids.join(";"), rev=ids.reverse().join(";"), key=(seq<rev?seq:rev)+(bridge?"b":"");
@@ -80,8 +83,14 @@ export function planRoadside(region: Region, frame: Frame, homeName?:string) {
     // rendered as a whole. Never use a mapped deck as new build permission.
     if(generated||region.worldScenes)for(let i=0;i<link.sections.length;i++){
       const s=link.sections[i];if(!s.bridge)continue;
+      const rawPs=[...s.points];
       const ps=s.points.map(p=>frame.toLocal(...p));
-      while(link.sections[i+1]?.bridge)ps.push(...link.sections[++i].points.slice(1).map(p=>frame.toLocal(...p)));
+      while(link.sections[i+1]?.bridge){
+        const next=link.sections[++i].points.slice(1);
+        rawPs.push(...next);
+        ps.push(...next.map(p=>frame.toLocal(...p)));
+      }
+      if(removed.size&&removed.has(regionalSegmentKeyLngLat(rawPs[0],rawPs.at(-1)!)))continue;
       const len=ps.slice(1).reduce((sum,p,j)=>sum+dist(p,ps[j]),0);
       const kind=generated?(link.level==="path"?"footbridge":link.level==="stone"?"stonebridge":"bridge"):mappedRegionalBridgeKind(link.level,len);
       if(len>=4-1e-6&&len<=(generated?(BASE_SPAN[kind]??0)+20.10:MAPPED_BRIDGE_MAX_M)+1e-6)addRoad(kind,ps,true);
@@ -100,10 +109,10 @@ export function planRoadside(region: Region, frame: Frame, homeName?:string) {
       const a=node(points[i-1],deckAt.get(i-1)), b=node(points[i],deckAt.get(i)); if(a===b) continue;
       if(!wet[i-1]){
         // Canonical orientation means both directions split even a 10km edge at identical stations.
-        const [p,q]=pointKey(a.p)<pointKey(b.p)?[a.p,b.p]:[b.p,a.p];
-        const n=Math.max(1,Math.ceil(dist(p,q)/64));
-        let prev=p;
-        for(let k=1;k<=n;k++){const next:Pt=k===n?q:[p[0]+(q[0]-p[0])*k/n,p[1]+(q[1]-p[1])*k/n];addRoad(link.level,[prev,next]);prev=next;}
+        for(const ch of regionalGroundChunks(frame.toLngLat(...a.p),frame.toLngLat(...b.p),frame)){
+          if(removed.has(ch.key))continue;
+          addRoad(link.level,[ch.a,ch.b]);
+        }
       }
       if(!a.adj.has(b)){
         let prev=""; const n=Math.max(1,Math.ceil(dist(a.p,b.p)/60));
@@ -180,26 +189,91 @@ export function planRoadside(region: Region, frame: Frame, homeName?:string) {
     const selected=new Set<RoadPiece>();
     // Every verified span, including long inherited river decks, is indexed along its full length.
     const extra=r+180;
-    for(let i=Math.floor((x-extra)/100);i<=Math.floor((x+extra)/100);i++)
-      for(let j=Math.floor((y-extra)/100);j<=Math.floor((y+extra)/100);j++)
-        for(const p of tiles.get(i+":"+j)??[])selected.add(p);
-    return [...selected].map(p=>({p,d:Math.min(...p.line.slice(1).map((b,i)=>distToSegment(x,y,...p.line[i],...b)))}))
-      .filter(s=>s.d<=r).sort((a,b)=>a.d-b.d).slice(0,200).map(s=>s.p);
+    const x0=Math.floor((x-extra)/100),x1=Math.floor((x+extra)/100);
+    const y0=Math.floor((y-extra)/100),y1=Math.floor((y+extra)/100);
+    const scan=(x1-x0+1)*(y1-y0+1)<=unique.size;
+    if(scan){
+      for(let i=x0;i<=x1;i++)
+        for(let j=y0;j<=y1;j++)
+          for(const p of tiles.get(i+":"+j)??[])selected.add(p);
+    }
+    const pool=scan?selected:unique.values();
+    const hits:{p:RoadPiece;d:number}[]=[];
+    for(const p of pool){
+      let d=Infinity;
+      for(let i=1;i<p.line.length;i++)d=Math.min(d,distToSegment(x,y,...p.line[i-1],...p.line[i]));
+      if(d<=r)hits.push({p,d});
+    }
+    return hits.sort((a,b)=>a.d-b.d).slice(0,4000).map(s=>s.p);
   }};
 }
 
-// Owned roads may be split into many shorter edges. Remove only the collinear overlap; an ordinary
-// crossing must not erase the regional route. Ranges are metres along this render piece.
-export function uncoveredRoad(a:Pt,b:Pt,local:readonly [Pt,Pt][]):[Pt,Pt][] {
+// True when segment [a, b] enters `poly` or comes within `pad` metres of any of its edges.
+export function polyTouchesRoad(a: Pt, b: Pt, poly: readonly Pt[], pad: number): boolean {
+  if (poly.length < 3) return false;
+  const d = dist(a, b);
+  const steps = Math.max(1, Math.ceil(d / 1));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps, px = a[0] + (b[0] - a[0]) * t, py = a[1] + (b[1] - a[1]) * t;
+    if (pointInRing(px, py, poly)) return true;
+    for (let j = 0; j < poly.length; j++) {
+      if (distToSegment(px, py, ...poly[j], ...poly[(j + 1) % poly.length]) <= pad) return true;
+    }
+  }
+  return false;
+}
+
+export interface UncoveredRoadOptions {
+  lots?: readonly Pt[][];
+  roadHw?: number;
+  localHws?: readonly number[];
+}
+
+// Owned roads may be split into many shorter edges. Remove collinear overlap (and, when supplied,
+// segments whose ribbon crosses a built lot); an ordinary crossing must not erase the regional route.
+// Ranges are metres along this render piece.
+export function uncoveredRoad(a:Pt,b:Pt,local:readonly [Pt,Pt][],opts?:UncoveredRoadOptions):[Pt,Pt][] {
   const d=dist(a,b);if(d<.02)return [];
   const ux=(b[0]-a[0])/d,uy=(b[1]-a[1])/d, intervals:[number,number][]=[];
-  for(const [p,q] of local){
+  const roadHw=opts?.roadHw??0, localHws=opts?.localHws;
+  for(let i=0;i<local.length;i++){
+    const [p,q]=local[i];
     const len=dist(p,q);if(len<.02 || Math.abs((q[0]-p[0])*ux+(q[1]-p[1])*uy)<.99*len)continue;
-    const lateral=(p:Pt)=>Math.abs((p[0]-a[0])*uy-(p[1]-a[1])*ux);
-    if(Math.max(lateral(p),lateral(q))>1.3)continue;
-    const along=(p:Pt)=>(p[0]-a[0])*ux+(p[1]-a[1])*uy;
+    const lateral=(pt:Pt)=>Math.abs((pt[0]-a[0])*uy-(pt[1]-a[1])*ux);
+    const tol=localHws?roadHw+(localHws[i]??0):1.3;
+    if(Math.max(lateral(p),lateral(q))>tol)continue;
+    const along=(pt:Pt)=>(pt[0]-a[0])*ux+(pt[1]-a[1])*uy;
     const x=along(p),y=along(q),lo=Math.max(0,Math.min(x,y)),hi=Math.min(d,Math.max(x,y));
     if(hi>lo+.02)intervals.push([lo,hi]);
+  }
+  const lots=opts?.lots;
+  if(lots?.length){
+    const pad=Math.max(0,roadHw);
+    for(const poly of lots){
+      if(poly.length<3)continue;
+      let minS=Infinity,maxS=-Infinity,minN=Infinity,maxN=-Infinity;
+      for(const p of poly){
+        const s=(p[0]-a[0])*ux+(p[1]-a[1])*uy;
+        const n=(p[0]-a[0])*uy-(p[1]-a[1])*ux;
+        if(s<minS)minS=s;if(s>maxS)maxS=s;if(n<minN)minN=n;if(n>maxN)maxN=n;
+      }
+      if(maxS<-pad||minS>d+pad||maxN<-pad||minN>pad)continue;
+      const startS=Math.max(0,minS-pad),endS=Math.min(d,maxS+pad);
+      if(endS<=startS+.02)continue;
+      const n=Math.max(1,Math.ceil((endS-startS)/0.5));
+      let runStart:number|null=null;
+      for(let k=0;k<=n;k++){
+        const s=startS+(endS-startS)*k/n;
+        const px=a[0]+s*ux,py=a[1]+s*uy;
+        let hit=pointInRing(px,py,poly);
+        if(!hit)for(let j=0;j<poly.length;j++){
+          if(distToSegment(px,py,...poly[j],...poly[(j+1)%poly.length])<=pad){hit=true;break;}
+        }
+        if(hit&&runStart===null)runStart=s;
+        else if(!hit&&runStart!==null){intervals.push([runStart,s]);runStart=null;}
+      }
+      if(runStart!==null)intervals.push([runStart,endS]);
+    }
   }
   if(!intervals.length)return [[a,b]];
   const pt=(s:number):Pt=>[a[0]+s*ux,a[1]+s*uy];

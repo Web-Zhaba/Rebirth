@@ -10,6 +10,8 @@ struct Bake {
   up: vec4f,    // view up
   fwd: vec4f,   // view direction, away from the camera
   mid: vec4f,   // xyz the point the view turns about, w half side of the view
+  shift: vec4f, // xyz instance offset (cluster bake), w scale
+  turn: vec4f,  // x cos(yaw), y sin(yaw)
 };
 
 @group(0) @binding(0) var<uniform> bake: Bake;
@@ -25,13 +27,17 @@ struct VsOut {
 
 @vertex
 fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) c: vec3f, @location(3) crown: f32, @location(6) spray: vec2f) -> VsOut {
-  let d = p - bake.mid.xyz;
+  let cs = bake.turn.x;
+  let sn = bake.turn.y;
+  let rp = vec3f(cs * p.x - sn * p.y, sn * p.x + cs * p.y, p.z) * bake.shift.w + bake.shift.xyz;
+  let rn = vec3f(cs * n.x - sn * n.y, sn * n.x + cs * n.y, n.z);
+  let d = rp - bake.mid.xyz;
   let r = bake.mid.w;
   var o: VsOut;
   o.pos = vec4f(dot(d, bake.right.xyz) / r, dot(d, bake.up.xyz) / r, 0.5 + 0.5 * dot(d, bake.fwd.xyz) / r, 1.0);
   o.c = c;
-  o.n = vec3f(dot(n, bake.right.xyz), dot(n, bake.up.xyz), -dot(n, bake.fwd.xyz));
-  o.h = p.z;
+  o.n = vec3f(dot(rn, bake.right.xyz), dot(rn, bake.up.xyz), -dot(rn, bake.fwd.xyz));
+  o.h = clamp(rp.z, 0.0, 1.0);
   o.crown = crown;
   o.spray = spray;
   return o;

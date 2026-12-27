@@ -15,9 +15,22 @@ export interface CameraEvents {
   moveend: void; // it stopped (after inertia and flights)
 }
 
+export interface FlightOptions {
+  duration?: number;
+  // Optional external clock and independently timed channels for a directed shot.
+  elapsed?: (now: number) => number;
+  profile?: (progress: number) => {
+    travel: number;
+    turn: number;
+    tilt: number;
+    distanceScale: number;
+    pitchOffset: number;
+  };
+}
+
 export interface CameraControl {
   jumpTo(t: CameraTarget): void; // centre only: a zoom or turn in progress goes on about the new centre
-  flyTo(t: CameraTarget, opts?: { duration?: number }): void; // ms; a smooth arc that zooms out on long hops
+  flyTo(t: CameraTarget, opts?: FlightOptions): void; // ms; a smooth arc that zooms out on long hops
   fitBounds(bounds: [west: number, south: number, east: number, north: number], opts: { padding: number; minDistance: number; animate: boolean }): void;
   setPanEnabled(on: boolean): void;
   setDoubleClickZoomEnabled(on: boolean): void;

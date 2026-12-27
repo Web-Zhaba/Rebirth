@@ -1,11 +1,13 @@
 import { clamp, GATE, PATTERN } from "../../map/modelGeometry";
 import { type Ctx, pick, range, body, splitLot, part, inRect, fence, haystack, rebuildPosts, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalGumno } from "./cultural";
 
 // The farm's 3D model (map/townKit.ts has the shared parts).
 
 // Farm: a long barn with low walls under a steep thatched roof, haystacks in a fenced yard in front of its gate.
 function farm(c: Ctx): void {
+  if (c.opts.culture) return buildCulturalGumno(c, c.opts.culture);
   const { house, yard, street } = splitLot(c, 0.6);
   const h = part(c, house);
   const eaves = clamp(c.height * 0.32, 1.7, 2.2);

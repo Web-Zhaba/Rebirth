@@ -349,16 +349,20 @@ fn fs(v: VsOut) -> @location(0) vec4f {
   // Lowland green until the drape page arrives; the height belts below shape both.
   var albedo = vec3f(0.16, 0.27, 0.10);
   var water = 0.0;
+  var woodMask = 0.0;
   var lit = 0.0; // how much of the ground the tool's highlight covers (frame.params.w, frame/frameUniforms.ts HIGHLIGHT)
   if (dlayer != NO_PAGE) {
     let d = textureSampleLevel(drapes, drapeSampler, duv, i32(dlayer), 0.0);
     albedo = d.rgb * DRAPE_GAIN;
     water = d.a;
     let mode = u32(frame.params.w + 0.5);
-    if (mode != 0u) {
+    if (mode != 0u || (range > 12000.0 && frame.eye.w < 180000.0)) {
       let id = textureLoad(cover, clamp(vec2i(duv * f32(DRAPE_SIZE)), vec2i(0), vec2i(DRAPE_SIZE - 1)), i32(dlayer), 0).r;
-      let wet = select(0.0, 1.0, id >= WET_LO && id <= WET_HI);
-      lit = select(select(max(wet, water), water, mode == 2u), select(0.0, 1.0, id == WOOD), mode == 1u);
+      woodMask = select(0.0, 1.0, id == WOOD);
+      if (mode != 0u) {
+        let wet = select(0.0, 1.0, id >= WET_LO && id <= WET_HI);
+        lit = select(select(max(wet, water), water, mode == 2u), woodMask, mode == 1u);
+      }
     }
   }
 
@@ -485,6 +489,19 @@ fn fs(v: VsOut) -> @location(0) vec4f {
     let tangent = detail.xyz - n * dot(n, detail.xyz);
     n = normalize(n - tangent * mix(0.185 + 0.21 * relief, 0.095, snow) * (1.0 - water));
     iceColour *= vec3f(1.0) + vec3f(0.55, 0.36, 0.24) * variation;
+  }
+  // Procedural Canopy Micro-Relief (LOD4): forested terrain keeps crown texture out to the horizon.
+  if (woodMask > 0.5 && water < 1.0 && showMaterials && range > 12000.0 && frame.eye.w < 180000.0) {
+    let canopyFade = smoothstep(12000.0, 35000.0, range) * (1.0 - smoothstep(100000.0, 180000.0, frame.eye.w));
+    let p = v.rel + frame.night.yzw;
+    var canopy = grainBand(p, 512.0, foot);
+    if (foot < 64.0) {
+      canopy += grainBand(p + vec3f(11.0, 37.0, 7.0), 64.0, foot) * 0.68;
+    }
+    let crownAmp = clamp(canopy.a, -0.65, 0.65) * canopyFade * (1.0 - snow * 0.55);
+    albedo *= vec3f(1.0) + vec3f(0.14, 0.20, 0.09) * crownAmp - vec3f(0.04, 0.02, 0.04) * canopyFade * (1.0 - snow * 0.6);
+    let cTangent = canopy.xyz - n * dot(n, canopy.xyz);
+    n = normalize(n - cTangent * (0.24 * canopyFade * (1.0 - snow * 0.5)));
   }
   let sun = frame.sun.w * max(dot(n, frame.sun.xyz), 0.0) * shadow;
   // Narrow gullies gather less sky light; open ridges keep the fill. Fade at map distances.

@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { SettlementLevels } from "../view/settlement";
 import type { View } from "../view/view";
-import { attachSettlementSound, setSettlementSound } from "./settlementSound";
+import { attachSettlementSound, setSettlementSound, setSettlementSoundVolume } from "./settlementSound";
 import { soundMutedByPlatform, soundPaused, soundVolume } from "./sound";
 
 afterEach(() => {
   setSettlementSound(false);
+  setSettlementSoundVolume(1);
   soundMutedByPlatform.value = soundPaused.value = false;
   soundVolume.value = 0.5;
   vi.unstubAllGlobals();
@@ -59,6 +60,11 @@ it("loads nearby activities after activation, pans them and shuts down on mute o
   soundVolume.value = 0;
   expect(listeners.size).toBe(0);
   soundVolume.value = 1;
+  expect(listeners.size).toBe(1);
+  setSettlementSoundVolume(0);
+  expect(listeners.size).toBe(0);
+  setSettlementSoundVolume(0.4);
+  expect(listeners.size).toBe(1);
   Object.assign(document, { hidden: true });
   document.dispatchEvent(new Event("visibilitychange"));
   expect(listeners.size).toBe(0);

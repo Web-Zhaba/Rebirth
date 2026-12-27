@@ -10,10 +10,10 @@
 struct Weather {
   drift: vec4f,   // x, y weights of the two drifting noise layers (w0^2 + w1^2 = 1), z, w their ages (game days)
   off0: vec4f,    // xyz tile offset of noise layer 0, w share of cube B (the next interval)
-  off1: vec4f,    // xyz tile offset of noise layer 1, w cloud shadows on (1) / off or not loaded (0)
+  off1: vec4f,    // xyz tile offset of noise layer 1, w cloud visibility 0..1
   wind: vec4f,    // x westerlies, y trades (degrees of longitude per game day), z layer period (days), w game days
   shadow: vec4f,  // x shadow drift (degrees per game day), y town climate mean (°C), z 1 = mean is set, w local rain
-  ground: vec4f,  // the town's ground: x settled snow depth (m), y wetness 0..1, z ice on water 0..1, w 1 = the cube's climate elsewhere
+  ground: vec4f,  // the town's ground: x settled snow depth (m), y wetness 0..1, z ice on water 0..1, w climate share elsewhere
   town: vec4f,    // xyz eye - town origin (m, subtracted in f64), w 1 = a town exists
   townE: vec4f,   // xyz the town origin's east axis, w ground weather visibility 0..1
   townN: vec4f,   // xyz its north axis, w rain impact density
@@ -312,7 +312,7 @@ fn cloudSample(origin: vec3f, ray: vec3f, high: bool, foot: f32, limit: f32) -> 
 fn cloudShade(rel: vec3f, up: vec3f, foot: f32) -> f32 {
   if (weather.off1.w <= 0.0) { return 0.0; }
   let solar = dot(up, frame.sun.xyz);
-  let gain = smoothstep(SUN_OFF, SUN_FULL, solar);
+  let gain = smoothstep(SUN_OFF, SUN_FULL, solar) * weather.off1.w;
   if (gain <= 0.0) { return 0.0; }
   let origin = frame.eye.xyz + rel;
   let low = cloudSample(origin, frame.sun.xyz, false, foot, 1e9);
@@ -373,8 +373,8 @@ fn cloudRay(origin: vec3f, ray: vec3f, pixel: f32, limit: f32) -> vec4f {
   let high = cloudSample(origin, ray, true, -pixel, limit);
   let a = cloudLayer(low, ray, false, pixel * max(0.0, low.t));
   let b = cloudLayer(high, ray, true, pixel * max(0.0, high.t));
-  if (low.t <= 0.0 || (high.t > 0.0 && high.t < low.t)) { return b + (1.0 - b.a) * a; }
-  return a + (1.0 - a.a) * b;
+  if (low.t <= 0.0 || (high.t > 0.0 && high.t < low.t)) { return (b + (1.0 - b.a) * a) * weather.off1.w; }
+  return (a + (1.0 - a.a) * b) * weather.off1.w;
 }
 
 // The darkening as a multiplier of a display-space colour, the way the old layer blended it over the map.
@@ -400,8 +400,11 @@ fn groundWeather(rel: vec3f, altM: f32) -> vec3f {
     return vec3f(0.0);
   }
   let own = weather.ground.xyz;
+  // Snow depth is physical. Fade the visible coverage after applying the
+  // accumulation thresholds, or a deep pack turns white almost instantly.
+  let visibility = vec3f(1.0, fade, fade);
   if (weather.ground.w <= 0.0) {
-    return own * fade; // no cube yet: the town's weather everywhere
+    return own * visibility; // no cube yet: the town's weather everywhere
   }
   var k = 0.0;
   var snowTown = 0.0;
@@ -417,7 +420,7 @@ fn groundWeather(rel: vec3f, altM: f32) -> vec3f {
   let snow = mix(own.x, climateSnow, (1.0 - snowTown) * coldDifference);
   let falling = smoothstep(0.03, 0.4, c.b);
   let wetIce = vec2f(falling * smoothstep(0.0, 2.0, t), 1.0 - smoothstep(-10.0, -2.0, t));
-  return vec3f(snow, mix(wetIce, own.yz, k)) * fade;
+  return mix(own, vec3f(snow, mix(wetIce, own.yz, k)), weather.ground.w) * visibility;
 }
 
 fn hash2(p: vec2f) -> f32 {
@@ -463,7 +466,7 @@ fn snowShare(xy: vec2f, upness: f32, depth: f32, foot: f32) -> f32 {
     return 0.0;
   }
   if (depth >= 0.038) {
-    return 0.97 * upness;
+    return 0.97 * upness * weather.townE.w;
   }
   let broad = 1.0 - smoothstep(0.9, 2.8, foot);
   let fine = 1.0 - smoothstep(0.25, 1.1, foot);
@@ -477,5 +480,5 @@ fn snowShare(xy: vec2f, upness: f32, depth: f32, foot: f32) -> f32 {
   let layer = depth * variation;
   let dusting = 0.44 * smoothstep(0.00035, 0.006, layer);
   let blanket = 0.53 * smoothstep(0.002, 0.020, layer);
-  return upness * (dusting + blanket);
+  return upness * (dusting + blanket) * weather.townE.w;
 }

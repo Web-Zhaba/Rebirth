@@ -72,7 +72,7 @@ try{
  await page.evaluate(()=>window.qa.rev.value++);
  await page.waitForFunction(()=>window.qa.reads.summary===2);
  assert.equal(await page.evaluate(()=>window.qa.reads.town),0);
- await page.locator(".rv-stock-sidebar .rv-all").click();await page.waitForFunction(()=>window.qa.reads.town===1);await page.locator(".rv-stockbook").waitFor();
+ await page.locator(".rv-ledger .rv-all").click();await page.waitForFunction(()=>window.qa.reads.town===1);await page.locator(".rv-stockbook").waitFor();
  await page.locator(".rv-stockbook .rv-detail-close").click();await page.locator(".rv-stockbook").waitFor({state:"detached"});assert.equal(await page.evaluate(()=>window.qa.reads.summary),2);
  await page.evaluate(()=>window.qa.rev.value++);await page.waitForFunction(()=>window.qa.reads.summary===3);
  const reads=await page.evaluate(()=>window.qa.reads);assert.deepEqual(reads,{town:1,summary:3});

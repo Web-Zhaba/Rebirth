@@ -1,0 +1,77 @@
+# Half-timbered campaign shelter (culture.masonry: wall=#e3d5ba, roof=#a44f38, accent=#3f2d21)
+def m_wall(x) = x | mat("wall", color=(0.8902, 0.8353, 0.7294), roughness=0.90) | flat()
+def m_roof(x) = x | mat("roof", color=(0.6431, 0.3098, 0.2196), roughness=0.88) | flat()
+def m_roof_d(x) = x | mat("roof_d", color=(0.5150, 0.2460, 0.1740), roughness=0.90) | flat()
+def m_accent(x) = x | mat("accent", color=(0.2471, 0.1765, 0.1294), roughness=0.90) | flat()
+def m_stone(x) = x | mat("stone", color=(0.5800, 0.5450, 0.4900), roughness=0.94) | flat()
+def m_dark(x) = x | mat("dark_in", color=(0.1600, 0.1200, 0.0900), roughness=0.98) | flat()
+def beam4(p0, p1, r) = sweep(regpoly2d(4, r), [p0, p1])
+
+W = 1.50
+L = 2.00
+EAVE = 1.06
+PEAK = 2.12
+
+# Low dressed-stone curb foundation & wooden interior floor
+plinth = box(W * 2.06, L * 2.04, 0.18, at=(0, 0, 0.09)) | m_stone()
+floor_in = box(W * 1.84, L * 1.86, 0.04, at=(0, 0, 0.19)) | m_dark()
+step_f = box(1.24, 0.34, 0.12, at=(0, -L - 0.10, 0.06)) | m_stone()
+
+# Cream plaster knee-walls on left, right, back, and flanking front doorway
+wall_l = box(0.14, L * 1.92, EAVE - 0.16, at=(-W + 0.12, 0, 0.18 + (EAVE - 0.16) / 2)) | m_wall()
+wall_r = box(0.14, L * 1.92, EAVE - 0.16, at=(W - 0.12, 0, 0.18 + (EAVE - 0.16) / 2)) | m_wall()
+wall_b = box(W * 1.90, 0.14, EAVE - 0.16, at=(0, L - 0.12, 0.18 + (EAVE - 0.16) / 2)) | m_wall()
+wall_fl = box(0.86, 0.14, EAVE - 0.16, at=(-W + 0.50, -L + 0.12, 0.18 + (EAVE - 0.16) / 2)) | m_wall()
+wall_fr = box(0.86, 0.14, EAVE - 0.16, at=(W - 0.50, -L + 0.12, 0.18 + (EAVE - 0.16) / 2)) | m_wall()
+
+# Triangular cream plaster rear gable + recessed front timber frame arch
+_gb = [(-W + 0.06, EAVE - 0.02), (W - 0.06, EAVE - 0.02), (0, PEAK - 0.04)]
+gable_b = extrude2d(_gb, L - 0.19, L - 0.05, plane="xz") | m_wall()
+_gf_l = [(-W + 0.06, EAVE - 0.02), (-0.54, EAVE - 0.02), (-0.54, 1.46), (-0.02, PEAK - 0.04)]
+gable_fl = extrude2d(_gf_l, -L + 0.05, -L + 0.19, plane="xz") | m_wall()
+_gf_r = [(0.54, EAVE - 0.02), (W - 0.06, EAVE - 0.02), (0.02, PEAK - 0.04), (0.54, 1.46)]
+gable_fr = extrude2d(_gf_r, -L + 0.05, -L + 0.19, plane="xz") | m_wall()
+_gf_top = [(-0.56, 1.44), (0.56, 1.44), (0, PEAK - 0.04)]
+gable_ft = extrude2d(_gf_top, -L + 0.05, -L + 0.19, plane="xz") | m_wall()
+
+# Bold dark-oak half-timbering posts, wall plates, and diagonal knee braces
+post_fl = box(0.14, 0.14, EAVE, at=(-W + 0.12, -L + 0.12, 0.18 + EAVE / 2 - 0.08)) | m_accent()
+post_fr = box(0.14, 0.14, EAVE, at=(W - 0.12, -L + 0.12, 0.18 + EAVE / 2 - 0.08)) | m_accent()
+post_bl = box(0.14, 0.14, EAVE, at=(-W + 0.12, L - 0.12, 0.18 + EAVE / 2 - 0.08)) | m_accent()
+post_br = box(0.14, 0.14, EAVE, at=(W - 0.12, L - 0.12, 0.18 + EAVE / 2 - 0.08)) | m_accent()
+post_ml = box(0.12, 0.12, EAVE - 0.14, at=(-W + 0.10, 0, 0.18 + (EAVE - 0.14) / 2)) | m_accent()
+post_mr = box(0.12, 0.12, EAVE - 0.14, at=(W - 0.10, 0, 0.18 + (EAVE - 0.14) / 2)) | m_accent()
+
+plate_l = box(0.18, L * 2.02, 0.12, at=(-W + 0.11, 0, EAVE)) | m_accent()
+plate_r = box(0.18, L * 2.02, 0.12, at=(W - 0.11, 0, EAVE)) | m_accent()
+plate_b = box(W * 1.98, 0.16, 0.12, at=(0, L - 0.11, EAVE)) | m_accent()
+lintel_f = box(1.26, 0.18, 0.12, at=(0, -L + 0.11, 1.46)) | m_accent()
+jamb_fl = box(0.12, 0.18, 1.32, at=(-0.56, -L + 0.11, 0.84)) | m_accent()
+jamb_fr = box(0.12, 0.18, 1.32, at=(0.56, -L + 0.11, 0.84)) | m_accent()
+door_shadow = box(1.02, 0.14, 1.24, at=(0, -L + 0.22, 0.81)) | m_dark()
+
+# Signature diagonal half-timber braces on side walls and rear gable
+brace_l1 = beam4((-W + 0.04, -L + 0.16, 0.22), (-W + 0.04, -0.06, EAVE - 0.04), 0.05) | m_accent()
+brace_l2 = beam4((-W + 0.04, L - 0.16, 0.22), (-W + 0.04, 0.06, EAVE - 0.04), 0.05) | m_accent()
+brace_r1 = beam4((W - 0.04, -L + 0.16, 0.22), (W - 0.04, -0.06, EAVE - 0.04), 0.05) | m_accent()
+brace_r2 = beam4((W - 0.04, L - 0.16, 0.22), (W - 0.04, 0.06, EAVE - 0.04), 0.05) | m_accent()
+brace_bg = beam4((0, L - 0.04, EAVE), (0, L - 0.04, PEAK - 0.06), 0.055) | m_accent()
+brace_bl = beam4((-0.82, L - 0.04, EAVE + 0.02), (0, L - 0.04, EAVE + 0.62), 0.046) | m_accent()
+brace_br = beam4((0.82, L - 0.04, EAVE + 0.02), (0, L - 0.04, EAVE + 0.62), 0.046) | m_accent()
+
+# Overhanging pitched terracotta-tiled roof with stepped shingle ridge & bargeboards
+_rl = [(-W - 0.26, EAVE - 0.06), (-0.01, PEAK + 0.04), (-0.01, PEAK - 0.12), (-W - 0.18, EAVE - 0.16)]
+roof_l = extrude2d(_rl, -L - 0.18, L + 0.18, plane="xz") | m_roof()
+_rr = [(W + 0.26, EAVE - 0.06), (0.01, PEAK + 0.04), (0.01, PEAK - 0.12), (W + 0.18, EAVE - 0.16)]
+roof_r = extrude2d(_rr, -L - 0.18, L + 0.18, plane="xz") | m_roof_d()
+ridge_cap = box(0.24, L * 2.0 + 0.44, 0.14, at=(0, 0, PEAK + 0.05)) | m_accent()
+
+# Front & back gable bargeboards
+barge_fl = beam4((-W - 0.24, -L - 0.19, EAVE - 0.08), (0, -L - 0.19, PEAK + 0.04), 0.06) | m_accent()
+barge_fr = beam4((W + 0.24, -L - 0.19, EAVE - 0.08), (0, -L - 0.19, PEAK + 0.04), 0.06) | m_accent()
+barge_bl = beam4((-W - 0.24, L + 0.19, EAVE - 0.08), (0, L + 0.19, PEAK + 0.04), 0.06) | m_accent()
+barge_br = beam4((W + 0.24, L + 0.19, EAVE - 0.08), (0, L + 0.19, PEAK + 0.04), 0.06) | m_accent()
+
+assert grounded(plinth, z=0)
+assert grounded(step_f, z=0)
+assert connected()

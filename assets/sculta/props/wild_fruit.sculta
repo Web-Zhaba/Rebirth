@@ -1,0 +1,39 @@
+# Dwarf wild-fruit sapling shrub (~0.56 m wide, ~0.83 m tall) with rounded warm amber apples.
+def m_bark(x)    = x | flat() | mat("bark",    color=(0.365, 0.259, 0.180), roughness=0.92)
+def m_leaf_d(x)  = x | flat() | mat("leaf_d",  color=(0.255, 0.396, 0.192), roughness=0.86)
+def m_leaf_a(x)  = x | flat() | mat("leaf_a",  color=(0.333, 0.478, 0.243), roughness=0.84)
+def m_leaf_h(x)  = x | flat() | mat("leaf_h",  color=(0.416, 0.561, 0.278), roughness=0.82)
+def m_fruit_a(x) = x | flat() | mat("fruit_a", color=(0.910, 0.545, 0.212), roughness=0.38)
+def m_fruit_b(x) = x | flat() | mat("fruit_b", color=(0.812, 0.380, 0.157), roughness=0.42)
+def lobe(x, y, z0, z1, r) = revolve([
+  (0.0, z0),
+  (r * 0.72, z0 + (z1 - z0) * 0.14),
+  (r, z0 + (z1 - z0) * 0.46),
+  (r * 0.88, z0 + (z1 - z0) * 0.76),
+  (r * 0.52, z0 + (z1 - z0) * 0.94),
+  (0.0, z1),
+], segs=7) | move(x, y, 0)
+# Plump rounded low-poly apple (7-seg smooth profile instead of 4-sided diamond)
+def apple(x, y, z, r) = revolve([
+  (0.0, -r * 0.86),
+  (r * 0.72, -r * 0.62),
+  (r, -r * 0.06),
+  (r * 0.86, r * 0.56),
+  (r * 0.40, r * 0.84),
+  (0.0, r * 0.74),
+], segs=7) | move(x, y, z)
+
+trunk = revolve([(0.0, 0.0), (0.072, 0.0), (0.044, 0.08), (0.036, 0.34), (0.028, 0.52), (0.0, 0.54)], segs=6) | m_bark()
+b1 = cyl(0.018, 0.26, segs=5) | rot(32, 24, 0) | align_z0(0.32) | move(0.05, 0.03, 0) | m_bark()
+b2 = cyl(0.017, 0.24, segs=5) | rot(-28, -26, 0) | align_z0(0.30) | move(-0.05, -0.02, 0) | m_bark()
+
+c_lo = lobe(0.0, 0.0, 0.28, 0.65, 0.24) | m_leaf_d()
+c_e  = lobe(0.11, 0.06, 0.36, 0.70, 0.17) | m_leaf_a()
+c_w  = lobe(-0.11, -0.04, 0.34, 0.66, 0.155) | m_leaf_a()
+c_hi = lobe(0.0, 0.01, 0.54, 0.83, 0.15) | m_leaf_h()
+
+fruits_a = [apple(0.22, 0.10, 0.50, 0.070), apple(0.07, -0.21, 0.44, 0.066), apple(0.10, 0.07, 0.69, 0.060)] | m_fruit_a()
+fruits_b = [apple(-0.21, -0.07, 0.47, 0.066), apple(-0.10, 0.17, 0.62, 0.063)] | m_fruit_b()
+
+assert grounded(trunk, z=0)
+assert connected()

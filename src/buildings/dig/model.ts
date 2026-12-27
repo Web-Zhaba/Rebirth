@@ -1,12 +1,17 @@
 import { cylinder, PATTERN, prism, revolve, rgb, shade, type XY } from "../../map/modelGeometry";
 import { type Ctx, pick, rect, beam, groundGrid, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalDig } from "./cultural";
 
 // The dig's 3D model (map/townKit.ts has the shared parts).
 
 // Excavation: a dark trench lined with planks under a grid of strings on pegs, rounded spoil heaps, a sieve on legs, a
 // bucket and a ladder down into the trench.
 function dig(c: Ctx): void {
+  if (c.opts.culture) {
+    buildCulturalDig(c, c.opts.culture);
+    return;
+  }
   const soil = pick(c, TOWN_COLORS.soil);
   if (c.uv.length === 4) groundGrid(c.mesh, [-c.hl, -c.hw, c.hl, c.hw], 0, 0.03, shade(soil, 1.15), shade(soil, 1.15), PATTERN.earth, 2);
   else prism(c.mesh, c.uv, 0, 0.03, shade(soil, 1.15), shade(soil, 1.15), PATTERN.earth);

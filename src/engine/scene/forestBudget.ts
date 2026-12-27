@@ -1,3 +1,28 @@
+import { TREE_SPACING } from "../../world/forestMix";
+
+// Give the understorey a denser grid. Reserve the extra tree budget for distant stands.
+export const TREE_DENSITY = 1.44;
+export const DETAIL_DENSITY = 3;
+export const TREE_BUDGET = 240_000;
+export const DETAIL_BUDGET = 60_000 * DETAIL_DENSITY;
+export const CANDIDATE_BUDGET = 3_000_000 * DETAIL_DENSITY;
+export const MEADOW_FAR_CAP = 16_000;
+export const CLUSTER_MIN_SPACING_Z13 = 44; // m between mid macro forest-cluster stands
+export const CLUSTER_MIN_SPACING_Z12 = 120; // m between far macro forest-cluster stands
+
+export function treeGrid(width: number): number {
+  return Math.max(8, Math.round(width * Math.sqrt(TREE_DENSITY) / TREE_SPACING));
+}
+
+export function detailGrid(width: number, spacing: number): number {
+  return Math.max(8, Math.round(width * Math.sqrt(DETAIL_DENSITY) / spacing));
+}
+
+// Balance the last row across all rows when the WebGPU dispatch limit is exceeded.
+export function dispatchWidth(groups: number): number {
+  return Math.ceil(groups / Math.max(1, Math.ceil(groups / 65535)));
+}
+
 export interface CandidateJob {
   grid: number;
   dMin: number;

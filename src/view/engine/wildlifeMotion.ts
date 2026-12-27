@@ -66,13 +66,18 @@ export class WildlifeMotion {
     return !!prev && this.amount < 1 && (p.x !== prev.x || p.y !== prev.y);
   }
 
+  travelled(id: number): number {
+    const path = this.travel.get(id);
+    return path ? path.start + path.span * this.amount : 0;
+  }
+
   gait(p: TickPose, stride: number): GaitPose {
     const path = this.travel.get(p.id);
     if (!path || !(stride > 0)) return IDLE;
     const fade = smooth(this.amount / .16);
     const strength = path.fromStrength + (path.strength-path.fromStrength)*fade;
     if (!strength) return IDLE;
-    const distance = path.start + path.span*this.amount;
+    const distance = this.travelled(p.id);
     return { phase: (distance/stride)%1*4, strength };
   }
 }

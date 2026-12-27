@@ -1,6 +1,8 @@
 import {recallCaravan} from "./caravans";
 import { applyInventory } from "./inventoryActions";
 import { foreignPolygon, foreignRoads, FOREIGN_BLOCK } from './neighborCollision';
+import { canEditRegionalRoad, findRegionalSegment, MAX_REMOVED_LINKS, REGIONAL_TOO_FAR, removedLinkSet } from "./regionalRoadAccess";
+import { makeFrame } from "../world/frame";
 import { refreshServices } from "./coverage";
 import { BUILDINGS } from "./buildings";
 import { addArticles } from "./articles";
@@ -94,6 +96,43 @@ export function applyCmd(sim: SimState, cmd: Cmd, roadHouses: RoadHouses[] | und
     if (!Object.hasOwn(roads.edges, cmd.edgeId)) return { ok: false, reason: L("Участок уже убран", "The section is already removed") };
     next = removeEdge(roads, cmd.edgeId);
     zones = rezone(z, next, z.fields);
+  } else if (cmd.type === "claimRegionalRoad") {
+    if (!Array.isArray(cmd.a) || cmd.a.length !== 2 || !Array.isArray(cmd.b) || cmd.b.length !== 2 || !cmd.a.every(finite) || !cmd.b.every(finite)) {
+      return { ok: false, reason: L("Некорректный участок", "Invalid section") };
+    }
+    if (!sim.region?.origin) return { ok: false, reason: L("Региональная дорога недоступна", "Regional road unavailable") };
+    const f = makeFrame(sim.region.origin[1], sim.region.origin[0]);
+    const mx = (cmd.a[0] + cmd.b[0]) / 2, my = (cmd.a[1] + cmd.b[1]) / 2;
+    const seg = findRegionalSegment(sim.region, f, mx, my, 8, true);
+    if (!seg) return { ok: false, reason: L("Участок дороги не найден", "Road section not found") };
+    if (!canEditRegionalRoad(sim, (seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2)) return { ok: false, reason: REGIONAL_TOO_FAR() };
+    const len = Math.hypot(seg.b[0] - seg.a[0], seg.b[1] - seg.a[1]);
+    const labor = Math.max(1, Math.round(len * ROAD_KINDS[seg.level].labor * 100) / 100);
+    const added = addRoad(roads, [seg.a, seg.b], seg.level, 1, [labor]);
+    if (!added.ok) return { ok: false, reason: added.reason };
+    const edges = { ...added.graph.edges };
+    for (const id of added.added) {
+      const e = edges[id];
+      if (e) edges[id] = { ...e, done: e.labor };
+    }
+    next = { ...added.graph, edges };
+    zones = rezone(z, next, z.fields);
+  } else if (cmd.type === "removeRegionalRoad") {
+    if (!Array.isArray(cmd.a) || cmd.a.length !== 2 || !Array.isArray(cmd.b) || cmd.b.length !== 2 || !cmd.a.every(finite) || !cmd.b.every(finite)) {
+      return { ok: false, reason: L("Некорректный участок", "Invalid section") };
+    }
+    if (!sim.region?.origin) return { ok: false, reason: L("Региональная дорога недоступна", "Regional road unavailable") };
+    const f = makeFrame(sim.region.origin[1], sim.region.origin[0]);
+    const mx = (cmd.a[0] + cmd.b[0]) / 2, my = (cmd.a[1] + cmd.b[1]) / 2;
+    const seg = findRegionalSegment(sim.region, f, mx, my, 8, false);
+    if (!seg) return { ok: false, reason: L("Участок дороги уже убран", "Road section already removed") };
+    if (!canEditRegionalRoad(sim, (seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2)) return { ok: false, reason: REGIONAL_TOO_FAR() };
+    const removed = removedLinkSet(sim.region);
+    if (removed.has(seg.key)) return { ok: true, sim, unchanged: true };
+    if (removed.size >= MAX_REMOVED_LINKS) return { ok: false, reason: L("Достигнут лимит удалённых участков", "Removed section limit reached") };
+    removed.add(seg.key);
+    const region = { ...sim.region, removedLinks: [...removed] };
+    return { ok: true, sim: { ...sim, region } };
   } else if (cmd.type === "addField") {
     const v = validateField(cmd.pts, roads, z.fields, Object.values(sim.buildings).map((b) => b.footprint));
     if (!v.ok) return { ok: false, reason: v.reason };

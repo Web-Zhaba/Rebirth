@@ -1,0 +1,17 @@
+# Lean stacked sawn planks cargo with cross-stickers and flat strap binding (grounded z=0)
+flat()
+
+def m_plank(m) = m | mat("plank", color=(0.8704, 0.6711, 0.4474), roughness=0.78) | flat()
+def m_plank_d(m) = m | mat("plank_dark", color=(0.7300, 0.5628, 0.3752), roughness=0.80) | flat()
+def m_stick(m) = m | mat("stick", color=(0.3078, 0.2231, 0.1186), roughness=0.88) | flat()
+def m_rope(m) = m | mat("rope", color=(0.6927, 0.6325, 0.5120), roughness=0.95) | flat()
+
+skids = [box(0.76, 0.06, 0.025, at=(0, y, 0.0125)) for y in [-0.46, 0.44]] | m_stick()
+p0 = box(0.74, 1.50, 0.088, at=(0.0, 0.01, 0.069)) | m_plank()
+p1 = box(0.66, 1.50, 0.088, at=(0.0, -0.01, 0.197)) | m_plank_d()
+p2 = box(0.74, 1.50, 0.088, at=(0.0, 0.01, 0.325)) | m_plank()
+stickers = [box(0.70, 0.055, 0.040, at=(0, y, z)) for y in [-0.46, 0.44] for z in [0.133, 0.261]] | m_stick()
+straps = [box(0.78, 0.036, 0.39, at=(0, y, 0.195)) for y in [-0.46, 0.44]] | m_rope()
+
+assert grounded(skids, z=0, tol=0.005)
+assert connected()

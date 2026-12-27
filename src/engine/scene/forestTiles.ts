@@ -10,11 +10,23 @@ import { tileToLngLat } from "../geo/mercator";
 // number of trees per tile for the density budget.
 
 export const SCATTER_ZOOM = 15; // ~1.2 km tiles at the equator, ~770 m at 50 deg
+export const CLUSTER_MID_ZOOM = 13; // ~4.9 km tiles at the equator, ~3.1 km at 50 deg
+export const CLUSTER_FAR_ZOOM = 12; // ~9.8 km tiles at the equator, ~6.2 km at 50 deg
 const MIN_VEGETATION_PX = 1.5;
 
 // The furthest a plant of this typical height still reads as a silhouette.
 export function vegetationReach(view: Pick<CameraView, "viewportH" | "tanHalfY">, height: number, cap: number): number {
   return Math.min(cap, height * 0.5 * view.viewportH / view.tanHalfY / MIN_VEGETATION_PX);
+}
+
+// Smooth altitude-based forest visibility so tilted horizon & regional views never abruptly drop all trees.
+export function forestAltitudeGrow(eyeAboveGround: number, farCap: number): number {
+  const fullUntil = Math.max(8_000, farCap * 0.45);
+  const fadeEnd = Math.max(fullUntil + 6_000, farCap * 0.85);
+  if (eyeAboveGround <= fullUntil) return 1;
+  if (eyeAboveGround >= fadeEnd) return 0;
+  const t = (eyeAboveGround - fullUntil) / (fadeEnd - fullUntil);
+  return 1 - t * t * (3 - 2 * t);
 }
 
 export const MIN_KEEP = 1 / 16;

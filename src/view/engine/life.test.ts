@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Engine } from "../../engine/engine";
 import type { TownMesh } from "../../engine/scene/townMesh";
 import { buildCartRig } from "../../map/cartModel";
-import type { Trip } from "../../map/life";
+import type { Rest, Trip } from "../../map/life";
 import { CART_SPEED } from "../../sim/life";
 import { makeFrame } from "../../world/frame";
 import type { View } from "../view";
@@ -22,6 +22,50 @@ vi.mock("../../engine/scene/dots", () => ({
     set = vi.fn();
   },
 }));
+
+it("renders each fisher once and tracks the visible boat and shore hand back to the hut", () => {
+  let draw!: (now: number) => void;
+  const frame = makeFrame(55, 37);
+  const engine = {
+    frameU: {}, drawables: [], width: 800, height: 600,
+    view: { eye: [0, -30, 20], viewportH: 600, tanHalfY: .58 },
+    state: { distance: 36, heading: 0 },
+    onBeforeFrame: (fn: typeof draw) => (draw = fn),
+    metersPerPixel: () => .15, groundAt: () => 10, project: () => [400, 300],
+    terrain: { waterAt: (lat: number, lng: number) => Number(frame.toLocal(lng, lat)[0] > 9.5) },
+  } as unknown as Engine;
+  let vertices = 0;
+  const town = {
+    look: { light: [0, 0, 1], sunStrength: 1 },
+    setFigures: (_: Float32Array, count: number) => { vertices = count; }, setFootShadows() {},
+  } as unknown as TownMesh;
+  const crew: Rest[] = [0, 1].map(index => ({
+    who: index + 1, age: 30, sex: "m", home: null, workDoor: [0, 0],
+    work: { from: 420, to: 1140, at: [35, 0], boat: index ? true : undefined, fishing: { index, reach: 100 } },
+  }));
+  const boat: Trip = { id: 21, who: 2, purpose: "work", midday: true, kind: "boat",
+    pts: [[1, 0], [60, 0]], depart: 480, speed: 40 };
+  const life = attachLife(engine, {} as View, town, {
+    frame: signal(frame), trips: signal([boat]), rests: signal(crew), gameMinutes: signal(120), gameMinPerSec: () => 4,
+  });
+  let wentOut = false, delivered = false;
+  for (let i = 0; i < 220; i++) {
+    draw(i * 200);
+    const poses = life.walkersSnapshot();
+    expect(poses).toHaveLength(2);
+    expect(vertices).toBeGreaterThan(0);
+    expect(poses.find(p => p.who === 1)!.x).toBeLessThan(9.5);
+    const afloat = life.activeWalk(2)!;
+    const eye = life.residentEye(2)!;
+    expect(frame.toLocal(eye.lng, eye.lat)[0]).toBeCloseTo(afloat.pos[0], 5);
+    if (afloat.trip.kind === "boat") {
+      expect(afloat.pos[0]).toBeGreaterThan(9.5);
+      wentOut = true;
+    }
+    if (wentOut && afloat.pos[0] === 0 && afloat.trip.carryCargo === "food") delivered = true;
+  }
+  expect(delivered).toBe(true);
+});
 
 describe("attachLife cart rendering", () => {
   it("draws carts as 3D models with contact shadows up close and falls back to dots far away", () => {

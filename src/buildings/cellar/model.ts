@@ -1,12 +1,17 @@
 import { band, clamp, cylinder, PATTERN, planeRoof, prism, roofSurface, shade, square, type XY } from "../../map/modelGeometry";
 import { type Ctx, pick, edgeFrame, edgeBox, byEdge, addDoorEntry, streetSide, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalCellar } from "./cultural";
 
 // The cellar's 3D model (map/townKit.ts has the shared parts).
 
 // Cellar: a rounded earth mound with grass on it, an entrance of stone at the street end with a plank door and steps,
 // and a vent pipe on top.
 function cellar(c: Ctx): void {
+  if (c.opts.culture) {
+    buildCulturalCellar(c, c.opts.culture);
+    return;
+  }
   const { axis } = streetSide(c);
   // the mound's ridge runs towards the street; its profile across is an arch, the lowest of planes tangent to it
   const a = axis === 1 ? c.hl : c.hw, b = clamp(a * 0.9, 1, 2.2);

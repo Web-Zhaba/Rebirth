@@ -1,5 +1,5 @@
 import {describe,it,expect,vi} from "vitest";
-import {regionalCommunityNodes,stageRegionalCommunities} from "./regionalCommunities";
+import {regionalCommunityNodes,regionalCommunityTarget,stageRegionalCommunities} from "./regionalCommunities";
 import {Handler} from "./handler";
 import {ResourceController} from "./resourceController";
 import {resourceSavePolicy,initialResourceWorld,restoreResourceGame} from "./resourceRuntime";
@@ -71,7 +71,8 @@ describe("V5 Handler authority and recovery",()=>{
      const c=new ResourceController(session,async p=>({lngLat:p,dry:true,buildable:true}),async(w,origin,_home,prior)=>{
       calls++;
       if(calls===1)return canonicalRegion(w,origin); // unknown tile response/empty proof
-      const communities=regionalCommunityNodes(w).slice(0,3).map(n=>n.id),staged=stageRegionalCommunities(w,communities);
+      const target=regionalCommunityTarget([origin.lng,origin.lat]);
+      const communities=regionalCommunityNodes(w).slice(0,target).map(n=>n.id),staged=stageRegionalCommunities(w,communities);
       const region=canonicalRegion(staged,origin),ns=region.neighbors.filter(n=>communities.includes(n.id));
       const links=ns.slice(1).map(n=>({level:"path" as const,from:ns[0].id,to:n.id,sections:[{bridge:false,points:[[ns[0].lng,ns[0].lat],[n.lng,n.lat]] as [number,number][] }]}));
       // Unit-test injects a fully observed worker result; no production topology fabricated.
@@ -84,7 +85,7 @@ describe("V5 Handler authority and recovery",()=>{
      clock=now+14999;h.tick(clock);await h.idle();expect(calls).toBe(1);
      clock=now+15001;h.tick(clock);await h.idle();expect(calls).toBe(2);
      const saved=await storage.get();
-     expect(restoreResourceGame(saved,clock)?.region?.links).toHaveLength(2);
+     expect(restoreResourceGame(saved,clock)?.region?.links).toHaveLength(regionalCommunityTarget(point)-1);
      expect(parseSaveV5(saved,resourceSavePolicy)).not.toBeNull();
      expect(saved!.sim.gameMinutes).toBe(0);
      clock=now+100000;h.tick(clock);await h.idle();expect(calls).toBe(2);

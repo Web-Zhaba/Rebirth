@@ -1,0 +1,92 @@
+# Northern Russian timber well (culture.veche: weathered pine srub on fieldstone pad, silver-grey aspen plank gable)
+def stone_m(m)  = m | mat("stone", color=(0.4980, 0.4824, 0.4471), roughness=0.94) | flat()
+def wall_m(m)   = m | mat("wall", color=(0.5490, 0.4275, 0.3020), roughness=0.88) | flat()
+def gable_m(m)  = m | mat("gable", color=(0.4824, 0.3765, 0.2667), roughness=0.90) | flat()
+def log_dk(m)   = m | mat("log_dark", color=(0.4235, 0.3412, 0.2510), roughness=0.90) | flat()
+def post_m(m)   = m | mat("post", color=(0.4353, 0.3490, 0.2510), roughness=0.88) | flat()
+def ridge_m(m)  = m | mat("ridge", color=(0.3059, 0.2510, 0.1961), roughness=0.92) | flat()
+def roof_m(m)   = m | mat("roof", color=(0.3608, 0.3529, 0.3216), roughness=0.90) | flat()
+def roof_lt(m)  = m | mat("roof_lt", color=(0.3922, 0.3804, 0.3490), roughness=0.90) | flat()
+def water_m(m)  = m | mat("water", color=(0.2470, 0.4160, 0.5100), roughness=0.18) | flat()
+def iron_m(m)   = m | mat("iron", color=(0.2510, 0.2667, 0.2784), metallic=0.65, roughness=0.48) | flat()
+def rope_m(m)   = m | mat("rope", color=(0.6196, 0.5529, 0.4235), roughness=0.95) | flat()
+def beam4(p0, p1, r) = sweep(regpoly2d(4, r), [p0, p1])
+
+p_off = 0.78
+
+# Heavy fieldstone base pad at z = 0
+base_pad = stone_m(box(2.16, 2.16, 0.12) | align_z0(0))
+pad_stones = stone_m([box(0.46, 0.46, 0.15, at=(sx * 0.88, sy * 0.88, 0.075)) for sx in [-1, 1] for sy in [-1, 1]])
+
+# Square notched weathered pine log-crib ("сруб") as clean hollow extruded frame
+crib_walls = wall_m(extrude2d(rect2d(1.74, 1.74), 0.12, 0.86, holes=[rect2d(1.36, 1.36)]))
+
+# Projecting rounded corner log tails ("в обло")
+logs_x = log_dk([cyl(0.085, 2.12, segs=6, axis=x) | move(0, sy * 0.78, z) for sy in [-1, 1] for z in [0.26, 0.50, 0.74]])
+logs_y = log_dk([cyl(0.085, 2.12, segs=6, axis=y) | move(sx * 0.78, 0, z) for sx in [-1, 1] for z in [0.38, 0.62]])
+
+# Inner recessed wood floor, water surface & heavy weathered-timber coping rim
+crib_floor = log_dk(box(1.38, 1.38, 0.52) | align_z0(0.12))
+water = water_m(box(1.36, 1.36, 0.04) | align_z0(0.62))
+coping = log_dk(extrude2d(rect2d(1.88, 1.88), 0.84, 0.93, holes=[rect2d(1.36, 1.36)]))
+
+# 4 stout chamfered octagonal timber corner posts with foot & cap collars (NO bulbous white kubyshka!)
+post_feet = ridge_m([box(0.22, 0.22, 0.12) | move(sx * p_off, sy * p_off, 0.98) for sx in [-1, 1] for sy in [-1, 1]])
+posts = post_m([cyl(0.095, 1.12, segs=8) | move(sx * p_off, sy * p_off, 1.50) for sx in [-1, 1] for sy in [-1, 1]])
+post_caps = ridge_m([box(0.22, 0.22, 0.12) | move(sx * p_off, sy * p_off, 2.02) for sx in [-1, 1] for sy in [-1, 1]])
+
+# Heavy weathered-timber perimeter tie-frame ("обвязка") & solid diagonal knee-braces
+tie_frame = log_dk(extrude2d(rect2d(1.82, 1.82), 2.04, 2.20, holes=[rect2d(1.42, 1.42)]))
+braces_x = ridge_m([
+    beam4((sx * p_off, sy * p_off, 1.66), (sx * 0.44, sy * p_off, 2.08), 0.046)
+    for sx in [-1, 1] for sy in [-1, 1]
+])
+braces_y = ridge_m([
+    beam4((sx * p_off, sy * p_off, 1.66), (sx * p_off, sy * 0.44, 2.08), 0.046)
+    for sx in [-1, 1] for sy in [-1, 1]
+])
+
+# Windlass uprights, roller, iron crank, rope & wooden staved bucket
+uprights = post_m([box(0.12, 0.15, 1.32, at=(sx * p_off, 0, 1.54)) for sx in [-1, 1]])
+windlass = log_dk(cyl(0.068, 1.48, segs=6, axis=x) | move(0, 0, 1.60))
+axle = iron_m(cyl(0.026, 1.96, segs=4, axis=x) | move(0.06, 0, 1.60))
+rope_coil = rope_m(cyl(0.090, 0.26, segs=6, axis=x) | move(0, 0, 1.60))
+crank_arm = iron_m(box(0.032, 0.048, 0.24, at=(1.03, 0, 1.70)))
+crank_grip = log_dk(cyl(0.025, 0.16, segs=4, axis=x) | move(1.10, 0, 1.80))
+
+rope_drop = rope_m(cyl(0.018, 0.34, segs=4) | move(0, 0, 1.39))
+bail_top = iron_m(box(0.22, 0.022, 0.022, at=(0, 0, 1.22)))
+bail_arms = iron_m([box(0.022, 0.022, 0.13, at=(sx * 0.10, 0, 1.16)) for sx in [-1, 1]])
+bucket = wall_m(cone(0.102, 0.128, 0.22, segs=6) | align_z0(0.95))
+bucket_hoop = iron_m(cyl(0.126, 0.028, segs=6) | align_z0(1.07))
+
+# Recessed timber triangular gable walls (front & back along X-axis gables)
+_gb_prof = [(-0.88, 2.16), (0.88, 2.16), (0.0, 3.04)]
+gable_f = gable_m(extrude2d(_gb_prof, -0.88, -0.76, plane="xz"))
+gable_b = gable_m(extrude2d(_gb_prof, 0.76, 0.88, plane="xz"))
+king_posts = ridge_m([box(0.12, 0.14, 0.90, at=(0, sy * 0.78, 2.58)) for sy in [-1, 1]])
+
+# Steep weathered silver-grey aspen plank gable roof ("двускатная крыша из тёса")
+_sl_l = [(-1.26, 1.98), (0.01, 3.16), (0.01, 3.02), (-1.12, 2.04)]
+roof_l = roof_m(extrude2d(_sl_l, -1.18, 1.18, plane="xz"))
+_sl_r = [(1.26, 1.98), (-0.01, 3.16), (-0.01, 3.02), (1.12, 2.04)]
+roof_r = roof_lt(extrude2d(_sl_r, -1.18, 1.18, plane="xz"))
+
+# Subtle roof batten ribs ("слеги") holding planks across both slopes
+battens_l = ridge_m([beam4((-0.70, -1.18, 2.55), (-0.70, 1.18, 2.55), 0.042), beam4((-1.02, -1.18, 2.26), (-1.02, 1.18, 2.26), 0.042)])
+battens_r = ridge_m([beam4((0.70, -1.18, 2.55), (0.70, 1.18, 2.55), 0.042), beam4((1.02, -1.18, 2.26), (1.02, 1.18, 2.26), 0.042)])
+
+# Clean weathered-timber bargeboards ("причелины") framing both gables
+barge_fl = ridge_m(beam4((-1.23, -1.18, 2.01), (0.0, -1.18, 3.16), 0.064))
+barge_fr = ridge_m(beam4((1.23, -1.18, 2.01), (0.0, -1.18, 3.16), 0.064))
+barge_bl = ridge_m(beam4((-1.23, 1.18, 2.01), (0.0, 1.18, 3.16), 0.064))
+barge_br = ridge_m(beam4((1.23, 1.18, 2.01), (0.0, 1.18, 3.16), 0.064))
+
+# Heavy dark carved timber ridge-log ("охлупень") with modest austere crest ends
+ridge_log = ridge_m(cyl(0.105, 2.66, segs=6, axis="y") | move(0, 0, 3.18))
+crest_f = ridge_m(box(0.13, 0.22, 0.24, at=(0, -1.26, 3.28)))
+crest_b = ridge_m(box(0.13, 0.22, 0.24, at=(0, 1.26, 3.28)))
+
+assert grounded(base_pad, z=0)
+assert grounded(pad_stones, z=0)
+assert connected()

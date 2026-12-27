@@ -1,0 +1,28 @@
+# Wild edible seed-grass sheaf (~0.42 m wide, ~0.62 m tall) with rounded golden grain ears and base blades.
+def m_base(x)   = x | flat() | mat("base",   color=(0.357, 0.376, 0.212), roughness=0.94)
+def m_blade(x)  = x | flat() | mat("blade",  color=(0.345, 0.467, 0.220), roughness=0.88)
+def m_stalk(x)  = x | flat() | mat("stalk",  color=(0.510, 0.502, 0.263), roughness=0.86)
+def m_stalkL(x) = x | flat() | mat("stalkL", color=(0.616, 0.580, 0.306), roughness=0.84)
+def m_ear_a(x)  = x | flat() | mat("ear_a",  color=(0.824, 0.702, 0.486), roughness=0.72)
+def m_ear_b(x)  = x | flat() | mat("ear_b",  color=(0.745, 0.612, 0.365), roughness=0.76)
+def stk(dx, dy, h, rx, ry) = cyl(0.013, h, segs=5) | rot(rx, ry, 0) | align_z0(0.02) | move(dx, dy, 0)
+# Softened plump rye/wheat grain ear profile (rounded top instead of sharp spear point)
+def ear(dx, dy, h, rx, ry) = revolve([
+  (0.0, 0.0),
+  (0.026, 0.032),
+  (0.038, 0.088),
+  (0.032, 0.145),
+  (0.018, 0.175),
+  (0.0, 0.184),
+], segs=5) | rot(rx * 1.28, ry * 1.28, 0) | move(dx + h * sin(ry * pi / 180) * 0.48, dy - h * sin(rx * pi / 180) * 0.48, h * 0.90)
+def blade(ang, h, tilt) = extrude2d([(-0.022, 0.0), (0.0, h), (0.022, 0.0)], -0.006, 0.006, plane="xz") | rot(tilt, 0, ang) | move(0.05 * sin(ang * pi / 180), -0.05 * cos(ang * pi / 180), 0.04)
+
+tuft = revolve([(0.0, 0.0), (0.118, 0.0), (0.130, 0.055), (0.086, 0.12), (0.0, 0.13)], segs=6) | m_base()
+blades = [blade(25, 0.25, 36), blade(145, 0.22, 42), blade(265, 0.24, 38)] | m_blade()
+stalks_d = [stk(0.03, 0.02, 0.42, -15, 16), stk(0.03, -0.03, 0.38, 18, 16), stk(0.0, 0.04, 0.37, -21, 2)] | m_stalk()
+stalks_l = [stk(0.0, 0.0, 0.46, 3, 2), stk(-0.03, -0.02, 0.41, 15, -18)] | m_stalkL()
+ears_a = [ear(0.0, 0.0, 0.46, 3, 2), ear(0.03, -0.03, 0.38, 18, 16), ear(0.0, 0.04, 0.37, -21, 2)] | m_ear_a()
+ears_b = [ear(0.03, 0.02, 0.42, -15, 16), ear(-0.03, -0.02, 0.41, 15, -18)] | m_ear_b()
+
+assert grounded(tuft, z=0)
+assert connected()

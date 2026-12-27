@@ -12,7 +12,17 @@ export const TREE_VERTEX_FLOATS = 12; // position 3, normal 3, colour 3, crown 1
 export const IMPOSTOR_VIEWS = 4;
 export const IMPOSTOR_STEP = 25; // degrees of elevation between the views
 const CELL = 128; // px per view
+const CLUSTER_CELL = 64; // px per macro forest-cluster view
 const MID = 0.5; // the trees are 1 high; the views turn about their middle
+
+// Deterministic 5-tree grove arrangement in local metres (normalized to tree height 1).
+export const CLUSTER_MEMBERS: readonly { x: number; y: number; scale: number; yaw: number }[] = [
+  { x: 0, y: 0, scale: 1.04, yaw: 0.2 },
+  { x: -0.62, y: -0.28, scale: 0.86, yaw: 1.9 },
+  { x: 0.58, y: -0.22, scale: 0.92, yaw: 3.7 },
+  { x: -0.34, y: 0.46, scale: 0.78, yaw: 4.8 },
+  { x: 0.42, y: 0.42, scale: 0.82, yaw: 5.5 },
+];
 
 export interface TreeModelData {
   positions: readonly number[];
@@ -24,21 +34,39 @@ export interface TreeModelData {
   crown: readonly number[]; // per vertex: 1 foliage, 0 trunk
 }
 
+export interface MeshRange {
+  firstIndex: number;
+  count: number;
+  baseVertex: number;
+}
+
 export interface TreeMeshes {
   vertices: GPUBuffer;
   indices: GPUBuffer;
-  ranges: { firstIndex: number; count: number; baseVertex: number }[]; // per kind
+  ranges: MeshRange[]; // per kind (LOD0 decorated)
+  solidRanges: (MeshRange | null)[]; // per kind (LOD1 undecorated, zero discard) when lighter than LOD0
 }
 
-export function uploadTreeMeshes(device: GPUDevice, models: readonly TreeModelData[]): TreeMeshes {
-  const nv = models.reduce((a, m) => a + m.positions.length / 3, 0);
-  const ni = models.reduce((a, m) => a + m.indices.length, 0);
+export function uploadTreeMeshes(
+  device: GPUDevice,
+  models: readonly TreeModelData[],
+  solidModels?: readonly TreeModelData[],
+): TreeMeshes {
+  const solids: (TreeModelData | null)[] = models.map((m, k) => {
+    const s = solidModels?.[k];
+    return s && s.indices.length > 0 && s.indices.length < m.indices.length ? s : null;
+  });
+  const all: TreeModelData[] = [...models];
+  for (const s of solids) if (s) all.push(s);
+  const nv = all.reduce((a, m) => a + m.positions.length / 3, 0);
+  const ni = all.reduce((a, m) => a + m.indices.length, 0);
   const v = new Float32Array(nv * TREE_VERTEX_FLOATS);
   const idx = new Uint32Array(ni);
-  const ranges: TreeMeshes["ranges"] = [];
+  const ranges: MeshRange[] = [];
+  const solidRanges: (MeshRange | null)[] = [];
   let bv = 0;
   let fi = 0;
-  for (const m of models) {
+  const pushModel = (m: TreeModelData): MeshRange => {
     const n = m.positions.length / 3;
     for (let k = 0; k < n; k++) {
       const o = (bv + k) * TREE_VERTEX_FLOATS;
@@ -48,20 +76,23 @@ export function uploadTreeMeshes(device: GPUDevice, models: readonly TreeModelDa
         v[o + 6 + c] = m.colors[k * 3 + c];
       }
       v[o + 9] = m.crown[k];
-      const tagged = m.facade?.[k*4+3] === -42;
-      v[o + 10] = tagged ? m.facade![k*4] : -1;
-      v[o + 11] = tagged ? m.facade![k*4+1] : 0;
+      const tagged = m.facade?.[k * 4 + 3] === -42;
+      v[o + 10] = tagged ? m.facade![k * 4] : -1;
+      v[o + 11] = tagged ? m.facade![k * 4 + 1] : 0;
     }
     idx.set(m.indices, fi);
-    ranges.push({ firstIndex: fi, count: m.indices.length, baseVertex: bv });
+    const range = { firstIndex: fi, count: m.indices.length, baseVertex: bv };
     bv += n;
     fi += m.indices.length;
-  }
+    return range;
+  };
+  for (const m of models) ranges.push(pushModel(m));
+  for (const s of solids) solidRanges.push(s ? pushModel(s) : null);
   const vertices = device.createBuffer({ label: "tree vertices", size: v.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   const indices = device.createBuffer({ label: "tree indices", size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(vertices, 0, v);
   device.queue.writeBuffer(indices, 0, idx);
-  return { vertices, indices, ranges };
+  return { vertices, indices, ranges, solidRanges };
 }
 
 export const TREE_VERTEX_LAYOUT: GPUVertexBufferLayout = {
@@ -82,10 +113,72 @@ export function impostorRadius(m: Pick<TreeModelData, "positions">): number {
   return r * 1.06;
 }
 
+// Project onto the same right/up axes as treeAtlas.wgsl. Keep a four-texel
+// filtering border around the silhouette without crossing into adjacent views.
+export function impostorBounds(positions: readonly number[], radius: number, elevation: number): number[] {
+  const sin = Math.sin(elevation), cos = Math.cos(elevation);
+  let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i];
+    const y = positions[i + 1] * sin + (positions[i + 2] - MID) * cos;
+    left = Math.min(left, x);
+    bottom = Math.min(bottom, y);
+    right = Math.max(right, x);
+    top = Math.max(top, y);
+  }
+  const pad = 2 * 4 / CELL;
+  return [
+    Math.max(-1, left / radius - pad), Math.max(-1, bottom / radius - pad),
+    Math.min(1, right / radius + pad), Math.min(1, top / radius + pad),
+  ];
+}
+
+export function clusterRadius(m: Pick<TreeModelData, "positions">): number {
+  let r = 0;
+  for (const mem of CLUSTER_MEMBERS) {
+    const cs = Math.cos(mem.yaw), sn = Math.sin(mem.yaw);
+    for (let i = 0; i < m.positions.length; i += 3) {
+      const px = (cs * m.positions[i] - sn * m.positions[i + 1]) * mem.scale + mem.x;
+      const py = (sn * m.positions[i] + cs * m.positions[i + 1]) * mem.scale + mem.y;
+      const pz = m.positions[i + 2] * mem.scale - MID;
+      r = Math.max(r, Math.hypot(px, py, pz));
+    }
+  }
+  return r * 1.06;
+}
+
+export function clusterBounds(positions: readonly number[], radius: number, elevation: number): number[] {
+  const sin = Math.sin(elevation), cos = Math.cos(elevation);
+  let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity;
+  for (const mem of CLUSTER_MEMBERS) {
+    const cs = Math.cos(mem.yaw), sn = Math.sin(mem.yaw);
+    for (let i = 0; i < positions.length; i += 3) {
+      const px = (cs * positions[i] - sn * positions[i + 1]) * mem.scale + mem.x;
+      const py = (sn * positions[i] + cs * positions[i + 1]) * mem.scale + mem.y;
+      const pz = positions[i + 2] * mem.scale;
+      const y = py * sin + (pz - MID) * cos;
+      left = Math.min(left, px);
+      bottom = Math.min(bottom, y);
+      right = Math.max(right, px);
+      top = Math.max(top, y);
+    }
+  }
+  const pad = 2 * 3 / CLUSTER_CELL;
+  return [
+    Math.max(-1, left / radius - pad), Math.max(-1, bottom / radius - pad),
+    Math.min(1, right / radius + pad), Math.min(1, top / radius + pad),
+  ];
+}
+
 export interface TreeAtlas {
   color: GPUTexture; // rgba8unorm array, a layer per kind
   data: GPUTexture;
   radius: number[]; // per kind, in tree heights
+  bounds: Float32Array<ArrayBuffer>; // baked clip-space min.xy and max.xy per (kind, view)
+  clusterColor: GPUTexture; // rgba8unorm array, macro 5-tree groves per species
+  clusterData: GPUTexture;
+  clusterRadius: number[]; // per kind, in tree heights
+  clusterBounds: Float32Array<ArrayBuffer>; // baked clip-space min.xy and max.xy per (kind, view)
 }
 
 const FORMAT: GPUTextureFormat = "rgba8unorm";
@@ -110,19 +203,48 @@ export function bakeTreeAtlas(device: GPUDevice, meshes: TreeMeshes, models: rea
     depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
   });
   // One uniform slot per (kind, view), at the 256-byte offset alignment.
+  // First section: single trees; second section: 5-tree macro clusters (5 member slots per view).
   const SLOT = 256;
-  const uni = device.createBuffer({ label: "tree bake", size: SLOT * kinds * IMPOSTOR_VIEWS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const singleSlots = kinds * IMPOSTOR_VIEWS;
+  const clusterMembers = CLUSTER_MEMBERS.length;
+  const clusterSlots = kinds * IMPOSTOR_VIEWS * clusterMembers;
+  const uni = device.createBuffer({ label: "tree bake", size: SLOT * (singleSlots + clusterSlots), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const radius = models.map(impostorRadius);
-  const block = new Float32Array((SLOT / 4) * kinds * IMPOSTOR_VIEWS);
-  for (let k = 0; k < kinds; k++)
+  const cRadius = models.map(clusterRadius);
+  const bounds = new Float32Array(kinds * IMPOSTOR_VIEWS * 4);
+  const cBounds = new Float32Array(kinds * IMPOSTOR_VIEWS * 4);
+  const block = new Float32Array((SLOT / 4) * (singleSlots + clusterSlots));
+  for (let k = 0; k < kinds; k++) {
     for (let v = 0; v < IMPOSTOR_VIEWS; v++) {
       // from the south (-y): the right of a view is east (+x), its up the tree's up tilted away from the camera
       const e = (v * IMPOSTOR_STEP * Math.PI) / 180;
+      bounds.set(impostorBounds(models[k].positions, radius[k], e), (k * IMPOSTOR_VIEWS + v) * 4);
       const o = ((k * IMPOSTOR_VIEWS + v) * SLOT) / 4;
-      block.set([1, 0, 0, 0, 0, Math.sin(e), Math.cos(e), 0, 0, Math.cos(e), -Math.sin(e), 0, 0, 0, MID, radius[k]], o);
+      block.set([1, 0, 0, 0, 0, Math.sin(e), Math.cos(e), 0, 0, Math.cos(e), -Math.sin(e), 0, 0, 0, MID, radius[k], 0, 0, 0, 1, 1, 0, 0, 0], o);
+
+      cBounds.set(clusterBounds(models[k].positions, cRadius[k], e), (k * IMPOSTOR_VIEWS + v) * 4);
+      for (let m = 0; m < clusterMembers; m++) {
+        const mem = CLUSTER_MEMBERS[m];
+        const co = ((singleSlots + (k * IMPOSTOR_VIEWS + v) * clusterMembers + m) * SLOT) / 4;
+        block.set([
+          1, 0, 0, 0,
+          0, Math.sin(e), Math.cos(e), 0,
+          0, Math.cos(e), -Math.sin(e), 0,
+          0, 0, MID, cRadius[k],
+          mem.x, mem.y, 0, mem.scale,
+          Math.cos(mem.yaw), Math.sin(mem.yaw), 0, 0,
+        ], co);
+      }
     }
+  }
   device.queue.writeBuffer(uni, 0, block);
-  const bakeGroup = (slot: number) => device.createBindGroup({ layout: bakePipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uni, offset: slot * SLOT, size: 64 } }] });
+  const bakeGroup = (slot: number) => device.createBindGroup({ layout: bakePipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uni, offset: slot * SLOT, size: 96 } }] });
+
+  const cWidth = CLUSTER_CELL * IMPOSTOR_VIEWS;
+  const cMips = Math.floor(Math.log2(cWidth)) + 1;
+  const clusterColor = device.createTexture({ label: "tree cluster colour", size: [cWidth, CLUSTER_CELL, kinds], format: FORMAT, mipLevelCount: cMips, usage });
+  const clusterData = device.createTexture({ label: "tree cluster data", size: [cWidth, CLUSTER_CELL, kinds], format: FORMAT, mipLevelCount: cMips, usage });
+  const cDepth = device.createTexture({ size: [cWidth, CLUSTER_CELL], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT });
 
   const encoder = device.createCommandEncoder({ label: "tree bake" });
   const layerView = (t: GPUTexture, k: number, mip: number) => t.createView({ dimension: "2d", baseArrayLayer: k, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
@@ -145,6 +267,28 @@ export function bakeTreeAtlas(device: GPUDevice, meshes: TreeMeshes, models: rea
       pass.drawIndexed(r.count, 1, r.firstIndex, r.baseVertex);
     }
     pass.end();
+
+    // Macro 5-tree grove bake using the lighter solid LOD1 mesh when available.
+    const cr = meshes.solidRanges[k] ?? r;
+    const cPass = encoder.beginRenderPass({
+      label: "tree cluster bake",
+      colorAttachments: [
+        { view: layerView(clusterColor, k, 0), clearValue: [...leaf[k], 0], loadOp: "clear", storeOp: "store" },
+        { view: layerView(clusterData, k, 0), clearValue: [0.5, 0.5, 0.5, 1], loadOp: "clear", storeOp: "store" },
+      ],
+      depthStencilAttachment: { view: cDepth.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
+    });
+    cPass.setPipeline(bakePipe);
+    cPass.setVertexBuffer(0, meshes.vertices);
+    cPass.setIndexBuffer(meshes.indices, "uint32");
+    for (let v = 0; v < IMPOSTOR_VIEWS; v++) {
+      cPass.setViewport(v * CLUSTER_CELL, 0, CLUSTER_CELL, CLUSTER_CELL, 0, 1);
+      for (let m = 0; m < clusterMembers; m++) {
+        cPass.setBindGroup(0, bakeGroup(singleSlots + (k * IMPOSTOR_VIEWS + v) * clusterMembers + m));
+        cPass.drawIndexed(cr.count, 1, cr.firstIndex, cr.baseVertex);
+      }
+    }
+    cPass.end();
   }
 
   // The mip chains.
@@ -156,9 +300,9 @@ export function bakeTreeAtlas(device: GPUDevice, meshes: TreeMeshes, models: rea
     primitive: { topology: "triangle-list" },
   });
   const sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
-  for (const t of [color, data])
+  const buildMips = (t: GPUTexture, mipCount: number) => {
     for (let k = 0; k < kinds; k++)
-      for (let m = 1; m < mips; m++) {
+      for (let m = 1; m < mipCount; m++) {
         const pass = encoder.beginRenderPass({ label: "tree mip", colorAttachments: [{ view: layerView(t, k, m), loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }] });
         pass.setPipeline(mipPipe);
         pass.setBindGroup(
@@ -174,8 +318,14 @@ export function bakeTreeAtlas(device: GPUDevice, meshes: TreeMeshes, models: rea
         pass.draw(3);
         pass.end();
       }
+  };
+  buildMips(color, mips);
+  buildMips(data, mips);
+  buildMips(clusterColor, cMips);
+  buildMips(clusterData, cMips);
   device.queue.submit([encoder.finish()]);
   depth.destroy();
+  cDepth.destroy();
   uni.destroy();
-  return { color, data, radius };
+  return { color, data, radius, bounds, clusterColor, clusterData, clusterRadius: cRadius, clusterBounds: cBounds };
 }

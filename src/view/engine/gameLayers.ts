@@ -11,7 +11,6 @@ import { serviceReach } from "../layers/reach";
 import { ruinFloors, ruinGhosts, ruinHints, ruinStreets, ruinTraces, ruinTyped, ruinWalls } from "../layers/ruins";
 import { roadTraffic } from "../layers/traffic";
 import { roadLines } from "../layers/roads";
-import { regionalRoadLines } from "../layers/regionalRoads";
 import { ruinsAutoShown, ruinsShown } from "../ruinsShown";
 import { clearings, fireScars, fieldDraftPoints, fieldDraftShape } from "../layers/land";
 import { mppAtZoom } from "../view";
@@ -82,10 +81,7 @@ export const GAME_LAYERS: OverlayLayer[] = [
   // The camp area roads must start from, until the first road is built.
   { source: "camp", maxMpp: mppAtZoom(14), style: { kind: "fill", color: PALETTE.warn, opacity: 0.12 } },
   { source: "camp", maxMpp: mppAtZoom(14), style: { kind: "line", color: PALETTE.warn, widthPx: 1.5, dash: [3, 2] } },
-  // At map scale these are surveyed road guides. Near the player, regionalWayposts draws the same certified routes as lit 3D ribbons and decks.
-  { source: "regional-roads", maxMpp: 220, style: { kind: "line", color: "#4e3526", widthPx: (p) => p.model === "footbridge" ? 3 : p.model === "bridge" ? 4 : p.bridge ? 5 : p.level === "stone" ? 5 : p.level === "dirt" ? 4 : 3, opacity: 0.86 } },
-  { source: "regional-roads", maxMpp: 220, style: { kind: "line", color: (p) => p.model === "stonebridge" ? "#ded6c9" : p.model === "bridge" ? "#d7af80" : p.bridge ? "#fde1a1" : p.level === "stone" ? "#e4cbad" : p.level === "dirt" ? "#d3a872" : "#b79573", widthPx: (p) => p.model === "footbridge" ? 1 : p.model === "bridge" ? 2 : p.bridge ? 3 : p.level === "stone" ? 3 : p.level === "dirt" ? 2 : 1, opacity: 0.95 } },
-  // Roads under construction as lines; built ones are 3D ribbons only (models.ts).
+  // Roads under construction as lines; built ones and regional routes/bridges are 3D meshes only (models.ts, regionalWayposts.ts).
   { source: "roads", style: { kind: "line", color: roadColour, widthM: width, widthPx: 1, opacity: (p) => (p.state === "active" ? 0.7 : 0.4), dash: [2, 2], filter: (p) => p.state === "active" || p.state === "waiting" } },
   { source: "roads", style: { kind: "line", color: PALETTE.bad, widthM: width, widthPx: 3, opacity: 0.8, dash: [2, 1.5], filter: is("cut") } },
   // Lots: planned ones dashed; standing ones are 3D models (models.ts), a rebuild in progress is ringed.
@@ -115,7 +111,6 @@ const SOURCES: [string, ReadonlySignal<FeatureCollection>][] = [
   ["clearings", clearings],
   ["field-draft", fieldDraftShape],
   ["field-draft-pts", fieldDraftPoints],
-  ["regional-roads", regionalRoadLines],
   ["roads", roadLines],
   ["buildings", buildingShapes],
   ["camp", campArea],

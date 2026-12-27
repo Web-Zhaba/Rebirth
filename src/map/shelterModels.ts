@@ -1,53 +1,98 @@
-import { cylinder, Mesh, PATTERN, rgb, type Model, type P3, type RGB, type XY } from "./modelGeometry";
-
 import type { StyleIdentity } from "../sim/cultureCatalog";
-const CANVAS = rgb("#c9a675");
-const CANVAS_SHADE = rgb("#ac8355");
-const HIDE = rgb("#8f6645");
-const POLE = rgb("#63503a");
-const BOARD = rgb("#846446");
-const THATCH = rgb("#947c4d");
+import { rgb, type Model, type RGB, type XY } from "./modelGeometry";
+import { buildSheltersModel, type SheltersModelId } from "./scultaAssets/shelters";
 
-export function buildShelterModel(ring: readonly XY[], height: number, kind: string, style?:StyleIdentity|null): Model {
+// Reference dimensions the offline Sculta shelter assets are authored at (metres; front door faces -Y).
+const REF_W = 3.1;
+const REF_D = 4.1;
+const REF_H_TENT = 2.15;
+const REF_H_LEAN_TO = 2.45;
+
+interface Palette {
+  readonly wall: RGB;
+  readonly roof: RGB;
+  readonly accent: RGB;
+}
+
+const CANONICAL_PALETTE: Partial<Record<SheltersModelId, Palette>> = {
+  russian: { wall: rgb("#b07c4a"), roof: rgb("#485046"), accent: rgb("#efe4ca") },
+  nordic: { wall: rgb("#9b4533"), roof: rgb("#343b3e"), accent: rgb("#e4d8be") },
+  timberframe: { wall: rgb("#e3d5ba"), roof: rgb("#a44f38"), accent: rgb("#3f2d21") },
+  pagoda: { wall: rgb("#ddd3bd"), roof: rgb("#323e49"), accent: rgb("#612e24") },
+  stilt: { wall: rgb("#a07447"), roof: rgb("#a98a4a"), accent: rgb("#3f7b73") },
+  courtyard: { wall: rgb("#e7d4ae"), roof: rgb("#c9a87a"), accent: rgb("#38838c") },
+  sahel: { wall: rgb("#c1774b"), roof: rgb("#9e5635"), accent: rgb("#3a261b") },
+  rondavel: { wall: rgb("#d5b88f"), roof: rgb("#9f8145"), accent: rgb("#6c392d") },
+  terrace: { wall: rgb("#cbb293"), roof: rgb("#9c4b36"), accent: rgb("#c69440") },
+  lean_to: { wall: rgb("#846446"), roof: rgb("#947c4d"), accent: rgb("#63503a") },
+};
+
+function selectShelterId(kind: string, style?: StyleIdentity | null): SheltersModelId {
+  const arch = style?.token.arch;
+  if (arch && style) {
+    if (arch === "rondavel") return "rondavel";
+    if (arch === "pagoda") return "pagoda";
+    if (arch === "courtyard") return "courtyard";
+    if (arch === "sahel") return "sahel";
+    if (arch === "stilt") return "stilt";
+    if (arch === "terrace") return "terrace";
+    if (arch === "russian") return "russian";
+    if (arch === "nordic") return "nordic";
+    if (arch === "timberframe") return kind === "leanTo" ? "lean_to" : "timberframe";
+  }
+  if (style?.climate === "humid-hot" || style?.climate === "dry-hot" || (kind === "leanTo" && style?.climate !== "cold")) {
+    return "lean_to";
+  }
+  return "tent";
+}
+
+function closeRgb(r: number, g: number, b: number, t: RGB): boolean {
+  return Math.abs(r - t[0]) < 0.025 && Math.abs(g - t[1]) < 0.025 && Math.abs(b - t[2]) < 0.025;
+}
+
+// Re-skins baked canonical wall/roof/accent vertex colors when another faction shares the same arch style.
+function applyCulturePalette(model: Model, id: SheltersModelId, style: StyleIdentity): void {
+  const from = CANONICAL_PALETTE[id];
+  if (!from) return;
+  const toWall = rgb(style.token.wall);
+  const toRoof = rgb(style.token.roof);
+  const toAccent = rgb(style.token.accent);
+  const sameWall = closeRgb(from.wall[0], from.wall[1], from.wall[2], toWall);
+  const sameRoof = closeRgb(from.roof[0], from.roof[1], from.roof[2], toRoof);
+  const sameAccent = closeRgb(from.accent[0], from.accent[1], from.accent[2], toAccent);
+  if (sameWall && sameRoof && sameAccent) return;
+
+  const colors = model.colors;
+  for (let i = 0; i < colors.length; i += 3) {
+    const r = colors[i], g = colors[i + 1], b = colors[i + 2];
+    if (!sameWall && closeRgb(r, g, b, from.wall)) {
+      colors[i] = toWall[0]; colors[i + 1] = toWall[1]; colors[i + 2] = toWall[2];
+    } else if (!sameRoof && closeRgb(r, g, b, from.roof)) {
+      colors[i] = toRoof[0]; colors[i + 1] = toRoof[1]; colors[i + 2] = toRoof[2];
+    } else if (!sameAccent && closeRgb(r, g, b, from.accent)) {
+      colors[i] = toAccent[0]; colors[i + 1] = toAccent[1]; colors[i + 2] = toAccent[2];
+    }
+  }
+}
+
+export function buildShelterModel(ring: readonly XY[], height: number, kind: string, style?: StyleIdentity | null): Model {
   const [a, b, d] = [ring[0], ring[1], ring[3]];
   const width = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const depth = Math.hypot(d[0] - a[0], d[1] - a[1]);
-  const w = width / 2, l = depth / 2;
-  const mesh = new Mesh({
-    cx: (b[0] + d[0]) / 2, cy: (b[1] + d[1]) / 2,
-    ux: (b[0] - a[0]) / width, uy: (b[1] - a[1]) / width, len: width, wid: depth,
+  const id = selectShelterId(kind, style);
+  const refH = id === "lean_to" ? REF_H_LEAN_TO : REF_H_TENT;
+  const scaleX = id === "rondavel" ? Math.min(width, depth) / REF_W : width / REF_W;
+  const scaleY = id === "rondavel" ? scaleX : depth / REF_D;
+  const scaleZ = height / refH;
+
+  const model = buildSheltersModel(id, {
+    scaleX,
+    scaleY,
+    scaleZ,
+    yaw: Math.atan2(b[1] - a[1], b[0] - a[0]),
+    dx: (b[0] + d[0]) / 2,
+    dy: (b[1] + d[1]) / 2,
   });
-  const face = (a: P3, b: P3, c: P3, d: P3, color: RGB) => {
-    mesh.flat(a, b, c, color);
-    mesh.flat(a, c, d, color);
-  };
-  if(style?.climate==="humid-hot"||style?.climate==="dry-hot"||kind==="leanTo"&&style?.climate!=="cold") {
-    const back = style?.climate==="dry-hot"?height-.37:style?.climate==="humid-hot"?height*.58:.62, front = height - 0.1;
-    face([-w,-l,height], [w,-l,height], [w,l,back + 0.1], [-w,l,back + 0.1], style?rgb(style.token.roof):THATCH);
-    mesh.wall([w,l], [-w,l], 0, 0, back, back, [0,1,0], BOARD, 0, width, width, 0, PATTERN.boards);
-    for (const x of [-w + 0.12, w - 0.12]) {
-      cylinder(mesh, [x,-l,0], [x,-l,front], 0.075, POLE, POLE, 6);
-      cylinder(mesh, [x,l,0], [x,l,back], 0.068, POLE, POLE, 6);
-      cylinder(mesh, [x,-l,front], [x,l,back], 0.065, POLE, POLE, 6);
-      mesh.flat([x,-l * 0.27,0.07], [x,l,0.07], [x,l,back], BOARD, undefined, [Math.sign(x),0,0]);
-    }
-    cylinder(mesh, [-w,-l,front], [w,-l,front], 0.075, POLE, POLE, 6);
-    // Cloth hanging over part of the opening, leaving a clear entrance.
-    face([-w,-l,0.10], [-w * 0.43,-l,0.14], [-w * 0.38,-l,front], [-w,-l,front], HIDE);
-  } else {
-    const rise = height - 0.09;
-    const flap = 0.58;
-    face([-w,-l,0.06], [0,-l,rise], [0,l,rise], [-w,l,0.06], CANVAS_SHADE);
-    face([0,-l,rise], [w,-l,0.06], [w,l,0.06], [0,l,rise], style?rgb(style.token.wall):CANVAS);
-    mesh.flat([-w,l,0.06], [w,l,0.06], [0,l,rise], HIDE, undefined, [0,1,0]);
-    mesh.flat([-w,-l,0.06], [-flap,-l,0.09], [0,-l,rise], CANVAS, undefined, [0,-1,0]);
-    mesh.flat([flap,-l,0.09], [w,-l,0.06], [0,-l,rise], CANVAS_SHADE, undefined, [0,-1,0]);
-    mesh.flat([-flap,-l + 0.10,0.09], [flap,-l + 0.10,0.09], [0,-l + 0.10,rise], POLE, undefined, [0,-1,0]);
-    cylinder(mesh, [0,-l - 0.13,rise], [0,l + 0.11,rise], 0.063, POLE, POLE, 6);
-    for (const x of [-1, 1]) for (const y of [-1, 1]) {
-      const px = x * (w + 0.12), py = y * (l + 0.05);
-      cylinder(mesh, [px,py,0.015], [px - x * 0.04,py,0.23], 0.046, POLE, POLE, 5);
-    }
-  }
-  return mesh.m;
+  if (style) applyCulturePalette(model, id, style);
+  return model;
 }

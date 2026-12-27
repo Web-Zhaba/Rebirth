@@ -1,0 +1,15 @@
+# Lean quarried dressed ashlar stone blocks stacked tightly in cart bed (grounded z=0, maxZ ~0.56)
+flat()
+
+def m_stone(m) = m | mat("stone", color=(0.6039, 0.5804, 0.5412), roughness=0.92) | flat()
+def m_light(m) = m | mat("stone_light", color=(0.7159, 0.6808, 0.6149), roughness=0.90) | flat()
+def m_dark(m) = m | mat("stone_dark", color=(0.4871, 0.4659, 0.4306), roughness=0.95) | flat()
+
+b1 = box(0.40, 0.66, 0.32) | bevel("top_rim", 0.030, segs=1) | move(-0.19, -0.35, 0.16) | m_dark()
+b2 = box(0.39, 0.68, 0.30) | bevel("top_rim", 0.028, segs=1) | move(0.19, -0.34, 0.15) | m_light()
+b3 = box(0.42, 0.70, 0.34) | bevel("top_rim", 0.032, segs=1) | move(-0.18, 0.33, 0.17) | m_stone()
+b4 = box(0.38, 0.64, 0.28) | bevel("top_rim", 0.026, segs=1) | move(0.20, 0.32, 0.14) | m_dark()
+b5 = box(0.50, 0.76, 0.28) | bevel("top_rim", 0.030, segs=1) | rot(0, 0, 4) | move(0.0, -0.01, 0.42) | m_light()
+
+assert grounded(b1, z=0, tol=0.005)
+assert connected()

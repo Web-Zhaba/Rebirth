@@ -1,0 +1,31 @@
+# Lean settler covered-wagon arched canvas canopy + hoop ribs + interior chest & bedding roll (grounded z=0)
+flat()
+
+def m_canvas(m) = m | mat("canvas", color=(0.8392, 0.7843, 0.6588), roughness=0.95) | flat()
+def m_canvas_in(m) = m | mat("canvas_in", color=(0.5875, 0.5490, 0.4612), roughness=0.96) | flat()
+def m_hoop(m) = m | mat("hoop", color=(0.3078, 0.2231, 0.1186), roughness=0.86) | flat()
+def m_crate(m) = m | mat("crate", color=(0.6118, 0.5412, 0.4235), roughness=0.84) | flat()
+def m_crate_d(m) = m | mat("crate_dark", color=(0.4831, 0.4210, 0.3313), roughness=0.86) | flat()
+def m_bundle(m) = m | mat("bundle", color=(0.3098, 0.4980, 0.6118), roughness=0.92) | flat()
+
+_arch_out = [(-0.485, 0.36), (-0.41, 0.72), (0.0, 1.02), (0.41, 0.72), (0.485, 0.36)]
+_arch_in = [(0.440, 0.36), (0.37, 0.70), (0.0, 0.975), (-0.37, 0.70), (-0.440, 0.36)]
+
+canopy_outer = extrude2d(_arch_out + _arch_in, -0.84, 0.84, plane="xz") | m_canvas()
+front_flap = extrude2d(_arch_out, 0.81, 0.845, plane="xz") | m_canvas_in()
+
+_hoop_prof = [(-0.492, 0.35), (-0.418, 0.73), (0.0, 1.035), (0.418, 0.73), (0.492, 0.35), (0.438, 0.35), (0.368, 0.70), (0.0, 0.985), (-0.368, 0.70), (-0.438, 0.35)]
+hoops = [extrude2d(_hoop_prof, y - 0.025, y + 0.025, plane="xz") for y in [-0.81, 0.0, 0.80]] | m_hoop()
+legs_l = [box(0.042, 0.045, 0.39, at=(-0.445, y, 0.195)) for y in [-0.81, 0.0, 0.80]] | m_hoop()
+legs_r = [box(0.042, 0.045, 0.39, at=(0.445, y, 0.195)) for y in [-0.81, 0.0, 0.80]] | m_hoop()
+
+sill_l = box(0.055, 1.66, 0.032, at=(-0.435, -0.005, 0.016)) | m_hoop()
+sill_r = box(0.055, 1.66, 0.032, at=(0.435, -0.005, 0.016)) | m_hoop()
+sill_x = box(0.90, 0.06, 0.028, at=(0.0, -0.54, 0.014)) | m_hoop()
+
+chest = box(0.42, 0.46, 0.34, at=(-0.18, -0.54, 0.17)) | m_crate()
+crate_s = box(0.32, 0.42, 0.28, at=(0.24, -0.55, 0.14)) | m_crate_d()
+bedroll = cyl(0.11, 0.38, segs=6, axis="x", at=(-0.03, -0.56, 0.45)) | m_bundle()
+
+assert grounded(sill_l, z=0, tol=0.005)
+assert connected()

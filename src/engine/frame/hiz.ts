@@ -1,6 +1,10 @@
 import { SAMPLE_COUNT } from "../gpu/device";
-import { createShader } from "../gpu/wgsl";
+import { createShader, registerWgsl } from "../gpu/wgsl";
 import hizWgsl from "./hiz.wgsl?raw";
+import hizCullWgsl from "./hizCull.wgsl?raw";
+import { planHizPasses } from "./hizCullMath";
+
+registerWgsl("hizCull", hizCullWgsl);
 
 // Hi-Z pyramid for occlusion culling (hiz.wgsl). The engine draws the occluders first (terrain,
 // buildings), builds this from their depth, then the GPU culling passes (the forest's scatter) test bounding spheres
@@ -22,7 +26,9 @@ export class HiZ {
   version = 0; // bumped when the texture is recreated (bind groups that hold it are stale)
   private readonly first: GPUComputePipeline;
   private readonly down: GPUComputePipeline;
+  private readonly down2: GPUComputePipeline;
   private groups: GPUBindGroup[] = [];
+  private passes: { mip: number; dual: boolean }[] = [];
   private depth: GPUTexture | null = null;
 
   constructor(
@@ -32,6 +38,7 @@ export class HiZ {
     const module = createShader(device, "hiz", samples > 1 ? hizWgsl : singleSample(hizWgsl));
     this.first = device.createComputePipeline({ label: "hiz first", layout: "auto", compute: { module, entryPoint: "first" } });
     this.down = device.createComputePipeline({ label: "hiz down", layout: "auto", compute: { module, entryPoint: "down" } });
+    this.down2 = device.createComputePipeline({ label: "hiz down2", layout: "auto", compute: { module, entryPoint: "down2" } });
   }
 
   get levels(): number {
@@ -43,10 +50,15 @@ export class HiZ {
     this.fit(depth);
     const t = this.texture!;
     const pass = encoder.beginComputePass({ label: "hiz" });
-    for (let k = 0; k < t.mipLevelCount; k++) {
-      pass.setPipeline(k ? this.down : this.first);
-      pass.setBindGroup(0, this.groups[k]);
-      pass.dispatchWorkgroups(Math.ceil(Math.max(1, t.width >> k) / 8), Math.ceil(Math.max(1, t.height >> k) / 8));
+    pass.setPipeline(this.first);
+    pass.setBindGroup(0, this.groups[0]);
+    pass.dispatchWorkgroups(Math.ceil(t.width / 8), Math.ceil(t.height / 8));
+    for (let i = 0; i < this.passes.length; i++) {
+      const p = this.passes[i];
+      pass.setPipeline(p.dual ? this.down2 : this.down);
+      pass.setBindGroup(0, this.groups[i + 1]);
+      const step = p.dual ? 16 : 8;
+      pass.dispatchWorkgroups(Math.ceil(Math.max(1, t.width >> p.mip) / step), Math.ceil(Math.max(1, t.height >> p.mip) / step));
     }
     pass.end();
   }
@@ -68,22 +80,29 @@ export class HiZ {
       usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC, // copy: read-backs in tests
     }));
     const level = (k: number) => t.createView({ baseMipLevel: k, mipLevelCount: 1 });
-    this.groups = [];
-    for (let k = 0; k < mips; k++)
+    this.passes = planHizPasses(w, h, mips);
+    this.groups = [
+      this.device.createBindGroup({
+        layout: this.first.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: depth.createView() },
+          { binding: 2, resource: level(0) },
+        ],
+      }),
+    ];
+    for (const p of this.passes) {
+      const entries: GPUBindGroupEntry[] = [
+        { binding: 1, resource: level(p.mip - 1) },
+        { binding: 2, resource: level(p.mip) },
+      ];
+      if (p.dual) entries.push({ binding: 3, resource: level(p.mip + 1) });
       this.groups.push(
         this.device.createBindGroup({
-          layout: (k ? this.down : this.first).getBindGroupLayout(0),
-          entries: k
-            ? [
-                { binding: 1, resource: level(k - 1) },
-                { binding: 2, resource: level(k) },
-              ]
-            : [
-                { binding: 0, resource: depth.createView() },
-                { binding: 2, resource: level(0) },
-              ],
+          layout: (p.dual ? this.down2 : this.down).getBindGroupLayout(0),
+          entries,
         }),
       );
+    }
     this.version++;
   }
 }

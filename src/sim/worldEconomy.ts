@@ -1,5 +1,6 @@
-import type {Batch,ItemLedgerState,OwnerCapacity} from "./itemTypes";
-import {uint,takeBatch,creditBatch} from "./itemLedger";
+import type {Batch,InventoryV2,ItemLedgerState,OwnerCapacity} from "./itemTypes";
+import {uint,takeBatch,creditBatch,createItemLedger} from "./itemLedger";
+import type {EraId} from "./epochDefs";
 import {ITEM_REGISTRY,fullService} from "./goods";
 import {stockNeeds,serveFood,consumptionPlan,freeQ,toolWork,type ToolPurpose} from "./resourceNeeds";
 import {emptyInventoryV2} from "./inventoryV2";
@@ -97,7 +98,7 @@ function eligibleCrewHours(work:WorkContext,recipe:RecipeDef,amount:number,carry
  const ids=recipe.inputs.flatMap(x=>x.ids);
  const simple=(!work.mode||work.mode==="hand")&&recipe.mode==="hand"&&!recipe.seasonal&&(!work.quality||work.quality==="normal")&&
   work.stores.length===1&&Object.keys(work.state.reservations).length===0&&recipe.inputs.every(x=>x.ids.length===1)&&
-  new Set(ids).size===ids.length&&recipe.outputs.length===1&&["grain","saw","make.gear.tool.field.simple","make.gear.tool.workshop.simple"].includes(recipe.id);
+  new Set(ids).size===ids.length&&recipe.outputs.length===1&&["grain","cut","saw","make.gear.tool.field.simple","make.gear.tool.workshop.simple"].includes(recipe.id);
  if(!simple){const f=recipeForecast(work,recipe);return Math.max(0,Math.min(amount,f.laborSpent+f.carryHours-carry));}
  const store=work.stores[0],stock=work.state.owners[store]??[],cap=work.capacity??(()=>Infinity);
  const source=recipe.site?work.sourceCycles?.[recipe.site]:Infinity;if(recipe.site&&(!uint(source)||source===0))return 0;
@@ -138,6 +139,21 @@ function aggregateToolHours(work:WorkContext,recipe:RecipeDef,amount:number,carr
  }
  return publish(best.service===lo?best:probe(lo));
 }
+const MAX_AGGREGATE_POP=12_000;
+const LOGS_PER_RESIDENT_Q=3500; // 3.5 m3 of timber per new resident's share of housing & civic growth
+function settlementHash(id:string):number{
+ let h=2166136261;
+ for(let i=0;i<id.length;i++)h=Math.imul(h^id.charCodeAt(i),16777619)>>>0;
+ return h;
+}
+function minOrdinalPop(inv?:InventoryV2):number{
+ let max=0;
+ if(inv)for(const [page,rows] of Object.entries(inv.pages)){
+  const base=Number(page)*256;
+  for(const slot of Object.keys(rows))max=Math.max(max,base+Number(slot));
+ }
+ return Math.max(14,max);
+}
 function produceAggregate(w:MarketWorld,id:string,h:Hub|undefined,o:DayOptions,capacity?:OwnerCapacity){
  const n=w.settlements[id];if(n.mode!=="aggregate")return w;
  const store=marketStore(id),state:ItemLedgerState={owners:{[store]:n.batches},reservations:{}};
@@ -157,8 +173,58 @@ function produceAggregate(w:MarketWorld,id:string,h:Hub|undefined,o:DayOptions,c
   if(r.carryHours)carry[key]=r.carryHours;else delete carry[key];
   if(recipe.site)sources[recipe.site]=Math.max(0,(sources[recipe.site]??0)-r.cycles);
  }
- serveFood(state,[store],consumptionPlan(n).foodQ);
- return {...w,settlements:{...w.settlements,[id]:{...n,batches:state.owners[store]??[]}},market:{...w.market,workCarry:carry}};
+ const plan=consumptionPlan(n),served=serveFood(state,[store],plan.foodQ);
+ let population=n.population,eraId:EraId=n.eraId,assets=w.market.assets;
+ const asset=own(w.market.assets,id);
+ // Realistic urban development on a staggered 4-day cadence once past day 1:
+ // prosperous, well-fed settlements spend real timber to construct housing, grow population,
+ // expand plots/workshops/carts and advance eras; prolonged starvation shrinks population.
+ if(asset&&o.day>=2&&((o.day+settlementHash(id)%4)%4===0)){
+  const rows=state.owners[store]??[];
+  const fedShare=plan.foodQ>0?served.servedQ/plan.foodQ:1;
+  const foodLeft=rows.reduce((sum,b)=>sum+(plan.accepted.includes(b.itemId)?b.q:0),0);
+  const foodDays=plan.foodQ>0?foodLeft/plan.foodQ:10;
+  if(h?.works?.length&&fedShare>=0.99&&foodDays>=4.5&&population<MAX_AGGREGATE_POP){
+   const logsTotal=rows.reduce((sum,b)=>sum+(b.itemId==="raw.logs"?b.q:0),0);
+   const reserve=Math.min(logsTotal,population*50);
+   const spendable=Math.max(0,logsTotal-reserve);
+   const want=Math.max(1,Math.min(12,Math.round(population*0.015)));
+   const built=Math.min(want,MAX_AGGREGATE_POP-population,Math.floor(spendable/LOGS_PER_RESIDENT_Q));
+   if(built>0){
+    const ledger=createItemLedger(state,ITEM_REGISTRY,capacity);
+    let left=built*LOGS_PER_RESIDENT_Q;
+    for(const b of [...(state.owners[store]??[])]){
+     if(b.itemId!=="raw.logs"||!left)continue;
+     const take=Math.min(b.q,left);
+     if(take>0&&ledger.consume({owner:store,...b},take))left-=take;
+    }
+    const spent=built*LOGS_PER_RESIDENT_Q-left,added=Math.floor(spent/LOGS_PER_RESIDENT_Q);
+    if(added>0){
+     population+=added;
+     const target=initialIndustry(population,h.role);
+     const nextJoiners=Math.max(asset.joiners,target.joiners,population>=220?Math.floor((population-180)/80):0);
+     const nextAsset={
+      plots:Math.max(asset.plots,Math.min(target.plots,asset.plots+Math.max(1,Math.ceil(added*1.2)))),
+      fieldCrew:Math.max(asset.fieldCrew,target.fieldCrew),
+      joiners:nextJoiners,
+      carts:Math.max(asset.carts,target.carts),
+     };
+     if(nextAsset.plots!==asset.plots||nextAsset.fieldCrew!==asset.fieldCrew||nextAsset.joiners!==asset.joiners||nextAsset.carts!==asset.carts){
+      assets={...w.market.assets,[id]:nextAsset};
+     }
+     if(eraId===1&&population>=100&&o.day>=20&&nextAsset.plots>=80)eraId=2;
+     else if(eraId===2&&population>=500&&o.day>=48&&nextAsset.joiners>=2)eraId=3;
+    }
+   }
+  }else if(fedShare<0.5&&foodLeft===0){
+   const floor=minOrdinalPop(n.inventory);
+   if(population>floor){
+    const lost=Math.max(1,Math.min(8,Math.round(population*0.01)));
+    population=Math.max(floor,population-lost);
+   }
+  }
+ }
+ return {...w,settlements:{...w.settlements,[id]:{...n,population,eraId,batches:state.owners[store]??[]}},market:{...w.market,assets,workCarry:carry}};
 }
 export function advanceWorldDay(ctx:MarketContext,o:DayOptions):MarketContext {
  if(o.day===ctx.world.market.lastDay)return ctx;

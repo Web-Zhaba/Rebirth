@@ -3,12 +3,16 @@ import { keyToTile, tileAt, tileKey, tileWidthMeters } from "../geo/mercator";
 import { TileStream, type TileWorkerPort } from "../stream/demStream";
 import type { HabitatResponse } from "../bake/drapeWorker";
 
+export const HABITAT_COARSE = 10; // ~22 km tiles at 56 deg, ~39 km at equator
 export const HABITAT_BASE = 12; // authoritative OpenMapTiles vector source zoom
 export const HABITAT_FINE = 15; // one scatter tile, 2–5 m mask texels in temperate latitudes
 export const HABITAT_LAYERS = 192;
-const HABITAT_ZOOMS = [HABITAT_FINE,HABITAT_BASE] as const;
-const FINE_BUDGET = 64;
-const BASE_BUDGET = 96;
+export const TREE_FAR_CAP = 85_000; // metres, max reach (presets scale below this)
+const HABITAT_ZOOMS = [HABITAT_FINE, HABITAT_BASE, HABITAT_COARSE] as const;
+const FINE_BUDGET = 48;
+const BASE_BUDGET = 76;
+const COARSE_BUDGET = 36;
+const BASE_FAR_REACH = 18_000;
 interface HabitatPage {
   key: number;
   cover: Uint8Array<ArrayBuffer>;
@@ -20,30 +24,33 @@ export interface HabitatResident extends HabitatPage {
 
 // At high polar latitudes a fixed ring would exceed the atlas. Fade out at the
 // affordable radius rather than leaving sharp unpopulated wedges at its edge.
-export function habitatReach(lat:number,cap:number):number {
-  return Math.min(cap,tileWidthMeters(HABITAT_BASE,lat)*Math.max(1,Math.sqrt(BASE_BUDGET/Math.PI)-2));
+export function habitatReach(lat: number, cap: number): number {
+  return Math.min(cap, tileWidthMeters(HABITAT_COARSE, lat) * Math.max(1, Math.sqrt(COARSE_BUDGET / Math.PI) - 1.2));
 }
 
-// A deterministic, camera-heading-independent footprint. Keep near detail and the
-// wider source tiles in the same reservation; clamp the polar/antimeridian workload.
-export function habitatDemand(lat: number, lng: number, near: boolean): Map<number, number> {
-  const wants = new Map<number,number>();
-  const collect = (z:number, metres:number, cap:number, bias:number) => {
-    const {x,y}=tileAt(lng,lat,z), n=2**z, w=tileWidthMeters(z,lat);
-    const span=Math.min(Math.ceil(metres/Math.max(1,w))+1, Math.ceil(Math.sqrt(cap))+1);
-    const candidates: {key:number;distance:number}[]=[];
-    for(let j=-span;j<=span;j++)for(let i=-span;i<=span;i++){
-      if(y+j<0 || y+j>=n)continue;
-      const d=Math.hypot(i,j);
-      if(d*w>metres+2*w)continue;
-      candidates.push({key:tileKey(z,((x+i)%n+n)%n,y+j),distance:d});
+// A deterministic, camera-heading-independent footprint. Keep near detail, mid z12
+// and coarse z10 tiles in the same reservation; clamp the polar/antimeridian workload.
+export function habitatDemand(lat: number, lng: number, near: boolean, farCap = TREE_FAR_CAP): Map<number, number> {
+  const wants = new Map<number, number>();
+  const collect = (z: number, metres: number, cap: number, bias: number) => {
+    const { x, y } = tileAt(lng, lat, z), n = 2 ** z, w = tileWidthMeters(z, lat);
+    const span = Math.min(Math.ceil(metres / Math.max(1, w)) + 1, Math.ceil(Math.sqrt(cap)) + 1);
+    const candidates: { key: number; distance: number }[] = [];
+    for (let j = -span; j <= span; j++) for (let i = -span; i <= span; i++) {
+      if (y + j < 0 || y + j >= n) continue;
+      const d = Math.hypot(i, j);
+      if (d * w > metres + 2 * w) continue;
+      candidates.push({ key: tileKey(z, ((x + i) % n + n) % n, y + j), distance: d });
     }
-    candidates.sort((a,b)=>a.distance-b.distance||a.key-b.key);
-    for(const c of candidates.slice(0,cap)) wants.set(c.key,bias+c.distance);
+    candidates.sort((a, b) => a.distance - b.distance || a.key - b.key);
+    for (const c of candidates.slice(0, cap)) wants.set(c.key, bias + c.distance);
   };
-  // The actual vector tile is shared by near subpages and the wider forest.
-  collect(HABITAT_BASE,habitatReach(lat,12_000),BASE_BUDGET, 0);
-  if(near) collect(HABITAT_FINE,1_450,FINE_BUDGET, 1.5);
+  // Coarse z10 covers the entire 360° horizon out to 60–85 km with just 36 layers.
+  collect(HABITAT_COARSE, habitatReach(lat, farCap), COARSE_BUDGET, 0);
+  // The authoritative z12 vector tile covers the mid/near individual forest ring.
+  const baseLimit = Math.min(farCap, BASE_FAR_REACH, tileWidthMeters(HABITAT_BASE, lat) * Math.max(1, Math.sqrt(BASE_BUDGET / Math.PI) - 1.5));
+  collect(HABITAT_BASE, baseLimit, BASE_BUDGET, 0.5);
+  if (near) collect(HABITAT_FINE, 1_350, FINE_BUDGET, 1.5);
   return wants;
 }
 
@@ -67,18 +74,20 @@ export class HabitatPages {
   }
   get resident():number {return this.pages.size;}
 
-  update(lat:number,lng:number,alt:number,active:boolean):void {
+  update(lat: number, lng: number, alt: number, active: boolean, farCap = TREE_FAR_CAP): void {
     this.frame++;
-    const {x,y}=tileAt(lng,lat,HABITAT_FINE);
-    const near=alt<1_650, key=active?`${x}/${y}/${near}`:"";
-    if(key!==this.demandKey){
-      this.demandKey=key;
-      this.wanted=active?habitatDemand(lat,lng,near):new Map();
+    const { x, y } = tileAt(lng, lat, HABITAT_FINE);
+    const near = alt < 1_650;
+    const capKey = Math.round(farCap / 1000);
+    const key = active ? `${x}/${y}/${near}/${capKey}` : "";
+    if (key !== this.demandKey) {
+      this.demandKey = key;
+      this.wanted = active ? habitatDemand(lat, lng, near, farCap) : new Map();
       // A low-layer test/device cannot reserve more pages than it can store.
-      const budget=Math.floor(this.layers*0.84);
-      if(this.wanted.size>budget){
-        const ordered=[...this.wanted].sort((a,b)=>a[1]-b[1]);
-        this.wanted=new Map(ordered.slice(0,budget));
+      const budget = Math.floor(this.layers * 0.84);
+      if (this.wanted.size > budget) {
+        const ordered = [...this.wanted].sort((a, b) => a[1] - b[1]);
+        this.wanted = new Map(ordered.slice(0, budget));
       }
     }
     this.stream.beginFrame();

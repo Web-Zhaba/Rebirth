@@ -13,6 +13,7 @@ import { isService, SERVICES } from "../sim/services";
 import type { Site, LotCell } from "../sim/types";
 import { lockReason } from "../sim/tech";
 import { cellCorners } from "../sim/zones";
+import { canEditRegionalRoad, findRegionalSegment, REGIONAL_TOO_FAR } from "../sim/regionalRoadAccess";
 import { buildingSet, frame, sendCmd, state, zones } from "../simClient";
 import { cachedSite, NO_SITE, siteAt } from "../world/site";
 import { NO_FRONTAGE, previewPolygon, unsnappedFootprint } from "./lotPreview";
@@ -273,6 +274,18 @@ export function attachPlaceTool(view: View): void {
       return;
     }
     const v = evaluate(id, local[0], local[1]);
+    if (!v) {
+      const f = frame.value;
+      const st = state.value;
+      const seg = f && st?.region ? findRegionalSegment(st.region, f, local[0], local[1], MAX_SNAP_M, true) : null;
+      if (seg && st) {
+        const ok = canEditRegionalRoad(st, (seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2);
+        draw(id, null);
+        view.canvas.style.cursor = placementCursor(true, ok ? "ok" : "bad");
+        setLabel(ok ? L("Нажмите, чтобы занять дорогу для застройки", "Click to use this road for building") : REGIONAL_TOO_FAR(), ok ? "" : "bad");
+        return;
+      }
+    }
     draw(id, v);
     view.canvas.style.cursor = placementCursor(true, v ? (v.pending ? "pending" : v.ok ? "ok" : "bad") : "none");
     setLabel(v?.text ?? NO_FRONTAGE, v?.pending ? "pending" : v?.ok ? "" : "bad");
@@ -305,6 +318,26 @@ export function attachPlaceTool(view: View): void {
     local = [x, y];
     const v = evaluate(id, x, y);
     if (!v) {
+      const st = state.value;
+      const seg = st?.region ? findRegionalSegment(st.region, f, x, y, MAX_SNAP_M, true) : null;
+      if (seg && st) {
+        if (!canEditRegionalRoad(st, (seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2)) {
+          flash(REGIONAL_TOO_FAR());
+          return;
+        }
+        busy = true;
+        sendCmd({ type: "claimRegionalRoad", a: seg.a, b: seg.b })
+          .then((r) => {
+            if (!r.ok) flash(r.reason ?? L("Не удалось занять дорогу", "Could not claim road"));
+            else play("click");
+          })
+          .catch(() => flash(L("Не удалось занять дорогу", "Could not claim road")))
+          .then(() => {
+            busy = false;
+            refresh();
+          });
+        return;
+      }
       flash(L("Здесь нет места вдоль дороги", "No room along the road here"));
       return;
     }

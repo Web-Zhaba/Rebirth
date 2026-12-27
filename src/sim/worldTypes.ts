@@ -1,5 +1,6 @@
 import type { Batch, InventoryV2, ItemLedgerState } from "./itemTypes";
 import type { EraId } from "./epochDefs";
+import type { FlagDesign } from "./heraldry";
 import type { City, RoadHouses, Site } from "./types";
 export const CANON_VERSION = "rebirth_earth_v1" as const;
 export const WORLD_CURRENCY = "world_currency" as const;
@@ -10,7 +11,7 @@ export type FactionId = string;
 export type CultureId = string;
 export type AccountId = string;
 export type LngLat = readonly [number, number];
-export interface FoundRequest { name: string; lngLat: LngLat; factionId?: FactionId; cultureId?: CultureId; canonVersion: typeof CANON_VERSION; clientNonce: string; site?: Site }
+export interface FoundRequest { name: string; lngLat: LngLat; factionId?: FactionId; cultureId?: CultureId; canonVersion: typeof CANON_VERSION; clientNonce: string; site?: Site; flag?: FlagDesign; starter?: boolean }
 export interface FactionState { id: FactionId; canonId: string; leaderId: string; capitalId: SettlementId; treasuryAccountId: AccountId; institutions: readonly string[]; doctrine: Record<string, number> }
 export type Faction = FactionState;
 interface SettlementBase { id: SettlementId; ownerId: FactionId|null; cultureId: CultureId; lngLat: LngLat; eraId: EraId; population: number }

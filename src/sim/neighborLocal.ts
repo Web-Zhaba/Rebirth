@@ -1,19 +1,24 @@
 import { atOutcrop, reserveStone, rockSurvey } from "./neighborIndustry";
 import {playerBuildPolicy,playerLandMask,type NeighborBuildPolicy} from './neighborCollision';
-import { NEIGHBOR_BUILD,canFundQuarry,starterBuildings,starterStaff } from "../buildings/neighborStrategy";
-import { BUILDINGS, homesOf } from "./buildings";
+import { DEVELOPMENT_GOALS, NEIGHBOR_BUILD, canFundBuilding, canFundQuarry, preferredHouseTemplate, starterBuildings, starterStaff } from "../buildings/neighborStrategy";
+import { BUILDINGS, capacityOf, homesOf } from "./buildings";
 import { step, BASE_TICK } from "./clock";
 import { refreshServices } from "./coverage";
 import { canPlace, emptyGrowth, placeBuilding, previewBuilding, seedOf } from "./growth";
-import { createFounders, rebalanceJobs, syncPeople, vacantHouses } from "./people";
+import { createFounders, freeHomes, rebalanceJobs, syncPeople, vacantHouses } from "./people";
 import { startResearch, startBlocker } from "./research";
+import { enqueueResourceResearch } from "./resourceCampaign";
+import { eligibleConstruction, type PhysicalConstruction } from "./resourceConstruction";
+import { RESOURCE_KNOWLEDGE } from "./resourceProgress";
+import { physicalStyle, type LocalCulture } from "./resourceStyle";
+import type { ResourceTown } from "./resourceTown";
 import { addRoad } from "./roads";
 import { withStock } from "./storage";
 import { zeroStock } from "./goods";
 import { TECHS, lockReason } from "./tech";
 import {marketGateRoutes} from "./tradeRoutes";
 import { DAY_MIN } from "./time";
-import { CELL_SIZE, cellCorners, emptyZones, polygonsOverlap, qkey, regenerateCells } from "./zones";
+import { CELL_SIZE, cellCorners, emptyZones, polygonsOverlap, qkey, qpoint, regenerateCells } from "./zones";
 import {startWeather,type WeatherSite} from "./weather";
 import type {Wildland} from "./wildland";
 import type { Building, SimState, TerrainInfo, Site } from "./types";
@@ -24,6 +29,7 @@ type Sample = (x: number,y: number)=>Promise<TerrainInfo & { elevation?: number 
 
 const NONE:Site={forest:0,water:0,rock:0};
 export interface NeighborEnvironment {weather:WeatherSite;wildland?:Wildland;gameMinutes?:number}
+export interface NeighborPhysical {resource:ResourceTown;culture?:LocalCulture}
 
 // Use the same 28m circle grid as the player's site survey, at the actual lot centre.
 // Unknown samples never stand in for woods or dry ground.
@@ -119,12 +125,14 @@ async function placeStarter(s:SimState,template:string,at:(p:Point)=>Promise<Ter
   return s;
 }
 
-function place(s:SimState,template:string,site:Site=NONE,finished=false,policy?:NeighborBuildPolicy,admit?:(x:number,y:number)=>boolean,anchors?:FoundationAnchors):SimState {
+function place(s:SimState,template:string,site:Site=NONE,finished=false,policy?:NeighborBuildPolicy,admit?:(x:number,y:number)=>boolean,anchors?:FoundationAnchors,physical?:PhysicalConstruction):SimState {
   const t=BUILDINGS[template]; if(!t||lockReason(s,t.id))return s;
   for(const {c} of orderedLots(s,t,anchors)){
     if(c.depth!==0||c.block||!canPlace(s,t,c.edge,c.side,c.i,site).ok)continue;
-    if(admit){const lot=previewBuilding(t,c).lot;if(!admit(lot.cx,lot.cy))continue;}
-    if(policy?.building(previewBuilding(t,c).footprint))continue;
+    const preview=previewBuilding(t,c);
+    if(admit&&!admit(preview.lot.cx,preview.lot.cy))continue;
+    if(policy?.building(preview.footprint))continue;
+    if(physical&&!eligibleConstruction(physical,preview))continue;
     let next=placeBuilding(s,t,c.edge,c.side,c.i,site);
     if(finished){const b=next.buildings[s.nextBuildingId]; next={...next,buildings:{...next.buildings,[b.id]:{...b,state:"active",done:b.labor,paid:true}}};}
     return next;
@@ -338,39 +346,179 @@ function expand(s:SimState,plan?:NeighborExpansion,policy?:NeighborBuildPolicy):
   }
   return s;
 }
-function wanted(s:SimState,template:string,plan?:NeighborExpansion,policy?:NeighborBuildPolicy):SimState{
-  const placed=place(s,template,NONE,false,policy);
-  return placed===s?expand(s,plan,policy):placed;
+function surveyedSite(terrain:SimState["zones"]["terrain"],cx:number,cy:number,reach:number):Site|undefined{
+  let total=0,forest=0,water=0,rock=0;
+  const r2=reach*reach;
+  for(const [k,t] of Object.entries(terrain)){
+    const [x,y]=qpoint(k);
+    const dx=x-cx,dy=y-cy;
+    if(dx*dx+dy*dy>r2)continue;
+    total++;
+    if(t.land==="forest")forest++;
+    else if(t.land==="water")water++;
+    else if(t.land==="rock"||t.land==="sand")rock++;
+  }
+  if(total<8)return;
+  return {forest:forest/total,water:water/total,rock:rock/total};
 }
-function decide(s:SimState,plan?:NeighborExpansion,policy?:NeighborBuildPolicy):SimState{
+function placeNatural(s:SimState,template:string,policy?:NeighborBuildPolicy,physical?:PhysicalConstruction):SimState {
+  const t=BUILDINGS[template];if(!t||lockReason(s,t.id))return s;
+  const reach=t.reach??150;
+  for(const {c} of orderedLots(s,t)){
+    if(c.depth!==0||c.block)continue;
+    const preview=previewBuilding(t,c);
+    if(policy?.building(preview.footprint))continue;
+    const site=surveyedSite(s.zones.terrain,preview.lot.cx,preview.lot.cy,reach);
+    if(!site||!canPlace(s,t,c.edge,c.side,c.i,site).ok)continue;
+    if(physical&&!eligibleConstruction(physical,preview))continue;
+    return placeBuilding(s,t,c.edge,c.side,c.i,site);
+  }
+  return s;
+}
+function wanted(s:SimState,template:string,plan?:NeighborExpansion,policy?:NeighborBuildPolicy,physical?:PhysicalConstruction,allowExpand=true):SimState{
+  const placed=place(s,template,NONE,false,policy,undefined,undefined,physical);
+  return placed===s&&allowExpand?expand(s,plan,policy):placed;
+}
+function balanceWorkforce(s:SimState,people:number,wantsStone:boolean):SimState{
+  const list=Object.values(s.buildings);
+  const hasServices=list.some(b=>b.state==="active"&&(BUILDINGS[b.template]?.service||BUILDINGS[b.template]?.seat));
+  const foodNeed=s.stock.food<people*7?3:2;
+  const matNeed=s.stock.logs<24||s.stock.planks<8||wantsStone?3:2;
+  const craftNeed=s.stock.clothes<people*0.35||s.stock.tools<Math.max(4,people*0.12)?3:2;
+  const serviceNeed=hasServices?2:1;
+  const cur=s.levers.jobs;
+  let next=s;
+  if(cur.food!==foodNeed||cur.materials!==matNeed||cur.crafts!==craftNeed||cur.services!==serviceNeed||cur.trade!==3||cur.build!==3){
+    next={...next,levers:{...next.levers,jobs:{...cur,food:foodNeed,materials:matNeed,crafts:craftNeed,services:serviceNeed,trade:3,build:3}}};
+  }
+  // Raise starter staffing caps smoothly as the settlement grows so larger villages actually staff farms, markets and woodsmen.
+  let buildings=next.buildings;
+  for(const b of Object.values(next.buildings)){
+    if(b.staff===undefined)continue;
+    const desired=starterStaff(b,people);
+    if(desired!==undefined&&desired>b.staff){
+      if(buildings===next.buildings)buildings={...next.buildings};
+      buildings[b.id]={...b,staff:desired};
+    }
+  }
+  if(buildings!==next.buildings)next={...next,buildings};
+  return next!==s?rebalanceJobs(next):s;
+}
+function buildPhysicalPort(s:SimState,phys?:NeighborPhysical):PhysicalConstruction|undefined{
+  if(!phys)return;
+  return {resources:phys.resource,town:s,...(phys.culture&&s.weather.site?.biome?physicalStyle(phys.resource,s,phys.culture):{})};
+}
+function pickResearch(s:SimState,people:number,wantsStone:boolean,v5:boolean):SimState{
+  if(s.progress.research.active)return s;
+  const preferred=[
+    ...(wantsStone?["stonework"]:[]),
+    ...(people>=65?["governance"]:[]),
+    "stockkeeping","stonework","housing","faith","healing","orchards","guildwork","governance","joinery","fairs","threefield",
+    "cellars","letters","fireBrigade","paving","beekeeping","districts","traderoutes","townCraft","engineering","electrification",
+  ];
+  if(v5){
+    const available=RESOURCE_KNOWLEDGE.filter(k=>k.era<=s.progress.era&&!s.progress.techs.includes(k.id)&&!s.progress.research.queue.includes(k.id)&&k.requires.every(r=>s.progress.techs.includes(r))&&k.id!=="fishing");
+    const chosen=preferred.map(id=>available.find(k=>k.id===id)).find(Boolean)??available[0];
+    if(chosen)return enqueueResourceResearch(s,chosen.id)??s;
+    return s;
+  }
+  const available=TECHS.filter(t=>!startBlocker(s.progress,t)&&t.id!=="fishing"); // no surveyed shoreline yet
+  const t=preferred.map(id=>available.find(t=>t.id===id)).find(Boolean)??available[0];
+  if(t){const r=startResearch(s,t.id);if(r.ok)return r.sim;}
+  return s;
+}
+export function decideNeighbor(s:SimState,plan?:NeighborExpansion,policy?:NeighborBuildPolicy,phys?:NeighborPhysical):SimState{
   const people=Object.keys(s.residents).length;
   const rock=rockSurvey(s.zones.terrain), wantsStone=rock.length>0 && s.stock.stone<reserveStone(people);
-  if(!s.progress.research.active){
-    const preferred=[...(wantsStone?["stonework"]:[]),...(people>=90?["governance"]:[]),"stockkeeping","stonework","housing","guildwork","governance","fairs"];
-    const available=TECHS.filter(t=>!startBlocker(s.progress,t)&&t.id!=="fishing"); // no surveyed shoreline yet
-    const t=preferred.map(id=>available.find(t=>t.id===id)).find(Boolean)??available[0];
-    if(t){const r=startResearch(s,t.id);if(r.ok)s=r.sim;}
+  s=pickResearch(s,people,wantsStone,!!phys);
+  s=balanceWorkforce(s,people,wantsStone);
+  // In physical V5 mode, clear a planned site that stayed completely unpaid for 12+ days so a disrupted supply never deadlocks development.
+  if(phys){
+    const stalled=Object.values(s.buildings).find(b=>b.state==="planned"&&!b.paid&&s.gameMinutes-b.created>12*DAY_MIN);
+    if(stalled){
+      const buildings={...s.buildings};delete buildings[stalled.id];
+      s={...s,buildings};
+    }
   }
   if(Object.values(s.buildings).some(b=>b.state!=="active")||Object.values(s.roads.edges).some(e=>e.done<e.labor))return s;
-  const gardens=Object.values(s.buildings).filter(b=>b.template===NEIGHBOR_BUILD.garden).length;
+  const port=buildPhysicalPort(s,phys);
+  const count=(template:string)=>Object.values(s.buildings).filter(b=>b.template===template).length;
+  const has=(template:string)=>count(template)>0;
+  const gardens=count(NEIGHBOR_BUILD.garden);
   if(s.stock.food<people*3&&gardens<Math.ceil(people/10)){
-    const more=wanted(s,NEIGHBOR_BUILD.garden,plan,policy);
+    const more=wanted(s,NEIGHBOR_BUILD.garden,plan,policy,port);
     if(more!==s)return more;
   }
   const quarry=Object.values(s.buildings).find(b=>b.template===NEIGHBOR_BUILD.quarry);
-  if(wantsStone && !quarry && s.progress.techs.includes("stonework") && canFundQuarry(s.stock)){
-    const planned=place(s,NEIGHBOR_BUILD.quarry,NONE,false,policy,(x,y)=>atOutcrop(rock,x,y));
+  if(wantsStone && !quarry && s.progress.techs.includes("stonework") && (port?true:canFundQuarry(s.stock))){
+    const planned=place(s,NEIGHBOR_BUILD.quarry,NONE,false,policy,(x,y)=>atOutcrop(rock,x,y),undefined,port);
     if(planned===s && plan && [plan,...(plan.alternatives??[])].some(c=>atOutcrop(rock,c.to[0],c.to[1]))){
       const extension=expand(s,plan,policy);if(extension!==s)return extension;
     }
     if(planned!==s) return rebalanceJobs({...planned,levers:{...planned.levers,jobs:{...planned.levers.jobs,materials:3}}});
   }
   // Existing shared stores accept the first deliveries. Expand only once the real camp approaches capacity.
-  if(quarry && s.stock.stone>=45 && !Object.values(s.buildings).some(b=>b.template===NEIGHBOR_BUILD.stoneStore)){
-    const store=wanted(s,NEIGHBOR_BUILD.stoneStore,plan,policy);if(store!==s)return store;
+  if(quarry && s.stock.stone>=45 && !has(NEIGHBOR_BUILD.stoneStore)){
+    const store=wanted(s,NEIGHBOR_BUILD.stoneStore,plan,policy,port);if(store!==s)return store;
   }
-  if(!vacantHouses(s.buildings,s.households).length)return wanted(s,NEIGHBOR_BUILD.house,plan,policy);
-  if(!Object.values(s.buildings).some(b=>b.template===NEIGHBOR_BUILD.sawmill)&&s.stock.logs>0)return wanted(s,NEIGHBOR_BUILD.sawmill,plan,policy);
+  const buildHouse=(allowExpand:boolean)=>{
+    const pref=preferredHouseTemplate(people,s.stock);
+    if(pref!==NEIGHBOR_BUILD.house){
+      const large=place(s,pref,NONE,false,policy,undefined,undefined,port);
+      if(large!==s)return large;
+    }
+    return wanted(s,NEIGHBOR_BUILD.house,plan,policy,port,allowExpand);
+  };
+  if(!vacantHouses(s.buildings,s.households).length){
+    const built=buildHouse(true);if(built!==s)return built;
+  }
+  if(!has(NEIGHBOR_BUILD.sawmill)&&s.stock.logs>0){
+    const saw=wanted(s,NEIGHBOR_BUILD.sawmill,plan,policy,port);if(saw!==s)return saw;
+  }
+  // Proactive housing: start the next house once incoming settlers claim the last vacant home,
+  // or keep a small buffer in prosperous growing towns so families and newlyweds move in smoothly.
+  const free=freeHomes(s.buildings,s.households,s.incoming,s.weather.fire).length;
+  if((free===0&&s.stock.food>=people*4&&s.stock.logs>=18)||(people>=28&&free<2&&s.stock.food>=people*8&&s.stock.logs>=38&&s.stock.planks>=4)){
+    const built=buildHouse(free===0);if(built!==s)return built;
+  }
+  // Timber supply: replace/scale woodcutters when surveyed forest is within reach and logs dip.
+  const woodcutters=count(NEIGHBOR_BUILD.woodcutter);
+  if(woodcutters<Math.max(1,Math.floor(people/50))&&(woodcutters===0||s.stock.logs<26)){
+    const cut=placeNatural(s,NEIGHBOR_BUILD.woodcutter,policy,port);
+    if(cut!==s)return cut;
+  }
+  // Expand physical storage when stores approach capacity.
+  const reserveLogs={logs:10};
+  const foodCap=capacityOf(s.buildings,"food");
+  if(foodCap>0&&s.stock.food>foodCap*0.84){
+    const foodStore=!lockReason(s,NEIGHBOR_BUILD.cellar)?NEIGHBOR_BUILD.cellar:NEIGHBOR_BUILD.barn;
+    if(port||canFundBuilding(s.stock,foodStore,reserveLogs)){
+      const built=wanted(s,foodStore,plan,policy,port,false);if(built!==s)return built;
+    }
+  }
+  const woodCap=capacityOf(s.buildings,"wood");
+  if(woodCap>0&&s.stock.logs+s.stock.planks>woodCap*0.84&&(port||canFundBuilding(s.stock,NEIGHBOR_BUILD.logyard,reserveLogs))){
+    const built=wanted(s,NEIGHBOR_BUILD.logyard,plan,policy,port,false);if(built!==s)return built;
+  }
+  const goodsCap=capacityOf(s.buildings,"goods");
+  const goodsTotal=s.stock.clothes+s.stock.dishes+s.stock.furniture+s.stock.tools;
+  if(goodsCap>0&&goodsTotal>goodsCap*0.84&&(port||canFundBuilding(s.stock,NEIGHBOR_BUILD.warehouse,reserveLogs))){
+    const built=wanted(s,NEIGHBOR_BUILD.warehouse,plan,policy,port,false);if(built!==s)return built;
+  }
+  // Realistic town development: workshops, trade shops, tavern, chapel, infirmary, town hall, school, fire depot.
+  if(s.stock.food>=people*4&&(!wantsStone||!!quarry)){
+    for(const goal of DEVELOPMENT_GOALS){
+      if(people<goal.minPop||count(goal.template)>=goal.maxCount(people)||lockReason(s,goal.template))continue;
+      if(!port&&!canFundBuilding(s.stock,goal.template,{logs:12,...goal.reserve}))continue;
+      if(port&&s.stock.logs<18)continue;
+      const built=wanted(s,goal.template,plan,policy,port,free>0);
+      if(built!==s)return built;
+    }
+  }
+  // Keep food production ahead of population growth before famine sets in.
+  if(s.stock.food<people*5.5&&gardens<Math.ceil(people/13)&&(port||canFundBuilding(s.stock,NEIGHBOR_BUILD.garden))){
+    const more=wanted(s,NEIGHBOR_BUILD.garden,plan,policy,port,false);if(more!==s)return more;
+  }
   return s;
 }
 
@@ -378,7 +526,7 @@ function decide(s:SimState,plan?:NeighborExpansion,policy?:NeighborBuildPolicy):
 // wall-clock chunking cannot influence outcomes; a local region is never recursive.
 export function advanceNeighborTick(s:SimState,expansion?:NeighborExpansion,policy?:NeighborBuildPolicy):SimState {
   const local=s.region?{...s,region:undefined}:s;
-  return step(local.gameMinutes%DAY_MIN===0?decide(local,expansion,policy):local);
+  return step(local.gameMinutes%DAY_MIN===0?decideNeighbor(local,expansion,policy):local);
 }
 
 // Test/benchmark helper; same rule as the live game.

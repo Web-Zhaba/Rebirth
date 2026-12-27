@@ -1,4 +1,4 @@
-import { cultureBody, cultureRelief } from "./culturalForm";
+import { buildCulturalBody, cultureSuppressesChimney } from "./culturalForm";
 import type { StyleIdentity } from "../sim/cultureCatalog";
 import { edgeFrame, frontEdge } from "../buildings/facade";
 export { edgeFrame, frontEdge } from "../buildings/facade";
@@ -169,21 +169,13 @@ export function addDoorEntry(c: Ctx, o: EntryOpts): void {
 // Walls, plinth and roof (with its overhang and fascia) of a closed building, a step at its door; returns the roof.
 export function body(c: Ctx, b: Body): Roof {
   const { mesh, uv } = c;
-  const style=c.opts.culture;
-  if(style)b=cultureBody(c,b,style);
-  const raised=style?.climate==="humid-hot"&&b.doorPat-b.pat===DOOR;
-  if(style?.materialProfileId==="earth"){mesh.m.plinthEarth=true;mesh.m.plinthColor=c.tint??b.wall;}
+  const style = c.opts.culture;
+  if (style) {
+    return buildCulturalBody(c, b, style, (o) => addDoorEntry(c, o));
+  }
   const wall = c.tint ?? b.wall, roofC = c.tint ? mix(b.roofC, c.tint, 0.45) : b.roofC;
   const roof = shiftRoof(roofOf(b.roof, c.hl, c.hw, b.rise), c.cu, c.cv);
-  band(mesh, uv, b.eaves, roof, 0, null, wall, b.pat, b.eaves, c.door, b.doorPat,raised?.36:0);
-  if(raised){
-    const legs=offsetRing(uv,-.16)??uv;
-    for(const [x,y] of legs)prism(mesh,square(x,y,.23),0,.38,shade(wall,.77),wall);
-    const floor=roofOf("flat",c.hl,c.hw,0);
-    band(mesh,uv,.38,floor,0,-.06,shade(wall,.72),PATTERN.plain,0);
-    roofSurface(mesh,c.tris,.38,floor,wall,[0,0,0,PATTERN.plain]);
-    if(c.door>=0)addDoorEntry(c,{halfWidth:.68,depth:.5,topZ:.35,tread:shade(wall,.87),side:shade(wall,.7),kind:"step"});
-  }
+  band(mesh, uv, b.eaves, roof, 0, null, wall, b.pat, b.eaves, c.door, b.doorPat, 0);
   if (b.plinth) {
     const baseStone = pick(c, TOWN_COLORS.stone);
     const stoneCol = c.tint ? mix(baseStone, c.tint, 0.25) : baseStone;
@@ -195,7 +187,6 @@ export function body(c: Ctx, b: Body): Roof {
     addDoorEntry(c, { halfWidth: 0.68, depth: 0.45, topZ: 0.1, tread: shade(stone, 1.12), side: shade(stone, 0.92), kind: "step" });
   }
   eavesRoof(c, roof, b.eaves, b.overhang, roofC);
-  if(style)cultureRelief(c,b,roof,style);
   return roof;
 }
 
@@ -210,6 +201,7 @@ export function eavesRoof(c: Ctx, roof: Roof, eaves: number, overhang: number, c
 }
 
 export function chimney(c: Ctx, roof: Roof, eaves: number, top: number, cu: number, cv: number, side: number, col: RGB): void {
+  if (cultureSuppressesChimney(c.opts.culture)) return;
   const sq = square(cu, cv, side);
   if (!sq.every(([a, b]) => inside(c, a, b))) return;
   const base = eaves + Math.min(...sq.map(([a, b]) => roof.rise(a, b))) - 0.2;

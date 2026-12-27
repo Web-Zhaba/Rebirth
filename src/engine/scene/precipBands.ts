@@ -1,16 +1,11 @@
-const BLENDS = [[19, 53], [102, 222]] as const;
-export const PRECIP_SPANS = [38, 156, 560] as const; // metres; never resized by zoom
+// Both world volumes stay around the eye at every zoom. The near field gives parallax,
+// the wider one supplies finer particles behind it. Their sizes and speeds are in metres.
+export const PRECIP_SPANS = [16, 38] as const;
 
-const smooth = (lo: number, hi: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
-  return t * t * (3 - 2 * t);
-};
-
-// The density crossfades between fixed world fields; zoom never changes a particle's position or fall speed.
-export function precipBands(distance: number): readonly [number, number, number] {
-  const street = smooth(...BLENDS[0], distance);
-  const town = smooth(...BLENDS[1], distance);
-  return [1 - street, street - town, town];
+export function precipCounts(total: number): readonly [number, number] {
+  const count = Math.max(0, Math.round(total));
+  const near = Math.round(count * 0.42);
+  return [near, count - near];
 }
 
 // f64 first, then transfer a bounded phase to the shader. Advancing by a full period changes no world position.

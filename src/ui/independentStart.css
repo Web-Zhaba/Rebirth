@@ -1,8 +1,8 @@
 /* The original founding sheet remains the site/name form. Coordinates and archive actions are secondary. */
 .independent-start{position:absolute;z-index:5;right:16px;bottom:40px;max-width:min(300px,calc(100vw - 24px));padding:10px 12px;pointer-events:auto;font:inherit;}
 .independent-start summary{cursor:pointer;}
-.independent-start .rv-controls{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;}
-.independent-start .rv-controls input{width:100%;min-width:0;}
+.independent-start .rv-controls{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;}
+.independent-start .rv-controls input{box-sizing:border-box;width:100%;min-width:0;}
 .independent-start .rv-controls button{grid-column:1/-1;}
 .independent-archive{font-size:.875em;margin-top:8px;}
 .independent-archive p{margin:0 0 7px;line-height:1.35;}

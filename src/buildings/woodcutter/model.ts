@@ -1,6 +1,7 @@
 import { cylinder, prism, revolve, rgb, shade, type XY } from "../../map/modelGeometry";
 import { type Ctx, pick, rect, logStack, type TownModel } from "../../map/townKit";
 import { TOWN_COLORS } from "../../ui/palette";
+import { buildCulturalWoodcutter } from "./cultural";
 
 // The woodcutter's 3D model (map/townKit.ts has the shared parts).
 
@@ -14,6 +15,7 @@ function choppingBlock(c: Ctx, p: XY): void {
 
 // Woodcutter's: an open log yard: two stacks of logs, a chopping block, a small lean-to for the tools.
 function logYard(c: Ctx): void {
+  if (c.opts.culture) return buildCulturalWoodcutter(c, c.opts.culture);
   const L = c.hl, W = c.hw;
   const longV = -W * 0.45, shortV = W * 0.25;
   logStack(c, [-L * 0.85, longV], [L * 0.85, longV], 3);
