@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import type { Engine } from "../../engine/engine";
 import { TownMesh } from "../../engine/scene/townMesh";
 import { frame,state } from "../../simClient";
@@ -71,4 +71,10 @@ it("sizes the road query radius for full viewport width and tilted lookahead",()
   expect(wide).toBeGreaterThan(6000);
   expect(visibleRoadRadius(9,1920,1080,70,36.87,20000,12_000)).toBe(12_000);
   expect(visibleRoadRadius(9,1920,1080,70,36.87,20000)).toBeGreaterThan(12_000);
+});
+
+// Vitest reuses workers (isolate:false); do not leak render fakes into another suite.
+afterAll(() => {
+  vi.doUnmock("../../simClient");   vi.doUnmock("../../world/regionalTiles");   vi.doUnmock("../../map/modelItems");   vi.doUnmock("../../map/waypostModel");   vi.doUnmock("../../engine/scene/townMesh");
+  vi.resetModules();
 });

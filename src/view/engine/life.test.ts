@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../../engine/engine";
 import type { TownMesh } from "../../engine/scene/townMesh";
 import { buildCartRig } from "../../map/cartModel";
@@ -139,4 +139,10 @@ describe("attachLife cart rendering", () => {
     expect(setFootShadows).toHaveBeenLastCalledWith(expect.any(Float32Array), 0);
     expect(dots.set).toHaveBeenCalledWith(1, expect.any(Float32Array), 1);
   });
+});
+
+// Vitest reuses workers (isolate:false); do not leak render fakes into another suite.
+afterAll(() => {
+  vi.doUnmock("../../map/tools");   vi.doUnmock("../../engine/scene/townMesh");   vi.doUnmock("../../engine/scene/dots");
+  vi.resetModules();
 });

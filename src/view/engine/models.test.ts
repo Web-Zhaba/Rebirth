@@ -1,5 +1,5 @@
 import type { Signal } from "@preact/signals";
-import { expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import type { Engine } from "../../engine/engine";
 import type { ModelItem } from "../../map/modelItems";
 import { standAt } from "../../map/life";
@@ -134,4 +134,10 @@ it("uploads only the changed model group and rebuilds both after the origin chan
 
   origin.value = makeFrame(55, 31);
   expect(displayedRests.peek()).toBe(lifeRests.peek());
+});
+
+// Vitest reuses workers (isolate:false); do not leak render fakes into another suite.
+afterAll(() => {
+  vi.doUnmock("../../simClient");   vi.doUnmock("../layers/buildings");   vi.doUnmock("../layers/fieldModels");   vi.doUnmock("../layers/fieldPatches");   vi.doUnmock("../layers/roads");   vi.doUnmock("../layers/ruins");   vi.doUnmock("../../engine/scene/townMesh");
+  vi.resetModules();
 });

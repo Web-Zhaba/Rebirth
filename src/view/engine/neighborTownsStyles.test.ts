@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
   if (typeof globalThis.window === "undefined") {
     Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
@@ -224,4 +224,10 @@ describe("AI settlement geographic style resolution", () => {
       expect(n.eraId).toBe(w.settlements[n.id].eraId);
     }
   });
+});
+
+// Vitest reuses workers (isolate:false); do not leak render fakes into another suite.
+afterAll(() => {
+  vi.doUnmock("../../simClient");
+  vi.resetModules();
 });

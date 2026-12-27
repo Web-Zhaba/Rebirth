@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import { expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import type { Engine } from "../../engine/engine";
 import type { TownMesh } from "../../engine/scene/townMesh";
 import type { Rest, Trip } from "../../map/life";
@@ -88,4 +88,10 @@ it("tracks by id across snapshots even outside dot range and redraws immediately
   rests.value = [{ ...rest, who: 14 }];
   expect(life.residentEye(13)).toBeNull();
   expect(life.residentEye(14)?.lat).toBe(55);
+});
+
+// Vitest reuses workers (isolate:false); do not leak render fakes into another suite.
+afterAll(() => {
+  vi.doUnmock("../../map/tools");   vi.doUnmock("../../engine/scene/townMesh");   vi.doUnmock("../../engine/scene/dots");
+  vi.resetModules();
 });

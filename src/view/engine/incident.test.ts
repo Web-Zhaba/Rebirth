@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
 import type { Engine } from "../../engine/engine";
 import type { Incident } from "../../engine/scene/incident";
 import { MAX_EMITTERS } from "../../engine/scene/incidentBatch";
@@ -89,4 +89,10 @@ it("renders a full front in one drawable and excludes roofs from the tree mask",
   expect(looks).toHaveLength(MAX_EMITTERS - 1);
   expect(anchors()).toBe(pins);
   expect(engine.groundAt).toHaveBeenCalledTimes(MAX_EMITTERS);
+});
+
+// Vitest reuses workers (isolate:false); do not leak render fakes into another suite.
+afterAll(() => {
+  vi.doUnmock("../../simClient");   vi.doUnmock("../../engine/scene/incident");
+  vi.resetModules();
 });

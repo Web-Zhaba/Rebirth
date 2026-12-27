@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../../engine/engine";
 import type { TownMesh } from "../../engine/scene/townMesh";
 import { buildCartRig } from "../../map/cartModel";
@@ -193,4 +193,10 @@ describe("createNeighborLife renderer", () => {
     expect(build?.lamp).toBeUndefined();
     expect(shelter?.style).toBe("shelter");
   });
+});
+
+// Vitest reuses workers (isolate:false); do not leak render fakes into another suite.
+afterAll(() => {
+  vi.doUnmock("../../map/modelItems");   vi.doUnmock("../../simClient");   vi.doUnmock("../../engine/scene/townMesh");   vi.doUnmock("../../engine/scene/dots");
+  vi.resetModules();
 });
