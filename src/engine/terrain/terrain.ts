@@ -18,7 +18,7 @@ import { demStream, TileStream } from "../stream/demStream";
 import { OVERLAY_LEVELS, type OverlayRaster } from "../overlay/overlayRaster";
 import { DrapePages, type DrapePage } from "./drapePages";
 import { DEM_MAX_ZOOM, HeightPages, type Page } from "./heightPages";
-import { meshCover, standIns } from "./meshCover";
+import { meshCover, planMeshRefinements } from "./meshCover";
 import { DrapePlan } from "./drapePlan";
 import { morphBand } from "./morph";
 import { buildIndices, buildNodeVertices, CAP_NORTH, capFlags, GRID, NODE_FLOATS, nodeOrigin, poleLocal } from "./nodeMesh";
@@ -49,8 +49,8 @@ function regionMayBeVisible(v: CameraView, reach: number): boolean {
 }
 const MAX_NODES = 4096; // chunk-table capacity per frame
 const SLOTS = 2048; // resident node vertex blocks (~68 MiB < 128 MiB WebGPU storage limit)
-const MAX_STANDINS = 16; // local coarse ancestors pinned while a large batch of leaves uploads
-const SLOT_HEADROOM = 1 + MAX_STANDINS + 15; // room for root, stand-ins and eviction slack
+const MAX_REFINEMENTS = 32; // part of the existing 64-upload limit, not extra uploads
+const SLOT_HEADROOM = 32; // room for root, fallback rows and eviction slack
 // An atlas colour as a linear WGSL vec3f literal, for the shader's compile-time constants.
 function linearVec3(hex: string): string {
   const ch = (i: number) => {
@@ -371,20 +371,22 @@ export class Terrain {
     // selection's slots first; if a leaf is still pending, draw its ready ancestor atomically.
     const root = this.cache.get(0, 0, 0);
     if (this.slotFor(root, true) >= SLOTS) builds++;
-    let absent = 0;
-    for (const n of this.selected) if (this.slotFor(n, false) < 0) absent++;
-    if (absent > VERTEX_BUILDS_PER_FRAME - builds) {
-      // Establish local stand-ins for every unready subtree before spending upload slots on leaves,
-      // so meshCover never falls back to root (z0) and collapses visible terrain underground.
-      for (const coarse of standIns(this.selected, (n) => this.slots.has(n.key), MAX_STANDINS)) {
-        if (builds >= VERTEX_BUILDS_PER_FRAME) break;
-        if (this.slotFor(coarse, true) >= SLOTS) builds++;
-      }
+    const absent:NodeInfo[]=[];
+    for (const n of this.selected) if(this.slotFor(n,false)<0)absent.push(n);
+    if(absent.length>VERTEX_BUILDS_PER_FRAME-builds){
+      const plan=planMeshRefinements(this.selected,n=>this.slots.has(n.key),Math.min(MAX_REFINEMENTS,VERTEX_BUILDS_PER_FRAME-builds));
+      // Reusing a fallback is free in the build budget, but not in the LRU:
+      // reserve even the old covering row until every split upload succeeded.
+      for(const row of plan.pin)this.slotFor(row,false);
+      for(const row of plan.build)if(this.slotFor(row,true)>=SLOTS)builds++;
+      // The remaining leaves refine from nearest to farthest, never raising the
+      // 64-build frame budget. The common complete-selection path isn't sorted.
+      absent.sort((a,b)=>a.dist-b.dist);
     }
-    let complete = true;
-    // Build missing leaves first so HB_REBUILD of already-resident slots cannot starve new leaves.
-    for (const n of this.selected) {
-      if (this.slots.has(n.key)) continue;
+    let complete=true;
+    // Build missing leaves first so HB_REBUILD cannot starve visible geometry.
+    for(const n of absent){
+      if(this.slots.has(n.key))continue;
       const slot = this.slotFor(n, builds < VERTEX_BUILDS_PER_FRAME);
       if (slot >= SLOTS) builds++;
       if (slot < 0) complete = false;

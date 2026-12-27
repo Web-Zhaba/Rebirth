@@ -1,84 +1,85 @@
 import {describe,expect,it} from "vitest";
-import {meshCover, standIns} from "./meshCover";
+import {meshCover, planMeshRefinements} from "./meshCover";
+
+type Node={parent:Node|null;id:string;z:number};
+const node=(id:string,parent:Node|null=null):Node=>({id,parent,z:parent?parent.z+1:0});
+function coverIsValid(leaves:Node[], rows:Node[]):void{
+  const chosen=new Set(rows);
+  for(const leaf of leaves){
+    let hits=0;
+    for(let n:Node|null=leaf;n;n=n.parent)if(chosen.has(n))hits++;
+    expect(hits,leaf.id).toBe(1);
+  }
+  for(const row of rows)for(let n=row.parent;n;n=n.parent)expect(chosen.has(n)).toBe(false);
+}
 describe("atomic mesh promotion",()=>{
   it("uses a single ready ancestor, not a hole or an overlapping parent/child",()=>{
-    interface Node { parent:Node|null; }
-    const root:Node={parent:null}, a={parent:root}, b={parent:root}, aa={parent:a}, ab={parent:a};
-    const leaves:Node[]=[aa,ab,b],resident=new Set<Node>([root,a,aa,b]);
+    const root=node("root"),a=node("a",root),b=node("b",root),aa=node("aa",a),ab=node("ab",a);
+    const leaves=[aa,ab,b],resident=new Set([root,a,aa,b]);
     expect(meshCover(leaves,n=>resident.has(n))).toEqual([a,b]);
-    resident.delete(a); expect(meshCover(leaves,n=>resident.has(n))).toEqual([root]);
-    resident.add(ab); expect(meshCover(leaves,n=>resident.has(n))).toEqual(leaves);
+    resident.delete(a);expect(meshCover(leaves,n=>resident.has(n))).toEqual([root]);
+    resident.add(ab);expect(meshCover(leaves,n=>resident.has(n))).toEqual(leaves);
   });
-
-  it("chooses local stand-ins within budget so meshCover never collapses ready subtrees to root",()=>{
-    interface Node { id:string; parent:Node|null; z:number }
-    const root:Node={id:"0",parent:null,z:0};
-    const chain=(prefix:string,depth:number,start:Node=root):Node[]=>{
-      const nodes:Node[]=[start];
-      let cur=start;
-      for(let i=1;i<=depth;i++){
-        cur={id:`${prefix}-${i}`,parent:cur,z:cur.z+1};
-        nodes.push(cur);
-      }
-      return nodes;
+  it("releases hundreds of ready leaves from one coarse blocker without spending uploads on hidden leaves",()=>{
+    const root=node("root"),coarse=node("coarse",root),near=node("near",coarse),far=node("far",coarse);
+    const leaves:Node[]=[],resident=new Set([root,coarse]);
+    let row=[near];
+    for(let level=0;level<4;level++){
+      row=row.flatMap(n=>[0,1,2,3].map(i=>node(n.id+i,n)));
+    }
+    leaves.push(...row);
+    row.forEach(n=>resident.add(n));
+    const missing=node("missing",node("chain",node("chain0",far)));
+    leaves.push(missing);
+    expect(meshCover(leaves,n=>resident.has(n))).toEqual([coarse]);
+    const plan=planMeshRefinements(leaves,n=>resident.has(n),1);
+    expect(plan.build).toEqual([missing]);
+    expect(plan.pin).toContain(coarse); // even if the new upload fails
+    expect(plan.build.length).toBeLessThanOrEqual(1);
+    plan.build.forEach(n=>resident.add(n));
+    const result=meshCover(leaves,n=>resident.has(n));
+    expect(result).toHaveLength(257);
+    coverIsValid(leaves,result);
+  });
+  it("keeps every reused parent pinned even when there are far more parents than the upload budget",()=>{
+    const r=node("r"),n=node("n",r),leaves:Node[]=[],resident=new Set([r,n]);
+    const parents:Node[]=[];
+    for(let i=0;i<60;i++){
+      const p=node("p"+i,n);parents.push(p);resident.add(p);
+      for(let j=0;j<4;j++)leaves.push(node("c"+i+"."+j,p));
+    }
+    const plan=planMeshRefinements(leaves,x=>resident.has(x),8);
+    expect(plan.build.length).toBeLessThanOrEqual(8);
+    for(const p of parents)expect(plan.pin).toContain(p);
+    // Simulate arbitrary eviction of other resident slots before planned builds.
+    const live=new Set([...plan.pin,...plan.build,r]);
+    coverIsValid(leaves,meshCover(leaves,x=>live.has(x)));
+  });
+  it("spends a bounded budget on useful local splits and reaches full detail over subsequent frames",()=>{
+    const r=node("r"),a=node("a",r),b=node("b",r),leaves:Node[]=[],resident=new Set([r]);
+    const buildTree=(n:Node,depth:number):void=>{
+      if(!depth){leaves.push(n);return;}
+      for(let i=0;i<4;i++)buildTree(node(n.id+i,n),depth-1);
     };
-    const readyBranch=chain("ready",6);
-    const readyLeaf=readyBranch[readyBranch.length-1];
-    // 10 distinct missing branches at depth 6 under root -> z1..z6.
-    const missingLeaves:Node[]=[];
-    const sharedTop={id:"top",parent:root,z:1};
-    for(let i=0;i<10;i++){
-      const branch=chain(`m${i}`,5,sharedTop);
-      missingLeaves.push(branch[branch.length-1]);
+    buildTree(a,4);buildTree(b,2);
+    leaves.slice(8,224).forEach(n=>resident.add(n));
+    const budget=12;
+    const before=meshCover(leaves,x=>resident.has(x));
+    expect(before).toEqual([r]);
+    for(let i=0;i<30&&meshCover(leaves,x=>resident.has(x)).length<leaves.length;i++){
+      const p=planMeshRefinements(leaves,x=>resident.has(x),budget);
+      expect(p.build.length).toBeLessThanOrEqual(budget);
+      // A partial upload or failed allocation must not destroy the covering mesh.
+      coverIsValid(leaves,meshCover(leaves,x=>resident.has(x)&&p.pin.includes(x)));
+      p.build.forEach(n=>resident.add(n));
+      coverIsValid(leaves,meshCover(leaves,x=>resident.has(x)));
     }
-    const leaves=[readyLeaf,...missingLeaves];
-    const resident=new Set<Node>([root,readyLeaf]);
-
-    // Without stand-ins, meshCover collapses even readyLeaf to root.
-    expect(meshCover(leaves,n=>resident.has(n))).toEqual([root]);
-
-    // With budget 4, standIns steps up until <= 4 non-root ancestors cover every missing leaf.
-    const picks=standIns(leaves,n=>resident.has(n),4,2);
-    expect(picks.length).toBeGreaterThan(0);
-    expect(picks.length).toBeLessThanOrEqual(4);
-    for(const p of picks) expect(p).not.toBe(root);
-    for(const p of picks) resident.add(p);
-
-    const rows=meshCover(leaves,n=>resident.has(n));
-    expect(rows).not.toContain(root);
-    expect(rows).toContain(readyLeaf);
-    // Re-running on the next frame reuses the already-ready stand-ins without asking for new ones.
-    const nextPicks=standIns(leaves,n=>resident.has(n),4,2);
-    expect(nextPicks.every(p=>resident.has(p))).toBe(true);
+    expect(meshCover(leaves,x=>resident.has(x))).toEqual(leaves);
   });
-
-  it("terminates immediately when more than maxCount ready parents split on zoom-in",()=>{
-    interface Node { id:string; parent:Node|null; z:number }
-    const root:Node={id:"0",parent:null,z:0};
-    const mid:Node={id:"mid",parent:root,z:1};
-    const resident=new Set<Node>([root]);
-    const leaves:Node[]=[];
-    // 25 distinct ready parents at z=5 each split into 4 unready children at z=6.
-    for(let i=0;i<25;i++){
-      let cur:Node=mid;
-      for(let z=2;z<=5;z++) cur={id:`p${i}-${z}`,parent:cur,z};
-      resident.add(cur);
-      for(let c=0;c<4;c++) leaves.push({id:`c${i}-${c}`,parent:cur,z:6});
-    }
-    // Also include 2 brand-new unready subtrees with no ready local ancestor.
-    const freshTop:Node={id:"fresh-top",parent:root,z:1};
-    const freshLeaves:Node[]=[];
-    for(let i=0;i<2;i++){
-      let cur:Node=freshTop;
-      for(let z=2;z<=6;z++) cur={id:`f${i}-${z}`,parent:cur,z};
-      freshLeaves.push(cur);
-    }
-
-    const picks=standIns([...leaves,...freshLeaves],n=>resident.has(n),16,3);
-    expect(picks.length).toBeLessThanOrEqual(16);
-    // New stand-ins for uncovered subtrees must not be crowded out by already-ready parents.
-    for(const p of picks) resident.add(p);
-    const rows=meshCover([...leaves,...freshLeaves],n=>resident.has(n));
-    expect(rows).not.toContain(root);
+  it("never allocates half of a split when its siblings do not fit",()=>{
+    const root=node("r"),a=node("a",root),b=node("b",root);
+    const p=planMeshRefinements([a,b],n=>n===root,1);
+    expect(p.build).toHaveLength(0);
+    expect(p.pin).toEqual([root]);
   });
 });
