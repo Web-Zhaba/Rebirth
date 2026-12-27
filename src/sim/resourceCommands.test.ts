@@ -136,3 +136,72 @@ it("storage-only barns and cellars never offer fake work; employed gardeners act
  expect(total("food.fish")).toBe(10000);produceStep(r.sim,10,1,r.resources);
  expect(total("food.fish")).toBe(0);expect(total("food.preserved")).toBe(before+8000);
 });
+import {FIELD} from "./fields";
+import {validResourceEconomy} from "./resourceValidation";
+describe("physical crop specialisation",()=>{
+ function plot(template:string){
+  const s=sim();
+  s.gameMinutes=16*1440+180;
+  s.progress={...s.progress,techs:["foraging","gardening"]};
+  s.buildings={1:building(1,template)};
+  s.zones={...s.zones,fields:[{id:2,pts:[[0,0],[100,0],[100,100],[0,100]],area:10000}]};
+  s.prod={...s.prod,fields:{2:{year:1,sowH:FIELD.sowHoursHa,harvH:0,reaped:0}}};
+  s.weather={...s.weather,now:{...s.weather.now,temp:15}};
+  s.residents=Object.fromEntries(Object.values(s.residents).map(r=>[r.id,{...r,job:1,commute:1}]));
+  const t=foundResourceEconomy("s",s);
+  t.ledger.owners[owner]=[];
+  return {s,t};
+ }
+ it.each([["garden","garden"],["forager","forage"],["gumno","grain"]])("%s defaults to 80/20 and respects explicit and restored orders",(template,food)=>{
+  const {s,t}=plot(template),mixed=food+"Mixed";
+  const v=resourceWorkRead(t,s,1)!;
+  expect(v.current).toBe(mixed);
+  expect(v.choices.find(c=>c.id===mixed)?.outputs.map(o=>o.q)).toEqual([800,200]);
+  const foodId=food==="grain"?"food.grain":"food.produce";
+  for(const order of [mixed,food,"fibre"]){
+   const town=order===mixed?structuredClone(t):ok(t,s,{type:"resourceWork",id:1,recipeId:order}).resources;
+   const loaded:ResourceTown=JSON.parse(JSON.stringify(town));
+   const next=produceStep(s,10,1,loaded),foodQ=q(loaded,foodId),fibreQ=q(loaded,"raw.fibre");
+   expect(resourceWorkRead(loaded,next,1)?.current).toBe(order);
+   expect(validResourceEconomy(loaded.economy,loaded.ledger,"s",id=>id===1)).toBe(true);
+   expect(foodQ+fibreQ).toBeGreaterThan(0);
+   expect(next.prod.today[1]??0).toBeCloseTo(foodQ/1000);
+   if(order===mixed)expect(Math.abs(foodQ-4*fibreQ)).toBeLessThan(5);
+   else expect(order===food?fibreQ:foodQ).toBe(0);
+   if(food==="grain"){
+    expect(foodQ+fibreQ).toBe(Math.floor(next.prod.fields[2].reaped*1000+1e-8));
+    expect(next.prod.flags.rot).toBe(0);
+    expect(v.choices.find(c=>c.id==="fibre")?.hours).toBe(1/FIELD.reapKgHour);
+   }
+   const winter={...s,gameMinutes:25*1440};
+   produceStep(winter,10,1,loaded);
+   expect(q(loaded,foodId)+q(loaded,"raw.fibre")).toBe(foodQ+fibreQ);
+  }
+ });
+ it("refuses unassigned farm orders and does not gather fibre from an unsown field",()=>{
+  const {s,t}=plot("gumno");
+  const bare={...s,zones:emptyZones()};
+  expect(stageResourceCommand(t,bare,{type:"resourceWork",id:1,recipeId:"fibre"})).toMatchObject({ok:false});
+  const v=ok(t,s,{type:"resourceWork",id:1,recipeId:"fibre"}).resources;
+  produceStep({...s,prod:{...s.prod,fields:{}}},20,1,v);
+  expect(q(v,"raw.fibre")).toBe(0);
+ });
+ it.each(["garden","gumno"])("keeps the %s food share with no goods space",template=>{
+  const {s,t}=plot(template);
+  t.ledger.owners[owner]=[batchOf("raw.fibre",CAMP_STORE.goods*1000/ITEM_REGISTRY["raw.fibre"].capacityPerUnit)];
+  const before=q(t,"raw.fibre");
+  produceStep(s,10,1,t);
+  expect(q(t,"food.produce")+q(t,"food.grain")).toBeGreaterThan(0);
+  expect(q(t,"raw.fibre")).toBe(before);
+ });
+ it.each(["field","building"] as const)("uses the same measured harvest for first-person %s work",kind=>{
+  const {s,t}=plot("gumno"),active=fp(s);
+  const target=kind==="field"?{kind,id:2}:{kind,id:1};
+  const r=ok(t,active,{type:"fpWork",target,quality:1});
+  const mass=r.sim.prod.fields[2].reaped;
+  expect(mass).toBeGreaterThan(0);
+  expect(q(r.resources,"raw.fibre")).toBeCloseTo(mass*200,0);
+  expect(q(r.resources,"food.grain")+q(r.resources,"raw.fibre")).toBe(Math.floor(mass*1000+1e-8));
+  expect(q(t,"raw.fibre")).toBe(0);
+ });
+});

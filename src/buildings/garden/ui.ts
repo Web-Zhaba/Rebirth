@@ -7,7 +7,7 @@ export const gardenUi: BuildingUi = {
   tool: {
     icon: "garden",
     color: "#6f8a3a",
-    purpose: L("Огород у дома: овощи летом и осенью, зимой не даёт ничего", "A garden by the house: vegetables in summer and autumn, nothing in winter"),
+    purpose: L("На грядках растут овощи и волокно. Зимой урожая нет.", "Garden beds yield vegetables and fibre outside winter."),
     reach: () => foodYield("garden"),
     hint: (h) => h.place,
   },

@@ -7,7 +7,7 @@ export const hunterUi: BuildingUi = {
   tool: {
     icon: "hunter",
     color: "#7a5a3c",
-    purpose: L("Выслеживает диких животных и приносит добычу на склад", "Tracks wild animals and brings the game to storage"),
+    purpose: L("Охотники выслеживают диких животных и приносят на склад мясо и шкуры", "Hunters track wild animals and bring meat and hides to storage"),
     reach: () => radiusText("hunter"),
     hint: (h) => h.place,
   },

@@ -5,8 +5,9 @@ import { emptyInventoryV2 } from "./inventoryV2";
 import { ITEM_REGISTRY } from "./goods";
 import { applyResourceEvent, batchOf, creditAvailable, takeAvailable, townAccess, type TownSpace, type ResourceAccess } from "./resourceEvents";
 import { serveFood, spoilFoodDay, consumptionPlan, type DemandPopulation } from "./resourceNeeds";
-import { runRecipe, RECIPE_BY_ID, type WorkMode, type RecipeResult } from "./resourceRecipes";
-import { BUILDINGS, FOUNDING_STOCK, type Materials } from "./buildings";
+import { runRecipe, RECIPE_BY_ID, type WorkMode, type RecipeDef, type RecipeResult } from "./resourceRecipes";
+import { FIELD } from "./fields";
+import { BUILDINGS, FOUNDING_STOCK, allowsRecipe, isFarm, type Materials } from "./buildings";
 import { lotFront } from "./people";
 import type { LocalResourceState } from "./worldTypes";
 import type { WeatherState } from "./weather";
@@ -31,7 +32,15 @@ export function foundResourceEconomy(settlementId:string,town:TownSpace):Resourc
   if(!applyResourceEvent(a,lots.map(([id,q])=>({kind:"credit",batch:batchOf(id,q)}))).ok)throw new Error("Founding supplies do not fit");
   return local;
 }
-export function workplaceAllows(b:Building,recipe:string){return b.state==="active"&&(BUILDINGS[b.template]?.resourceRecipes??[]).some(k=>k===recipe||k.endsWith("*")&&recipe.startsWith(k.slice(0,-1)));}
+// The saved fibre order is shared by several workplaces. Its source and season follow the plot.
+export function workplaceRecipe(b:Building,r:RecipeDef):RecipeDef {
+  if(isFarm(b.template)&&(r.site==="harvest"||r.id==="fibre"))
+    return {...r,site:"harvest",role:"harvest",laborHours:1/FIELD.reapKgHour};
+  if(r.id!=="fibre")return r;
+  const crop=RECIPE_BY_ID.get(BUILDINGS[b.template].resourceRecipes![0])!;
+  return {...r,seasonal:crop.seasonal,unlock:crop.unlock};
+}
+export function workplaceAllows(b:Building,recipe:string){return b.state==="active"&&allowsRecipe(b.template,recipe);}
 export function setupWork(e:ResourceTownEconomy,b:Building,recipe:string,quality:QualityId="normal",mode:WorkMode="hand"){
   if(!RECIPE_BY_ID.has(recipe)||!workplaceAllows(b,recipe))return false;
   const old=e.work[b.id];if(old?.recipe===recipe&&old.quality===quality&&old.mode===mode)return true;
@@ -58,7 +67,7 @@ export function serviceMachine(s:ResourceTown,town:TownSpace,b:Building){
 }
 export function workResourceTown(s:ResourceTown,town:TownSpace,b:Building,c:WorkEvidence):RecipeResult|null {
   const station=s.economy.work[b.id];if(!station||!workplaceAllows(b,station.recipe))return null;
-  const r=RECIPE_BY_ID.get(station.recipe)!;const a=townAccess(s.settlementId,s.ledger,town,lotFront(b)),power=s.economy.power;
+  const r=workplaceRecipe(b,RECIPE_BY_ID.get(station.recipe)!);const a=townAccess(s.settlementId,s.ledger,town,lotFront(b)),power=s.economy.power;
   const generator=r.site==="generator";
   if(generator&&c.interval>power.interval){power.interval=c.interval;power.remaining=0;power.suppliedBy={};}
   const installed=!!s.ledger.owners[installedOwner(s,b.id)]?.some(x=>x.itemId==="mat.electricalGoods");
@@ -69,6 +78,24 @@ export function workResourceTown(s:ResourceTown,town:TownSpace,b:Building,c:Work
   if(generator&&result.cycles){const made=result.cycles;power.remaining+=4*made;power.suppliedBy[b.id]=(power.suppliedBy[b.id]??0)+made;s.economy.machineHours[b.id]-=made;s.economy.activity.generated+=made;}
   if(result.cycles){s.economy.activity.deliveries++;if(result.mode==="manufacture")s.economy.activity.manufactured++;if(result.mode==="mechanical"||result.mode==="electric")s.economy.activity.mechanized++;}
   station.carryHours=result.carryHours;if(result.machineWear)s.economy.machineHours[b.id]-=result.machineWear;if(result.powerUsed)power.remaining-=result.powerUsed;return result;
+}
+// Field progress measures the whole crop. Only rejected grain spoils as food.
+// Carry sub-gram portions between simulation ticks and manual harvesting sessions.
+export function landFieldCrop(t:ResourceTown,a:ResourceAccess,b:Building|undefined,kg:number) {
+  const id=b?.id??0,recipe=t.economy.work[id]?.recipe??(b?BUILDINGS[b.template].resourceRecipes?.[0]:"grain");
+  const carry=t.economy.serviceCarry,key="crop/"+id;
+  const mass=kg*1000+(carry[key]??0),q=Math.floor(mass+1e-8);
+  carry[key]=Math.max(0,mass-q);
+  let fibre=recipe==="fibre"?q:0;
+  if(recipe==="grainMixed"){
+    const rem="fibre/"+id,share=q/5+(carry[rem]??0);
+    fibre=Math.floor(share+1e-8);
+    carry[rem]=Math.max(0,share-fibre);
+  }
+  const grain=q-fibre;
+  const foodQ=grain?creditAvailable(a,batchOf("food.grain",grain)):0;
+  const fibreQ=fibre?creditAvailable(a,batchOf("raw.fibre",fibre)):0;
+  return {foodQ,fibreQ,rot:(grain-foodQ)/1000};
 }
 // Net landed kg from the real field/hunting methods, already paid for: do not schedule the generic grain/hunt recipe too.
 // Successful ecology events are the only source; store carries cannot re-trigger a delivery.

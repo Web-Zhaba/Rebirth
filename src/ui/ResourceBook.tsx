@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { L, lang } from "../i18n";
 import { Icon } from "./Icon";
+import type { View } from "../view/view";
+import { ResourceSources } from "./ResourceSources";
 import { ReadNote } from "./ResourceMarket";
 import { hudGroups } from "./resourceHudModel";
 import type { ResourcePort, TownRead } from "./resourcePort";
@@ -29,11 +31,12 @@ function Storage({ town, port }: { town: TownRead; port: ResourcePort }) {
 }
 
 /** Detailed balances and lots use the same snapshot. Hovering never requests this read. */
-export function ResourceBook({ port, item }: { port: ResourcePort; item?: string }) {
+export function ResourceBook({ port, item, view, close }: { port: ResourcePort; item?: string; view?: View; close: () => void }) {
   const read = useRead("town", () => port.town(), port.revision.value);
   const town = read.value, registry = port.registry;
   const [query, search] = useState("");
   const [storage, showStorage] = useState(false);
+  const [expanded, expand] = useState(item);
   const body = useRef<HTMLDivElement>(null);
   const ready = !!town;
   useLayoutEffect(() => {
@@ -74,16 +77,20 @@ export function ResourceBook({ port, item }: { port: ResourcePort; item?: string
           <h3><Icon name={g.icon} size={17} />{L(g.ru, g.en)}</h3>
           {g.rows.map(({ d, q, missing }) => (
             <article key={d.id} data-item-id={d.id} data-q={q ?? undefined}
-              class={d.id === item ? "is-selected" : missing ? "is-missing" : q === 0 ? "is-empty" : ""}>
-              <div><span>{missing && <Icon name="warning" size={14} />}{d.names[lang]}</span>
+              class={d.id === expanded ? "is-selected" : missing ? "is-missing" : q === 0 ? "is-empty" : ""}>
+              <button type="button" class="rv-stock-row" aria-expanded={expanded === d.id}
+                title={L("Где получить", "Where to get it")} onClick={() => expand(expanded === d.id ? undefined : d.id)}>
+                <span>{missing && <Icon name="warning" size={14} />}{d.names[lang]}</span>
                 <b>{q === null ? "—" : qty(registry, d.id, q)}</b>
-              </div>
+                <Icon name="caretDown" size={13} />
+              </button>
               {lots.get(d.id)?.map((b, i) => {
                 const state = batchName(registry, b).split(" · ").slice(1);
                 return <div key={batchKey(b) + i} class="rv-lot">
                   <span>{[tr(b.location), ...state].join(" · ")}</span><span>{qty(registry, d.id, b.q)}</span>
                 </div>;
               })}
+              {expanded === d.id && <ResourceSources item={d.id} era={town.era} registry={registry} view={view} close={close} />}
             </article>
           ))}
         </section>)}

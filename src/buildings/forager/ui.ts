@@ -8,7 +8,7 @@ export const foragerUi: BuildingUi = {
   tool: {
     icon: "forager",
     color: "#5f7a52",
-    purpose: L("Собирают спелые дикоросы своего биома. Если поблизости нет готовых к сбору растений, добыча останавливается.", "Workers gather ripe wild food native to the biome. No food is produced when local patches are absent, dormant or depleted."),
+    purpose: L("Собирают еду и волокно из местных дикоросов. Без спелых растений поблизости сбор останавливается.", "Workers gather food and fibre from local wild plants. Gathering stops when no ripe plants are nearby."),
     site: L("У мест, где растут дикоросы", "Near surveyed wild plants"),
     reach: () => radiusText("forager"),
     hint: (h) => `${h.place}. ${L("Круг — радиус сбора", "Circle: gathering radius")}`,

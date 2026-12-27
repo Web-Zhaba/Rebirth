@@ -1,7 +1,7 @@
 import { settleResourceCampaign } from "./resourceCampaign";
 import { eligibleConstruction,payConstructionBill,type PhysicalConstruction } from "./resourceConstruction";
 import type { ResourceTown } from "./resourceTown";
-import { receiveHarvest } from "./resourceTown";
+import { landFieldCrop,receiveHarvest } from "./resourceTown";
 import { actualWork,autoStation,displayStock,householdResources,residentToolHours,siteAccess } from "./resourceLocal";
 import { RECIPE_BY_ID } from "./resourceRecipes";
 import { ITEM_REGISTRY } from "./goods";
@@ -327,7 +327,8 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
       h *= TOOLLESS + (1 - TOOLLESS) * (wear > 0 ? got / wear : 1);
     }
     const recipe = recipeOf(b.template);
-    if(resources&&station&&station!=="hunt"&&station!=="grain"){
+    const fieldCrop=station&&isFarm(b.template)&&(station==="fibre"||RECIPE_BY_ID.get(station)?.site==="harvest");
+    if(resources&&station&&station!=="hunt"&&!fieldCrop){
       const def=RECIPE_BY_ID.get(station)!;
       const season=recipe?.wildFood&&(s.weather.site?.lat??0)<0?(cal.season+2)%4:cal.season;
       const landscape=isFieldWorkBuilding(b)?fieldWorkYieldFactor({...s,fieldPatches},b):1;
@@ -335,7 +336,7 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
       const ripe=recipe?.ripens?bears(b,s.gameMinutes):true;
       const out=actualWork(resources,s,b,station,h,season,landscape,wild*(recipe?.ripens?orchardQuality(s.prod.orchard):1),ripe);
       const product=def.outputs[0],madeUnits=(out?.cycles??0)*(product?product.q/ITEM_REGISTRY[product.itemId].quantaPerUnit:0);
-      made(b.id,madeUnits);
+      if(station!=="fibre")made(b.id,madeUnits);
       if(isFieldWorkBuilding(b)&&(station==="catch"||station==="cut")){const adv=advanceFieldWork(s,b,madeUnits,h,fieldPatches,fieldWorkAcc??{});fieldPatches=adv.fieldPatches;fieldWorkAcc=adv.accMap;}
       continue;
     }
@@ -440,8 +441,14 @@ export function produceStep(s: SimState, dt: number, scale: number | readonly nu
         } else {
           harvested = true;
           const kg = use * FIELD.reapKgHour;
-          if(resources){const {foodQ}=receiveHarvest(siteAccess(resources,s,lotFront(b)),kg,"grain");flags={...flags,rot:flags.rot+Math.max(0,kg-foodQ/1000)};}else addFood(kg, lotFront(b));
-          made(b.id, kg);
+          if(resources){
+            const crop=landFieldCrop(resources,siteAccess(resources,s,lotFront(b)),b,kg);
+            flags={...flags,rot:flags.rot+crop.rot};
+            made(b.id,crop.foodQ/1000);
+          }else{
+            addFood(kg, lotFront(b));
+            made(b.id,kg);
+          }
           if (!flags.harvest) {
             flags = { ...flags, harvest: true };
             events = say(events, s.gameMinutes, "farm", L("Началась уборка урожая", "The harvest has begun"), [b.lot.cx, b.lot.cy]);

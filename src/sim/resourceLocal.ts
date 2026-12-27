@@ -4,7 +4,7 @@ import { ITEM_REGISTRY, needsAt, NEED_PER_PERSON } from "./goods";
 import { BUILDINGS, type Materials } from "./buildings";
 import { batchOf,creditAvailable,projectedStoreStock,townAccess,takeAvailable,applyResourceEvent } from "./resourceEvents";
 import { clotheDay,freeQ,serveFood,spoilFoodDay,toolWork } from "./resourceNeeds";
-import { heatBuildings,setupWork,workResourceTown, type ResourceTown } from "./resourceTown";
+import { heatBuildings,setupWork,workResourceTown,workplaceRecipe, type ResourceTown } from "./resourceTown";
 import { RECIPE_BY_ID } from "./resourceRecipes";
 import { storePoints,type StorePoint } from "./storage";
 import { forageKg, foodPerDay, lotFront } from "./people";
@@ -46,7 +46,8 @@ export function residentToolHours(v:ResourceTown,s:SimState,b:Building,roster:re
 }
 // Called after weather, administrative efficiency, first-person exclusions and the real crew split were computed.
 export function actualWork(v:ResourceTown,s:SimState,b:Building,id:string,h:number,season:number,fieldFactor:number,wildFactor:number,ripe:boolean){
-  const r=RECIPE_BY_ID.get(id);if(!r)return;
+  const base=RECIPE_BY_ID.get(id);if(!base)return;
+  const r=workplaceRecipe(b,base);
   const rule=BUILDINGS[b.template],site=b.site;
   // Local source conditions for new industrial modes use surveyed ground (or an already-built quarry/garden).
   // An archaeological find/foreign supplier is never required: existing quarries can recover a small iron stream.

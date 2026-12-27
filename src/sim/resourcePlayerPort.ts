@@ -1,6 +1,7 @@
 import { L } from "../i18n";
 import type { FpResourcePort } from "./firstPerson";
-import type { ResourceTown } from "./resourceTown";
+import { landFieldCrop, type ResourceTown } from "./resourceTown";
+import {assignFields,fieldCentroid} from "./fields";
 import {actualWork,autoStation,siteAccess,displayStock} from "./resourceLocal";
 import {applyResourceEvent,batchOf,creditAvailable,LEGACY_FAMILIES} from "./resourceEvents";
 import {ITEM_REGISTRY} from "./goods";
@@ -27,12 +28,16 @@ export function resourcePlayerPort(t:ResourceTown,style?:StylePort):FpResourcePo
         return {taken:q/scale,haul:r.haulHours};
       },
     }),
+    reap:(s,f,kg)=>{
+      const farm=assignFields(s.zones.fields,s.buildings).get(f.id);
+      return landFieldCrop(t,siteAccess(t,s,fieldCentroid(f)),farm===undefined?undefined:s.buildings[farm],kg);
+    },
     construction:(s,b,m)=>{const bill=payConstructionBill({resources:t,town:s,...style},b,m);return bill?{b:bill.styled&&style?.stamp?style.stamp(b,bill.paidItem):b,hand:bill.hand,haul:bill.haul}:null;},
     work:(s,b,h,season,field,wild,ripe)=>{const id=autoStation(t,b),out=id&&actualWork(t,s,b,id,h,season,field,wild,ripe);
       if(!id||!out)return {ok:false,detail:L("Нет доступной работы","No work available"),made:0};
       if(out.missing&&out.missing.code!=="labor")return {ok:false,detail:describeMissing(out.missing),made:0};
       const o=RECIPE_BY_ID.get(id)!.outputs[0],d=o&&ITEM_REGISTRY[o.itemId],made=d?out.cycles*o.q/d.quantaPerUnit:out.cycles;
-      return {ok:true,made,detail:made&&d?L(d.names.ru,d.names.en)+": +"+made:L("Часы работы учтены","Work hours recorded")};},
+      return {ok:true,made:id==="fibre"?0:made,detail:made&&d?L(d.names.ru,d.names.en)+": +"+made:L("Часы работы учтены","Work hours recorded")};},
   };
 }
 export function takePlayerMeal(t:ResourceTown,s:SimState,at:[number,number],kg:number){
