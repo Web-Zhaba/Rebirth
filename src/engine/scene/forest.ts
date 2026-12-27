@@ -171,6 +171,8 @@ interface TileInfo extends TileFrame {
   lo: number; // drawn height range over the tile (0..0 until a page covers it)
   hi: number;
   source: number; // the height page the range came from (terrain.ranges.source), NaN = not yet read
+  rangeVersion: number; // avoid ancestor walks for an unchanged resident set
+  elevatedX: number; elevatedY: number; elevatedZ: number; boundRadius: number;
 }
 
 interface GrassScatterTile {
@@ -961,9 +963,10 @@ export class Forest implements Drawable {
         const tx = ((tx0 % n) + n) % n;
         const t = reuse ? this.tileWindow[index++] : this.tile(tx, ty, z);
         if (!reuse && retain) this.tileWindow.push(t);
-        const h = (t.lo + t.hi) / 2;
-        const radius = Math.sqrt(t.radius * t.radius + 0.25 * (t.hi - t.lo) ** 2) + TILE_SLACK;
-        for (let i = 0; i < 3; i++) c[i] = t.centre[i] + t.up[i] * h - view.eye[i];
+        const radius = t.boundRadius;
+        c[0] = t.elevatedX - view.eye[0];
+        c[1] = t.elevatedY - view.eye[1];
+        c[2] = t.elevatedZ - view.eye[2];
         const d = Math.sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
         const dMin = Math.max(1, d - radius);
         if (dMin > Math.max(treeFar, smallFar, grassFar) + 5) continue;
@@ -1019,11 +1022,10 @@ export class Forest implements Drawable {
         for (let tx0 = Math.floor(cat.x) - cspan; tx0 <= Math.floor(cat.x) + cspan; tx0++) {
           const tx = ((tx0 % cn) + cn) % cn;
           const t = this.tile(tx, ty, cz);
-          const h = (t.lo + t.hi) / 2;
-          const radius = Math.sqrt(t.radius * t.radius + 0.25 * (t.hi - t.lo) ** 2) + TILE_SLACK;
-          const cx = t.centre[0] + t.up[0] * h - view.eye[0];
-          const cy = t.centre[1] + t.up[1] * h - view.eye[1];
-          const czPos = t.centre[2] + t.up[2] * h - view.eye[2];
+          const radius = t.boundRadius;
+          const cx = t.elevatedX - view.eye[0];
+          const cy = t.elevatedY - view.eye[1];
+          const czPos = t.elevatedZ - view.eye[2];
           const d = Math.hypot(cx, cy, czPos);
           const dMin = Math.max(1, d - radius);
           if (dMin > maxD + 5 || d + radius < minD) continue;
@@ -1463,16 +1465,25 @@ export class Forest implements Drawable {
     } else {
       if (this.tiles.size >= MAX_TILES) dropOldest(this.tiles, KEEP_TILES);
       const frame = tileFrame(x, y, z);
-      t = { ...frame, seed: (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0, lo: 0, hi: 0, source: NaN };
+      t = { ...frame, seed: (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0, lo: 0, hi: 0, source: NaN, rangeVersion: NaN,
+        elevatedX: 0, elevatedY: 0, elevatedZ: 0, boundRadius: 0 };
       this.tiles.set(key, t);
     }
     const ranges = this.terrain.ranges;
+    const version = ranges.version?.() ?? NaN;
+    if (version === t.rangeVersion) return t;
+    t.rangeVersion = version;
     const src = ranges.source!(z, x, y);
     if (src !== t.source) {
       t.source = src;
       const r = ranges.range(z, x, y);
       t.lo = r?.min ?? 0;
       t.hi = r?.max ?? 0;
+      const h = (t.lo + t.hi) / 2;
+      t.elevatedX = t.centre[0] + t.up[0] * h;
+      t.elevatedY = t.centre[1] + t.up[1] * h;
+      t.elevatedZ = t.centre[2] + t.up[2] * h;
+      t.boundRadius = Math.sqrt(t.radius * t.radius + 0.25 * (t.hi - t.lo) ** 2) + TILE_SLACK;
     }
     return t;
   }
