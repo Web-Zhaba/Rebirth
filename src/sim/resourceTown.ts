@@ -5,7 +5,7 @@ import { emptyInventoryV2 } from "./inventoryV2";
 import { ITEM_REGISTRY } from "./goods";
 import { applyResourceEvent, batchOf, creditAvailable, takeAvailable, townAccess, type TownSpace, type ResourceAccess } from "./resourceEvents";
 import { serveFood, spoilFoodDay, consumptionPlan, type DemandPopulation } from "./resourceNeeds";
-import { runRecipe, RECIPE_BY_ID, type WorkMode, type RecipeDef, type RecipeResult } from "./resourceRecipes";
+import { runRecipe, RECIPE_BY_ID, MIXED_FIBRE_Q, type WorkMode, type RecipeDef, type RecipeResult } from "./resourceRecipes";
 import { FIELD } from "./fields";
 import { BUILDINGS, FOUNDING_STOCK, allowsRecipe, isFarm, type Materials } from "./buildings";
 import { lotFront } from "./people";
@@ -37,8 +37,8 @@ export function workplaceRecipe(b:Building,r:RecipeDef):RecipeDef {
   if(isFarm(b.template)&&(r.site==="harvest"||r.id==="fibre"))
     return {...r,site:"harvest",role:"harvest",laborHours:1/FIELD.reapKgHour};
   if(r.id!=="fibre")return r;
-  const crop=RECIPE_BY_ID.get(BUILDINGS[b.template].resourceRecipes![0])!;
-  return {...r,seasonal:crop.seasonal,unlock:crop.unlock};
+  const crop=RECIPE_BY_ID.get(BUILDINGS[b.template]?.resourceRecipes?.[0]??"");
+  return crop?{...r,seasonal:crop.seasonal,unlock:crop.unlock}:r;
 }
 export function workplaceAllows(b:Building,recipe:string){return b.state==="active"&&allowsRecipe(b.template,recipe);}
 export function setupWork(e:ResourceTownEconomy,b:Building,recipe:string,quality:QualityId="normal",mode:WorkMode="hand"){
@@ -88,7 +88,7 @@ export function landFieldCrop(t:ResourceTown,a:ResourceAccess,b:Building|undefin
   carry[key]=Math.max(0,mass-q);
   let fibre=recipe==="fibre"?q:0;
   if(recipe==="grainMixed"){
-    const rem="fibre/"+id,share=q/5+(carry[rem]??0);
+    const rem="fibre/"+id,share=q*MIXED_FIBRE_Q/1000+(carry[rem]??0);
     fibre=Math.floor(share+1e-8);
     carry[rem]=Math.max(0,share-fibre);
   }

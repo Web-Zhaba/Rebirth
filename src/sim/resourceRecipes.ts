@@ -12,8 +12,9 @@ const i=(id:string,q:number):Input=>({ids:id.split("|"),q});
 const o=(itemId:string,q:number):Output=>({itemId,q});
 const r=(id:string,era:EraId,role:string,laborHours:number,inputs:Input[],outputs:Output[],extra:Partial<Pick<RecipeDef,"site"|"unlock"|"mode"|"seasonal">>={}):RecipeDef=>({id,era,role,laborHours,inputs,outputs,mode:"hand",...extra});
 // The same harvested kilogram can instead supply a smaller food lot and plant fibre.
+export const MIXED_FIBRE_Q=200;
 function withFibre(base:RecipeDef):RecipeDef[] {
-  return [base,{...base,id:base.id+"Mixed",outputs:[o(base.outputs[0].itemId,800),{...o("raw.fibre",200),byproduct:true}]}];
+  return [base,{...base,id:base.id+"Mixed",outputs:[o(base.outputs[0].itemId,1000-MIXED_FIBRE_Q),{...o("raw.fibre",MIXED_FIBRE_Q),byproduct:true}]}];
 }
 const fresh="food.fish|food.meat|food.produce";
 // q is quanta per cycle. Site inputs are witnessed locally (landed catch, reaped crop, etc.),

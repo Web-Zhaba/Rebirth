@@ -340,7 +340,7 @@ function PersonRow({ view, id, name, age, needs, problems, children }: { view?: 
 }
 
 // Inspector of the selected building (right slot).
-import {Workshop} from "./ResourceInspectors";
+import { Workshop } from "./Workshop";
 import {resourcePort} from "./resourcePort";
 import {culturalBuilding} from "./culturalBuilding";
 export function BuildingPanel({ view }: { view?: View }) {
@@ -403,7 +403,7 @@ export function BuildingPanel({ view }: { view?: View }) {
     <aside class="rs-panel inspector panel" aria-labelledby={SEMANTIC_IDS.buildingInspectorTitle}>
       <InspectorHead icon={templateIcon(b.template)} title={(snap && realName(snap, b)) ?? (b.asItWas && site ? siteTitle(site) : t.name)} chip={chip} sub={`${size}${level}`} onClose={closePanel} headingId={SEMANTIC_IDS.buildingInspectorTitle} />
       {culture&&<Section><Line label={L("Стиль","Style")}>{L(...culture.form)}</Line><Line label={L("Климат","Climate")}>{L(...culture.climate)}</Line><Line label={L("Материал","Material")}>{L(...culture.material)}</Line></Section>}
-      {resourcePort.value&&<Workshop port={resourcePort.value} id={b.id}/>}
+      {resourcePort.value&&<Workshop key={b.id} port={resourcePort.value} id={b.id}/>}
       {!t.workSite && (b.state === "active" || repairing) && (
         <Section>
           {!culture&&<Line label={resourcePort.value?L("Материал по модели пожара","Fire material model"):L("Материал", "Material")}>{MATERIAL_NAMES[fireMaterial(b)]}</Line>}
