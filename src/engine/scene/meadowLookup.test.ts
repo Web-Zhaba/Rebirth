@@ -5,13 +5,14 @@ import { frustumPlanes, sphereInView } from "../camera/frustum";
 import { ecefToGeodetic, type Vec3 } from "../geo/ellipsoid";
 import { lngLatToTile, tileWidthMeters, tileKey, tileToLngLat } from "../geo/mercator";
 import { Meadow, MeadowPatchCache } from "./meadow";
+import { DETAIL_DENSITY } from "./forestBudget";
 import { HeightPages } from "../terrain/heightPages";
 import { DrapePages } from "../terrain/drapePages";
 import { coversTile, REGION_PAGES, REGION_Z, RX, RY } from "../../world/relief/regional";
 import { EXAGGERATION } from "../terrain/terrain";
 import { defaultCamera } from "../camera/camera";
 
-// Reference fine-patch traversal (dev 984e328): lookup every z20 leaf without
+// Reference fine-patch traversal (local snapshot d5f258c): lookup every z20 leaf without
 // sharing the source ancestor. The rest of game Meadow.update is used by both.
 function originalTraversal(this: any, view: CameraView, engine: any, far: number) {
   const { terrain } = engine;
@@ -41,7 +42,7 @@ function originalTraversal(this: any, view: CameraView, engine: any, far: number
       const d = Math.hypot(...centre) - radius;
       if (d >= far || !sphereInView(planes, centre, radius)) continue;
       const stride = d < 45 ? 1 : d < 85 ? 2 : d < 145 ? 4 : 8;
-      patches.push({ x, y, tile, h, c, d, stride, grid: Math.max(1, Math.round(tile.width / 0.8)) });
+      patches.push({ x, y, tile, h, c, d, stride, grid: Math.max(1, Math.round(tile.width / (0.8 / Math.sqrt(DETAIL_DENSITY)))), mid, radius });
     }
   }
   return patches;
@@ -73,13 +74,14 @@ function setup(lat: number, lng: number, original: boolean, missing = false) {
     }
   }
   let output=new Uint32Array(0);
+  const jobs={}, hizUniform={};
   const terrain:any={pages:h,drape:c,groundVersion:1,ranges:{range:(z:number,x:number,y:number)=>{
     count.ranges++;const r=h.range(z,x,y);return r?{min:Math.max(r.min,0)*EXAGGERATION,max:Math.max(r.max,0)*EXAGGERATION,z:r.z}:null;
   }}};
-  const engine:any={terrain,state:defaultCamera(),device:{queue:{writeBuffer:(_buffer:any,_offset:number,data:Float32Array,_start:number,length:number)=>{output=new Uint32Array(data.buffer,0,length).slice()}}}};
+  const engine:any={terrain,state:defaultCamera(),device:{queue:{writeBuffer:(buffer:any,_offset:number,data:Float32Array,_start:number,length:number)=>{if(buffer===jobs)output=new Uint32Array(data.buffer,0,length).slice()}}}};
   const m:any=Object.create(Meadow.prototype);
-  const floats=new Float32Array(1024*28);
-  Object.assign(m,{forest:{treeDrawDistance:500,grow:1,scatterVersion:1,grassTiles:[]},scatterGroup:{},lastKey:new Float64Array(24).fill(NaN),nearGeometry:new MeadowPatchCache(),floats,words:new Uint32Array(floats.buffer)});
+  const floats=new Float32Array(1024*32);
+  Object.assign(m,{forest:{treeDrawDistance:500,grow:1,scatterVersion:1,grassTiles:[]},scatterGroup:{}, maskTexture:{}, farCap:500, budgetScale:1, hiz:{texture:null,levels:0,version:1}, hizData:new Float32Array(8), hizUniform, jobs, lastKey:new Float64Array(27).fill(NaN),nearGeometry:new MeadowPatchCache(),floats,words:new Uint32Array(floats.buffer)});
   if(original)m.nearPatches=originalTraversal;
   return {m,engine,count,draw(state:CameraState){engine.state=state; output=new Uint32Array(0);m.update(buildView(state,1280,720,()=>40),engine);return output;},mutate(){// Upload/eviction and border changes invalidate the old world selection.
     h.frame++;c.frame++;terrain.groundVersion++;c.version++;

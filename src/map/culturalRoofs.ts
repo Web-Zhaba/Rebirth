@@ -109,7 +109,7 @@ export function curvedHipRoof(
   const thick = 0.14;
   const soffit = shade(roofCol, 0.52);
 
-  // Shared flare & height laws evaluated identically along every hip seam (s = ±1) so all 4 slopes meet seamlessly.
+  // Shared flare & height laws evaluated identically along every hip seam (s = +/-1) so all 4 slopes meet seamlessly.
   const hipFlare = (t: number) => 1 + 0.08 * cornerLift * Math.pow(t, 2.2);
   const heightAt = (absS: number, t: number): number => {
     const sag = rise * Math.pow(1 - t, 1.55);

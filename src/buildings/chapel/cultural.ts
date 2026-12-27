@@ -398,7 +398,7 @@ function buildRussianChapel(F: SFrame, style: StyleIdentity, h: number, tint: RG
     F.box(sx * (w - 0.14) - 0.16, sx * (w - 0.14) + 0.16, fy * (d - 0.14) - 0.16, fy * (d - 0.14) + 0.16, plinthH, naveTop - 0.3, podklet);
   }
   if (F.near) {
-    // Small restrained carved window frames anchored firmly inside the inset upper log wall (±(w - 0.04)).
+    // Small restrained carved window frames anchored firmly inside the inset upper log wall (+/-(w - 0.04)).
     for (const sx of [-1, 1]) {
       const f0 = sx > 0 ? w - 0.08 : -w - 0.06;
       const f1 = sx > 0 ? w + 0.06 : -w + 0.08;
@@ -521,7 +521,7 @@ function buildTimberframeChapel(F: SFrame, pal: Pal, h: number): void {
       F.box(sx > 0 ? w - 0.08 : -w - 0.58, sx > 0 ? w + 0.58 : -w + 0.08, fy - 0.24, fy + 0.24, 0, 1.95, shade(stone, 0.94), shade(stone, 1.1), PATTERN.masonry);
       F.box(sx > 0 ? w - 0.08 : -w - 0.38, sx > 0 ? w + 0.38 : -w + 0.08, fy - 0.2, fy + 0.2, 1.95, 3.65, shade(stone, 0.98), shade(stone, 1.12), PATTERN.masonry);
       if (F.near) {
-        // Tall dark lancet Gothic window embedded cleanly into the inset upper clerestory wall (±(w - 0.06))!
+        // Tall dark lancet Gothic window embedded cleanly into the inset upper clerestory wall (+/-(w - 0.06))!
         if (k < 2) {
           const wy = fy + d * 0.21;
           F.box(sx > 0 ? w - 0.09 : -w - 0.01, sx > 0 ? w + 0.01 : -w + 0.09, wy - 0.26, wy + 0.26, 2.3, eaves - 0.55, pal.dark);
@@ -769,7 +769,7 @@ function buildSahelChapel(F: SFrame, pal: Pal, h: number): void {
   // Parapet ring along the roof rim.
   for (const sx of [-1, 1]) F.box(sx * (w - 0.36), sx * (w - 0.14), -d + 0.14, d - 0.14, hallH, hallH + 0.62, mud, cap);
   for (const fy of [-1, 1]) F.box(-w + 0.14, w - 0.14, fy * (d - 0.36), fy * (d - 0.14), hallH, hallH + 0.62, mud, cap);
-  // Buttress piers rising past parapet into tapered earthen pinnacles (Djenné silhouette!).
+  // Buttress piers rising past parapet into tapered earthen pinnacles (Djenne silhouette!).
   const fPiers = [-d + 0.18, -d * 0.38, d * 0.38, d - 0.18];
   for (const sx of [-1, 1]) for (const fy of fPiers) {
     F.box(sx * w - 0.36, sx * w + 0.36, fy - 0.34, fy + 0.34, 0, hallH * 0.6, shade(mud, 0.92), cap);

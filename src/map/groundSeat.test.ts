@@ -58,7 +58,13 @@ describe("groundSeat", () => {
     const s = seatPier(m, lot, slope);
     expect(s.positions.length).toBe(m.positions.length);
     expect(Math.min(...zs(s))).toBeLessThan(slope(-1));
-    expect(Math.max(...zs(s))).toBeCloseTo(slope(1) + 2.6, 5);
+    expect(Math.max(...zs(m))).toBeCloseTo(2.85, 5); // authored Sculta ridge/trim
+    expect(Math.max(...zs(s))).toBeCloseTo(slope(1) + 2.85, 5);
+    for (let k = 0; k < m.positions.length; k += 3) {
+      const z = m.positions[k + 2];
+      const expected = z <= 0.01 ? Math.min(slope(1), slope(m.positions[k])) - 0.3 : z + slope(1);
+      expect(s.positions[k + 2]).toBeCloseTo(expected, 9);
+    }
   });
 
   it("anchors door steps, porches, and front shop props on downhill slopes", () => {

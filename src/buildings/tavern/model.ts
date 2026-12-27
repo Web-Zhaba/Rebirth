@@ -16,7 +16,7 @@ function culturalTavernFront(c: Ctx, s: StyleIdentity, wood: RGB): void {
   const accent = c.tint ? mixRgb(rgb(s.token.accent), c.tint, 0.35) : rgb(s.token.accent);
   const roof = c.tint ? mixRgb(rgb(s.token.roof), c.tint, 0.4) : rgb(s.token.roof);
   const red = rgb("#9e3d2b");
-  // Place props flanking outside the russian/nordic porch (width ±2.3m), sahel portal (±1.5m), or arcade.
+  // Place props flanking outside the russian/nordic porch (width +/-2.3m), sahel portal (+/-1.5m), or arcade.
   const clearU = arch === "russian" || arch === "nordic" ? Math.min(edgeLen * 0.34, 3.05) : 2.15;
   const vesselOff = arch === "rondavel" ? 0.2 : 0.62;
   const zDeck = arch === "stilt" ? 1.28 : 0;

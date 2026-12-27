@@ -22,7 +22,7 @@ function culturalShopFront(c: Ctx, s: StyleIdentity): void {
   const half = e.len / 2 - 0.35;
   const isStilt = arch === "stilt";
   const zFloor = isStilt ? 1.28 : 0;
-  // Clear stilt stair (1.02) and sahel portal piers (u=±1.18, o=0.58) cleanly!
+  // Clear stilt stair (1.02) and sahel portal piers (u=+/-1.18, o=0.58) cleanly!
   const out = isStilt ? 0.52 : arch === "sahel" ? 1.35 : 1.15;
   const zw = isStilt ? 3.25 : 2.78;
   const zo = isStilt ? 2.85 : 2.18;
