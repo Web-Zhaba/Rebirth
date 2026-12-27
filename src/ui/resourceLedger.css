@@ -18,7 +18,7 @@
 }
 .rv-campaign.topbar .stats { margin-inline: 0; flex: none; }
 .rv-campaign .rv-ledger { margin-inline: auto; }
-.rv-ledger button, .rv-preview-list button, .rv-sections button {
+.rv-ledger button, .rv-preview-list button, .rv-sections button, .rv-stock-row, .rv-sources button {
   border: 0;
   border-radius: 0;
   background: none;
@@ -159,7 +159,7 @@ html.fp-mode :is(.rv-preview, .rv-stockbook) { display: none; }
   scrollbar-color: var(--pencil) var(--paper-shade);
   scrollbar-width: thin;
 }
-.rv-preview-list button, .rv-detail-body article > div, .rv-detail-body dl > div {
+.rv-preview-list button, .rv-stock-row, .rv-detail-body article > div, .rv-detail-body dl > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--sp-2);
@@ -170,7 +170,7 @@ html.fp-mode :is(.rv-preview, .rv-stockbook) { display: none; }
 .rv-preview-list button, .rv-detail-body article, .rv-detail-body dl > div {
   border-bottom: 1px dotted var(--rule-dotted);
 }
-.rv-preview-list button {
+.rv-preview-list button, .rv-stock-row {
   grid-template-columns: minmax(0, 1fr) auto 14px;
   align-items: center;
   text-align: start;
@@ -236,9 +236,30 @@ html.fp-mode :is(.rv-preview, .rv-stockbook) { display: none; }
   color: var(--pencil);
   font-size: 12px;
 }
+.rv-stock-row { padding: 5px 8px; min-height: 30px; }
+.rv-stock-row[aria-expanded=true] > .icon { transform: rotate(180deg); }
+.rv-stock-row:hover, .rv-stock-row:focus-visible { color: var(--ink); background: var(--paper-raised); }
+.rv-sources { padding: 4px 8px 10px 18px; font-size: var(--fs-sm); }
+.rv-sources strong { display: block; padding-block: 4px; color: var(--ink-2); }
+.rv-sources > div { border-top: 1px dotted var(--rule-dotted); padding-bottom: 4px; }
+.rv-sources button {
+  display: flex;
+  width: 100%;
+  min-height: 30px;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  text-align: start;
+  font-weight: 700;
+  padding: 3px 0;
+}
+.rv-sources button span:last-child { white-space: nowrap; }
+.rv-sources button:hover span:last-child { text-decoration: underline; text-underline-offset: 3px; }
+.rv-sources small { display: block; color: var(--ink-2); font-size: var(--fs-sm); }
+.rv-stock-row:focus-visible, .rv-sources button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 @media (pointer: coarse) {
   .rv-ledger button, .rv-preview-list button, .rv-sheet-title button, .rv-sections button { min-width: 44px; }
-  .rv-preview-list button, .rv-sheet-title button, .rv-sections button { min-height: 44px; }
+  .rv-preview-list button, .rv-sheet-title button, .rv-sections button, .rv-stock-row, .rv-sources button { min-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .rv-preview, .rv-stockbook { animation: sheet-in 160ms cubic-bezier(.16, 1, .3, 1); }

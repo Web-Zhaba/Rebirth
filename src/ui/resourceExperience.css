@@ -52,6 +52,20 @@ details.rv-book>summary,.rv-book h3,.rv-order legend { font-family:var(--font-di
 .rv-book input,.rv-book select { font:var(--fs-md)/var(--lh-body) var(--font-body);border-radius:0 }
 .rv-recipe { border-top:1px dotted var(--rule-dotted);padding-block:var(--sp-2) }
 .rv-recipe>b { font-family:var(--font-display) }
+.rv-harvest { padding-block:var(--sp-2);border-top:1px solid var(--rule-soft) }
+.rv-harvest strong { font-family:var(--font-display);font-weight:750 }
+.rv-harvest [role=group] { display:flex;margin-block:var(--sp-2);border:1px solid var(--frame-deep) }
+.rv-harvest button {
+  flex:auto;padding:6px 4px;min-height:34px;background:var(--paper-raised);color:var(--ink);
+  border:0;font:700 var(--fs-sm)/var(--lh-tight) var(--font-body);cursor:pointer
+}
+.rv-harvest button+button { border-inline-start:1px solid var(--frame-deep) }
+.rv-harvest button:hover { background:var(--paper-shade) }
+.rv-harvest button[aria-pressed=true] { background:var(--frame-deep);color:var(--frame-text) }
+.rv-harvest button:disabled { cursor:default;opacity:.65 }
+.rv-harvest button:focus-visible { outline:2px solid currentColor;outline-offset:-4px }
+.rv-harvest p { margin:var(--sp-1) 0;color:var(--ink-2) }
+@media (pointer:coarse) { .rv-harvest button { min-height:44px } }
 .rv-sheet>.rv-book { overscroll-behavior:contain;background:transparent }
 .rv-market-dialog .mk-head { flex-wrap:wrap;row-gap:var(--sp-2) }
 .rv-sheet .rv-quote { border:1px solid var(--rule-soft);border-inline-start:3px solid var(--resin);background:var(--paper-raised) }
