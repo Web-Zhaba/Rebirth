@@ -66,7 +66,7 @@ export class HabitatPages {
   readonly stream: TileStream<HabitatResponse,HabitatPage>;
 
   constructor(private readonly device:GPUDevice, layers:number, port:TileWorkerPort) {
-    this.stream=new TileStream("habitat",()=>port,(key,r)=>({key,cover:r.cover,blocks:r.blocks}),4);
+    this.stream=new TileStream("habitat",()=>port,(key,r)=>({key,cover:r.cover,blocks:r.blocks}),4,true);
     this.layers=Math.min(HABITAT_LAYERS,layers);
     this.texture=device.createTexture({label:"vegetation habitat atlas",size:[DRAPE_SIZE,DRAPE_SIZE,this.layers],
       format:"r8uint",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});

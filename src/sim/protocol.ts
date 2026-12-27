@@ -98,6 +98,7 @@ export type ToWorker =
   | { t: "cmd"; id: number; cmd: Cmd }
   | { t: "query"; id: number; q: { type:"regionalInventory"; settlement:string; id:number } | { type: "building"; id: number } | { type: "resident"; id: number } | { type: "dialogue"; id: number } }
   | { t: "flush" }
+  | { t: "graphicsLoss"; now: number } // terminal, session-only suspension; reload to resume
   | { t: "skipRegionSurvey" }
   // Session setting, not saved: 0 = paused. `now` keeps paused wall time from being owed later.
   | { t: "speed"; speed: Speed; now: number }

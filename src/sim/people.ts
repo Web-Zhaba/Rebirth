@@ -587,8 +587,36 @@ function jobsStep(w: Pick<W, "residents" | "households" | "now">, s: SimState, w
       return path ? path.metres / OFFROAD_SPEED : Infinity;
     };
     const fromWork = workAt.length < groups.length;
+    // Any connected path costs at least its direct displacement times the
+    // smallest stored-length / geometric-length ratio. Older imported roads
+    // may store shorter costs, so using plain Euclidean distance would be
+    // incorrect. Displacement is also a lower bound for the off-road solver.
+    let metreRatio=1;
+    for(const edge of net.edges){
+      const chord=Math.hypot(edge.dx,edge.dy);
+      if(!Number.isFinite(chord)||!Number.isFinite(edge.length)||edge.length<0){metreRatio=0;break;}
+      if(chord>0)metreRatio=Math.min(metreRatio,edge.length/chord);
+    }
+    const reach=limit/Math.max(0,metreRatio*(1-1e-12))+1e-5;
+    // Large/odd imported coordinate scales fall back to the original exhaustive
+    // search. On normal towns a grid avoids even examining impossible pairs.
+    const useGrid=workAt.length>24&&Number.isFinite(reach)&&reach<1e8&&
+      workAt.every(p=>p.door.every(v=>Number.isFinite(v)&&Math.abs(v)<1e9))&&groups.every(p=>p.door.every(v=>Number.isFinite(v)&&Math.abs(v)<1e9));
+    const bins=new Map<string,typeof workAt>();
+    if(useGrid)for(const wk of workAt){
+      const key=Math.floor(wk.door[0]/reach)+":"+Math.floor(wk.door[1]/reach);
+      const list=bins.get(key);if(list)list.push(wk);else bins.set(key,[wk]);
+    }
+    const near=(g:Place):typeof workAt=>{
+      if(!useGrid)return workAt;
+      const bx=Math.floor(g.door[0]/reach),by=Math.floor(g.door[1]/reach),list:typeof workAt=[];
+      for(let y=by-1;y<=by+1;y++)for(let x=bx-1;x<=bx+1;x++)for(const wk of bins.get(x+":"+y)??[]){
+        if(Math.hypot(wk.door[0]-g.door[0],wk.door[1]-g.door[1])<=reach)list.push(wk);
+      }
+      return list;
+    };
     for (const g of groups) {
-      for (const wk of workAt) {
+      for (const wk of near(g)) {
         if (g.camp && !wk.camp) continue;
         const m = fromWork ? distance(wk, g) : distance(g, wk);
         if (m <= limit) g.cands.push({ id: wk.id, m });

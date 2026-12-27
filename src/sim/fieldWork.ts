@@ -109,7 +109,7 @@ type SpotLayout = { signature: string; byLot: WeakMap<Building["lot"], SpotEntry
 // decides reuse. Neither old worlds nor demolished workplaces are retained.
 const spotLayouts = new WeakMap<SimState["zones"]["fields"], SpotLayout>();
 
-function clearCandidates(sim: SpotState, b: Pick<Building, "lot" | "template">, profile: FieldWorkProfile): [number, number][] {
+function spotLayout(sim: SpotState):SpotLayout {
   // The exact inputs of isSpotClearOfTown. Do not rely on zones.rev: it does not
   // cover buildings or every road edit. Keep terrain, site caps and live patches out.
   const signature = JSON.stringify([
@@ -125,6 +125,18 @@ function clearCandidates(sim: SpotState, b: Pick<Building, "lot" | "template">, 
     layout = { signature, byLot: new WeakMap() };
     spotLayouts.set(sim.zones.fields, layout);
   }
+  return layout;
+}
+// Inside a production call the physical roads, lots, cleared paths and fields
+// are fixed; only live field patches change. The caller creates a fresh scope
+// per call and never carries it across a command or a geometry edit.
+export type FieldWorkScope=()=>SpotLayout;
+export function fieldWorkScope(sim:SpotState):FieldWorkScope {
+  let layout:SpotLayout|undefined;
+  return ()=>layout??=spotLayout(sim);
+}
+function clearCandidates(sim: SpotState, b: Pick<Building,"lot"|"template">,profile:FieldWorkProfile,scope?:FieldWorkScope):[number,number][] {
+  const layout=scope?scope():spotLayout(sim);
   const { cx, cy } = b.lot;
   const entry = layout.byLot.get(b.lot);
   if (entry && entry.template === b.template && entry.cx === cx && entry.cy === cy) return entry.points;
@@ -138,10 +150,11 @@ function clearCandidates(sim: SpotState, b: Pick<Building, "lot" | "template">, 
 export function validFieldSpots(
   sim: Pick<SimState, "roads" | "buildings" | "zones" | "clearings">,
   b: Pick<Building, "template" | "lot" | "site">,
+  scope?:FieldWorkScope,
 ): [number, number][] {
   const profile = fieldWorkProfileOf(b);
   if (!profile) return [];
-  const clear = clearCandidates(sim, b, profile);
+  const clear = clearCandidates(sim, b, profile,scope);
   const hasTerrain = clear.some(([x, y]) => Boolean(sim.zones.terrain[qkey(x, y)]));
   const spots = hasTerrain ? clear.filter(([x, y]) => profile.isTerrainSpot(sim, x, y)) : clear.slice(0, profile.fallbackSpotCap(b));
   // Public callers receive independent coordinates, not writable aliases into the cache.
@@ -152,6 +165,7 @@ export function validFieldSpots(
 export function fieldWorkStats(
   sim: Pick<SimState, "roads" | "buildings" | "zones" | "clearings" | "fieldPatches">,
   b: Pick<Building, "id" | "template" | "lot" | "site">,
+  scope?:FieldWorkScope,
 ): FieldWorkStats {
   const profile = fieldWorkProfileOf(b);
   const kind: FieldWorkKind = profile?.kind ?? "forestry";
@@ -178,7 +192,7 @@ export function fieldWorkStats(
       yieldFactor: profile ? profile.yieldFactor(1) : 1,
     };
   }
-  const totalSpots = Math.max(12, validFieldSpots(sim, b).length, depleted + recovering);
+  const totalSpots = Math.max(12, validFieldSpots(sim, b,scope).length, depleted + recovering);
   const healthShare = clamp(1 - immature / totalSpots, 0, 1);
   return {
     kind,
@@ -194,8 +208,9 @@ export function fieldWorkStats(
 export function fieldWorkYieldFactor(
   sim: Pick<SimState, "roads" | "buildings" | "zones" | "clearings" | "fieldPatches">,
   b: Pick<Building, "id" | "template" | "lot" | "site">,
+  scope?:FieldWorkScope,
 ): number {
-  return fieldWorkStats(sim, b).yieldFactor;
+  return fieldWorkStats(sim, b,scope).yieldFactor;
 }
 
 export const nextFieldPatchId = (patches: readonly FieldPatch[]): number =>
@@ -248,10 +263,11 @@ export function pickExtractSpot(
   sim: ExtractionState,
   b: Pick<Building, "template" | "lot" | "site">,
   near?: [number, number],
+  scope?:FieldWorkScope,
 ): [number, number] | null {
   const profile = fieldWorkProfileOf(b);
   if (!profile) return null;
-  const free = validFieldSpots(sim, b).filter(([x, y]) => freeSpot(sim, profile, x, y));
+  const free = validFieldSpots(sim, b,scope).filter(([x, y]) => freeSpot(sim, profile, x, y));
   if (free.length === 0) return null;
   let best = free[0];
   let bestScore = Infinity;
@@ -381,6 +397,7 @@ export function advanceFieldWork(
   workHours: number,
   patches: FieldPatch[],
   accMap: Record<number, { extract: number; tend: number }>,
+  scope?:FieldWorkScope,
 ): { fieldPatches: FieldPatch[]; accMap: Record<number, { extract: number; tend: number }> } {
   const profile = isFieldWorkBuilding(b) ? fieldWorkProfileOf(b) : null;
   if (!profile) return { fieldPatches: patches, accMap };
@@ -391,7 +408,7 @@ export function advanceFieldWork(
   let nextId = nextFieldPatchId(nextPatches);
 
   while (extractAcc >= profile.unitsPerPatch) {
-    const spot = pickExtractSpot({ ...sim, fieldPatches: nextPatches }, b);
+    const spot = pickExtractSpot({ ...sim, fieldPatches: nextPatches }, b,undefined,scope);
     if (!spot) {
       extractAcc = profile.unitsPerPatch;
       break;

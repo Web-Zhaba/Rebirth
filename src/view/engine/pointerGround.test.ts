@@ -8,7 +8,7 @@ it("picks terrain once per native move, including sky, without changing which li
   const pick = vi.fn<Engine["pick"]>().mockReturnValue({ lat: 5, lng: 7, h: 2 });
   vi.stubGlobal("document", { createElement: () => ({ style: {} }) });
   try {
-    const view = createEngineView({ canvas, pick, state: {}, onFrame() {} } as unknown as Engine, {} as CameraControl, { append() {} } as unknown as HTMLElement);
+    const view = createEngineView({ canvas, pick, state: {}, onAfterDraw() {} } as unknown as Engine, {} as CameraControl, { append() {} } as unknown as HTMLElement);
     const a = vi.fn(), b = vi.fn();
     const off = view.on("pointermove", a);
     view.on("pointermove", b);

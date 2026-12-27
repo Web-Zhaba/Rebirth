@@ -1,3 +1,4 @@
+import {isSealedCheckpointTree} from "./saveGeometry";
 
 import type { LngLat, WorldState } from "./worldTypes";
 import type { RegionalLink } from "./region";
@@ -162,10 +163,38 @@ function freeze<T>(value:T):T{
 // This separately licensed data record passed original OSM topology, two-zoom hydrology,
 // dry terminal/bank measurements, NBI and LiDAR source audit. Shape validation is NOT survey certification.
 export const VERIFIED_MAPPED_AGGREGATE_PROOFS:readonly ApprovedMappedAggregateCorridor[]=freeze([lakes as unknown as ApprovedMappedAggregateCorridor]);
-const canonical=(v:unknown):string=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?`[${v.map(canonical).join(",")}]`:
- `{${Object.keys(v as Record<string,unknown>).sort().map(k=>JSON.stringify(k)+":"+canonical((v as Record<string,unknown>)[k])).join(",")}}`;
+// Compare with the immutable licensed record directly. Sorting and serializing its
+// thousands of coordinates and source-edge objects for every checkpoint is wasteful.
+// Shape and world/anchor checks still run first; property order is immaterial.
+function sameProof(a:unknown,b:unknown):boolean {
+  if(a===b)return true;
+  if(a===null||b===null||typeof a!=="object"||typeof b!=="object")return false;
+  if(Array.isArray(a)||Array.isArray(b)){
+    if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return false;
+    for(let i=0;i<a.length;i++)if(!sameProof(a[i],b[i]))return false;
+    return true;
+  }
+  const left=a as Record<string,unknown>,right=b as Record<string,unknown>;
+  const names=Object.keys(left);
+  if(names.length!==Object.keys(right).length)return false;
+  for(const name of names)if(!Object.hasOwn(right,name)||!sameProof(left[name],right[name]))return false;
+  return true;
+}
+const validatedProofs=new WeakMap<object,number>();
 export function verifiedMappedAggregateProof(w:WorldState,value:unknown):value is ApprovedMappedAggregateCorridor{
-  return validMappedAggregateProof(w,value)&&VERIFIED_MAPPED_AGGREGATE_PROOFS.some(p=>p.id===value.id&&(p===value||canonical(p)===canonical(value)));
+  const immutable=isSealedCheckpointTree(value);
+  // Cached geometry is applicable only to the same canonical coordinates.
+  // An old-pad migration, removed endpoint or moved anchor must be rechecked.
+  if(immutable&&object(value)&&typeof value.a==="string"&&typeof value.b==="string"){
+    const legacy=usesLegacyCityPads(w),bit=legacy?1:2,pads=legacy?legacyFixed:fixed,p=pads.get(value.a),q=pads.get(value.b);
+    if(p&&q&&((validatedProofs.get(value)??0)&bit)){
+      const a=w.settlements[value.a],b=w.settlements[value.b];
+      return !!a&&!!b&&exact(a.lngLat,p)&&exact(b.lngLat,q);
+    }
+  }
+  const ok=validMappedAggregateProof(w,value)&&VERIFIED_MAPPED_AGGREGATE_PROOFS.some(p=>p.id===value.id&&sameProof(p,value));
+  if(ok&&immutable)validatedProofs.set(value,(validatedProofs.get(value)??0)|(usesLegacyCityPads(w)?1:2));
+  return ok;
 }
 export function availableMappedAggregateProof(w:WorldState,value:unknown):value is ApprovedMappedAggregateCorridor{
   return verifiedMappedAggregateProof(w,value)&&w.settlements[value.a].mode==="aggregate"&&w.settlements[value.b].mode==="aggregate";

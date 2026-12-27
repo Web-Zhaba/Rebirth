@@ -83,7 +83,8 @@ fn fastParticle(p: vec3f, depth: f32, velocity: vec3f, style: vec3f, q: vec2f, o
 
 @vertex
 fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
-  let quad = array(vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1), vec2f(-1, -1), vec2f(1, 1), vec2f(-1, 1));
+  // Strip B,C,A,D has the original A-C diagonal and both original CCW triangles.
+  let quad = array(vec2f(1, -1), vec2f(1, 1), vec2f(-1, -1), vec2f(-1, 1));
   let q = quad[vi];
   let span = precip.box.x;
   let time = precip.box.y;

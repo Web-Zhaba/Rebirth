@@ -34,7 +34,7 @@ import { createEngineView } from "./view";
 import { ruinWallPieces } from "../layers/ruins";
 import { ruinsAutoShown, ruinsShown } from "../ruinsShown";
 import { mppAtZoom, zoomAtMpp } from "../view";
-import { L } from "../../i18n";
+import { showGraphicsFailure } from "./graphicsFailure";
 import { antialias, shadowQuality } from "../../map/graphicsSettings";
 import { wonderModel } from "../../map/wonderModels";
 import { WONDERS, type WonderId } from "../../world/wonders";
@@ -74,97 +74,112 @@ export async function mountEngineView(o: EngineMountOptions): Promise<EngineMoun
     canvas.remove();
     throw e;
   }
-  shadowQuality.subscribe((q) => (engine.shadow.quality = q));
-  const light = o.light;
-  engine.onBeforeFrame(advanceTownEntrance);
-  // The sun and weather share one eased sample per frame. Explicit jumps (loads and season previews) take effect at once.
-  let clock = 0;
-  let clockAt: number | null = null;
-  if (light) {
-    engine.onBeforeFrame((now) => {
-      const target = light.now?.() ?? light.clock.peek();
-      if (clockAt === null || Math.abs(target - clock) > 120) clock = target;
-      else clock += (target - clock) * (1 - Math.exp(-(now - clockAt) / 250));
-      clockAt = now;
-    });
-    let cached: ReturnType<typeof celestialAt> | undefined;
-    let sampleClock = NaN;
-    let samplePhase = NaN;
-    let sampleLng = NaN;
-    engine.light = (s) => {
-      const phase = light.phase.peek();
-      if (phase === null) return defaultLight(s);
-      const lng = light.lng.peek();
-      if (!cached || sampleClock !== clock || samplePhase !== phase || sampleLng !== lng) {
-        sampleClock = clock;
-        samplePhase = phase;
-        sampleLng = lng;
-        const total = clock + START_MINUTE_OF_DAY;
-        // The compressed date controls the orbit. Keep noon on the settlement's meridian, regardless of latitude.
-        cached = celestialAt(gameEphemerisDate(total, YEAR_MIN, phase), { lng, minuteOfDay: total % DAY_MIN });
-      }
-      const blend = townBlend();
-      if (blend < 1) {
-        const from = defaultLight(s).sun;
-        const sun = normalize(madd(from, sub(cached.sun, from), blend));
-        return { sun, intensity: SUN_INTENSITY, sky: { ...cached, sun } };
-      }
-      return { sun: cached.sun, intensity: SUN_INTENSITY, sky: cached };
+  const unsubscribeShadow = shadowQuality.subscribe((q) => (engine.shadow.quality = q));
+  let startupFailed = false;
+  void engine.device.lost.then(() => {
+    unsubscribeShadow();
+    canvas.remove();
+    if (!startupFailed) showGraphicsFailure("lost");
+  });
+  try {
+    const light = o.light;
+    engine.onBeforeFrame(advanceTownEntrance);
+    // The sun and weather share one eased sample per frame. Explicit jumps (loads and season previews) take effect at once.
+    let clock = 0;
+    let clockAt: number | null = null;
+    if (light) {
+      engine.onBeforeFrame((now) => {
+        const target = light.now?.() ?? light.clock.peek();
+        if (clockAt === null || Math.abs(target - clock) > 120) clock = target;
+        else clock += (target - clock) * (1 - Math.exp(-(now - clockAt) / 250));
+        clockAt = now;
+      });
+      let cached: ReturnType<typeof celestialAt> | undefined;
+      let sampleClock = NaN;
+      let samplePhase = NaN;
+      let sampleLng = NaN;
+      engine.light = (s) => {
+        const phase = light.phase.peek();
+        if (phase === null) return defaultLight(s);
+        const lng = light.lng.peek();
+        if (!cached || sampleClock !== clock || samplePhase !== phase || sampleLng !== lng) {
+          sampleClock = clock;
+          samplePhase = phase;
+          sampleLng = lng;
+          const total = clock + START_MINUTE_OF_DAY;
+          // The compressed date controls the orbit. Keep noon on the settlement's meridian, regardless of latitude.
+          cached = celestialAt(gameEphemerisDate(total, YEAR_MIN, phase), { lng, minuteOfDay: total % DAY_MIN });
+        }
+        const blend = townBlend();
+        if (blend < 1) {
+          const from = defaultLight(s).sun;
+          const sun = normalize(madd(from, sub(cached.sun, from), blend));
+          return { sun, intensity: SUN_INTENSITY, sky: { ...cached, sun } };
+        }
+        return { sun: cached.sun, intensity: SUN_INTENSITY, sky: cached };
+      };
+    }
+    const camera = createCameraControl(engine);
+    let firstPerson: FirstPersonApi | undefined;
+    let lifeRef: ReturnType<typeof attachLife> | undefined;
+    const view = createEngineView(engine, camera, container, () => firstPerson, (id) => lifeRef?.activeWalk(id) ?? null);
+    if (import.meta.env.DEV) keepCameraInHash(engine, view, camera);
+    const town = attachModels(engine, { light: o.light, debug: o.debug3dModels });
+    if (!o.debug3dModels) attachFoundingScene(engine, town);
+    if (!o.debug3dModels) attachCaravans(engine, town);
+    const wonders = (Object.keys(WONDERS) as WonderId[]).map((id) => ({ ...WONDERS[id], mesh: wonderModel(id) }));
+    engine.drawables.push(createGeoModels(engine, wonders));
+    const life = o.life && attachLife(engine, view, town, { buildings, ...o.life, hunters: () => { const s = state.peek(); return { poses: s?.hunters, tick: s?.gameMinutes, clock: gameNow() }; }, fieldPatches: () => state.peek()?.fieldPatches }, o.weather);
+    lifeRef = life;
+    const residentCamera = life ? createResidentCamera(engine.state, life, camera) : null;
+    if (residentCamera) engine.onBeforeFrame(residentCamera.update);
+    attachGameLayers(engine);
+    attachToolContext(engine);
+    const weather = light && o.cloudSite ? attachWeather(engine, { now: () => clock, site: o.cloudSite, weather: o.weather }) : null;
+    attachFields(engine, { clock: o.light?.clock });
+    const incidentAnchor = attachIncident(engine, o.weather);
+    type AnchorPin = ReturnType<typeof incidentAnchor>[number] | ReturnType<NonNullable<typeof life>["forestryPins"]>[number];
+    const emptyPins: readonly AnchorPin[] = [];
+    let lastIncidentPins: readonly AnchorPin[] | null = null;
+    let lastForestryPins: readonly AnchorPin[] | null = null;
+    let mergedPins: readonly AnchorPin[] = emptyPins;
+    const anchor = () => {
+      const a = incidentAnchor();
+      const b = life ? life.forestryPins() : emptyPins;
+      if (a === lastIncidentPins && b === lastForestryPins) return mergedPins;
+      lastIncidentPins = a;
+      lastForestryPins = b;
+      if (!b.length) mergedPins = a;
+      else if (!a.length) mergedPins = b;
+      else mergedPins = [...a, ...b].sort((p, q) => p.kind - q.kind || p.x - q.x || p.y - q.y);
+      return mergedPins;
     };
+    const forest = attachForest(engine, { clock: o.light?.clock, weather: o.weather, snow: weather?.snowOnTrees, anchor, clearSpots: life ? () => life.forestryClears() : undefined });
+    if (import.meta.env.DEV && life && o.fp) {
+      firstPerson = createFirstPerson(engine, camera, life, {
+        ...o.fp,
+        ruins: ruinWallPieces,
+        ruinsVisible: () => ruinsShown.peek() || ruinsAutoShown.peek(),
+        nearbyTrees: (lat, lng, r) => forest.nearbyTrees(lat, lng, r),
+        pickTree: (s, range) => forest.pickNearbyTree(s, range),
+      });
+    }
+    attachSmoke(engine, { clock: o.light?.clock, weather: o.weather });
+    attachPlaceLabels(engine, container);
+    attachGameLabels(engine, container);
+    attachControls(engine, camera, container);
+    container.append(credits());
+    attachStatsHud(engine, container, forest);
+    engine.start();
+    return { view, engine, camera, residentCamera };
+  } catch (e) {
+    startupFailed = true;
+    unsubscribeShadow();
+    engine.shutdown();
+    engine.device.destroy();
+    canvas.remove();
+    throw e;
   }
-  const camera = createCameraControl(engine);
-  let firstPerson: FirstPersonApi | undefined;
-  let lifeRef: ReturnType<typeof attachLife> | undefined;
-  const view = createEngineView(engine, camera, container, () => firstPerson, (id) => lifeRef?.activeWalk(id) ?? null);
-  if (import.meta.env.DEV) keepCameraInHash(engine, view, camera);
-  const town = attachModels(engine, { light: o.light, debug: o.debug3dModels });
-  if (!o.debug3dModels) attachFoundingScene(engine, town);
-  if (!o.debug3dModels) attachCaravans(engine, town);
-  const wonders = (Object.keys(WONDERS) as WonderId[]).map((id) => ({ ...WONDERS[id], mesh: wonderModel(id) }));
-  engine.drawables.push(createGeoModels(engine, wonders));
-  const life = o.life && attachLife(engine, view, town, { buildings, ...o.life, hunters: () => { const s = state.peek(); return { poses: s?.hunters, tick: s?.gameMinutes, clock: gameNow() }; }, fieldPatches: () => state.peek()?.fieldPatches }, o.weather);
-  lifeRef = life;
-  const residentCamera = life ? createResidentCamera(engine.state, life, camera) : null;
-  if (residentCamera) engine.onBeforeFrame(residentCamera.update);
-  attachGameLayers(engine);
-  attachToolContext(engine);
-  const weather = light && o.cloudSite ? attachWeather(engine, { now: () => clock, site: o.cloudSite, weather: o.weather }) : null;
-  attachFields(engine, { clock: o.light?.clock });
-  const incidentAnchor = attachIncident(engine, o.weather);
-  type AnchorPin = ReturnType<typeof incidentAnchor>[number] | ReturnType<NonNullable<typeof life>["forestryPins"]>[number];
-  const emptyPins: readonly AnchorPin[] = [];
-  let lastIncidentPins: readonly AnchorPin[] | null = null;
-  let lastForestryPins: readonly AnchorPin[] | null = null;
-  let mergedPins: readonly AnchorPin[] = emptyPins;
-  const anchor = () => {
-    const a = incidentAnchor();
-    const b = life ? life.forestryPins() : emptyPins;
-    if (a === lastIncidentPins && b === lastForestryPins) return mergedPins;
-    lastIncidentPins = a;
-    lastForestryPins = b;
-    if (!b.length) mergedPins = a;
-    else if (!a.length) mergedPins = b;
-    else mergedPins = [...a, ...b].sort((p, q) => p.kind - q.kind || p.x - q.x || p.y - q.y);
-    return mergedPins;
-  };
-  const forest = attachForest(engine, { clock: o.light?.clock, weather: o.weather, snow: weather?.snowOnTrees, anchor, clearSpots: life ? () => life.forestryClears() : undefined });
-  if (import.meta.env.DEV && life && o.fp) {
-    firstPerson = createFirstPerson(engine, camera, life, {
-      ...o.fp,
-      ruins: ruinWallPieces,
-      ruinsVisible: () => ruinsShown.peek() || ruinsAutoShown.peek(),
-      nearbyTrees: (lat, lng, r) => forest.nearbyTrees(lat, lng, r),
-      pickTree: (s, range) => forest.pickNearbyTree(s, range),
-    });
-  }
-  attachSmoke(engine, { clock: o.light?.clock, weather: o.weather });
-  attachPlaceLabels(engine, container);
-  attachGameLabels(engine, container);
-  attachControls(engine, camera, container);
-  container.append(credits());
-  attachStatsHud(engine, container, forest);
-  engine.start();
-  return { view, engine, camera, residentCamera };
 }
 
 // DEV: the camera in the URL hash (#zoom/lat/lng/heading/pitch, the old map's format), so a reload keeps the view.
@@ -186,20 +201,7 @@ export async function tryMountEngineView(o: EngineMountOptions): Promise<EngineM
     return await mountEngineView(o);
   } catch (e) {
     console.error("[engine] cannot start:", e);
-    const box = document.createElement("div");
-    box.setAttribute("role", "alert");
-    box.className = "engine-unsupported";
-    const title = document.createElement("h1");
-    const text = document.createElement("p");
-    if (e instanceof WebGpuUnavailable) {
-      title.textContent = L("Браузер не поддерживает WebGPU", "This browser does not support WebGPU");
-      text.textContent = L("Карта игры рисуется через WebGPU. Откройте игру в свежем Chrome, Edge или Safari.", "The game map is drawn with WebGPU. Open the game in an up-to-date Chrome, Edge or Safari.");
-    } else {
-      title.textContent = L("Не удалось запустить карту", "Could not start the map");
-      text.textContent = L("Видеокарта не смогла запустить карту игры. Обновите браузер или драйвер видеокарты и перезагрузите страницу.", "The graphics card could not start the game map. Update your browser or graphics driver and reload the page.");
-    }
-    box.append(title, text);
-    document.body.append(box);
+    showGraphicsFailure(e instanceof WebGpuUnavailable ? "unsupported" : "startup");
     return null;
   }
 }

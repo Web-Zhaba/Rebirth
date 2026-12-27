@@ -28,7 +28,35 @@ export const idbStorage:Storage={...slot<SaveV4>(oldDb),keepOld:async(raw,versio
   const key=`before-v${version+1}`;
   if((await run(oldDb,"readonly",s=>s.getKey(key)))===undefined)await run(oldDb,"readwrite",s=>s.put(raw,key));
 }};
-export function idbStorageV5(swiss=false):SaveStorage<SaveV5> {return slot(saveNamespaceV5("",swiss).db);}
+export function idbStorageV5(swiss=false):SaveStorage<SaveV5> {
+  // The V5 Worker owns the named save lock for its lifetime. Keep this one
+  // database connection so a ready put can enter a transaction synchronously.
+  // No new stores, keys or encoding: old release builds read the same V5 value.
+  const name=saveNamespaceV5("",swiss).db;
+  let db:IDBDatabase|undefined,opening:Promise<IDBDatabase>|undefined;
+  function ready():Promise<IDBDatabase>{
+    if(db)return Promise.resolve(db);
+    return opening??=open(name).then(value=>{
+      db=value;opening=undefined;
+      value.onversionchange=()=>{value.close();if(db===value)db=undefined;};
+      value.onclose=()=>{if(db===value)db=undefined;};
+      return value;
+    },e=>{opening=undefined;throw e;});
+  }
+  function tx<T>(database:IDBDatabase,mode:IDBTransactionMode,fn:(s:IDBObjectStore)=>IDBRequest<T>):Promise<T>{
+    return new Promise((resolve,reject)=>{
+      const txn=database.transaction(STORE,mode);
+      let request:IDBRequest<T>;
+      txn.oncomplete=()=>resolve(request.result);txn.onerror=()=>reject(txn.error);txn.onabort=()=>reject(txn.error);
+      try{request=fn(txn.objectStore(STORE));}catch(e){try{txn.abort();}catch{}reject(e);}
+    });
+  }
+  const write=(database:IDBDatabase,v:SaveV5)=>tx(database,"readwrite",s=>s.put(v,KEY)).then(()=>{});
+  return {get:async()=>tx(await ready(),"readonly",s=>s.get(KEY)),
+    put:async v=>write(await ready(),v),
+    putCaptured:v=>db?write(db,v):undefined,
+    clear:async()=>{await tx(await ready(),"readwrite",s=>s.delete(KEY));}};
+}
 // Never create an empty old DB for an archive lookup. Abort on first creation even on browsers lacking databases().
 export async function readLegacyIdbV5(swiss=false):Promise<unknown>{
   const ns=saveNamespaceV5("",swiss);

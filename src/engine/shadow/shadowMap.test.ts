@@ -6,9 +6,14 @@ afterEach(() => vi.unstubAllGlobals());
 
 function setup() {
   vi.stubGlobal("GPUTextureUsage", { TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 });
+  const textures: {label:string; size:number[]; destroy:ReturnType<typeof vi.fn>}[]=[];
   const device = {
     createSampler: () => ({}),
-    createTexture: ({ size }: { size: number[] }) => ({ width: size[0], createView: () => ({}), destroy: vi.fn() }),
+    createTexture: ({ size,label }: { size: number[];label:string }) => {
+      const t={label,size,width:size[0],createView: (options?:GPUTextureViewDescriptor) => ({texture:t,options}),destroy:vi.fn()};
+      textures.push(t);
+      return t;
+    },
   };
   const maps = new ShadowMap(device as unknown as GPUDevice);
   const state = { ...defaultCamera(), lat: 0, lng: 0, distance: 15, pitch: 80 };
@@ -18,7 +23,7 @@ function setup() {
     maps.fit(view, sun);
     return maps.update(view, sun, [version]);
   };
-  return { maps, step };
+  return { maps, step, textures };
 }
 
 describe("shadow pass scheduling", () => {
@@ -52,5 +57,60 @@ describe("shadow pass scheduling", () => {
     expect(step(121)).toEqual([]);
     maps.quality = "low";
     expect(step(121.1)).toEqual([0, 1, 2]);
+  });
+});
+
+describe("shadow atlas lifecycle", () => {
+  it("allocates only a valid 1x1 array in Off, then releases and rebinds every quality change",()=>{
+    const {maps,step,textures}=setup();
+    maps.quality="off";
+    expect(step(0)).toEqual([]);
+    expect(textures.map(t=>t.size)).toEqual([[1,1,1]]);
+    expect(maps.size).toBe(1);
+    expect(maps.view).toBe(maps.dummyView);
+    expect(maps.count).toBe(0);
+    expect(maps.reach).toBe(0);
+    expect(maps.fade).toBe(0);
+
+    const g0=maps.generation;
+    maps.quality="high";
+    expect(step(0)).toEqual([0,1,2,3]);
+    const high=maps.view;
+    expect(high).not.toBe(maps.dummyView);
+    expect(maps.size).toBe(2048);
+    expect(textures.at(-1)?.size).toEqual([2048,2048,4]);
+    expect(maps.proj.every(Number.isFinite)).toBe(true);
+    expect(maps.generation).toBe(g0+1);
+    const encoder={beginRenderPass:vi.fn()} as unknown as GPUCommandEncoder;
+    maps.beginPass(encoder,3);
+    expect(encoder.beginRenderPass).toHaveBeenLastCalledWith(expect.objectContaining({
+      depthStencilAttachment:expect.objectContaining({view:expect.objectContaining({options:{dimension:"2d",baseArrayLayer:3,arrayLayerCount:1}})})
+    }));
+    expect(step(0)).toEqual([]); // stable quality keeps the same atlas and cache
+
+    maps.quality="low";
+    expect(step(0)).toEqual([0,1,2]);
+    expect(textures[1].destroy).toHaveBeenCalledTimes(1);
+    expect(textures.at(-1)?.size).toEqual([1024,1024,3]);
+    expect(maps.generation).toBe(g0+2);
+
+    maps.quality="off";
+    expect(step(0)).toEqual([]);
+    expect(textures[2].destroy).toHaveBeenCalledTimes(1);
+    expect(maps.view).toBe(maps.dummyView);
+    expect(maps.size).toBe(1);
+    expect(maps.generation).toBe(g0+3);
+    expect(maps.far).toBe(0);
+    expect(step(0)).toEqual([]);
+    expect(maps.generation).toBe(g0+3);
+    expect(textures[0].destroy).not.toHaveBeenCalled();
+    expect(textures).toHaveLength(3);
+
+    maps.quality="high"; // same sun/casters/pose, but now empty layers must all redraw
+    expect(step(0)).toEqual([0,1,2,3]);
+    expect(maps.generation).toBe(g0+4);
+    expect(maps.view).not.toBe(high);
+    expect(textures.at(-1)?.size).toEqual([2048,2048,4]);
+    expect(step(0)).toEqual([]);
   });
 });

@@ -186,11 +186,13 @@ export class HeightPages {
       this.pages.set(d.key, page);
       this.version++;
       this.cpuCount++;
-      this.trimCpu();
       // Pull the neighbours' edges into this page's border before the upload, then push ours into theirs.
       this.patchFromNeighbours(page, h);
       this.device.queue.writeTexture({ texture: this.texture, origin: [0, 0, layer] }, h, { bytesPerRow: PAGE_SIZE * 4 }, [PAGE_SIZE, PAGE_SIZE, 1]);
       this.patchNeighbours(page);
+      // A freshly arrived page may be the only unheld hot page. Pack it only after
+      // its own border (and any wrapped self-neighbour updates) matches the GPU.
+      this.trimCpu();
       this.uploads++;
     }
     return [];

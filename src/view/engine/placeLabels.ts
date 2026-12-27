@@ -152,7 +152,7 @@ export function attachPlaceLabels(engine: Engine, container: HTMLElement): void 
   }));});
 
   const hidden = labelSight(engine);
-  engine.onFrame(() => {
+  engine.onAfterDraw(() => {
     if (!engine.view) return;
     const showSettlements = placeLabelsOn.peek();
     const keys = want(showSettlements);

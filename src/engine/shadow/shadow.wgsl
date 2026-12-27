@@ -48,6 +48,10 @@ fn inCascade(c: vec3f, limit: f32) -> bool {
 // shadow). The shadows fade out towards frame.shadowData.w from the eye and with frame.shadowData.y (the camera's
 // height, the sun at the horizon).
 fn sunShadow(rel: vec3f, n: vec3f) -> f32 {
+  let count = i32(frame.shadowData.x);
+  // Off binds a one-texel stand-in, not an atlas. Avoid a degenerate smoothstep
+  // (far can be zero) and never sample the dummy.
+  if (count <= 0 || frame.shadowData.y <= 0.0) { return 1.0; }
   let far = frame.shadowData.w;
   let strength = frame.shadowData.y * (1.0 - smoothstep(0.8 * far, far, length(rel)));
   if (strength <= 0.0) {
@@ -55,7 +59,6 @@ fn sunShadow(rel: vec3f, n: vec3f) -> f32 {
   }
   let cosSun = clamp(dot(n, frame.sun.xyz), 0.0, 1.0);
   let graze = sqrt(1.0 - cosSun * cosSun);
-  let count = i32(frame.shadowData.x);
   let limit = 1.0 - 6.0 * frame.shadowData.z; // the filter's taps stay inside the map
   for (var i = 0; i < count; i++) {
     let c = shadowClip(i, rel, n, graze);

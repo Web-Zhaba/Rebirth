@@ -64,7 +64,7 @@ export class Precip implements Drawable {
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout] }),
       vertex: { module, entryPoint: "vs" },
       fragment: { module, entryPoint: "fs", targets: [{ format: target.format, blend: premul }] },
-      primitive: { topology: "triangle-list" },
+      primitive: { topology: "triangle-strip" },
       depthStencil: { format: target.depthFormat, depthWriteEnabled: false, depthCompare: "greater-equal" },
       multisample: { count: target.sampleCount },
     });
@@ -105,7 +105,7 @@ export class Precip implements Drawable {
     for (const band of this.bands) {
       if (!band.count) continue;
       pass.setBindGroup(1, band.group);
-      pass.draw(6, band.count);
+      pass.draw(4, band.count);
     }
   }
 }

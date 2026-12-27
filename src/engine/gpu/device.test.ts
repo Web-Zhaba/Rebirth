@@ -24,3 +24,15 @@ it("rounds fractional pixel sizes and keeps at least one pixel", () => {
   expect(fitCanvas(canvas, 110, 0, 0.75)).toBe(true);
   expect([canvas.width, canvas.height]).toEqual([103, 1]);
 });
+
+it("caps the whole canvas uniformly at the actual device texture limit", () => {
+  vi.stubGlobal("window", { devicePixelRatio: 3 });
+  const canvas = { width: 300, height: 150, clientWidth: 3000, clientHeight: 1500 } as HTMLCanvasElement;
+  expect(fitCanvas(canvas, 3000, 1500, 1, 8192)).toBe(true);
+  expect([canvas.width, canvas.height]).toEqual([8192, 4096]);
+  expect(fitCanvas(canvas, 3000, 1500, 1, 8192)).toBe(false);
+  expect(fitCanvas(canvas, 1500, 3000, 1, 4096)).toBe(true);
+  expect([canvas.width, canvas.height]).toEqual([2048, 4096]);
+  expect(fitCanvas(canvas, 1500, 3000, 0.75, 8192)).toBe(true);
+  expect([canvas.width, canvas.height]).toEqual([3375, 6750]);
+});

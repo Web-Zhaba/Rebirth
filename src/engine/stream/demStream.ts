@@ -1,4 +1,5 @@
-import type { DemResponse } from "../bake/demWorker";
+import { WorkerRequests, type WorkerPort } from "../../world/workerRequests";
+import type { DemRequest, DemResponse } from "../bake/demWorker";
 import { keyToTile, tileKey } from "../geo/mercator";
 import { RequestScheduler } from "./scheduler";
 
@@ -6,7 +7,7 @@ import { RequestScheduler } from "./scheduler";
 // pages queue here for upload. Coarse pages go first (lower priority value) so a parent is there to fall back on while
 // children load. Transient failures retry with backoff; missing tiles and given-up ones are left to the parent page.
 // Bake workers speak one protocol: {type: "load", id, z, x, y} / {type: "cancel", id}, answered by {id, ok: true, ...}
-// or {id, ok: false, status} (status -1: our own cancel).
+// or {id, ok: false, status} (status -1: our own cancel, -2: interrupted worker generation).
 
 export type BakeResponse = { id: number; ok: true; ms: number; cached?: boolean } | { id: number; ok: false; status: number; error: string };
 
@@ -21,7 +22,27 @@ export interface DemPage {
 const MAX_READY = 32; // decoded pages held back while the page pool is full
 
 // A worker or a request-ID-isolated lane on a shared worker.
-export type TileWorkerPort = Pick<Worker, "onmessage" | "onerror" | "postMessage" | "terminate">;
+export type TileWorkerPort = WorkerPort;
+
+// Drape and habitat share one supervised physical worker; logical lanes are
+// already supervised and must not terminate each other on a single error.
+export function supervisedTileWorker(makeWorker: () => TileWorkerPort): TileWorkerPort {
+  const requests = new WorkerRequests<DemRequest, BakeResponse>(makeWorker, 35_000);
+  const port: TileWorkerPort = {
+    onmessage: null,
+    onerror: null,
+    postMessage(m: DemRequest) {
+      if (m.type === "cancel") requests.cancel(m.id, m);
+      else requests.send(m,
+        r => port.onmessage?.call(port as Worker, new MessageEvent("message", { data: r })),
+        e => port.onmessage?.call(port as Worker, new MessageEvent("message", {
+          data: { id: m.id, ok: false, status: -2, error: e.message } satisfies BakeResponse,
+        })));
+    },
+    terminate() { requests.dispose(); },
+  };
+  return port;
+}
 
 export class TileStream<R extends BakeResponse, P extends { key: number }> {
   private worker: TileWorkerPort;
@@ -43,8 +64,9 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
     worker: () => TileWorkerPort,
     private readonly toPage: (key: number, r: Extract<R, { ok: true }>) => P,
     maxInFlight = 8,
+    managed = false,
   ) {
-    this.worker = worker();
+    this.worker = managed ? worker() : supervisedTileWorker(worker);
     this.worker.onmessage = (e: MessageEvent<R>) => this.done(e.data);
     this.worker.onerror = (e) => console.error(`[engine] ${label} worker error`, e.message);
     this.sched = new RequestScheduler(
@@ -64,6 +86,7 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
       this.offline = !online;
       this.demandRevision++;
       if (online) this.sched.retryTransient();
+      else this.sched.cancelRunning();
     }
     this.sched.beginFrame();
   }
@@ -146,6 +169,10 @@ export class TileStream<R extends BakeResponse, P extends { key: number }> {
       return;
     }
     if (r.status === -1) return; // our own cancel
+    if (r.status === -2) {
+      if (this.sched.interrupted(r.id) !== undefined) this.failures++;
+      return;
+    }
     const state = this.sched.failed(r.id, r.status);
     if (state === "missing" || state === "failed") this.demandRevision++;
     if (state === undefined || state === "missing") return;

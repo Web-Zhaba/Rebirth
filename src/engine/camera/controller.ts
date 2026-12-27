@@ -368,7 +368,7 @@ export function createCameraControl(engine: Engine): CameraControl {
   };
 
   const offBefore = engine.onBeforeFrame(frame);
-  const offAfter = engine.onFrame(afterFrame);
+  const offAfter = engine.onAfterDraw(afterFrame);
 
   // ---- pointer ----
 

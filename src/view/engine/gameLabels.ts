@@ -125,7 +125,7 @@ export function attachGameLabels(engine: Engine, container: HTMLElement): void {
   };
 
   const hidden = labelSight(engine);
-  engine.onFrame(() => {
+  engine.onAfterDraw(() => {
     if (!engine.view) return;
     const s = engine.state;
     const w = engine.width;

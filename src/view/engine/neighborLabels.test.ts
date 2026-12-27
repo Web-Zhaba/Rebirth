@@ -20,7 +20,7 @@ it("places living villages as passive atlas text, even without historical tiles"
   vi.stubGlobal("navigator",{onLine:false});
   let draw=()=>{},mpp=4;
   const engine={view:{eye:geodeticToEcef(52,6,900)},state:{lat:52,lng:6,distance:900},width:800,height:500,
-    metersPerPixel:()=>mpp,groundAt:()=>0,project:()=>[400,250],behindTerrain:()=>false,onFrame:(fn:()=>void)=>{draw=fn;}};
+    metersPerPixel:()=>mpp,groundAt:()=>0,project:()=>[400,250],behindTerrain:()=>false,onAfterDraw:(fn:()=>void)=>{draw=fn;}};
   const container=new El("div");
   state.value={region:{neighbors:[{id:"o",lng:6,lat:52,name:["Orvelte","Orvelte"]}]}} as unknown as NonNullable<typeof state.value>;
   attachPlaceLabels(engine as unknown as Engine,container as unknown as HTMLElement);
