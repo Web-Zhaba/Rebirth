@@ -1,6 +1,7 @@
 import { createPortal } from "preact/compat";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { L, lang } from "../i18n";
+import type { View } from "../view/view";
 import { Icon } from "./Icon";
 import { IconButton } from "./kit";
 import { ResourceBook } from "./ResourceBook";
@@ -15,8 +16,8 @@ export function useResourceSummary(port: ResourcePort) {
   return useRead("summary", () => port.summary ? port.summary() : port.town(), port.revision.value);
 }
 
-export function ResourceLedger({ port }: { port: ResourcePort }) {
-  return <ResourceStocks port={port} read={useResourceSummary(port)} />;
+export function ResourceLedger({ port, view }: { port: ResourcePort; view?: View }) {
+  return <ResourceStocks port={port} read={useResourceSummary(port)} view={view} />;
 }
 
 type Popup = {
@@ -50,7 +51,7 @@ function GroupList({ group, port, select }: {
   </div>;
 }
 
-export function ResourceStocks({ port, read }: { port: ResourcePort; read: ReturnType<typeof useResourceSummary> }) {
+export function ResourceStocks({ port, read, view }: { port: ResourcePort; read: ReturnType<typeof useResourceSummary>; view?: View }) {
   const summary = read.value;
   const groups = summary ? hudGroups(port.registry, summary.era, summary.stock) : [];
   const [popup, setPopup] = useState<Popup | null>(null);
@@ -205,7 +206,7 @@ export function ResourceStocks({ port, read }: { port: ResourcePort; read: Retur
           {group.total === null && <p>{L("Данные неполные", "Partial data")}</p>}
           <GroupList key={group.id} group={group} port={port}
             select={item => setPopup({ trigger: popup.trigger, item, pinned: true })} />
-        </> : <ResourceBook port={port} item={popup.item} />}
+        </> : <ResourceBook port={port} item={popup.item} view={view} close={() => close(false)} />}
       </section>, document.getElementById("ui") ?? document.body)}
   </section>;
 }

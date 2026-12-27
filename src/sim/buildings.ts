@@ -64,6 +64,9 @@ export const recipeOf = (template: string): Recipe | undefined => {
   const p = BUILDINGS[template]?.produce;
   return p && !("fromFields" in p) ? p : undefined;
 };
+export function allowsRecipe(template:string,recipe:string):boolean {
+  return (BUILDINGS[template]?.resourceRecipes??[]).some(k=>k===recipe||k.endsWith("*")&&recipe.startsWith(k.slice(0,-1)));
+}
 export const isFarm = (template: string): boolean => {
   const p = BUILDINGS[template]?.produce;
   return !!p && "fromFields" in p;

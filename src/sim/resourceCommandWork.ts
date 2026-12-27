@@ -4,7 +4,7 @@ import { ERA_IDS,type EraId } from "./epochDefs";
 import type { QualityId } from "./itemTypes";
 import { RECIPE_BY_ID,RECIPE_CATALOG,recipeLaborHours,type WorkMode } from "./resourceRecipes";
 import type {ResourceTown} from "./resourceTown";
-import {installMachine,wireMachine,serviceMachine,workplaceAllows,setupWork} from "./resourceTown";
+import {installMachine,wireMachine,serviceMachine,workplaceAllows,workplaceRecipe,setupWork} from "./resourceTown";
 import {batchOf} from "./resourceEvents";
 import {RESOURCE_KNOWLEDGE} from "./resourceProgress";
 import {startResourceResearch} from "./resourceCampaign";
@@ -28,7 +28,9 @@ function inspect(t:ResourceTown,s:SimState,b:Building,id:string,q:QualityId,mode
     const a=siteAccess(t,s);if(!a.stores.some(p=>a.state.owners[p.owner]?.some(x=>x.itemId===h.item&&freeQ(t.ledger,p.owner,x)>0)))return ["Не хватает: "+ITEM_REGISTRY[h.item].names.ru,"Missing: "+ITEM_REGISTRY[h.item].names.en];
     return;
   }
-  const r=RECIPE_BY_ID.get(id);if(!r||!workplaceAllows(b,id)||!Object.hasOwn(modes,mode)||!Object.hasOwn(grades,q))return ["Неизвестный режим","Unknown work order"];
+  const base=RECIPE_BY_ID.get(id);if(!base||!workplaceAllows(b,id)||!Object.hasOwn(modes,mode)||!Object.hasOwn(grades,q))return ["Неизвестный режим","Unknown work order"];
+  const r=workplaceRecipe(b,base);
+  if(r.site==="harvest"&&mode!=="hand")return ["Полевые работы выполняются вручную","Field crops are harvested by hand"];
   if(r.era>era||modes[mode as WorkMode].era>era)return later;
   if(r.unlock&&!s.progress.techs.includes(r.unlock))return study;
   if(q!=="normal"&&(era<(q==="sturdy"?2:3)||!r.outputs.some(o=>ITEM_REGISTRY[o.itemId].qualities?.includes(q))))return ["Недоступный ранг","Unavailable quality"];
@@ -46,15 +48,17 @@ export function resourceWorkRead(t:ResourceTown,s:SimState,id:number):WorkRead|n
   const choices:WorkRead["choices"][number][]=[];
   const a=siteAccess(t,s),supply=(id:string)=>a.stores.reduce((n,x)=>n+(t.ledger.owners[x.owner]??[]).reduce((v,b)=>v+(b.itemId===id?freeQ(t.ledger,x.owner,b):0),0),0);
   for(const [k,h] of Object.entries(hardware))if(h.era<=s.progress.era)choices.push({id:k,name:h.name,inputs:[batchOf(h.item,1)],outputs:[],hours:0,reason:inspect(t,s,b,k,"normal","hand")});
-  for(const r of RECIPE_CATALOG){if(!workplaceAllows(b,r.id)||r.era>s.progress.era)continue;
-    const n=r.outputs[0]?ITEM_REGISTRY[r.outputs[0].itemId].names:r.id==="coalPower"?{ru:"Угольная генерация",en:"Coal generation"}:{ru:"Жидкотопливная генерация",en:"Liquid fuel generation"};
+  for(const base of RECIPE_CATALOG){if(!workplaceAllows(b,base.id)||base.era>s.progress.era)continue;
+    const r=workplaceRecipe(b,base);
+    const n=r.outputs.some(o=>o.byproduct)?{ru:"Смешанное хозяйство",en:"Mixed production"}:r.outputs[0]?ITEM_REGISTRY[r.outputs[0].itemId].names:r.id==="coalPower"?{ru:"Угольная генерация",en:"Coal generation"}:{ru:"Жидкотопливная генерация",en:"Liquid fuel generation"};
     const qualities=r.outputs.some(o=>!!ITEM_REGISTRY[o.itemId].qualities)?Object.keys(grades) as QualityId[]:["normal" as const];
-    for(const quality of qualities)for(const mode of Object.keys(modes) as WorkMode[]){if(modes[mode].era>s.progress.era||quality==="masterwork"&&s.progress.era<3||quality==="sturdy"&&s.progress.era<2||r.site==="generator"&&mode!=="hand")continue;
+    for(const quality of qualities)for(const mode of Object.keys(modes) as WorkMode[]){if(r.site==="harvest"&&mode!=="hand"||modes[mode].era>s.progress.era||quality==="masterwork"&&s.progress.era<3||quality==="sturdy"&&s.progress.era<2||r.site==="generator"&&mode!=="hand")continue;
       choices.push({id:r.id,name:[n.ru+" · "+modes[mode].label[0]+(quality==="normal"?"":" · "+grades[quality][0]),n.en+" · "+modes[mode].label[1]+(quality==="normal"?"":" · "+grades[quality][1])],mode,quality,
         inputs:r.inputs.map(i=>batchOf(i.ids.find(x=>supply(x)>=i.q)??i.ids[0],i.q)),outputs:r.outputs.map(o=>batchOf(o.itemId,o.q,quality)),hours:recipeLaborHours(r,quality,mode),reason:inspect(t,s,b,r.id,quality,mode)});}
   }
   const isPowered=station?.mode==="electric"||station?.mode==="mechanical";
-  return {id,current:station?.recipe??null,machine:machine===undefined?["Машина не установлена","No installed machine"]:[`Ресурс машины: ${machine}`,`Machine service: ${machine}`],
+  const mixed=BUILDINGS[b.template].resourceRecipes?.[0];
+  return {id,current:station?.recipe??(mixed?.endsWith("Mixed")?mixed:null),currentMode:station?.mode??"hand",currentQuality:station?.quality??"normal",machine:machine===undefined?["Машина не установлена","No installed machine"]:[`Ресурс машины: ${machine}`,`Machine service: ${machine}`],
     energy:[`Мощность в этом часу: ${flow}`,`Power this hour: ${flow}`],...(isPowered&&(!machine||station.mode==="electric"&&!flow||station.mode==="mechanical"&&supply("raw.coal")<1)?{fallback:["Без снабжения используется ручной труд","Unpowered work falls back to hand labor"] as Pair}:{}),choices};
 }
 const names:Record<string,Pair>={

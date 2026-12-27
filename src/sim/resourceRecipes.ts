@@ -6,19 +6,23 @@ import { createItemLedger, sameBatch, uint } from "./itemLedger";
 
 export type WorkMode="hand"|"manufacture"|"mechanical"|"electric";
 export interface Input {ids:readonly string[];q:number}
-export interface Output {itemId:string;q:number}
+export interface Output {itemId:string;q:number;byproduct?:boolean}
 export interface RecipeDef {id:string;era:EraId;role:string;unlock?:string;site?:string;inputs:readonly Input[];outputs:readonly Output[];laborHours:number;mode:WorkMode; seasonal?:readonly number[]}
 const i=(id:string,q:number):Input=>({ids:id.split("|"),q});
 const o=(itemId:string,q:number):Output=>({itemId,q});
 const r=(id:string,era:EraId,role:string,laborHours:number,inputs:Input[],outputs:Output[],extra:Partial<Pick<RecipeDef,"site"|"unlock"|"mode"|"seasonal">>={}):RecipeDef=>({id,era,role,laborHours,inputs,outputs,mode:"hand",...extra});
+// The same harvested kilogram can instead supply a smaller food lot and plant fibre.
+function withFibre(base:RecipeDef):RecipeDef[] {
+  return [base,{...base,id:base.id+"Mixed",outputs:[o(base.outputs[0].itemId,800),{...o("raw.fibre",200),byproduct:true}]}];
+}
 const fresh="food.fish|food.meat|food.produce";
 // q is quanta per cycle. Site inputs are witnessed locally (landed catch, reaped crop, etc.),
 // not contents of a second stock. A hunting/harvest delivery grants only its measured source cycles.
 const recipes:RecipeDef[]=[
-  r("grain",1,"harvest",1/1.6,[],[o("food.grain",1000)],{site:"harvest"}),
-  r("forage",1,"gather",1/.13,[],[o("food.produce",1000)],{site:"plants",unlock:"foraging",seasonal:[.3,1,1.4,0]}),
+  ...withFibre(r("grain",1,"harvest",1/1.6,[],[o("food.grain",1000)],{site:"harvest"})),
+  ...withFibre(r("forage",1,"gather",1/.13,[],[o("food.produce",1000)],{site:"plants",unlock:"foraging",seasonal:[.3,1,1.4,0]})),
   r("orchard",1,"gather",1/.8,[],[o("food.produce",1000)],{site:"fruit",unlock:"orchards",seasonal:[0,0,1,0]}),
-  r("garden",1,"gather",5,[],[o("food.produce",1000)],{site:"plants",seasonal:[1,1,1,0]}),
+  ...withFibre(r("garden",1,"gather",5,[],[o("food.produce",1000)],{site:"plants",seasonal:[1,1,1,0]})),
   r("catch",1,"fish",1/.6,[],[o("food.fish",1000)],{site:"water",unlock:"fishing",seasonal:[1,1,1,.5]}),
   r("hunt",1,"hunt",1/.15,[],[o("food.meat",1000),o("raw.hides",100)],{site:"game",unlock:"foraging"}),
   r("dry",1,"preserve",5,[i(fresh,10000)],[o("food.preserved",8000)],{unlock:"storage"}),
@@ -94,7 +98,7 @@ function trial(c:WorkContext,recipe:RecipeDef,n:number,quality:QualityId,extra:r
     }
     if(left)return {reason:{code:"input",id:input.ids[0]} as MissingReason};
   }
-  for(const {itemId,q} of recipe.outputs){
+  for(const {itemId,q,byproduct} of recipe.outputs){
     const d=ITEM_REGISTRY[itemId];let left=q*n;
     for(const owner of owners){
       const used=(state.owners[owner]??[]).reduce((a,b)=>{const other=ITEM_REGISTRY[b.itemId];return a+(other.capacityGroup===d.capacityGroup?b.q/other.quantaPerUnit*other.capacityPerUnit:0);},0);
@@ -103,7 +107,8 @@ function trial(c:WorkContext,recipe:RecipeDef,n:number,quality:QualityId,extra:r
       const batch:Batch=d.slot?{itemId,q:put,quality,state:"new",serviceRemaining:fullService(itemId,quality)*put}:{itemId,q:put,...(d.category==="food"?{state:"fresh" as const}:{})};
       if(!ledger.putProduction(owner,batch))continue;left-=put;cart(itemId,owner,put);if(!left)break;
     }
-    if(left)return {reason:{code:"capacity",id:d.capacityGroup} as MissingReason};
+    // A full goods store must not interrupt the food harvest.
+    if(left&&!byproduct)return {reason:{code:"capacity",id:d.capacityGroup} as MissingReason};
   }
   return {state,haul,owners};
 }

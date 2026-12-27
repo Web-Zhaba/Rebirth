@@ -295,7 +295,7 @@ export function TopBar({ city, view }: { city: City; view?: View }) {
           />
         </section>
       )}
-      {port && <ResourceLedger port={port} />}
+      {port && <ResourceLedger port={port} view={view} />}
       <div class="tb-end" role="toolbar" aria-label={L("Основные действия", "Main actions")}>
         <ResearchButton />
         {import.meta.env.DEV && fpEnabled.value && (

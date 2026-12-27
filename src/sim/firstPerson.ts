@@ -619,6 +619,7 @@ function completeConstructionSite(before: SimState, after: SimState, physical?:F
 export type FpStore = Pick<Ledger,"stock"|"stores"|"put"|"take">;
 export interface FpResourcePort {
   store:(s:SimState,output?:string)=>FpStore;
+  reap:(s:SimState,f:Field,kg:number)=>{foodQ:number;fibreQ:number;rot:number};
   construction:(s:SimState,b:Building,m:NonNullable<ReturnType<typeof materialsOf>>)=>{b:Building;hand:number;haul:number}|null;
   work:(s:SimState,b:Building,h:number,season:number,field:number,wild:number,ripe:boolean)=>{ok:boolean;detail:string;made:number};
 }
@@ -627,7 +628,7 @@ function workOnField(
   f: Field,
   hours: number,
   ledger: FpStore,
-  physical = false,
+  physical?: FpResourcePort,
 ): { sim: SimState; detail: string; foodMade: number; blocked?:boolean } {
   const cal = calendar(sim.gameMinutes);
   const win = windowAt(sim.gameMinutes);
@@ -668,9 +669,10 @@ function workOnField(
   }
   const kg = use * FIELD.reapKgHour;
   fields[f.id] = { ...w, harvH: w.harvH + use, reaped: w.reaped + kg };
-  const stored = ledger.put("food", kg, fieldCentroid(f)).stored;
-  foodMade = kg;
-  flags = { ...flags, harvest: true, rot: flags.rot + (kg - stored) };
+  const landed = physical?.reap(sim,f,kg);
+  const rot = landed ? landed.rot : kg - ledger.put("food", kg, fieldCentroid(f)).stored;
+  foodMade = landed ? landed.foodQ / 1000 : kg;
+  flags = { ...flags, harvest: true, rot: flags.rot + rot };
   const next: SimState = {
     ...sim,
     stock: { ...ledger.stock },
@@ -679,7 +681,11 @@ function workOnField(
   };
   return {
     sim: next,
-    detail: L(`Сжато зерно: +${round2(kg)} кг`, `Reaped grain: +${round2(kg)} kg`),
+    detail: landed ? [
+      landed.foodQ && L(`Зерно: +${landed.foodQ/1000} кг`,`Grain: +${landed.foodQ/1000} kg`),
+      landed.fibreQ && L(`Волокно: +${landed.fibreQ/1000} кг`,`Fibre: +${landed.fibreQ/1000} kg`),
+    ].filter(Boolean).join(" · ") || L("Урожай собран, на складе нет места","Harvested, no room in storage")
+      : L(`Сжато зерно: +${round2(kg)} кг`, `Reaped grain: +${round2(kg)} kg`),
     foodMade,
   };
 }
@@ -811,7 +817,7 @@ export function performFpWork(
           win !== null
             ? mine.find((f) => remainingHours(f, workOf(cur.prod.fields, f.id, cal.year), win, crop) > EPS) ?? mine[0]
             : mine[0];
-        const res = workOnField(cur, targetField, hours, ledger, !!physical);
+        const res = workOnField(cur, targetField, hours, ledger, physical);
         if(res.blocked)return {ok:false,reason:res.detail};
         cur = res.sim;
         detail = res.detail;
@@ -820,7 +826,9 @@ export function performFpWork(
       cur = favorRes.sim;
     } else if (physical && t.resourceRecipes?.length) {
       const cal=calendar(cur.gameMinutes),mul=isFieldWorkBuilding(b)?fieldWorkYieldFactor(cur,b):1;
-      const out=physical.work(cur,b,hours*workFactor(b.template,cur.weather),cal.season,mul,recipeOf(b.template)?.wildFood?forageFuel(cur,b,t.reach??150):1,bears(b,cur.gameMinutes));
+      const wild=recipeOf(b.template)?.wildFood;
+      const season=wild&&(cur.weather.site?.lat??0)<0?(cal.season+2)%4:cal.season;
+      const out=physical.work(cur,b,hours*workFactor(b.template,cur.weather),season,mul,wild?forageFuel(cur,b,t.reach??150):1,bears(b,cur.gameMinutes));
       if(!out.ok)return {ok:false,reason:out.detail};detail=out.detail;
       if(out.made>0){cur={...cur,prod:{...cur.prod,today:{...cur.prod.today,[b.id]:(cur.prod.today[b.id]??0)+out.made}}};
         if(isFieldWorkBuilding(b)){const adv=advanceFieldWork(cur,b,out.made,hours,cur.fieldPatches,cur.prod.fieldWork??{});cur={...cur,fieldPatches:adv.fieldPatches,prod:{...cur.prod,fieldWork:adv.accMap}};}}
@@ -994,7 +1002,7 @@ export function performFpWork(
     const f = cur.zones.fields.find((x) => x.id === target.id);
     if (!f) return { ok: false, reason: L("Поле не найдено", "Field not found") };
     const ledger = physical?.store(cur,"food.grain") ?? new Ledger(cur);
-    const res = workOnField(cur, f, hours, ledger, !!physical);
+    const res = workOnField(cur, f, hours, ledger, physical);
     if(res.blocked)return {ok:false,reason:res.detail};
     cur = res.sim;
     detail = res.detail;
