@@ -24,9 +24,10 @@ export function Workshop({ port, id }: { port: ResourcePort; id: number }) {
   const other = v.choices.filter(c => !crops.includes(c));
   const names = [L("Еда", "Food"), L("Смешанный", "Mixed"), L("Волокно", "Fibre")];
   const selected = current ? crops.indexOf(current) : -1;
+  const fibreShare = crops.length ? Math.round(crops[1].outputs[1].q * 100 / (crops[1].outputs[0].q + crops[1].outputs[1].q)) : 0;
   const descriptions = [
     L("100% еды", "100% food"),
-    L("80% еды и 20% волокна", "80% food and 20% fibre"),
+    L(`${100 - fibreShare}% еды и ${fibreShare}% волокна`, `${100 - fibreShare}% food and ${fibreShare}% fibre`),
     L("100% волокна", "100% fibre"),
   ];
   return <>
